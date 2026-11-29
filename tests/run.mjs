@@ -33887,7 +33887,9 @@ secBegin('123');
       let c90 = null;
       if (det4) {
         const cc = runMing(['cc', f], { cwd: cc4Dir });
-        const exe = path.join(cc4Dir, 'ming-cc-out', 'b4_default.exe');
+        // v1.12.0 联调批:exe 命名与 bin/ming.js 单一事实同源——平台条件式后缀(win32 才
+        // .exe;Linux 产物为裸名,硬编码 .exe 曾使 existsSync 失败走 else 分支 → 空输出假失败)
+        const exe = path.join(cc4Dir, 'ming-cc-out', 'b4_default' + (process.platform === 'win32' ? '.exe' : ''));
         if (cc.code === 0 && fs.existsSync(exe)) {
           mkFix90();
           const re = spawnSync(exe, [], { encoding: 'utf8', timeout: 30000, cwd: cc4Dir });
