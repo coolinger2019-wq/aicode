@@ -9,7 +9,7 @@
 //
 // 指令编码:[op, a, b, spanIdx](数组);操作码见 OP。
 
-import { V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, declaredSpecOfTyAst, declaredSpecOfPatAst, declaredSpecOfTy, fsFrameAuth } from './interp.js';
+import { V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, declaredSpecOfTyAst, declaredSpecOfPatAst, declaredSpecOfTy, fsFrameAuth, netFrameAuth, execFrameAuth } from './interp.js';
 import { Interp } from './interp.js';
 import { resolveT, typeStr } from './checker.js';
 import { tryCompileWasm } from './wasm.js';
@@ -567,10 +567,23 @@ class BytecodeCompiler {
     // 副表同源提取保证产物模式 ≡ 源码模式)。三态:undefined = 未声明 fs(不写字段,
     // 透明继承);null = 裸 fs(无界);string[] = 参数化模式集。仅产物模式消费
     //(源码模式 fsLocalAuth 副表优先命中,值同源一致);artifact.js 只在该字段存在时序列化。
-    const localFsAuth = fsFrameAuth({ decl: d });
+    // v1.11.0(ADR-022 batch 3):三域泛化——fs/net/exec 各自 fsFrameAuth 同构提取
+    //(同一 decl AST 源,与 interp collectLocalAuthTable 副表同源零漂移);三态
+    //(undefined = 未声明该域,不写记录字段/null = 裸效果无界/string[] = 参数化)。
+    const localAuths = {};
+    const faB21 = fsFrameAuth({ decl: d });
+    if (faB21 !== undefined) localAuths.fsAuth = faB21;
+    const naB21 = netFrameAuth({ decl: d });
+    if (naB21 !== undefined) localAuths.netAuth = naB21;
+    const eaB21 = execFrameAuth({ decl: d });
+    if (eaB21 !== undefined) localAuths.execAuth = eaB21;
+    const localFsAuth = localAuths.fsAuth;
     this.functions[idx] = {
       name: d.name, modFile: st.mod.file, nParams: d.params.length, nLocals: sub.nLocals, code: sub.code, local: true,
       ...(localFsAuth !== undefined ? { fsAuth: localFsAuth } : {}),
+      // v1.11.0(ADR-022 batch 3):net/exec 域同形态随产物携带(三态同 fsAuth)。
+      ...(localAuths.netAuth !== undefined ? { netAuth: localAuths.netAuth } : {}),
+      ...(localAuths.execAuth !== undefined ? { execAuth: localAuths.execAuth } : {}),
       entry: {
         kind: 'fn',
         decl: { name: d.name, span: d.span ?? null },

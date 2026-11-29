@@ -358,7 +358,7 @@ export function isPrimitiveDisplay(t, binds) {
 // 同款自动覆盖:M3029 传播/M3030 列表/契约纯性(pureCtx effects=空集 → 契约内调用含
 // asm 函数 M3029)/wasm 资格闸(effectOk 不含 asm → with asm 永不 wasm eligible,C 路径
 // 按 C6 旗标放行)/serve handler 白名单(不进 SERVE_HANDLER_EFFECTS → M3002)。
-export const KNOWN_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'sync', 'proc', 'env', 'rand', 'crypto', 'ffi', 'unsafe', 'eval', 'asm']); // v0.54:unsafe;v0.69:eval;v0.74:asm
+export const KNOWN_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'sync', 'proc', 'env', 'rand', 'crypto', 'ffi', 'unsafe', 'eval', 'asm', 'exec']); // v0.54:unsafe;v0.69:eval;v0.74:asm;v1.11(ADR-022):exec = proc 域的参数化拼写(见 checkEffects 域别名)
 
 // F3 修复(v1.9.0 复核,m1):效果参数文法非法判定——parser 已对非法模式发 M2008 并
 // "文法非法也保留"进 AST(src/parser.js parse 效果声明处,单一事实来源 validateEffectParam,
@@ -374,6 +374,35 @@ function fsParamGrammarIllegal(s) {
   if (tail === null) return s.includes('*');
   return s.slice(0, s.length - tail.length).includes('*');
 }
+
+// v1.11.0(ADR-022 §1/§2):net/exec 授权集登记——effectParams Map 键 = 效果名('net'/'exec'),
+// 值 = string[](net = host 授权集;exec = allow 基名授权集;exec 空数组 = 允许集为空 = 全拒,
+// 合法,ADR-022 §1 如实允许)。与 fs 同口径:并集、声明序去重(确定性)、裸名节点不登记
+//(缺省 = 无界授权,零破坏锚)。AST 形态(A 定稿,parser 单一事实来源):net/exec 节点
+// params = { host?: string[], allow?: string[] };parser 保证只挂合法键(M2008 已在解析层
+// 入账,非法键/值不入 AST——与 fs "文法非法也保留" 不同,net/exec 非法面无可保留信息),
+// 此处仅形态防御,不引入行为。wire 序列化(artifact.js effectParamsToWire)按键展开通用,
+// net/exec 键自然进产物(fs 同款;exec 空数组不写 wire = 产物侧降级裸语义——登记缺口,
+// 与 interp collectLocalAuthTable 注记同源,联调报告交架构师)。
+function regNetExecParams(effectParams, e) {
+  if (e.params == null || typeof e.params !== 'object') return;
+  const key = e.name === 'net' ? 'host' : 'allow';
+  if (!Array.isArray(e.params[key])) return; // 未知形态不登记(防御;parser 不产生)
+  const arr = effectParams.get(e.name) ?? [];
+  for (const v of e.params[key]) {
+    if (typeof v !== 'string') continue; // 形态防御
+    if (!arr.includes(v)) arr.push(v); // 声明序去重
+  }
+  effectParams.set(e.name, arr);
+}
+
+// v1.11.0(ADR-022):M3055 消息中的授权集显示形态——按各域源码语法(net 多 host 逐键
+// 重复,与解析文法一致;exec 为数组字面量)。仅诊断显示,不参与判定。hint 按域具名
+//(CODE_HINTS.M3055 为 fs 域注册文案——已发布码不改名,net/exec 发射位传域感知 hint)。
+const netParamDisp = (arr) => 'net(' + arr.map((h) => `host = "${h}"`).join(', ') + ')';
+const execParamDisp = (arr) => 'exec(allow = [' + arr.map((c) => `"${c}"`).join(', ') + '])';
+const M3055_HINT_NET = '扩调用方的 with net(host = "...") 声明使每个被调方 host 都被覆盖(精确相等,不做通配/子域),或把被调方声明收窄为调用方已授予的子集;调用方改裸 net(无参)即无界授权(覆盖一切)。';
+const M3055_HINT_EXEC = '扩调用方的 with exec(allow = ["..."]) 列表使每个被调方命令都被覆盖(argv 首参基名精确相等),或把被调方声明收窄为调用方已授予的子集;调用方改裸 exec(无参)即无界授权(覆盖一切)。';
 
 // ===================== prelude traits =====================
 // Eq / ToStr 隐式存在,无需 use。Self 表示"实现者类型"。
@@ -445,7 +474,7 @@ function mF(name, params, ret, extra = {}) { return { name, params, ret, ...extr
 // v0.62(ADR-001 清单 2):std.net.serve 的 handler 效果白名单——语言效果全集
 // {io, time, fs, net, env, rand, crypto, proc, sync, unsafe, ffi} 减去三禁效果
 // (sync/unsafe/ffi)恰为本集,白名单外一律编译期拒绝(零新增 M 码,清单 4)。
-export const SERVE_HANDLER_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'env', 'rand', 'crypto', 'proc']);
+export const SERVE_HANDLER_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'env', 'rand', 'crypto', 'proc', 'exec']); // v1.11(ADR-022):exec = proc 域参数化拼写,白名单同权(裸 proc handler 既有口径不变)
 
 export const STD_MODULES = {
   math: {
@@ -1262,6 +1291,7 @@ export class Checker {
         // parser 校验,checker 只认 fs,其余名字的 param 节点忽略,M2008 已在解析层入账);
         // 裸 fs 节点不登记(缺省 = 无界授权,零破坏锚)。同一声明多个 fs(模式) = 并集
         //(声明序去重,确定性);混入裸 fs 时裸 dominates(无界)——不带参即无界,故不登记。
+        // v1.11.0(ADR-022):net/exec 域同口径(regNetExecParams;键 = 效果名)。
         const effects = new Set();
         const effectParams = new Map();
         for (const e of d.effects ?? []) {
@@ -1275,6 +1305,7 @@ export class Checker {
             if (!arr.includes(e.param)) arr.push(e.param);
             effectParams.set('fs', arr);
           }
+          if (e.name === 'net' || e.name === 'exec') regNetExecParams(effectParams, e);
         }
         // v0.46 修复:解析恢复产物——顶层 fn 带裸 self(type:null)只可能来自
         // "impl 缺 for"的恢复路径(真实错误 M2002 已由解析器报告),此处不得崩溃;
@@ -1702,6 +1733,7 @@ export class Checker {
         }
         // 效果
         // v1.9.0(ADR-021):fs 授权模式集与模块 fn 同口径(并集、声明序去重、裸 dominates)
+        // v1.11.0(ADR-022):net/exec 域同口径(regNetExecParams;键 = 效果名)
         const effects = new Set();
         const effectParams = new Map();
         for (const e of m.effects ?? []) {
@@ -1715,6 +1747,7 @@ export class Checker {
             if (!arr.includes(e.param)) arr.push(e.param);
             effectParams.set('fs', arr);
           }
+          if (e.name === 'net' || e.name === 'exec') regNetExecParams(effectParams, e);
         }
         const sig = {
           tparams: item.tparams.slice(),
@@ -1948,6 +1981,7 @@ export class Checker {
   buildLocalFnSig(d, ctx) {
     const tp = new Map(d.tparams.map(n => [n, { k: 'param', name: n }]));
     // v1.9.0(ADR-021):fs 授权模式集与模块 fn 同口径(并集、声明序去重、裸 dominates)
+    // v1.11.0(ADR-022):net/exec 域同口径(regNetExecParams;键 = 效果名)
     const effects = new Set();
     const effectParams = new Map();
     for (const e of d.effects ?? []) {
@@ -1958,6 +1992,7 @@ export class Checker {
         if (!arr.includes(e.param)) arr.push(e.param);
         effectParams.set('fs', arr);
       }
+      if (e.name === 'net' || e.name === 'exec') regNetExecParams(effectParams, e);
     }
     const sig = {
       tparams: d.tparams,
@@ -2132,10 +2167,18 @@ export class Checker {
 
   // 效果检查:调用方必须声明被调方需要的全部效果
   // contextLabel:非调用场景(如 v0.54 的 unsafe 块)可覆盖消息主语,仍复用 M3029 与修复处方
+  // v1.11.0(ADR-022 §2):域别名——exec 是 proc 域的参数化拼写(roadmap §6.2 原文语法
+  // `with exec(allow = [...])`;运行时 proc.exec 的强制点按 exec 授权域武装,src/interp.js
+  // execGate)。同一能力域两个拼写:required proc 可由调用方 with exec 满足(参数化声明
+  // 授权同域内建调用),required exec 可由调用方 with proc 满足(裸 proc = 无界,向后兼容
+  // 根,零破坏锚);其余效果名逐一精确。参数级包含仍按拼写分域判定(M3055:exec 键集只在
+  // with exec(...) 节点上采集——with proc 裸名不携带参数,无界)。
   checkEffects(ctx, required, span, contextLabel = null) {
     if (!required || !required.size) return;
     if (ctx.effectSink) for (const e of required) ctx.effectSink.add(e);
-    const missing = [...required].filter(e => !ctx.effects?.has(e));
+    const have = ctx.effects;
+    const missing = [...required].filter(e => !have?.has(e)
+      && !((e === 'proc' && have?.has('exec')) || (e === 'exec' && have?.has('proc'))));
     if (!missing.length) return;
     const d = err('M3029',
       contextLabel
@@ -2202,6 +2245,46 @@ export class Checker {
         `效果 fs 参数包含失败:被调方 "${calleeName}" 需要 fs(${Q.map((s) => `"${s}"`).join(', ')}),调用方 "${caller}" 仅授予 fs(${P.map((s) => `"${s}"`).join(', ')})——以下模式不可证明覆盖: ${uncovered.map((s) => `"${s}"`).join(', ')}`,
         span, CODE_HINTS.M3055));
     }
+  }
+
+  // v1.11.0(ADR-022 §2):M3055 扩展至 net/exec——同一码,消息按效果名分域。覆盖公式:
+  //   精确相等集合包含(∀q∈Q: q ∈ P)——net = host 精确相等(MVP 不做通配/子域);
+  //   exec = allow 列表子集(argv 首元素基名,精确相等)。裸名 = 无界向后兼容:
+  //   调用方裸(未以参数化拼写声明该效果)= 覆盖一切(零破坏锚);被调方裸 = 无界要求
+  //   不可证明覆盖 → M3055。exec 域别名(with proc ≡ 裸 exec = 无界):调用方仅声明
+  //   with proc 时 ctx.effects 无 'exec' → 提前返回(无界,同 fs 裸名口径),参数级
+  //   包含只在 with exec(...) 节点存在时判定。std 内建(net.http_get/proc.exec 等)不经
+  //   本判定:效果要求是裸名 M3029 面,host/allow 级授权由运行时 M3056/M3057(interp
+  //   callStd 单点)兑现(ADR-021 §4 同款)。
+  checkExactParamContainment(ctx, calleeSig, span, calleeName, domain, disp) {
+    if (!calleeSig?.effects?.has(domain)) return;
+    if (!ctx.effects?.has(domain)) return; // 缺效果已由 checkEffects 具名(含 proc 别名满足),不双报
+    const P = ctx.effectParams?.get(domain) ?? null; // null = 调用方裸(无界,覆盖一切)
+    if (P === null) return;
+    const caller = ctx.fnName ?? '?';
+    const Q = calleeSig.effectParams?.get(domain) ?? null;
+    const hint = domain === 'net' ? M3055_HINT_NET : M3055_HINT_EXEC;
+    if (Q === null) {
+      this.diags.push(err('M3055',
+        `效果 ${domain} 参数包含失败:被调方 "${calleeName}" 的 ${domain} 为无界(裸),调用方 "${caller}" 仅授予 ${disp(P)}——不可证明覆盖`,
+        span, hint));
+      return;
+    }
+    const uncovered = Q.filter((q) => !P.includes(q));
+    if (uncovered.length) {
+      this.diags.push(err('M3055',
+        `效果 ${domain} 参数包含失败:被调方 "${calleeName}" 需要 ${disp(Q)},调用方 "${caller}" 仅授予 ${disp(P)}——以下${domain === 'net' ? ' host ' : '命令'}不可证明覆盖: ${uncovered.map((s) => `"${s}"`).join(', ')}`,
+        span, hint));
+    }
+  }
+
+  // v1.11.0(ADR-022):三域包含判定入口(调用点单一入口)——fs 域公式与消息逐字保留
+  //(ADR-021);net/exec 域 = 精确相等集合包含(本批)。授权集显示形态按各域源码语法:
+  // net(host = "h")逐键重复 / exec(allow = ["c", ...])数组字面量。
+  checkEffectParamContainment(ctx, calleeSig, span, calleeName) {
+    this.checkFsParamContainment(ctx, calleeSig, span, calleeName); // fs 域(ADR-021,不变)
+    this.checkExactParamContainment(ctx, calleeSig, span, calleeName, 'net', netParamDisp);
+    this.checkExactParamContainment(ctx, calleeSig, span, calleeName, 'exec', execParamDisp);
   }
 
   // v0.74(ADR-006 §1/§3):asm 块操作数校验(仅 out/in;模板/约束/clobber 的字面量性
@@ -3223,7 +3306,7 @@ export class Checker {
         this.checkPtrArgs(e.args, argTs, ctx, `函数 "${name}"`); // v0.54
         this.checkSliceArgs(e.args, argTs, `本地函数 "${name}"`); // v0.87 ADR-009 S2
         this.checkEffects(ctx, localFn.effects, callee.span);
-        this.checkFsParamContainment(ctx, localFn, callee.span, name); // v1.9.0(ADR-021 §3)
+        this.checkEffectParamContainment(ctx, localFn, callee.span, name); // v1.9.0(ADR-021 §3)+ v1.11.0(ADR-022):三域
         return localFn.ret;
       }
       const entry = ctx.mod.items.get(name);
@@ -3302,7 +3385,7 @@ export class Checker {
     // 效果传播:调用方必须声明被调方的全部效果
     this.checkEffects(ctx, sig.effects, e.callee.span);
     // v1.9.0(ADR-021 §3):fs 参数包含(裸名面通过后,参数化双方逐模式判定)
-    this.checkFsParamContainment(ctx, sig, e.callee.span, entry.decl.name);
+    this.checkEffectParamContainment(ctx, sig, e.callee.span, entry.decl.name);
     // 泛型:类型参数 → 推断变量(运行时擦除;参数上的操作由体内的 M3018 报告)
     const paramVars = sig.tparams.map(() => tvar());
     const paramMap = new Map(sig.tparams.map((n, i) => [n, paramVars[i]]));
@@ -5478,7 +5561,7 @@ export class Checker {
         }
         if (sig.params[0].mut) this.checkMutReceiver(fieldCallee.base, ctx, name, mspan);
         this.checkEffects(ctx, sig.effects, mspan);
-        this.checkFsParamContainment(ctx, sig, mspan, name); // v1.9.0(ADR-021 §3;泛型代换 sig 经展开保留 effectParams)
+        this.checkEffectParamContainment(ctx, sig, mspan, name); // v1.9.0(ADR-021 §3)+ v1.11.0(ADR-022):fs/net/exec 三域;泛型代换 sig 经展开保留 effectParams
         if (args.length !== sig.params.length - 1) {
           this.diags.push(err('M3005', `方法 .${name}() 需要 ${sig.params.length - 1} 个参数,得到 ${args.length}`, mspan));
           return sig.ret;

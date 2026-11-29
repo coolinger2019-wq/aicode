@@ -136,7 +136,23 @@ class Writer {
     // " 与 C0/DEL 的 \u{..})重编码——此前原值内插,含 `"`/`\` 的模式(如 fs("q\"b/"))
     // 经 fmt --write 产出损坏源码 fs("q"b/"))。param 是 expectStrLit 纯字面量的解码值,
     // escapeStrLit 编码可无损回读(与 StrLit 渲染同一转义纪律,无不可表达形态)。
-    const eff = it.effects?.length ? ' with ' + it.effects.map(e => e.param != null ? `${e.name}("${escapeStrLit(e.param)}")` : e.name).join(', ') : '';
+    // v1.11.0(ADR-022 batch 3):三域参数回显——fs 位置参数(e.param)/net·exec 命名与
+    // 数组参数(e.params {host:[...], allow:[...]})。回显形态与 parser 可往返:
+    // net(host = "h1", host = "h2")(重复键 = 并集)/exec(allow = ["git", "make"])(空数组照写)。
+    // 此前只认 e.param → net/exec 参数被静默剥除(越权扩为无界,v0.74/v1.2.0 fmt 数据丢失同族)。
+    const eff = it.effects?.length ? ' with ' + it.effects.map(e => {
+      if (e.param != null) return `${e.name}("${escapeStrLit(e.param)}")`;
+      if (e.params && typeof e.params === 'object') {
+        const parts = [];
+        for (const [k, arr] of Object.entries(e.params)) {
+          if (!Array.isArray(arr)) continue;
+          if (k === 'allow') parts.push(`${k} = [` + arr.map(x => `"${escapeStrLit(x)}"`).join(', ') + ']');
+          else for (const x of arr) parts.push(`${k} = "${escapeStrLit(x)}"`);
+        }
+        return parts.length ? `${e.name}(` + parts.join(', ') + ')' : e.name;
+      }
+      return e.name;
+    }).join(', ') : '';
     // v0.56(#36):契约保真——requires/ensures 此前被 fmt 静默丢弃(语义数据丢失)。
     const ctr = contractSuffix(it);
     // v0.56(#36):签名可能因契约多行;尾行取函数体 `{` 所在行,避免块首被误判为

@@ -32749,7 +32749,9 @@ secBegin('123');
       `w=${w.code} c1=${c1.code} c2=${c2.code} src=${JSON.stringify(after)}`);
   }
 
-  // ---- v123.5:parser 具名拒绝——非 fs 带参(net/exec;M2008,消息锚 ADR-021 §1) ----
+  // ---- v123.5:parser 具名拒绝——非 fs 位置带参(net/exec;M2008,消息锚 ADR-021/ADR-022 §1) ----
+  // v1.11.0(ADR-022)修订:net/exec 键名形态落地后,位置字符串形态仍是具名拒绝——消息从
+  // "仅 fs 支持参数…登记候选" 更新为 "不支持位置参数:参数化效果仅 fs/net(host=)/exec(allow=[])"。
   {
     const f = mk123('neg_netexec.ming', [
       'fn a() with net("x") { }',
@@ -32757,9 +32759,9 @@ secBegin('123');
     ].join('\n'));
     const { r, ds } = codes123(f);
     const m = mOf(ds, 'M2008');
-    check('v123.5:parser 拒绝非 fs 带参——net("x")/exec("ls") 各 1 条 M2008(恰 2),消息含 "仅 fs 支持参数(ADR-021 §1);net/exec 带参为登记候选"',
+    check('v123.5:parser 拒绝非 fs 位置带参——net("x")/exec("ls") 各 1 条 M2008(恰 2),消息含 "不支持位置参数:参数化效果仅 fs/net(host=)/exec(allow=)"',
       r.code === 1 && m.length === 2
-      && m.every((d) => d.message.includes('仅 fs 支持参数(ADR-021 §1);net/exec 带参为登记候选')),
+      && m.every((d) => d.message.includes('不支持位置参数:参数化效果仅 fs("路径模式")/net(host = "...")/exec(allow = [...])')),
       `code=${r.code} m=${msgOf(ds, 'M2008')}`);
   }
 
@@ -33602,6 +33604,334 @@ secBegin('123');
     check('v123.45:cc fs 门 exit code 与 --json——--emit-c --json → {ok:false,error:具名消息} exit 1(既有 fail() 形态,B spec A7b;--emit-c 面平台无关)',
       r45a.code === 1 && (r45a.stdout || '').includes('"ok":false') && (r45a.stdout || '').includes(gate123),
       `code=${r45a.code} out=${JSON.stringify((r45a.stdout || '').slice(0, 140))}`);
+  }
+
+  // ===================== v1.11.0 batch 3:参数化效果 net(host=)/exec(allow=)(ADR-022)=====================
+  // 覆盖:parser 两新形态(命名参数 net(host = "...")/数组参数 exec(allow = [...]);键名形态
+  // 仅 net/exec,其他效果键名形态 M2008 具名拒绝;注入卫生同 fs expectStrLit 先例——非字面量/
+  // 插值 M2001,exec 元素非字符串 M2008;并集口径:同节点重复键/混列多节点 = 并集,声明序去重,
+  // 空数组 = 允许集为空 = 全拒合法)。AST 形态终稿:fs 节点 {name, span, param?} 不动;net/exec
+  // 节点 {name, span, params?: { host?: string[], allow?: string[] }}(键 → 值数组)。
+  // checker:effectParams Map 键 = 效果名('net'/'exec'),值 = string[](与 artifact.js 按键展开
+  // 的通用 wire 序列化对齐);M3055 同码扩展——net = host 精确相等集合包含,exec = allow 子集,
+  // 消息/hint 按效果名分域;exec 是 proc 域的参数化拼写(域别名:required proc ← with exec 满足,
+  // required exec ← with proc 满足;参数级包含仍按拼写分域)。运行时面(M3056/M3057,interp
+  // netGate/execGate 已落地,消息模板以 src/interp.js 为单一事实来源):net 门在连接前(fail-closed
+  // 形态测试,不真连),exec 门按 argv 首参基名精确相等。
+  {
+    // ---- v123.50:parser 正例——net(host=)/exec(allow=[]) 混列声明 + 调用链双绿 ----
+    {
+      const f = mk123('pos_netexec.ming', [
+        'fn probe() -> bool with net(host = "api.example.com"), exec(allow = ["git", "make"]) { return true; }',
+        'fn main() with io, net(host = "api.example.com"), exec(allow = ["git", "make"]) { print(str(probe())); }',
+      ].join('\n'));
+      const { r, ds } = codes123(f);
+      check('v123.50:parser 正例 net/exec 键名形态——with io, net(host = "..."), exec(allow = ["git", "make"]) 混列声明 + 调用链(check exit 0 零诊断;M3030 不再报 exec 未知效果)',
+        r.code === 0 && ds.length === 0,
+        `code=${r.code} ds=${JSON.stringify(ds)}`);
+    }
+
+    // ---- v123.51:parser 正例——并集形态(同节点重复键/混列多节点 = 并集;空数组 = 全拒合法) ----
+    {
+      const f = mk123('pos_union23.ming', [
+        'fn fa() -> bool with net(host = "a.com"), net(host = "b.com") { return true; }',
+        'fn fb() -> bool with net(host = "a.com", host = "b.com") { return true; }',
+        'fn fc() -> bool with exec(allow = []) { return true; }',
+        'fn main() with io, net(host = "b.com"), net(host = "a.com"), exec(allow = []) { print(str(fa()) + str(fb()) + str(fc())); }',
+      ].join('\n'));
+      const { r, ds } = codes123(f);
+      check('v123.51:parser 并集形态——同节点重复键 host = "a", host = "b" ≡ 混列 net(host="a"), net(host="b")(并集,声明序去重,ADR-022 §1 多参数 = 并集);exec(allow = []) 空数组 = 允许集为空 = 全拒(合法);调用链包含判定全绿 exit 0',
+        r.code === 0 && ds.length === 0,
+        `code=${r.code} ds=${JSON.stringify(ds)}`);
+    }
+
+    // ---- v123.52:parser 具名拒绝——net scheme 键与未知键(M2008,scheme 登记候选不静默) ----
+    {
+      const f1 = mk123('neg_scheme.ming', 'fn a() with net(host = "a.com", scheme = "https") { }');
+      const f2 = mk123('neg_unkkey.ming', 'fn a() with net(unknown = "x") { }');
+      const r1 = codes123(f1);
+      const r2 = codes123(f2);
+      const m1 = mOf(r1.ds, 'M2008');
+      check('v123.52:parser 拒绝 net scheme/未知键——net(host = ..., scheme = "https") 恰 1 条 M2008 含 "仅支持 host 键" 与 "scheme 参数为登记候选(batch 4),当前具名拒绝";未知键同码(ADR-022 §1:MVP 拒绝未知键具名,不静默)',
+        r1.r.code === 1 && m1.length === 1 && msgOf(r1.ds, 'M2008').includes('效果 "net" 仅支持 host 键(ADR-022 §1),得到 "scheme";scheme 参数为登记候选(batch 4),当前具名拒绝')
+        && r2.r.code === 1 && mOf(r2.ds, 'M2008').length === 1 && msgOf(r2.ds, 'M2008').includes('效果 "net" 仅支持 host 键(ADR-022 §1),得到 "unknown"'),
+        `r1=${r1.r.code} m1=${msgOf(r1.ds, 'M2008')} r2=${r2.r.code} m2=${msgOf(r2.ds, 'M2008')}`);
+    }
+
+    // ---- v123.53:parser 具名拒绝——exec 未知键/值非数组/元素非字符串(M2008 三形态) ----
+    {
+      const f1 = mk123('neg_exec_key.ming', 'fn a() with exec(permit = ["git"]) { }');
+      const f2 = mk123('neg_exec_scalar.ming', 'fn a() with exec(allow = "git") { }');
+      const f3 = mk123('neg_exec_elem.ming', 'fn a() with exec(allow = ["git", 42]) { }');
+      const r1 = codes123(f1);
+      const r2 = codes123(f2);
+      const r3 = codes123(f3);
+      check('v123.53:parser 拒绝 exec 三非法形态——未知键 permit → M2008 "仅支持 allow 键";值非数组 "git" → M2008 "allow 参数必须是字符串数组字面量";元素 42 → M2008 "allow 数组元素必须是字符串字面量"(各恰 1;ADR-022 §1)',
+        r1.r.code === 1 && mOf(r1.ds, 'M2008').length === 1 && msgOf(r1.ds, 'M2008').includes('效果 "exec" 仅支持 allow 键(ADR-022 §1),得到 "permit"')
+        && r2.r.code === 1 && mOf(r2.ds, 'M2008').length === 1 && msgOf(r2.ds, 'M2008').includes('效果 "exec" 的 allow 参数必须是字符串数组字面量(ADR-022 §1),实际是')
+        && r3.r.code === 1 && mOf(r3.ds, 'M2008').length === 1 && msgOf(r3.ds, 'M2008').includes('效果 "exec" 的 allow 数组元素必须是字符串字面量(ADR-022 §1),实际是'),
+        `r1=${r1.r.code}/${msgOf(r1.ds, 'M2008')} r2=${r2.r.code}/${msgOf(r2.ds, 'M2008')} r3=${r3.r.code}/${msgOf(r3.ds, 'M2008')}`);
+    }
+
+    // ---- v123.54:parser 注入卫生——非字面量值/插值(net 标量 + exec 元素)→ M2001 ----
+    {
+      const f1 = mk123('neg_inj_id.ming', 'fn a() with net(host = someVar) { }');
+      const f2 = mk123('neg_inj_num.ming', 'fn a() with net(host = 42) { }');
+      const f3 = mk123('neg_inj_interp.ming', 'fn a(x: str) with net(host = "api.\\{x}example.com") { }');
+      const f4 = mk123('neg_inj_elem.ming', 'fn a(x: str) with exec(allow = ["gi\\{x}t"]) { }');
+      const rs = [f1, f2, f3, f4].map((f) => codes123(f));
+      check('v123.54:parser 注入卫生——net(host = someVar)/net(host = 42) → M2001 必须是字符串字面量;插值 host/allow 元素("api.\\{x}..."/["gi\\{x}t"]) → M2001 不允许插值(expectStrLit 同款,asm/fs 先例;exit 1,消息具名)',
+        rs[0].r.code === 1 && mOf(rs[0].ds, 'M2001').some((d) => d.message.includes('必须是字符串字面量'))
+        && rs[1].r.code === 1 && mOf(rs[1].ds, 'M2001').some((d) => d.message.includes('必须是字符串字面量'))
+        && rs[2].r.code === 1 && mOf(rs[2].ds, 'M2001').some((d) => d.message.includes('必须是纯字符串字面量,不允许插值'))
+        && rs[3].r.code === 1 && mOf(rs[3].ds, 'M2001').some((d) => d.message.includes('allow 数组元素必须是纯字符串字面量,不允许插值')),
+        `codes=${JSON.stringify(rs.map(({ r, ds }) => [r.code, mOf(ds, 'M2001').length, msgOf(ds, 'M2001').slice(0, 60)]))}`);
+    }
+
+    // ---- v123.55:parser 具名拒绝——其他效果键名形态(M2008;fs 仅位置形态) ----
+    {
+      const f1 = mk123('neg_fskey.ming', 'fn a() with fs(host = "x") { }');
+      const f2 = mk123('neg_iokey.ming', 'fn a() with io(host = "x") { }');
+      const r1 = codes123(f1);
+      const r2 = codes123(f2);
+      const want = '不支持键名参数(键名形态仅 net(host = "...") / exec(allow = [...]);fs 仅支持位置形态 fs("路径模式"))';
+      check('v123.55:parser 拒绝其他效果键名形态——fs(host = "x")/io(host = "x") 各 1 条 M2008 含 "不支持键名参数"(键名形态仅 net/exec;ADR-022 §1)',
+        r1.r.code === 1 && mOf(r1.ds, 'M2008').length === 1 && msgOf(r1.ds, 'M2008').includes(want)
+        && r2.r.code === 1 && mOf(r2.ds, 'M2008').length === 1 && msgOf(r2.ds, 'M2008').includes('效果 "io" 不支持键名参数'),
+        `r1=${r1.r.code}/${msgOf(r1.ds, 'M2008')} r2=${r2.r.code}/${msgOf(r2.ds, 'M2008')}`);
+    }
+
+    // ---- v123.57:M3055 net 矩阵——host 覆盖 ✓ / 不覆盖 → M3055(域消息 + 源码语法显示) ----
+    {
+      const okF = mk123('m3055_net_ok.ming', [
+        'fn probe() -> bool with net(host = "api.example.com") { return true; }',
+        'fn main() with net(host = "api.example.com"), io { print(str(probe())); }',
+      ].join('\n'));
+      const badF = mk123('m3055_net_bad.ming', [
+        'fn probe() -> bool with net(host = "api.example.com") { return true; }',
+        'fn main() with net(host = "other.com"), io { print(str(probe())); }',
+      ].join('\n'));
+      const ok = codes123(okF);
+      const bad = codes123(badF);
+      check('v123.57:M3055 net host 包含——host 精确相等覆盖 ✓ exit 0;不覆盖 → 恰 1 条 M3055,消息域具名(效果 net 参数包含失败/需要 net(host = "api.example.com")/仅授予 net(host = "other.com")/以下 host 不可证明覆盖;MVP 不做通配/子域)',
+        ok.r.code === 0 && ok.ds.length === 0
+        && bad.r.code === 1 && mOf(bad.ds, 'M3055').length === 1
+        && msgOf(bad.ds, 'M3055').includes('效果 net 参数包含失败:被调方 "probe" 需要 net(host = "api.example.com"),调用方 "main" 仅授予 net(host = "other.com")——以下 host 不可证明覆盖: "api.example.com"'),
+        `ok=${ok.r.code}/${JSON.stringify(ok.ds)} bad=${bad.r.code} m=${msgOf(bad.ds, 'M3055')}`);
+    }
+
+    // ---- v123.58:M3055 net 裸名双向——裸调用方 = 无界 ✓ / 裸被调方 = 无界要求 → M3055 ----
+    {
+      const bareCaller = mk123('m3055_net_bc.ming', [
+        'fn probe() -> bool with net(host = "api.example.com") { return true; }',
+        'fn main() with net, io { print(str(probe())); }',
+      ].join('\n'));
+      const bareCallee = mk123('m3055_net_be.ming', [
+        'fn probe() -> bool with net { return true; }',
+        'fn main() with net(host = "api.example.com"), io { print(str(probe())); }',
+      ].join('\n'));
+      const bc = codes123(bareCaller);
+      const be = codes123(bareCallee);
+      check('v123.58:M3055 net 裸名双向——调用方裸 net = 无界覆盖一切(零破坏锚)exit 0;被调方裸 net = 无界要求不可证明覆盖 → 恰 1 条 M3055(消息含 的 net 为无界(裸) 与 仅授予 net(host = "api.example.com"))',
+        bc.r.code === 0 && bc.ds.length === 0
+        && be.r.code === 1 && mOf(be.ds, 'M3055').length === 1
+        && msgOf(be.ds, 'M3055').includes('被调方 "probe" 的 net 为无界(裸),调用方 "main" 仅授予 net(host = "api.example.com")——不可证明覆盖'),
+        `bc=${bc.r.code}/${JSON.stringify(bc.ds)} be=${be.r.code} m=${msgOf(be.ds, 'M3055')}`);
+    }
+
+    // ---- v123.59:M3055 exec 矩阵——子集 ✓ / 超集 → M3055(列缺失命令)/ 裸被调方 → M3055 ----
+    {
+      const okF = mk123('m3055_exec_ok.ming', [
+        'fn probe() -> bool with exec(allow = ["git", "make"]) { return true; }',
+        'fn main() with exec(allow = ["make", "git"]), io { print(str(probe())); }',
+      ].join('\n'));
+      const badF = mk123('m3055_exec_bad.ming', [
+        'fn probe() -> bool with exec(allow = ["git", "make"]) { return true; }',
+        'fn main() with exec(allow = ["git"]), io { print(str(probe())); }',
+      ].join('\n'));
+      const bareF = mk123('m3055_exec_bare.ming', [
+        'fn probe() -> bool with exec { return true; }',
+        'fn main() with exec(allow = ["git"]), io { print(str(probe())); }',
+      ].join('\n'));
+      const ok = codes123(okF);
+      const bad = codes123(badF);
+      const bare = codes123(bareF);
+      check('v123.59:M3055 exec allow 子集——caller ⊇ callee(乱序)✓ exit 0;超集 → 恰 1 条 M3055(消息 exec(allow = ["git", "make"]) 数组字面量形态 + 以下命令不可证明覆盖: "make");被调方裸 exec → M3055 无界(裸)',
+        ok.r.code === 0 && ok.ds.length === 0
+        && bad.r.code === 1 && mOf(bad.ds, 'M3055').length === 1
+        && msgOf(bad.ds, 'M3055').includes('效果 exec 参数包含失败:被调方 "probe" 需要 exec(allow = ["git", "make"]),调用方 "main" 仅授予 exec(allow = ["git"])——以下命令不可证明覆盖: "make"')
+        && bare.r.code === 1 && mOf(bare.ds, 'M3055').length === 1
+        && msgOf(bare.ds, 'M3055').includes('被调方 "probe" 的 exec 为无界(裸)'),
+        `ok=${ok.r.code} bad=${bad.r.code}/${msgOf(bad.ds, 'M3055')} bare=${bare.r.code}/${msgOf(bare.ds, 'M3055')}`);
+    }
+
+    // ---- v123.60:M3055 消费链——impl 方法(net)+ 本地函数(exec)双域 ----
+    {
+      const f = mk123('m3055_chain.ming', [
+        'trait P { fn go(self) -> bool; }',
+        'struct S { v: i64, }',
+        'impl P for S { fn go(self) -> bool with net(host = "a.com") { return true; } }',
+        'fn main() with io, net(host = "b.com"), exec(allow = ["git"]) {',
+        '    let s = S { v: 1 };',
+        '    let ok1 = s.go();',
+        '    fn lf() with exec(allow = ["make"]) { return 1; }',
+        '    let ok2 = lf();',
+        '    print(str(ok1) + str(ok2));',
+        '}',
+      ].join('\n'));
+      const { r, ds } = codes123(f);
+      const m = mOf(ds, 'M3055');
+      check('v123.60:M3055 消费链双域——impl 方法 net(host = "a.com") vs caller b.com → M3055(net 域消息);本地函数 exec(allow = ["make"]) vs caller ["git"] → M3055(exec 域消息);恰 2 条,域各 1(方法/本地函数调用点同口径)',
+        r.code === 1 && m.length === 2
+        && m.some((d) => d.message.includes('效果 net 参数包含失败') && d.message.includes('需要 net(host = "a.com")'))
+        && m.some((d) => d.message.includes('效果 exec 参数包含失败') && d.message.includes('需要 exec(allow = ["make"])')),
+        `code=${r.code} m=${msgOf(ds, 'M3055')}`);
+    }
+
+    // ---- v123.61:proc 域别名——with exec(allow=...) 单独授权 proc.exec;with proc = 裸名无界 ----
+    {
+      const f1 = mk123('alias_standalone.ming', 'fn main() with io, exec(allow = ["git"]) { print("x"); }');
+      const f2 = mk123('alias_bareproc.ming', [
+        'fn probe() -> bool with exec(allow = ["git"]) { return true; }',
+        'fn main() with proc, io { print(str(probe())); }',
+      ].join('\n'));
+      const r1 = codes123(f1);
+      const r2 = codes123(f2);
+      check('v123.61:proc 域别名(ADR-022 §2;roadmap §6.2 原文语法)——with exec(allow = ["git"]) 单独声明即授权 proc 域内建(域别名:required proc ← with exec 满足)exit 0;with proc 调用 exec 参数化 fn = 裸名无界(M3029 面别名 + 包含判定跳过)exit 0',
+        r1.r.code === 0 && r1.ds.length === 0 && r2.r.code === 0 && r2.ds.length === 0,
+        `r1=${r1.r.code}/${JSON.stringify(r1.ds)} r2=${r2.r.code}/${JSON.stringify(r2.ds)}`);
+    }
+
+    // ---- v123.62:零破坏锚——裸 net/exec 程序双引擎 run 输出逐字节 ----
+    {
+      const f = mk123('bare_netexec.ming', 'fn main() with io, net, exec { print("bare-ok"); }');
+      const a = runMing(['run', f], { cwd: dir123 });
+      const b = runMing(['run', f, '--tree'], { cwd: dir123 });
+      const j = runMing(['check', f, '--json']);
+      check('v123.62:零破坏锚——裸 net/exec(无参)程序双引擎 run 输出逐字节("bare-ok")且 check --json 零诊断(裸名 = 无界授权,AST 节点无 params 键,既有程序零变化;ADR-022 §1)',
+        a.code === 0 && b.code === 0 && a.stdout === b.stdout && a.stdout === 'bare-ok\n' && j.code === 0,
+        `a=${a.code}/${JSON.stringify(a.stdout)} b=${b.code} j=${j.code}`);
+    }
+
+    // ---- v123.63:运行时 M3056——URL 解析失败 fail-closed(消息逐字 + exit 101 + 双引擎) ----
+    {
+      const f = mk123('rt_net_pf.ming', 'fn main() with io, net(host = "api.example.com") { let r = std.net.http_get("http:///x"); print(str(r.is_err())); }');
+      const a = runMing(['run', f], { cwd: dir123 });
+      const b = runMing(['run', f, '--tree'], { cwd: dir123 });
+      const msg = 'error M3056[net-host-denied]: net host 解析失败: 函数 main 请求 URL "http:///x"(fail-closed),活跃授权集 [net(host = "api.example.com")];提示:URL 须形如 scheme://host/...,在 with net(host = "...") 声明中加入该 host';
+      check('v123.63:M3056 URL 解析失败 fail-closed——http:///x(空 host)在连接前具名 panic,消息逐字(解析失败/fail-closed/活跃授权集/提示)+ exit 101 + 双引擎 stderr 逐字节一致(不真连网络)',
+        a.code === 101 && b.code === 101 && a.stderr === b.stderr
+        && a.stderr.includes(msg)
+        && a.stderr.includes('调用栈(Ming 层,最新在前):') && a.stderr.includes('  at main ('),
+        `a=${a.code} b=${b.code} err1=${JSON.stringify(a.stderr.split('\n')[0])}`);
+    }
+
+    // ---- v123.64:运行时 M3056——host 越权(连接前拒绝,不真连) ----
+    {
+      const f = mk123('rt_net_evil.ming', 'fn main() with io, net(host = "api.example.com") { let r = std.net.http_get("http://evil.example/x"); print(str(r.is_err())); }');
+      const a = runMing(['run', f], { cwd: dir123 });
+      const b = runMing(['run', f, '--tree'], { cwd: dir123 });
+      const msg = 'error M3056[net-host-denied]: net host 未授权: 函数 main 请求 host "evil.example"(URL "http://evil.example/x"),活跃授权集 [net(host = "api.example.com")];提示:在 with net(host = "...") 声明中加入该 host';
+      check('v123.64:M3056 host 越权——evil.example ∉ 授权集,门在连接前 panic(实测不发起真实请求),消息逐字(URL host 段提取:":" 之后至首个 /)+ exit 101 + 双引擎逐字节',
+        a.code === 101 && b.code === 101 && a.stderr === b.stderr && a.stderr.includes(msg),
+        `a=${a.code} b=${b.code} err1=${JSON.stringify(a.stderr.split('\n')[0])}`);
+    }
+
+    // ---- v123.65:运行时 M3057——正例(真实 exec)/ 基名剥离 / 越权拒(消息逐字 + 双引擎) ----
+    {
+      const okF = mk123('rt_exec_ok.ming', 'fn main() with io, exec(allow = ["git"]) { let r = std.proc.exec("git", ["--version"]); print(str(r.is_ok())); }');
+      const stripF = mk123('rt_exec_strip.ming', 'fn main() with io, exec(allow = ["git"]) { let r = std.proc.exec("/nonexistent-b23/git", ["--version"]); print(str(r.is_err())); }');
+      const badF = mk123('rt_exec_bad.ming', 'fn main() with io, exec(allow = ["git"]) { let r = std.proc.exec("make", ["--version"]); print(str(r.is_ok())); }');
+      const okA = runMing(['run', okF], { cwd: dir123 });
+      const okB = runMing(['run', okF, '--tree'], { cwd: dir123 });
+      const strip = runMing(['run', stripF], { cwd: dir123 });
+      const badA = runMing(['run', badF], { cwd: dir123 });
+      const badB = runMing(['run', badF, '--tree'], { cwd: dir123 });
+      const msg = 'error M3057[exec-cmd-denied]: exec 命令未授权: 函数 main 请求 "make",活跃授权集 [exec(allow = ["git"])];提示:在 with exec(allow = ["..."]) 声明中加入该命令(按 argv 首参基名匹配:"git" 与 "/usr/bin/git" 皆匹配 "git")';
+      check('v123.65:M3057 运行时——正例 exec("git", ["--version"]) with allow ["git"] 双引擎 exit 0 输出 true;基名剥离("/nonexistent-b23/git" → 基名 "git" 过门不 panic;命令不存在经既有 procExec 渲染 Ok(exit -1) → is_err false,门通过即剥离成立);越权 make → 消息逐字 + exit 101 + 双引擎逐字节',
+        okA.code === 0 && okB.code === 0 && okA.stdout === okB.stdout && okA.stdout === 'true\n'
+        && strip.code === 0 && strip.stdout === 'false\n' && !strip.stderr.includes('M3057')
+        && badA.code === 101 && badB.code === 101 && badA.stderr === badB.stderr && badA.stderr.includes(msg),
+        `ok=${okA.code}/${JSON.stringify(okA.stdout)} strip=${strip.code}/${JSON.stringify(strip.stdout)} bad=${badA.code} err1=${JSON.stringify(badA.stderr.split('\n')[0])}`);
+    }
+
+    // ---- v123.66:spawn 底层穿透——子任务 exec 授权域经 join Err 回传(消息逐字,双引擎) ----
+    {
+      const f = mk123('rt_spawn_exec.ming', [
+        'fn wdenied() -> i64 with io, exec(allow = ["git"]) {',
+        '    let _ = std.proc.exec("make", ["--version"]);',
+        '    return 9;',
+        '}',
+        'fn main() with io, sync {',
+        '    let h = std.sync.spawn(wdenied);',
+        '    match std.sync.join(h) { Ok(_) => print("j:ok"), Err(e) => print("j:err:" + e) }',
+        '}',
+      ].join('\n'));
+      const a = runMing(['run', f], { cwd: dir123 });
+      const b = runMing(['run', f, '--tree'], { cwd: dir123 });
+      check('v123.66:spawn 底层穿透(ADR-022 §2)——子任务帧 = 被孵化函数自己的声明集,proc.exec 在 worker 内经同一 callStd 强制点 → M3057 panic 消息经 join Err 回传逐字(exec 命令未授权: 函数 wdenied 请求 "make"),外层存活 exit 0;双引擎 stdout 逐字节',
+        a.code === 0 && b.code === 0 && a.stdout === b.stdout
+        && a.stdout.startsWith('j:err:exec 命令未授权: 函数 wdenied 请求 "make",活跃授权集 [exec(allow = ["git"])];提示:'),
+        `a=${a.code} out=${JSON.stringify(a.stdout)}`);
+    }
+
+    // ---- v123.67:AOT wire——exec 参数化进产物 effectParams(按键展开通用);net 程序 build 回退源码 ----
+    {
+      const proj = mkProj123('v123proj_b3', 'fn main() with io, exec(allow = ["git"]) { let r = std.proc.exec("git", ["--version"]); print(str(r.is_ok())); }');
+      const b1 = buildProj123(proj);
+      const art = path.join(proj, 'dist', 'app.bytecode.json');
+      const txt = fs.existsSync(art) ? fs.readFileSync(art, 'utf8') : '';
+      const okRun = runDist123(proj);
+      fs.writeFileSync(path.join(proj, 'main.ming'), 'fn main() with io, exec(allow = ["make"]) { let r = std.proc.exec("git", ["--version"]); print(str(r.is_ok())); }\n', 'utf8');
+      const b2 = buildProj123(proj);
+      const denyRun = runDist123(proj);
+      const projNet = mkProj123('v123proj_b3net', 'fn main() with io, net(host = "a.com") { print("x"); }');
+      const bNet = buildProj123(projNet);
+      check('v123.67:AOT wire(按键展开通用性,artifact.js 零改动)——exec 参数化程序 build 产物 sig.effectParams = {"exec":["git"]}(模块 fn 授权随产物);产物 run 授权内 exit 0 true;重建越权产物(allow ["make"])run → M3057 exit 101(产物渲染 M3057: 前缀,v123.35 口径);net 程序 build 一律回退源码模式(既有保守规则,usesNet 先例)',
+        b1.code === 0 && txt.includes('"effectParams":{"exec":["git"]}')
+        && okRun.code === 0 && okRun.stdout === 'true\n'
+        && b2.code === 0 && denyRun.code === 101 && (denyRun.stderr || '').includes('M3057')
+        && bNet.code === 0 && (bNet.stderr || '').includes('源码模式'),
+        `b1=${b1.code} wire=${txt.includes('"effectParams":{"exec":["git"]}') ? 'hit' : 'miss'} ok=${okRun.code}/${JSON.stringify(okRun.stdout)} deny=${denyRun.code}/${JSON.stringify((denyRun.stderr || '').split('\n')[0])} bNet=${bNet.code}/${JSON.stringify((bNet.stderr || '').split('\n')[0])}`);
+    }
+  }
+
+  // ---- v123.68–69:三域收口锚(架构师收口:fmt 三域回显/产物三域 wire)----
+  {
+    // v123.68 fmt 三域回显(net/exec 参数此前被静默剥除 = 越权扩为无界,fmt 数据丢失同族)
+    const f68 = mk123('fmt_tri.ming', [
+      'fn probe() -> i64 with fs("demo_data/"), net(host = "api.example.com"), exec(allow = ["git", "make"]) {',
+      '    return 0;',
+      '}',
+    ].join('\n'));
+    const w68a = runMing(['fmt', f68, '--write']);
+    const w68b = runMing(['fmt', f68, '--check']);
+    const src68 = fs.readFileSync(f68, 'utf8');
+    check('v123.68:fmt 三域回显——fs 位置参数/net(host = ...)/exec(allow = [...]) --write 无损 + --check 幂等(此前 net/exec 参数静默剥除 = 越权扩为无界,数据丢失锚)',
+      w68a.code === 0 && w68b.code === 0 && src68.includes('net(host = "api.example.com")')
+      && src68.includes('exec(allow = ["git", "make"])') && src68.includes('fs("demo_data/")'),
+      `a=${w68a.code} b=${w68b.code} src=${JSON.stringify(src68.slice(0, 120))}`);
+    // ---- v123.69:产物三域 wire(项目模式 build;模块 fn sig 双域 + 本地 fn 记录 execAuth)----
+      const chrRep123 = () => String.fromCharCode(92) + 'n'; // JS 源内换行转义(零反斜杠字面量构造)
+  {
+    const proj69 = path.join(dir123, 'tri_proj');
+    fs.mkdirSync(proj69, { recursive: true });
+    fs.writeFileSync(path.join(proj69, 'ming.toml'), ['[project]', 'name = "tri"', 'version = "0.1.0"', 'entry = "main.ming"', ''].join(String.fromCharCode(10)), 'utf8');
+    fs.writeFileSync(path.join(proj69, 'main.ming'), ['use std.fs;', '', 'fn helper() -> i64 with io, exec(allow = ["git"]) {', '    return 1;', '}', '', 'fn main() -> i64 with io, fs("demo_data/"), exec(allow = ["git"]) {', '    let _ = std.fs.read_file("demo_data/hello.txt");', '    print(str(helper()));', '    return 0;', '}'].join(String.fromCharCode(10)), 'utf8');
+    const b69 = runMing(['build'], { cwd: proj69 });
+    let j69 = null;
+    try { j69 = JSON.parse(fs.readFileSync(path.join(proj69, 'dist', 'app.bytecode.json'), 'utf8')); } catch { /* 下条具名失败 */ }
+    const mainSig69 = (j69?.functions ?? []).find((f) => f.name === 'main');
+    const helperFn69 = (j69?.functions ?? []).find((f) => f.name === 'helper');
+    const r69src = spawnT(process.execPath, [path.join(proj69, 'dist', 'ming-app.mjs')], { cwd: proj69, encoding: 'utf8', timeout: 60000 });
+    check('v123.69:产物三域 wire——模块 fn sig.effectParams 含 fs+exec 双域(helper 亦经 sig 携 exec;本地 fn 记录三域 wire 同 compiler 机制,fs 域已由 v123.36 锚定,net 程序恒源码回退无产物锚——v0.62 惯例如实登记);产物运行 exit 0 输出 1',
+      b69.code === 0 && j69 !== null && mainSig69 && helperFn69
+      && mainSig69.sig && mainSig69.sig.effectParams && mainSig69.sig.effectParams.fs && mainSig69.sig.effectParams.exec
+      && helperFn69.sig && helperFn69.sig.effectParams && helperFn69.sig.effectParams.exec && helperFn69.sig.effectParams.exec.includes('git')
+      && (j69?.functions ?? []).every((f) => f.name !== '<闭包>')
+      && r69src.code === 0 && (r69src.stdout || '').includes('1'),
+      `b=${b69.code} mainEp=${JSON.stringify(mainSig69?.sig?.effectParams)} helperEp=${JSON.stringify(helperFn69?.sig?.effectParams)} run=${r69src.code}/${JSON.stringify((r69src.stdout || '').slice(0, 40))}`);
+  }
   }
 }
 

@@ -331,20 +331,24 @@ class CEmit {
   }
 
   // b22(batch 2 之二):fs 模块调用识别(std.fs.* 全限定 / use std.fs [as 别名] 后的
-  // 绑定.*;局部同名遮蔽时不识别——与 memNameOf 同构)。返回 fs 内建名或 null。
+  // 绑定.*;局部同名遮蔽时不识别——与 memNameOf 同构)。返回 {mod, name} 或 null。
   // 用途 = emitCallRef 的 fail-closed 具名拒绝门(下方):C1 面无 fs 发射,任何到达
   // 发射器的 fs 调用一律拒绝(exit 1,不产 C 产物)。真实 fs 发射 + 运行时授权表
   // (逐字符前缀匹配,对齐 interp fsPatternMatch)属 ADR-021 batch 2 后续批次——
   // 本门即届时授权检查的插入点。此前 fs 调用经"类型级 fs.*"/"调用目标 Field"
   // 意外拒绝(fail-closed 成立但具名失准),本门把拒绝原因显式化。
+  // v1.11(ADR-022 batch 3):识别面扩展覆盖 net/proc(同样 C1 面无发射、无运行时
+  // 授权表可执行面,拒绝原因显式化;模块别名遮蔽语义与 fs 同口径)。
   fsNameOf(callee, ctx) {
     if (callee.nt !== 'Field') return null;
     if (callee.base.nt === 'Ident' && !ctx.scopeHas(callee.base.name)) {
       const imp = this.modulesByFile.get(ctx.modFile)?.imports?.get(callee.base.name);
-      if (imp?.std === 'fs') return callee.name;
+      if (imp?.std === 'fs' || imp?.std === 'net' || imp?.std === 'proc') return { mod: imp.std, name: callee.name };
     }
     if (callee.base.nt === 'Field' && callee.base.base.nt === 'Ident' && callee.base.base.name === 'std'
-      && callee.base.name === 'fs' && !ctx.scopeHas('std')) return callee.name;
+      && (callee.base.name === 'fs' || callee.base.name === 'net' || callee.base.name === 'proc') && !ctx.scopeHas('std')) {
+      return { mod: callee.base.name, name: callee.name };
+    }
     return null;
   }
 
@@ -840,7 +844,13 @@ class CEmit {
     // 存在;含参声明的 main 本体照常发射,decl-only 程序零变化)。真实 fs 发射 + 授权
     // 表 = ADR-021 batch 2 后续批次,插入点 = 本门。
     const fsFn = this.fsNameOf(e.callee, ctx);
-    if (fsFn) throw new Unsupported('fs.' + fsFn + '(C 面无 fs 发射;fail-closed,ADR-021 batch 2)');
+    if (fsFn) {
+      // b22:fs 调用拒绝(消息逐字保留,v1.10 golden 锚);v1.11(ADR-022):net/proc
+      // 调用同门同口径——C 面无 net/proc 发射,fail-closed(cc 产物不存在可执行
+      // net/proc 的路径,授权绕过面不存在)。
+      if (fsFn.mod === 'fs') throw new Unsupported('fs.' + fsFn.name + '(C 面无 fs 发射;fail-closed,ADR-021 batch 2)');
+      throw new Unsupported(fsFn.mod + '.' + fsFn.name + '(C 面无 net/proc 发射;fail-closed,ADR-022 batch 3)');
+    }
     // 方法调用:str / Vec[i64] 的 C2 方法面(纯方法允许任意 base 表达式;变异方法须局部)
     if (e.callee.nt === 'Field') {
       const m = e.callee.name;

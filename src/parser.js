@@ -42,12 +42,14 @@ const PAT_DEPTH_LIMIT = 2000;
 
 // v1.9.0(ADR-021 §2):效果参数文法校验(单一事实来源;解析层具名拒绝,返回错误消息/null=合法)。
 // 三形态:精确路径(无通配)/ 目录前缀(尾 `/`,授其下全部含子目录)/ 显式通配尾(尾 `/**` ≡ 目录前缀;
-// 尾 `/*` 仅直接子项)。中段 `*`、任何位置的 `?`、空串一律拒绝;仅 fs 允许带参(§1,net/exec 登记
-// 候选)。路径匹配 = 逐字符前缀比较,按字面处理,不做 `..`/符号链接解析——`..` 逃逸由
-// std.unstr.sanitize_path 处理(既有分工,ADR-021 §2 如实登记)。
+// 尾 `/*` 仅直接子项)。中段 `*`、任何位置的 `?`、空串一律拒绝。路径匹配 = 逐字符前缀比较,
+// 按字面处理,不做 `..`/符号链接解析——`..` 逃逸由 std.unstr.sanitize_path 处理(既有分工,
+// ADR-021 §2 如实登记)。
+// v1.11.0(ADR-022):本函数只管 fs 的位置字符串形态;net(host=)/exec(allow=[]) 键名形态
+// 校验在 parseEffectNamedParams(键/值形态不同的两套文法,各自单一事实来源)。
 function validateEffectParam(name, s) {
   if (name !== 'fs') {
-    return `效果 "${name}" 不支持参数:当前仅 fs 支持参数(ADR-021 §1);net/exec 带参为登记候选`;
+    return `效果 "${name}" 不支持位置参数:参数化效果仅 fs("路径模式")/net(host = "...")/exec(allow = [...])(ADR-021/ADR-022 §1)`;
   }
   if (s === '') {
     return '效果参数不能为空字符串(ADR-021 §2;合法形态:精确路径 / 目录前缀尾 "/" / 尾 "/*" 或 "/**")';
@@ -145,6 +147,83 @@ export class Parser {
   }
 
   bail(code, msg, span, hint) { throw { mingParse: true, diag: err(code, msg, span, hint) }; }
+
+  // v1.11.0(ADR-022 §1):键名形态效果参数——net(host = "...") / exec(allow = ["git", ...])。
+  // 文法:键 = 标识符字面量、`=`、值;值形态 net = 纯字符串字面量,exec = 字符串数组字面量
+  //(元素各纯字符串字面量;空数组 = 允许集为空 = 全拒,合法,如实允许——与裸名"无界"严格区分)。
+  // 同一 `(...)` 内多对以 `,` 分隔(roadmap §6.2 原文形态);重复键/混列/多参数 = 并集(同 fs
+  // 先例,声明序去重,确定性)。仅 net(host)/exec(allow) 两键合法:
+  //   * net 未知键(含 scheme)→ M2008 具名拒绝(scheme 为 batch 4 登记候选,不静默——ADR-022 §1);
+  //   * exec 未知键 / 值非数组 / 元素非字符串字面量 → M2008 具名拒绝;
+  //   * 插值字符串(net 值/exec 元素)→ M2001(注入卫生同 fs/asm expectStrLit 先例);
+  //   * 其他效果的键名形态(fs(host=...)/io(...=...))→ M2008 具名拒绝后跳到 `)` 恢复。
+  // 非法键/值不入 AST params(M2008 已入账,管线不会带错执行;与 fs "文法非法也保留" 不同:
+  // net/exec 的非法面是键/值形态,无可保留的合法授权信息)——checker 不级联 M3055。
+  // AST 形态终稿(联调口径,fmt/lsp/interp 消费方按此读取):fs 节点保持 {name, span, param?}
+  // 单字符串不动;net/exec 节点 = {name, span, params?: { host?: string[], allow?: string[] }}
+  //(键 → 值数组;net 只会有 host 键、exec 只会有 allow 键,键名隐含在效果名里,checker
+  // effectParams/AOT wire 按 "效果名 → string[]" 展开,与 artifact.js 按键展开的通用序列化对齐)。
+  parseEffectNamedParams(eTok, effItem) {
+    const name = eTok.val;
+    if (name !== 'net' && name !== 'exec') {
+      this.fail('M2008', `效果 "${name}" 不支持键名参数(键名形态仅 net(host = "...") / exec(allow = [...]);fs 仅支持位置形态 fs("路径模式"))——ADR-021/ADR-022 §1`, this.spanFrom(eTok));
+      this.skipEffectParamParens();
+      return;
+    }
+    const key = name === 'net' ? 'host' : 'allow';
+    const params = {};
+    for (;;) {
+      const keyTok = this.expectId(`效果 "${name}" 的参数键`);
+      this.expectOp('=');
+      const values = [];
+      if (name === 'net') {
+        // 非字面量/插值 → M2001(expectStrLit,注入卫生同 fs 先例)
+        const vTok = this.expectStrLit(`效果 "net" 的 host 参数`);
+        values.push(vTok.val);
+      } else if (!this.atOp('[')) {
+        this.fail('M2008', `效果 "exec" 的 allow 参数必须是字符串数组字面量(ADR-022 §1),实际是 ${tokDesc(this.cur())}`, this.cur().span);
+        this.skipEffectParamParens();
+        return;
+      } else {
+        this.next(); // 消费 '['
+        while (!this.atOp(']')) {
+          if (this.at('str') && this.cur().val !== null) {
+            values.push(this.next().val);
+          } else if (this.at('str')) {
+            this.bail('M2001', `效果 "exec" 的 allow 数组元素必须是纯字符串字面量,不允许插值`, this.cur().span);
+          } else {
+            this.fail('M2008', `效果 "exec" 的 allow 数组元素必须是字符串字面量(ADR-022 §1),实际是 ${tokDesc(this.cur())}`, this.cur().span);
+            this.next(); // 消费非法元素 token,继续解析剩余元素(诊断单发不级联)
+          }
+          if (this.atOp(',')) { this.next(); continue; }
+          break;
+        }
+        this.expectOp(']');
+      }
+      if (keyTok.val !== key) {
+        this.fail('M2008', name === 'net'
+          ? `效果 "net" 仅支持 host 键(ADR-022 §1),得到 "${keyTok.val}";scheme 参数为登记候选(batch 4),当前具名拒绝`
+          : `效果 "exec" 仅支持 allow 键(ADR-022 §1),得到 "${keyTok.val}"`,
+        keyTok.span);
+      } else {
+        const arr = params[key] ?? (params[key] = []);
+        for (const v of values) if (!arr.includes(v)) arr.push(v); // 重复键 = 并集,声明序去重
+      }
+      if (this.atOp(',')) { this.next(); continue; }
+      break;
+    }
+    this.expectOp(')');
+    if (params[key]) effItem.params = params; // exec 空 allow = 允许集为空 = 全拒(合法,ADR-022 §1)——照常挂载
+  }
+
+  // 键名参数具名拒绝后的恢复:跳到与本参数 `(` 配对的 `)`(值形态只可能是字符串/数组
+  // 字面量,无嵌套括号;字符串 token 自包含,不掺括号)。到不了 `)`(异常截断)就停,
+  // 交给语句级 panic-mode 恢复(v0.70 #63 先例)。
+  skipEffectParamParens() {
+    let guard = 0;
+    while (!this.atOp(')') && !this.at('eof') && ++guard < 64) this.next();
+    if (this.atOp(')')) this.next();
+  }
 
   fail(code, msg, span, hint) {
     const d = err(code, msg, span ?? this.cur().span, hint);
@@ -455,13 +534,16 @@ export class Parser {
     let ret = null;
     if (this.atOp('->')) { this.next(); ret = this.parseType(); }
     // 效果声明:with io, time(副作用必须显式声明)
-    // v1.9.0(ADR-021 §1/§2):参数化效果 MVP——带参效果与裸名自由混列(`with io, fs("/data/**")`)。
-    // 仅 fs 带参合法;参数必须是纯字符串字面量(expectStrLit 禁插值,注入卫生同 asm 先例);
-    // 模式文法三形态(精确路径/目录前缀尾 `/`/尾 `/*` 或 `/**`)由 validateEffectParam 在本处
-    // 校验(单一事实来源,解析层具名拒绝 M2008)。同一声明内多个 fs(模式) = 授权集并集,
-    // parser 保留全部节点。AST 节点形状 {name, span, param?}:裸名节点无 param 键,既有程序
-    // AST 零字节变化(零破坏锚)。文法校验选定在 parser(而非 checker)一处完成:纯词法判定、
-    // span 精确到声明、非法模式不流入 lsp/fmt/运行时可见的 AST。
+    // v1.9.0(ADR-021 §1/§2):参数化效果——带参效果与裸名自由混列(`with io, fs("/data/**")`)。
+    // 参数必须是纯字符串字面量(expectStrLit 禁插值,注入卫生同 asm 先例);fs 模式文法三形态
+    //(精确路径/目录前缀尾 `/`/尾 `/*` 或 `/**`)由 validateEffectParam 在本处校验(单一事实
+    // 来源,解析层具名拒绝 M2008)。同一声明内多个 fs(模式) = 授权集并集,parser 保留全部节点。
+    // AST 节点形状 {name, span, param?}:裸名节点无 param 键,既有程序 AST 零字节变化(零破坏锚)。
+    // 文法校验选定在 parser(而非 checker)一处完成:纯词法判定、span 精确到声明、非法模式
+    // 不流入 lsp/fmt/运行时可见的 AST。
+    // v1.11.0(ADR-022 §1):键名形态扩展——`(` 后为 `标识符 =` 即键名形态,交
+    // parseEffectNamedParams(net(host = "...") / exec(allow = [...]);仅此两效果支持,
+    // 其他效果键名形态 M2008 具名拒绝);其余保持 fs 位置形态。
     let effects = [];
     if (this.atKw('with')) {
       this.next();
@@ -471,11 +553,15 @@ export class Parser {
         const effItem = { name: eTok.val, span: eTok.span };
         if (this.atOp('(')) {
           this.next();
-          const argTok = this.expectStrLit(`效果 "${eTok.val}" 的参数`);
-          this.expectOp(')');
-          const badParam = validateEffectParam(eTok.val, argTok.val);
-          if (badParam) this.fail('M2008', badParam, this.spanFrom(eTok));
-          effItem.param = argTok.val; // 文法非法也保留(解析诊断已入账,管线不会带错执行)
+          if (this.at('id') && this.peek(1).kind === 'op' && this.peek(1).val === '=') {
+            this.parseEffectNamedParams(eTok, effItem); // v1.11.0(ADR-022 §1):键名形态
+          } else {
+            const argTok = this.expectStrLit(`效果 "${eTok.val}" 的参数`);
+            this.expectOp(')');
+            const badParam = validateEffectParam(eTok.val, argTok.val);
+            if (badParam) this.fail('M2008', badParam, this.spanFrom(eTok));
+            effItem.param = argTok.val; // 文法非法也保留(解析诊断已入账,管线不会带错执行)
+          }
         }
         effects.push(effItem);
         if (this.atOp(',')) { this.next(); continue; }

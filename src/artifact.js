@@ -84,31 +84,49 @@ function typeToWire(t) {
 // v1.9.x batch 2(ADR-021 §5 wire 收口):checker sig.effectParams(Map<'fs', string[]>,
 // 非枚举挂载)→ wire 纯对象 { fs: ["模式", ...] }。仅当存在非空参数集时返回(空集/裸 fs
 // 不写字段——既有无参/裸效果程序产物 JSON 字节零变化,v109 门禁与 tools 缓存零校准)。
-function effectParamsToWire(sig) {
+function effectParamsToWire(sig, decl) {
   const ep = sig?.effectParams;
   if (!ep || typeof ep.entries !== 'function') return undefined;
+  // v1.11.0(ADR-022 batch 3):三域泛化——每域独立判定裸 dominates(该域声明含裸节点 =
+  // 无界,该域省略,产物按 effects 名单还原裸语义,与源码一致);非裸域全写入,
+  // **空数组照写**(exec(allow = []) = 全拒语义,省略即 fail-open 边角——v1.11.0 收口)。
+  const bare = declBareDomains(decl);
   const out = {};
   let n = 0;
   for (const [k, arr] of ep.entries()) {
-    if (Array.isArray(arr) && arr.length > 0) { out[k] = arr.slice(); n++; }
+    if (bare.has(k)) continue; // 该域裸 dominates → 省略(产物按名单还原无界)
+    if (!Array.isArray(arr)) continue;
+    out[k] = arr.slice();
+    n++;
   }
   return n > 0 ? out : undefined;
+}
+
+// 声明 AST 的逐域裸 dominates 集(ADR-022 batch 3 泛化,自 declHasBareFs):
+// fs 裸节点(e.param 缺)/net·exec 裸节点(e.params 缺)/裸 proc 节点(exec 域无界——
+// exec 是 proc 域参数化拼写,proc 恒裸形态)。返回 Set(省略域)。
+function declBareDomains(decl) {
+  const bare = new Set();
+  const effects = decl?.effects;
+  if (!Array.isArray(effects)) return bare;
+  for (const e of effects) {
+    if (!e) continue;
+    if (e.name === 'fs') {
+      const raw = e.params ?? e.patterns ?? e.args ?? e.param ?? e.arg;
+      if (raw === undefined || raw === null) bare.add('fs');
+    } else if (e.name === 'net' || e.name === 'exec') {
+      if (!e.params || typeof e.params !== 'object') bare.add(e.name);
+    } else if (e.name === 'proc') {
+      bare.add('exec'); // 裸 proc ≡ 裸 exec(域别名,ADR-022 §3)
+    }
+  }
+  return bare;
 }
 
 // 声明 AST 是否含裸 fs 节点(`with fs` 无参;节点形态 {name, span, param?},兼容读取链
 // 与 interp fsAuthOfEffects 同款)。裸 fs 混列(如 `with fs, fs("a/")`)时声明序裸 dominates
 // = 帧授权无界(interp 运行时口径);此形态不写 effectParams,产物侧按 effects 名单
 // ('fs')还原为裸 fs 无界语义——源码/产物双模式一致,不引入"产物更严"的假差。
-function declHasBareFs(decl) {
-  const effects = decl?.effects;
-  if (!Array.isArray(effects)) return false;
-  return effects.some((e) => {
-    if (!e || e.name !== 'fs') return false;
-    const raw = e.params ?? e.patterns ?? e.args ?? e.param ?? e.arg;
-    return raw === undefined || raw === null;
-  });
-}
-
 function sigToWire(sig, decl) {
   const w = {
     params: (sig.params ?? []).map(p => ({ name: p.name, mut: !!p.mut, type: typeToWire(p.type) })),
@@ -116,10 +134,10 @@ function sigToWire(sig, decl) {
     effects: [...(sig.effects ?? [])],
   };
   // v1.9.x batch 2(ADR-021 §5 wire 收口):effectParams 以可枚举字段进 sig wire——仅当
-  // fn 声明了参数化 fs 且声明中无裸 fs 节点(见 declHasBareFs;additive 字段,缺失 =
+  // fn 声明了参数化 fs 且声明中无裸 fs 节点(见 declBareDomains;additive 字段,缺失 =
   // 无参数化 = 既有语义,旧产物照常加载零破坏)。
-  const ep = effectParamsToWire(sig);
-  if (ep && !declHasBareFs(decl)) w.effectParams = ep;
+  const ep = effectParamsToWire(sig, decl);
+  if (ep) w.effectParams = ep;
   return w;
 }
 function sigFromWire(w) {
@@ -171,6 +189,8 @@ export function serializeArtifact(compiled, opts = {}) {
       // 仅本地函数且声明了 fs 时写入(裸 fs = null/参数化 = 模式数组;未声明 = 不写字段,
       // 既有产物字节零变化)。模块 fn 的授权经 sig.effectParams(上方 sigToWire)。
       ...(f.fsAuth !== undefined ? { fsAuth: f.fsAuth } : {}),
+      ...(f.netAuth !== undefined ? { netAuth: f.netAuth } : {}),
+      ...(f.execAuth !== undefined ? { execAuth: f.execAuth } : {}),
     };
   });
   return {
@@ -294,6 +314,15 @@ function validateArtifact(a) {
         bad(`函数 ${fname} 的 fsAuth 必须是 null(裸 fs)或非空字符串数组(实际 ${desc(fa)})`);
       }
     }
+    // v1.11.0(ADR-022 batch 3):netAuth/execAuth 同形态校验(exec 空数组 = 全拒语义,合法)。
+    for (const dom of ['netAuth', 'execAuth']) {
+      if (f[dom] !== undefined) {
+        const da = f[dom];
+        if (da !== null && (!Array.isArray(da) || da.some((s) => typeof s !== 'string'))) {
+          bad(`函数 ${fname} 的 ${dom} 必须是 null(裸效果)或字符串数组(exec 空数组 = 全拒,合法;实际 ${desc(da)})`);
+        }
+      }
+    }
     const nIns = f.code.length / 5;
     for (let k = 0; k < f.code.length; k += 5) {
       const at = `函数 ${fname} 指令 #${k / 5}`;
@@ -347,6 +376,8 @@ export function deserializeArtifact(a) {
       // 注;缺失 = 旧产物,落入 vm 既有 fail-closed/透明继承分支)。非本地函数无此字段
       //(模块 fn 授权经 entry.sig.effectParams 还原,fsFrameAuth 消费)。
       ...(f.fsAuth !== undefined ? { fsAuth: f.fsAuth } : {}),
+      ...(f.netAuth !== undefined ? { netAuth: f.netAuth } : {}),
+      ...(f.execAuth !== undefined ? { execAuth: f.execAuth } : {}),
       entry: { kind: 'fn', sig: sigFromWire(f.sig), decl: { name: f.name, span: null }, mod: null },
     };
   });

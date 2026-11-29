@@ -2338,6 +2338,18 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 - **登记遗留**：checker/interp 混列分歧（`with fs, fs("a/")`——checker 静态按参数化判 vs 运行时裸主导无界，序列化边界已对齐运行时口径，源头统一留 checker 域）；uniform 前置扫描（统一具名 fs 拒绝）登记候选不预支；net/exec 参数 = batch 3。
 
 
+## 4.33 P1 6.2 batch 3 执行登记——net(host=)/exec(allow=) 参数化（2026-11-29，维护者 standing workflow 视为点名；ADR-022，v1.11.0）
+
+> 两 agent 并发：A = 静态面（parser 两新形态/checker effectParams 分域/M3055 三域扩展/M3056·M3057 diag 登记 + §123 增量）/ B = 运行时门（interp net/exec 强制/vm 三域/cbackend 门扩展/GUIDE·capabilities·diagnostics）。零语义破坏（additive）；静态面 2009/0 联调全绿、合并后 2011/0。
+
+- **实现（ADR-022 全对账）**：parser `net(host = "...")` 命名参数 + `exec(allow = ["..."])` 数组参数（注入卫生同 fs 先例；未知键/scheme 具名拒绝）；AST 形态 `{name, span, params: {host?/allow?}}`（键→值数组，重复键并集声明序去重；`exec(allow=[])` 空集照挂 = 全拒语义与裸名严格区分）；checker effectParams Map 三域（fs/net/exec）+ M3055 三域扩展（host 集合包含/allow 子集；裸名双向规则同 fs）+ **proc↔exec 域别名裁决**（exec 是 proc 域参数化拼写，`with exec(allow=...)` 单独声明即授权 proc.exec，sig.effects 保留原名）；diag M3056[net-host-denied]/M3057[exec-cmd-denied] 双码三处登记。
+- **运行时（B）**：interp 平行三域授权栈（fsAuth/netAuth/execAuth 各自 push/pop，域间独立）；net 门 = http_get/http_request/http_request_opts 三入口，URL host 段切片（`://` 后至首个 `/`/`?`/`:`），**连接前强制**（panic 时 HTTP worker 未创建），解析失败 fail-closed 同码；exec 门 = proc.exec argv 首参基名剥离匹配；**spawn_all 穿透实证**（worker 内 callUser 走同一 callStd，越权 join Err 回传 M3057 消息逐字、外层存活）；vm callCompiled 三域 push/pop + 本地副表泛化三域 + fail-closed 同口径；cbackend fs 具名门扩展覆盖 net/proc。
+- **架构师收口（三件）**：① **fmt 三域回显**（fmt.js 只认 e.param → net/exec 参数被静默剥除 = 越权扩为无界，v0.74/v1.2.0 数据丢失同族——扩展命名/数组回显，可往返 parser 形态，v123.68 锚）；② **artifact 三域 wire**（effectParamsToWire 三域泛化：declBareDomains 逐域 bare-dominates——fs 裸节点/net·exec 裸节点/裸 proc（exec 域无界）——该域省略按名单还原裸语义；**空数组照写**（exec(allow=[]) 全拒语义，省略即 fail-open 边角——收口）；validateArtifact netAuth/execAuth 同形态校验）；③ compiler 本地记录三域化（netAuth/execAuth 随产物携带，vm wire 分支补齐，v123.69 锚）。
+- **测试**：§123 = **51 check**（v123.1–49 前批 + v123.50–67 静态 18 + v123.68–69 三域收口 2 + A 面校准合并）；全量 **2011 项 0 失败**；fuzz 双种子（44044/777）×40 0 分歧；proof_fuzz 200 例 0 误报；docs_check 18/18。
+- **诚实登记**：net 域产物 wire 无独立锚——net 程序恒源码模式回退（v0.62 惯例：serve 的 accept/worker 运行面由源码编译），产物 wire 由共享实现路径覆盖（fs/exec 域锚定）；net 授权内正例需真实网络，按 fail-closed 形态（解析失败/host 越权）覆盖；lsp hover/doc 只显示效果名不回显参数（显示面非回写面，登记）。
+- **版本定稿**：v1.11.0 由架构师合并批统一执行（版本六处同步 + plan 本节）。
+
+
 ## 5.1 已知缺陷(2026-11-11 code-review + 2026-11-13 三方评估 + 2026-11-14 第三/四轮,已逐项复核)
 
 > 来源:两个 code-reviewer 子智能体 + 主会话复现 + 2026-11-13 三方评估/安全审计。**状态:v0.50.1–v0.59.0 的已修复项逐行标注;#47/#51–#54 已于 v0.60.0 收口(资源门禁一致性:参数搬运计费/外部输入计费/--max-ms 钳制/test 旗标传播/tree 契约重入);#55–#57(P2)Backlog/随 v0.61。**`已验证` = 有可复现命令/输出;`源码确认` = 代码路径明确但未跑运行期。

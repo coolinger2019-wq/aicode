@@ -899,16 +899,156 @@ export function fsFrameAuth(entry) {
   return fsAuthOfSig(entry?.sig);
 }
 
+// ===================== 参数化效果 net/exec 运行时强制(ADR-022,P1 6.2 batch 3)=====================
+// 授权三值形态与 fs 完全同构(undefined = 该帧未声明该效果(透明,不产生授权栈条目);
+// null = 裸效果(无界授权,零破坏锚);string[] = 参数化集(强制检查))。net 的参数
+// = host 集并集;exec 的参数 = allowlist 并集;裸 dominates(同一声明混列裸名即无界,
+// 与 fsAuthOfEffects 同口径)。
+
+// 参数载荷 → 字符串集(声明序去重)。联调防御读取面(ADR-022 §1 文法:A 的 parser
+// 落地后校准):namedKey 命名键节点({host: ...}/{allow: [...]});fs 先例的多字段
+// 兼容面(params/patterns/args/param/arg)在调用方展开;元素 string 或 {v}/{val} 节点。
+// 提取不出任何字符串 → [](空集 = 该域全拒,fail-closed)——绝不因形态未知而放行。
+function paramStringsOf(raw, namedKey) {
+  if (raw === undefined || raw === null) return null;
+  let cur = raw;
+  if (!Array.isArray(cur) && typeof cur === 'object' && cur[namedKey] !== undefined) cur = cur[namedKey];
+  const arr = Array.isArray(cur) ? cur : [cur];
+  const out = [];
+  for (const x of arr) {
+    const s = typeof x === 'string' ? x : (x?.v ?? x?.val ?? x?.[namedKey]);
+    if (typeof s === 'string' && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
+// 效果声明列表(AST)→ net 授权形态。返回:undefined = 未声明 net(透明);null = 裸
+// net(无界);string[] = host 授权集(精确相等匹配)。
+function netAuthOfEffects(effects) {
+  if (!Array.isArray(effects)) return undefined;
+  let hasNet = false;
+  const hosts = [];
+  for (const eff of effects) {
+    if (!eff || eff.name !== 'net') continue;
+    hasNet = true;
+    // 带参括号判定:裸节点 = 恰无任何参数键(parser 裸节点形状 {name, span});节点带
+    // 未知字段形态时不回落裸名(裸名 = 无界 = fail-open),按无命中处理(fail-closed)。
+    const present = [eff.param, eff.params, eff.patterns, eff.args, eff.arg, eff.host, eff.hosts]
+      .filter((v) => v !== undefined);
+    if (present.length === 0) {
+      const extra = Object.keys(eff).filter((k) => k !== 'name' && k !== 'span' && k !== 'docs');
+      if (extra.length === 0) return null; // 裸 net = 无界,dominates 并集(零破坏锚)
+      continue; // 未知字段形态:空命中(全拒方向)
+    }
+    const strs = paramStringsOf(present[0], 'host') ?? [];
+    for (const s of strs) if (!hosts.includes(s)) hosts.push(s); // 声明序去重(确定性)
+  }
+  if (!hasNet) return undefined;
+  return hosts;
+}
+
+// 效果声明列表(AST)→ exec 授权形态。返回:undefined = 未声明 exec(透明);null = 裸
+// exec(无界);string[] = allowlist(基名精确相等匹配)。
+// 域别名(ADR-022 §2):exec 是 proc 域的参数化拼写——required proc ← with exec 满足,
+// 反向亦然;节点名 'exec' 与 'proc' 都进入本域提取(裸 proc = 裸 exec = 无界,既有
+// `with proc` 程序零破坏;proc 带参形态解析层 M2008 拒绝,防御性读取仅在坏程序可达)。
+function execAuthOfEffects(effects) {
+  if (!Array.isArray(effects)) return undefined;
+  let hasExec = false;
+  const allow = [];
+  for (const eff of effects) {
+    if (!eff || (eff.name !== 'exec' && eff.name !== 'proc')) continue;
+    hasExec = true;
+    const present = [eff.param, eff.params, eff.patterns, eff.args, eff.arg, eff.allow, eff.allowlist]
+      .filter((v) => v !== undefined);
+    if (present.length === 0) {
+      const extra = Object.keys(eff).filter((k) => k !== 'name' && k !== 'span' && k !== 'docs');
+      if (extra.length === 0) return null; // 裸 exec/proc = 无界,dominates 并集(零破坏锚)
+      continue; // 未知字段形态:空命中(全拒方向)
+    }
+    const strs = paramStringsOf(present[0], 'allow') ?? [];
+    for (const s of strs) if (!allow.includes(s)) allow.push(s); // 声明序去重(确定性)
+  }
+  if (!hasExec) return undefined;
+  return allow;
+}
+
+// checker sig 形态(与 fsAuthOfSig 同构;AOT wire 已知分歧同款如实登记:同名混列形态
+// effectParams 只见参数化节点 → 名单化 sig 下裸名 dominate 不成立,源码模式正确——
+// 与 fs 的 v1.10 wire 口径一致,不另立)。
+function netAuthOfSig(sig) {
+  if (!sig) return undefined;
+  const ep = sig.effectParams;
+  if (ep && typeof ep.get === 'function' && ep.has('net')) {
+    const arr = ep.get('net');
+    return Array.isArray(arr) ? arr.slice() : [];
+  }
+  const sigEffects = sig.effects;
+  if (!sigEffects || typeof sigEffects[Symbol.iterator] !== 'function') return undefined;
+  for (const eff of sigEffects) {
+    if (typeof eff === 'string') {
+      if (eff === 'net') return null; // 名单只有名:裸 net = 无界(AOT 降级语义)
+      continue;
+    }
+    if (eff && eff.name === 'net') {
+      const raw = eff.params ?? eff.patterns ?? eff.param;
+      if (raw === undefined || raw === null) return null;
+      return paramStringsOf(raw, 'host') ?? [];
+    }
+  }
+  return undefined;
+}
+
+function execAuthOfSig(sig) {
+  if (!sig) return undefined;
+  const ep = sig.effectParams;
+  if (ep && typeof ep.get === 'function' && ep.has('exec')) {
+    const arr = ep.get('exec');
+    return Array.isArray(arr) ? arr.slice() : [];
+  }
+  const sigEffects = sig.effects;
+  if (!sigEffects || typeof sigEffects[Symbol.iterator] !== 'function') return undefined;
+  for (const eff of sigEffects) {
+    if (typeof eff === 'string') {
+      // 域别名:名单名 'exec' 与 'proc' 同域(裸 = 无界,AOT 降级语义)
+      if (eff === 'exec' || eff === 'proc') return null;
+      continue;
+    }
+    if (eff && (eff.name === 'exec' || eff.name === 'proc')) {
+      const raw = eff.params ?? eff.patterns ?? eff.param;
+      if (raw === undefined || raw === null) return null;
+      return paramStringsOf(raw, 'allow') ?? [];
+    }
+  }
+  return undefined;
+}
+
+// 帧 → net/exec 授权形态:与 fsFrameAuth 同构(先 AST decl.effects,后 checker sig)。
+// 导出供 vm.js 字节码帧路径复用(同一事实来源,tree/VM 同口径)。
+export function netFrameAuth(entry) {
+  const d = netAuthOfEffects(entry?.decl?.effects);
+  if (d !== undefined) return d;
+  return netAuthOfSig(entry?.sig);
+}
+
+export function execFrameAuth(entry) {
+  const d = execAuthOfEffects(entry?.decl?.effects);
+  if (d !== undefined) return d;
+  return execAuthOfSig(entry?.sig);
+}
+
 // 本地函数授权副表(VM 字节码路径专用)。编译器为本地函数存储最小 entry
 //(compiler.js compileLocalFn:decl 只保 {name, span}、sig 只保效果名名单——
 // effectParams 不进编译产物,既有 AOT 序列化选择),字节码帧拿不到本地函数
-// 声明的参数化 fs。本表在解释器构造期一次性遍历程序 AST 收集"声明了 fs 的
-// 本地函数"(键 = 模块文件 + 函数名),vm.js 对 fn.local 帧先查本表(与 tree
-// callLocalFn 的 decl.effects 同源,双引擎一致),查不到再走 fsFrameAuth
-//(sig 名单形态 → 裸 fs 语义)。wire 形态收口(effectParams 进产物)后本表可
-// 退役(batch 2 登记)。同名键冲突(同模块同名本地函数、授权形态不同)→ 存空
-// 模式集(fail-closed:该帧一切 fs 调用拒绝)——歧义身份按安全面处理。
-export function fsCollectLocalAuthTable(check) {
+// 声明的参数化效果。本表在解释器构造期一次性遍历程序 AST 收集"声明了参数化
+// 面效果(fs/net/exec,ADR-021/022)的本地函数"(键 = 模块文件 + 函数名,值 =
+// {fs?, net?, exec?} 分域三值——仅声明了的域有键),vm.js 对 fn.local 帧先查本表
+//(与 tree callLocalFn 的 decl.effects 同源,双引擎一致),查不到再走
+// fsFrameAuth/netFrameAuth/execFrameAuth(sig 名单形态 → 裸语义)。wire 形态收口
+//(effectParams 进产物;fs 已于 v1.10 收口)后本表可逐步退役。
+// 同名键冲突(同模块同名本地函数、授权形态不同)→ 按域 fail-closed:冲突双方
+// 出现过的每个域置空集(该域全拒),未声明域保持透明——歧义身份按安全面处理。
+export function collectLocalAuthTable(check) {
   const table = new Map();
   const specs = [];
   // B2 修复(v1.9.0 复核):按真实 AST 字段遍历。此前 walkStmts 只走 [body, thenBody,
@@ -940,9 +1080,12 @@ export function fsCollectLocalAuthTable(check) {
     for (const s of block.stmts ?? []) walkNode(s, modFile);
   };
   const collect = (decl, modFile) => {
-    const a = fsAuthOfEffects(decl.effects);
-    if (a === undefined) return; // 未声明 fs:不入表(透明继承)
-    specs.push([modFile, decl.name, a]);
+    // ADR-022(batch 3):三分域同走一次 effects(各提取器独立三值;未声明域 undefined)
+    const fs = fsAuthOfEffects(decl.effects);
+    const net = netAuthOfEffects(decl.effects);
+    const exec = execAuthOfEffects(decl.effects);
+    if (fs === undefined && net === undefined && exec === undefined) return; // 未声明任何参数化面效果:不入表(透明继承)
+    specs.push([modFile, decl.name, { fs, net, exec }]);
     // 嵌套本地函数体内的更深 FnStmt
     walkStmts(decl.body, modFile);
   };
@@ -962,7 +1105,15 @@ export function fsCollectLocalAuthTable(check) {
     if (table.has(key)) {
       const prev = table.get(key);
       const same = JSON.stringify(prev) === JSON.stringify(a);
-      if (!same) table.set(key, []); // 歧义身份:fail-closed(空模式集 = 全拒)
+      if (!same) {
+        // 歧义身份:按域 fail-closed(冲突双方出现过的每个域置空集 = 该域全拒;
+        // 未声明域保持透明——纯 fs 时代的全拒口径在 fs 域上逐字保留)
+        const merged = {};
+        for (const dom of ['fs', 'net', 'exec']) {
+          if (prev[dom] !== undefined || a[dom] !== undefined) merged[dom] = [];
+        }
+        table.set(key, merged);
+      }
     } else {
       table.set(key, a);
     }
@@ -996,6 +1147,34 @@ const FS_PATH_ARGS = {
   copy_file: [0, 1], rename: [0, 1],
   remove_file: [0], remove_dir: [0], remove_dir_recursive: [0],
 };
+
+// ADR-022(batch 3):net 内建的 URL 实参位(仅三个 http 入口有出站 URL;serve 是本地
+// 回环监听,无出站 URL 语义,不在 net 门范围)。http_request/http_request_opts 的
+// method 在第 0 位、URL 在第 1 位(与 callStd 分派处的实参序一致)。
+const NET_URL_ARGS = { http_get: 0, http_request: 1, http_request_opts: 1 };
+
+// URL host 段提取(ADR-022 §2:MVP 字符串切片,不做完整 RFC 语义)——"://"之后至首个
+// "/"、"?"或":"(端口号随 ":" 截断,host 授权不看端口);无 "://" 或 host 为空 →
+// null(解析失败 = fail-closed)。已知边界(如实登记):IPv6 字面量(如 http://[::1]/)
+// 与 userinfo(user:pass@host)会被截断为不匹配的 host → 拒绝;MVP 按 ADR §4 不做。
+function urlHostOf(u) {
+  const i = u.indexOf('://');
+  if (i === -1) return null;
+  const rest = u.slice(i + 3);
+  let end = rest.length;
+  for (let j = 0; j < rest.length; j++) {
+    const c = rest[j];
+    if (c === '/' || c === '?' || c === ':') { end = j; break; }
+  }
+  return rest.slice(0, end) || null;
+}
+
+// argv 首参基名(ADR-022 §2):末 "/"或"\\"之后(POSIX/Windows 路径皆剥);"git" 与
+// "/usr/bin/git"/"C:\\bin\\git.exe" 的基名分别是 "git"/"git"/"git.exe"。
+function cmdBaseName(cmd) {
+  const i = Math.max(cmd.lastIndexOf('/'), cmd.lastIndexOf('\\'));
+  return i === -1 ? cmd : cmd.slice(i + 1);
+}
 
 class BrkSig { }
 class ContSig { }
@@ -1043,8 +1222,17 @@ export class Interp {
     // 证明覆盖,运行时以被调方声明集为活跃集)。裸 fs 帧 = null(无界,现行为)。
     this.fsAuth = null;
     this.fsAuthSaved = []; // push/pop 配对恢复栈(仅声明 fs 效果的帧产生条目)
-    // 本地函数授权副表(VM 字节码帧用;构造期一次 AST 遍历,见 fsCollectLocalAuthTable)
-    this.fsLocalAuth = fsCollectLocalAuthTable(checkResult);
+    // ADR-022(P1 6.2 batch 3):net/exec 域授权态——与 fs 平行的三值同构(null = 活跃
+    // 帧链无参数化 net/exec 帧 = 门禁短路零开销,裸效果程序输出逐字节不变;string[] =
+    // 最近一个声明参数化 net/exec 的帧的授权集,子帧 = 被调方声明集)。三个域各自
+    // 独立 push/pop(平行三集帧结构:声明只带 net 的帧不产生 fs 条目,反之亦然)。
+    this.netAuth = null;
+    this.netAuthSaved = [];
+    this.execAuth = null;
+    this.execAuthSaved = [];
+    // 本地函数授权副表(VM 字节码帧用;构造期一次 AST 遍历,见 collectLocalAuthTable;
+    // v1.11 起值 = {fs?, net?, exec?} 分域三值)
+    this.localAuth = collectLocalAuthTable(checkResult);
     // v0.56(#28):块是否需要独立环境(let/本地 fn 才引入绑定);按 AST 块缓存,
     // 无绑定块(如循环体 total += i)直接复用父环境,避免每次进入块分配 Map。
     this.blockScopeCache = new WeakMap();
@@ -1171,6 +1359,11 @@ export class Interp {
     // 裸 fs 帧 = null(无界)。main 经本入口进入,根授权 = main 声明集,自然成立。
     const fsAuth = fsFrameAuth(entry);
     if (fsAuth !== undefined) { this.fsAuthSaved.push(this.fsAuth); this.fsAuth = fsAuth; }
+    // ADR-022(P1 6.2 batch 3):net/exec 域同机制同口径(平行授权栈,互不影响)。
+    const netAuth = netFrameAuth(entry);
+    if (netAuth !== undefined) { this.netAuthSaved.push(this.netAuth); this.netAuth = netAuth; }
+    const execAuth = execFrameAuth(entry);
+    if (execAuth !== undefined) { this.execAuthSaved.push(this.execAuth); this.execAuth = execAuth; }
     try {
       this.step();
       if (decl.requires) {
@@ -1185,6 +1378,8 @@ export class Interp {
       this.ensuresStack.pop();
       this.contractEnvStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
+      if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
+      if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
       // v0.87(§4.13.7):返回边界归一——块尾值按声明返回窄型重标(ensures 已在
       // checkEnsures/块尾按未归一值检查,tree/VM 同口径)。
       return normBindValue(v ?? UNIT, retSpec, callSpan);
@@ -1199,6 +1394,8 @@ export class Interp {
       this.ensuresStack.pop();
       this.contractEnvStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
+      if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
+      if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
       if (e instanceof RetSig) return normBindValue(e.value, retSpec, callSpan);
       throw e;
     }
@@ -2006,6 +2203,11 @@ export class Interp {
     // 效果与模块函数同语法;未声明 fs 的帧透明继承)。
     const fsAuth = fsFrameAuth({ decl });
     if (fsAuth !== undefined) { this.fsAuthSaved.push(this.fsAuth); this.fsAuth = fsAuth; }
+    // ADR-022(P1 6.2 batch 3):net/exec 域同机制同口径(平行授权栈,互不影响)。
+    const netAuth = netFrameAuth({ decl });
+    if (netAuth !== undefined) { this.netAuthSaved.push(this.netAuth); this.netAuth = netAuth; }
+    const execAuth = execFrameAuth({ decl });
+    if (execAuth !== undefined) { this.execAuthSaved.push(this.execAuth); this.execAuth = execAuth; }
     try {
       this.step();
       if (decl.requires) {
@@ -2019,6 +2221,8 @@ export class Interp {
       this.ensuresStack.pop();
       this.contractEnvStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
+      if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
+      if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
       // v0.87(§4.13.7):本地函数返回边界归一(decl.ret AST 标注;两个返回出口同口径)
       return normBindValue(v ?? UNIT, retSpec, e.span);
     } catch (ex) {
@@ -2030,6 +2234,8 @@ export class Interp {
       this.ensuresStack.pop();
       this.contractEnvStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
+      if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
+      if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
       if (ex instanceof RetSig) return normBindValue(ex.value, retSpec, e.span);
       // v0.81 纵深防御:BrkSig/ContSig 不得穿透本地函数调用帧(见 brkContGuard 注)
       this.brkContGuard(ex, e.span);
@@ -2097,12 +2303,63 @@ export class Interp {
       span ?? null);
   }
 
+  // M3056[net-host-denied] 具名 panic(exit 101,与 M3054 同族:违反自身声明的效果
+  // 边界)。ADR-022 §2 batch 3:仅三 http 入口有出站 URL 语义(NET_URL_ARGS;serve 是
+  // 本地回环监听,无出站 URL,不在本门;switch 穷举无未知 net 内建)。**门在连接前**——
+  // 本方法 panic 时 httpOpts 的 worker 尚未创建,绝不发起真实网络请求。host 提取 =
+  // 字符串切片(urlHostOf);解析失败 fail-closed 同码。host 匹配 = 授权集内精确相等
+  //(MVP 不做通配/子域,ADR-022 §4)。仅在活跃帧链存在参数化 net 时可达(netAuth !==
+  // null 由 callStd 短路保证)。
+  netGate(fnName, args, span) {
+    const idx = NET_URL_ARGS[fnName];
+    if (idx === undefined) return; // net.serve 等:无出站 URL 语义
+    const u = args[idx]?.v;
+    if (typeof u !== 'string') return; // 防御:URL 位非字符串不检(类型层不可能形态)
+    const curFn = this.callStack[this.callStack.length - 1]?.name ?? '<unknown>';
+    const pats = this.netAuth.map((h) => `net(host = "${h}")`).join(', ');
+    const h = urlHostOf(u);
+    if (h === null) {
+      throw new Panic('M3056',
+        `net host 解析失败: 函数 ${curFn} 请求 URL "${u}"(fail-closed),活跃授权集 [${pats}];提示:URL 须形如 scheme://host/...,在 with net(host = "...") 声明中加入该 host`,
+        span ?? null);
+    }
+    if (!this.netAuth.includes(h)) {
+      throw new Panic('M3056',
+        `net host 未授权: 函数 ${curFn} 请求 host "${h}"(URL "${u}"),活跃授权集 [${pats}];提示:在 with net(host = "...") 声明中加入该 host`,
+        span ?? null);
+    }
+  }
+
+  // M3057[exec-cmd-denied] 具名 panic(exit 101,M3054/M3056 同族)。ADR-022 §2
+  // batch 3:强制点 = proc.exec 的 callStd 分派入口——spawn/spawn_all 的子任务
+  // worker 内同样经本点(子任务 VMInterp 根帧 = 被孵化函数自己的声明集,worker 启动
+  // 走 interp.callUser,无独立旁路)。匹配 = argv 首参(cmd)基名(cmdBaseName,末
+  // "/"或"\\"之后)在 allowlist 内精确相等。仅在活跃帧链存在参数化 exec 时可达
+  //(execAuth !== null 由 callStd 短路保证)。
+  execGate(fnName, args, span) {
+    if (fnName !== 'exec') return; // proc 模块现仅 exec(穷举);防御性具名
+    const cmd = args[0]?.v;
+    if (typeof cmd !== 'string') return; // 防御:命令位非字符串不检(类型层不可能形态)
+    const base = cmdBaseName(cmd);
+    if (this.execAuth.includes(base)) return;
+    const curFn = this.callStack[this.callStack.length - 1]?.name ?? '<unknown>';
+    const pats = `exec(allow = [${this.execAuth.map((c) => `"${c}"`).join(', ')}])`;
+    throw new Panic('M3057',
+      `exec 命令未授权: 函数 ${curFn} 请求 "${cmd}",活跃授权集 [${pats}];提示:在 with exec(allow = ["..."]) 声明中加入该命令(按 argv 首参基名匹配:"git" 与 "/usr/bin/git" 皆匹配 "git")`,
+      span ?? null);
+  }
+
   callStd(modName, fnName, args, span) {
     // ADR-021(P1 6.2):参数化效果 fs 运行时强制——强制点 = 本入口。tree/VM 共用
     // callStd(VM 字节码 std 调用走 this.callStd),单点即双引擎一致;wasm 直调仅纯
     // 函数(带 fs 效果的函数永不 wasm eligible),故本点覆盖全部真实 fs 执行面。
     // 活跃授权集为 null(裸效果程序)时短路:零检查零开销,既有程序输出逐字节不变。
     if (this.fsAuth !== null && modName === 'fs') this.fsGate(fnName, args, span);
+    // ADR-022(P1 6.2 batch 3):net/exec 域门——同一强制点、同一短路锚。带 net/proc
+    // 效果的函数同样永不 wasm eligible(wasm.js 资格分析按效果判定),本点即全部真实
+    // net/exec 执行面;活跃授权集 null(裸效果程序)时短路,零检查零开销。
+    if (this.netAuth !== null && modName === 'net') this.netGate(fnName, args, span);
+    if (this.execAuth !== null && modName === 'proc') this.execGate(fnName, args, span);
     switch (`${modName}.${fnName}`) {
       case 'math.sqrt': return V.float(Math.sqrt(asF64(args[0])), 64);
       case 'math.pow': return V.float(Math.pow(asF64(args[0]), asF64(args[1])), 64);

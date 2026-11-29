@@ -6,7 +6,7 @@
 // 栈布局:操作数在 valueStack;每帧 {fn, ip, locals[], captures[]}。
 // 值语义:ST/SET/BIND/调用实参/集合构造全部 deepCopy;mut self 的 self 不拷贝。
 
-import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth } from './interp.js';
+import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth } from './interp.js';
 import { compile, OP, BIN } from './compiler.js';
 import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './checker.js';
 import { MATH_IMPORTS } from './wasm.js';
@@ -14,13 +14,13 @@ import * as artifactMod from './artifact.js';
 
 // B2 修复(v1.9.0 复核)辅助:本地函数的最小 entry 只带效果名名单(sig.effects,
 // checker checkedSig 的名字 Set;effectParams 不进编译产物)。判定"该本地函数声明了
-// fs 效果"——无论裸名还是带参;用于查表 miss 时的 fail-closed 分流(见 callCompiled
-// 注)。Set/数组两形态都认(防御面)。
-function fsLocalEntryDeclaresFs(entry) {
+// 指定效果"——无论裸名还是带参;用于查表 miss 时的 fail-closed 分流(见 callCompiled
+// 注)。Set/数组两形态都认(防御面)。v1.11(ADR-022):按域参数化(fs/net/exec 同构)。
+function localEntryDeclaresEffect(entry, domain) {
   const fx = entry?.sig?.effects;
   if (!fx) return false;
-  if (typeof fx.has === 'function') return fx.has('fs');
-  if (Array.isArray(fx)) return fx.some((e) => e === 'fs' || e?.name === 'fs');
+  if (typeof fx.has === 'function') return fx.has(domain);
+  if (Array.isArray(fx)) return fx.some((e) => e === domain || e?.name === domain);
   return false;
 }
 
@@ -678,16 +678,22 @@ export class VMInterp extends Interp {
     // 的 fs 参数集;fn.entry 来自 checker,源码模式带 decl.effects;AOT wire 形态降级见
     // fsAuthOfSigEffects)。wasm 快路径在本段之前已提前返回,不受影响。
     // 本地函数(fn.local)的编译 entry 只存最小 decl(无 effects)——先查 AST 副表
-    //(fsCollectLocalAuthTable,与 tree callLocalFn 的 decl.effects 同源)。B2 修复
-    //(v1.9.0 复核):查表 miss 且 entry 名单里声明了 fs 时,绝不能回落 fsFrameAuth——
-    // 本地函数 sig 只有效果名名单(effectParams 不进编译产物),fsAuthOfSig 会把名单里
-    // 的 'fs' 误读为裸 fs = 无界(null)→ 透明继承调用方更宽授权(fail-open)。改
-    // fail-closed:空模式集 = 全拒,与副表"同名歧义置空集"守卫同口径(具名,见上方注释)。
-    // 副表 miss 且未声明 fs 的本地函数(透明继承,既有语义)与一切非本地函数路径不变。
+    //(collectLocalAuthTable,与 tree callLocalFn 的 decl.effects 同源;v1.11 起值 =
+    // {fs?, net?, exec?} 分域三值)。B2 修复(v1.9.0 复核):查表 miss 且 entry 名单里
+    // 声明了该效果时,绝不能回落 *FrameAuth——本地函数 sig 只有效果名名单(effectParams
+    // 不进编译产物),*AuthOfSig 会把名单里的名字误读为裸效果 = 无界(null)→ 透明继承
+    // 调用方更宽授权(fail-open)。改 fail-closed:空集 = 全拒,与副表"同名歧义置空集"
+    // 守卫同口径(具名,见上方注释)。副表 miss 且未声明该效果的本地函数(透明继承,
+    // 既有语义)与一切非本地函数路径不变。
+    // 分域分支序(fs 域逐字保留 v1.9/v1.10 口径;net/exec 域同构无 artifact 字段——
+    // 产物 wire 的本地函数 net/exec 授权 = 登记缺口,compiler/artifact 归静态面 agent
+    // 与 wire 收口批,源码模式副表恒命中不受影响):
     const fsLocalKey = fn.local ? fn.modFile + '\u0000' + fn.name : null;
+    const localEntry = (fn.local && this.localAuth && this.localAuth.has(fsLocalKey))
+      ? this.localAuth.get(fsLocalKey) : undefined;
     let fsAuth;
-    if (fn.local && this.fsLocalAuth && this.fsLocalAuth.has(fsLocalKey)) {
-      fsAuth = this.fsLocalAuth.get(fsLocalKey);
+    if (fn.local && localEntry !== undefined && localEntry.fs !== undefined) {
+      fsAuth = localEntry.fs;
     } else if (fn.local && fn.fsAuth !== undefined) {
       // v1.9.x batch 2(ADR-021 §5 wire 收口):产物函数记录携带 fsAuth(编译器
       // compileLocalFn 经 fsFrameAuth({decl}) 提取,artifact 序列化/还原同字段)——
@@ -696,17 +702,48 @@ export class VMInterp extends Interp {
       // 副表恒空)或副表漏采形态;值与副表同源提取,双模式一致。旧产物缺字段 → 落入
       // 下方 fail-closed/透明继承分支(既有语义不变)。
       fsAuth = fn.fsAuth;
-    } else if (fn.local && fsLocalEntryDeclaresFs(fn.entry)) {
+    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'fs')) {
       fsAuth = [];
     } else {
       fsAuth = fsFrameAuth(fn.entry);
     }
+    // v1.11.0(ADR-022 batch 3):net/exec 域 wire 分支同 fsAuth 形态(三态同源,
+    // 编译器记录级 netAuth/execAuth;缺失 = 旧产物,落既有分支)。
+    let netAuthWire;
+    if (fn.local && fn.netAuth !== undefined) netAuthWire = fn.netAuth;
+    let execAuthWire;
+    if (fn.local && fn.execAuth !== undefined) execAuthWire = fn.execAuth;
+    let netAuth;
+    if (fn.local && localEntry !== undefined && localEntry.net !== undefined) {
+      netAuth = localEntry.net;
+    } else if (fn.local && netAuthWire !== undefined) {
+      netAuth = netAuthWire;
+    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'net')) {
+      netAuth = [];
+    } else {
+      netAuth = netFrameAuth(fn.entry);
+    }
+    let execAuth;
+    if (fn.local && localEntry !== undefined && localEntry.exec !== undefined) {
+      execAuth = localEntry.exec;
+    } else if (fn.local && execAuthWire !== undefined) {
+      execAuth = execAuthWire;
+    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'exec')) {
+      execAuth = [];
+    } else {
+      execAuth = execFrameAuth(fn.entry);
+    }
     if (fsAuth !== undefined) { this.fsAuthSaved.push(this.fsAuth); this.fsAuth = fsAuth; }
+    // ADR-022(P1 6.2 batch 3):net/exec 域同机制同口径(平行授权栈,互不影响)。
+    if (netAuth !== undefined) { this.netAuthSaved.push(this.netAuth); this.netAuth = netAuth; }
+    if (execAuth !== undefined) { this.execAuthSaved.push(this.execAuth); this.execAuth = execAuth; }
     try {
       const ret = this.execLoop();
       this.depth--;
       this.callStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
+      if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
+      if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
       // v0.87(§4.13.7):返回边界归一——与 tree callUser 同口径(声明返回窄型 → 重标)。
       // wasm 路径不在此归一:窄型返回函数 shape 阶段即非 eligible(numOk bits===64),
       // 该路径不可达,不添加死分支。
@@ -719,6 +756,8 @@ export class VMInterp extends Interp {
       this.depth--;
       this.callStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
+      if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
+      if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
       this.frames.length = beforeLen; // 恢复调用方帧
       // 异常展开:drain 本帧(及更深)未退出的 scoped 块,吞掉子任务错误
       while ((this.syncScopeStack?.length ?? 0) > scopeBase) {
