@@ -1803,7 +1803,10 @@ async function cmdCC(file, flags, opts, programArgs) {
   const ccPath = detectCCompiler(json, spawnSync);
   if (!ccPath) return fail('未找到 C 编译器(需要 gcc 或 clang;可设 MING_CC 指向编译器路径)', json);
   // v0.42:--static 静态链接(部署形态;工具链不支持时 gcc 报错透传)
-  const build = spawnSync(ccPath, ['-O2', ...(flags.has('static') ? ['-static'] : []), cFile, '-o', exeFile], { encoding: 'utf8', timeout: 120000 });
+  // v1.12.0(联调批,CI 红转真因):补 '-lm'——ming_float_str 调 floor(libm;v0.41 起),
+  // Linux gcc 不自动链 libm,float-printing 程序 ming cc 曾链接失败(-O2 死码消除掩盖
+  // 非 float 程序);mingw-w64 libm.a 为 stub 加旗标无害,macos clang 同接受。
+  const build = spawnSync(ccPath, ['-O2', ...(flags.has('static') ? ['-static'] : []), cFile, '-o', exeFile, '-lm'], { encoding: 'utf8', timeout: 120000 });
   if (build.status !== 0) {
     process.stderr.write((build.stderr || build.stdout || 'C 编译失败') + '\n');
     return 1;

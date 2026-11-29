@@ -33600,7 +33600,8 @@ secBegin('123');
     let run42 = null;
     if (det123 && r42.code === 0) {
       const cbase = path.join(ccDir123, 'out1', 'cc_decl');
-      const rc = spawnSync(det123, [cbase + '.c', '-o', cbase + '.exe'], { encoding: 'utf8', timeout: 60000 });
+      // v1.12.0:补 '-lm'(ming_float_str→floor,libm;Linux gcc 不自动链——CI 红转真因修复)
+      const rc = spawnSync(det123, [cbase + '.c', '-o', cbase + '.exe', '-lm'], { encoding: 'utf8', timeout: 60000 });
       if (rc.status === 0) { const re = spawnSync(cbase + '.exe', [], { encoding: 'utf8', timeout: 30000, cwd: ccDir123 }); run42 = (re.stdout || '').trim(); }
     }
     check('v123.42:decl-only 参数化声明——声明是元数据不产 C 代码:--emit-c exit 0、两次产物逐字节(自洽零校准锚,B spec A4)、gcc 可用则运行 42',
@@ -33671,7 +33672,8 @@ secBegin('123');
       const csrc = fs.existsSync(path.join(outDir, base + '.c')) ? fs.readFileSync(path.join(outDir, base + '.c'), 'utf8') : '';
       if (!det4 || emit.code !== 0 || !csrc) return { emit, csrc, run: null };
       const exe = path.join(outDir, base + '.exe');
-      const rc = spawnSync(det4, [path.join(outDir, base + '.c'), '-o', exe], { encoding: 'utf8', timeout: 60000 });
+      // v1.12.0:补 '-lm'(ming_float_str→floor,libm;Linux gcc 不自动链——CI 红转真因修复)
+      const rc = spawnSync(det4, [path.join(outDir, base + '.c'), '-o', exe, '-lm'], { encoding: 'utf8', timeout: 60000 });
       if (rc.status !== 0) return { emit, csrc, run: { code: 'gcc-fail', stdout: '', stderr: (rc.stderr || '').split('\n')[0] } };
       if (reset) reset();
       const re = spawnSync(exe, [], { encoding: 'utf8', timeout: 30000, cwd: fix });
