@@ -438,7 +438,9 @@ fn main() with io, fs {
       tree: ok('2\n'),
       vmOnly: ok('2\n'),
       vm: ok('2\n'),
-      cc: reject('C1', 'C1 不支持该程序形态:let 推导 null'),
+      // v1.12.0(batch 4)校准:非 MVP fs 内建的 cc 拒绝消息具名化(首发命中 = 语料首个
+      // fs 调用 write_bytes;原 batch 2 泛型消息 "let 推导 null" 已不适用)
+      cc: reject('C1', 'C1 不支持该程序形态:fs.write_bytes(C 面 fs 发射 MVP = read_file/write_file/append_file/exists/is_dir;其余登记后续批,ADR-023 §5)'),
       aot: aotOk('bytecode', '2\n'),
     },
   },
