@@ -1,6 +1,6 @@
 # ADR-018: Python 契约桥——抽取文法与类型映射（`ming bridge extract --from py`）
 
-> **状态**:**已裁决 go（架构师，2026-11-28，维护者 §4.28 桥 1 启动）**——MVP 抽取文法 = PEP 484 类型注解 + docstring 数学不等式行（Google Args:/Returns: 分节优先，散行兜底）；类型映射 = TS 七类型映射表的 Python 对应版；消费侧（M3052/M3053）零改动。版本 v1.6.0（minor——CLI 新旗标）。
+> **状态**:**已裁决 go（架构师，2026-11-28，维护者 §4.28 桥 1 启动）**——MVP 抽取文法 = PEP 484 类型注解 + docstring 数学不等式行（Google Args:/Returns: 分节优先，散行兜底）；类型映射 = TS 七类型映射表的 Python 对应版；消费侧（M3052/M3053）零改动。版本 v1.06.0（minor——CLI 新旗标）。
 > **来源**：plan §4.28 桥 1；维护者 standing workflow（持续完成计划任务）。roadmap §5.2"TS 或 Python"的另一半。
 > **关联**：docs/bridge-protocol.md（.mingi 格式 + TS 文法先例）、ADR-017 §4 路径 2（.mingi 桩的外部消费者）、ADR-015（S-5 满足性——消费侧已通）。
 

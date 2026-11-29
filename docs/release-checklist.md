@@ -43,13 +43,13 @@
 
 ### 8. 版本三处 + README/plan/GUIDE 数字一致(T4.4 校验器绿) — ✅
 
-- v1.0.0-rc.1:package.json == bin/ming.js VERSION == GUIDE 头部;README 三语"当前版本"行 + 版本历史表首条同步;`ming version` 输出实测确认。
+- v1.00.0-rc.1:package.json == bin/ming.js VERSION == GUIDE 头部;README 三语"当前版本"行 + 版本历史表首条同步;`ming version` 输出实测确认。
 - **docs_check 版本正则扩展**(09c7f60):原 `\d+\.\d+\.\d+` 不含 prerelease 后缀,扩展为可选 `-rc.N`(语义化版本兼容)——门禁基建的 rc 前置调整,14 断言全绿复测。
 - node tests/docs_check.mjs → **14/14 ✓**。
 
 ## 打标
 
-- ✅ 8 项全绿 → **tag v1.0.0-rc.1** 指向 `5468984`(CI 全绿提交;Release 创建由维护者手动执行,仓库惯例 docs/release.md)。
+- ✅ 8 项全绿 → **tag v1.00.0-rc.1** 指向 `5468984`(CI 全绿提交;Release 创建由维护者手动执行,仓库惯例 docs/release.md)。
 
 ## 诚实边界
 

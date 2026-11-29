@@ -169,7 +169,7 @@ const SIDE_HELPERS = [
 // 恒 panic 的内联 checked 算术(既有语法,不发明新语法;与 #85 种子的"近 i64::MIN
 // 乘法溢出"同族)。内联形态是 #85 家族的判别主力:cc 对 checked 算术的溢出守卫是
 // **语句级**发射,旧实现把这些守卫语句提升到 &&/||/guard 之外(短路失效面正是这些
-// 被提升的守卫);纯 helper 调用没有守卫语句,单独用不足以暴露旧实现(实测 v1.2.0
+// 被提升的守卫);纯 helper 调用没有守卫语句,单独用不足以暴露旧实现(实测 v1.02.0
 // 反向验证:call-only 形态 0 分歧,内联形态命中)。
 const SIDE_BIG = [
   '(9223372036854775807 + 2)',
@@ -399,7 +399,7 @@ function genStmt(s, vars, strVar, mode, lines, ctx) {
 function genNarrowStmt(s, vars, lines, ctx) {
   void vars;
   const pool = ['nlet', 'nlet', 'nvec', 'ntuple', 'nmap', 'nmap', 'ninfer', 'ninfer', 'ninfer'];
-  // v1.0.0-rc.2(ADR-012 清单 12):污字节消费形态 ×6——第三载体元素读/位掩码/比较/
+  // v1.00.0-rc.2(ADR-012 清单 12):污字节消费形态 ×6——第三载体元素读/位掩码/比较/
   // 污标量算术/unpack/to_hex(新污标量面是差分盲区,不扩展则验收缺齿;权重 ×6 对齐
   // v0.89 新面探测先例——窄型池满配 25 槽下 ~24%/narrow 槽,wide 族每种子 ~4-9 程序)
   pool.push('tbytes', 'tbytes', 'tbytes', 'tbytes', 'tbytes', 'tbytes');
@@ -446,7 +446,7 @@ function genNarrowStmt(s, vars, lines, ctx) {
       lines.push(`    x0 = x0 + (nu${s}[0] + ${k}u8) as i64 + nu${s}[2] as i64;`);
     }
   } else if (kind === 'tbytes') {
-    // v1.0.0-rc.2(ADR-012 清单 12):污字节消费形态——mark().to_bytes() 第三载体元素读
+    // v1.00.0-rc.2(ADR-012 清单 12):污字节消费形态——mark().to_bytes() 第三载体元素读
     // (Untrusted[i64])+ 位掩码/算术传播 + 比较净 bool 出 + unpack 载体感知槽 + to_hex。
     // 污标量与 x0 的混合只经比较布尔(污标量零净出口;`as` 是禁面 M3050——与窄型形态的
     // "as i64 通道"刻意不同)。字节值由生成器按源串静态已知,断言面 = 确定性;

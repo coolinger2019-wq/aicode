@@ -25,7 +25,7 @@
 {
   "manifest_format": 1,
   "spec": "ming-proof-protocol/1",
-  "tool": { "name": "ming", "version": "1.2.4" },
+  "tool": { "name": "ming", "version": "1.02.4" },
   "collection": {
     "pass": "checkIndexBoundsStatically",
     "pass_hash": "<sha256: 采集逻辑源文件内容(prover.js+proofsmt.js 相关段)>",
@@ -33,7 +33,7 @@
   },
   "integer_model": { "domain": "Int", "semantics": "i64 checked", "overflow": "panic M4002" },
   "engine_contract": {
-    "eval_order": "source-order (v1.2.4: #90/#92 materialized call args & checked operands)",
+    "eval_order": "source-order (v1.02.4: #90/#92 materialized call args & checked operands)",
     "differential": "tree/VM/wasm/cc;4 seeds × 40 programs, 0 divergences (CI fuzz job)"
   },
   "obligations": [ { "id": "vc:get:1", "scope": "body", "internal_verdict": { "low": "proven", "high": "proven" } } ],
@@ -49,7 +49,7 @@
 | `collection.pass_hash` | **采集 pass 指纹** = 相关源文件(checker 采集段/prover/proofsmt)内容 sha256 | 源文件内容 |
 | `collection.sources[]` | 每个输入 .ming 的 sha256 + 命令行展示路径(§3.3 口径) | 文件内容 |
 | `integer_model` | 诚实声明语义域:i64 检查溢出(= panic 先于值进入模型);**不虚构 SMT 侧假设** | 常量 |
-| `engine_contract` | 消费者最关心的语义面摘要:eval order 已物化对齐(v1.2.4);差分模糊证据指针 | 常量(随版本变更) |
+| `engine_contract` | 消费者最关心的语义面摘要:eval order 已物化对齐(v1.02.4);差分模糊证据指针 | 常量(随版本变更) |
 | `obligations[]` | 义务 id + 方向判定——与脚本注释同信息、机器可读形式 | 采集序 |
 | `solver` | **恒 null**(Ming 不跑外部求解器);消费者回填位:哪个求解器/版本对哪些义务给出 sat/unsat | 消费者填写 |
 

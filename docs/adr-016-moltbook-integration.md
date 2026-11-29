@@ -1,6 +1,6 @@
 # ADR-016: moltbook 集成工具——网络出向数据面与序列化出口
 
-> **状态**:**已裁决 go（架构师，2026-11-27）**——两项语言出口落地：① http 请求 **body 槽位出向透传**（v0.77 清单 6 扩面：本地存储 → 网络出向数据面；url/method/headers sink 不变）；② 落地 v0.68 登记候选 `json.stringify_untrusted`（污进污出）。零新增 M 码，零运行时语义变化（类型层 + 纯函数加法）。版本 v1.5.0。
+> **状态**:**已裁决 go（架构师，2026-11-27）**——两项语言出口落地：① http 请求 **body 槽位出向透传**（v0.77 清单 6 扩面：本地存储 → 网络出向数据面；url/method/headers sink 不变）；② 落地 v0.68 登记候选 `json.stringify_untrusted`（污进污出）。零新增 M 码，零运行时语义变化（类型层 + 纯函数加法）。版本 v1.05.0。
 > **来源**：维护者指令（2026-11-27）："做一个集成工具就是 moltbook 的应用的集成工具，方便 agents 注册，登录，查看，答复，查询等功能"。工具 #18 = `tools/moltbook.ming`。
 > **关联**：ADR-007（清单 6 出向透传原裁决）、ADR-008（argv 污点 v1.3）、v0.68（stringify 拒绝 + stringify_untrusted 登记候选）、checker.js net fns 注释（"网络出向保持 sink"）。
 

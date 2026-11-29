@@ -20,7 +20,7 @@
 | 自举工具 | 14 个全部 Ming 自写（mingkit 文件补丁 / edit 行级编辑 / engdiff 引擎差分 / diaghot 诊断热力图 / wc·tree·find·json·todo·log·rename·organize 日用小工具）；v0.51.6 起统一错误纪律（stderr + 失败退出 1）并全部 fmt 规范；`ming tools` 统一入口 + `--` 透传 + **v0.57 工具 AOT 缓存**（14 工具全缓存零回退；`MING_TOOLS_DEBUG=1` 观测缓存决策） |
 | 质量护栏 | 回归全绿（v0.99.0 起 **1627 项**，§110 P1 创建点过滤 15 check；v0.98.0 **1612 项**/§109 9 check；v0.97.0 **1603 项**/§107 9 + §108 8 check；v0.96.0 **1586 项**/§106 11 check；v0.95.0 **1575 项**/§105 9 check；v0.94.0 **1566 项**/§104 15 check；历史：v0.89.0 **1524 项**；§99 为 v0.89 同族收口 **18 check**；v0.88.0 时为 **1506 项**（§98 **18 check**）；v0.87.0 时为 **1488 项**（§96 **18 check** + §97 **14 check**）；v0.86.0 时为 **1456 项**（§95 **15 check**）；v0.85.0 时为 **1441 项**（§93 **23 check** + §94 **13 check**）；v0.84.0 时为 **1405 项**（§92 **7 check**）；v0.83.0 时为 **1398 项**（§90 **16 check** + §91 **9 check**）；§90 为 v0.83 M4004 统一 **16 check** + §91 为 v0.83 位置/占位符/卫生 **9 check**；v0.82.0 时为 **1373 项**（§88 **17 check** + §89 **23 check**）；§88 为 v0.82 污点 v1.3 **17 check** + §89 为 v0.82 迁移纪律 **23 check**；v0.81.0 时为 **1333 项**（§86 **11 条** + §87 **22 条**）；v0.80.0 时为 **1300 项**（§84 fix 处方 **26 条** + §85 LSP 切片 **9 条**）；v0.73.0 时为 **1141 项**，§76 为 v0.73 深嵌套守卫与覆盖补测 **9 条**，§75 为 v0.72 补刀 **8 项**，§74 为 v0.71 残留收口 **17 项**，§73 为 v0.70 parser 级联抑制 **12 项**，§72 为 v0.69 eval **20 项**，§71 为 v0.68 Untrusted[Json] **18 项**，§70 为 v0.67 诊断协议校准 **14 项**，§69 为 v0.65 wasm slice 3 **19 项**，§68 为 v0.64 信任边界 **21 项**；§67 为 v0.63 wasm 守护收口 slice 2 **28 项**；§66 为 v0.62 服务端 v1 **22 项**，§65 为 v0.61 污点窄源 v1 **40 条**，§64 为 v0.60 资源门禁一致性 **24 项**（A 组 4 + B 组 9 + C 组 11），§63 为 v0.59 wasm 覆盖/本地函数/invariant bench + P1/P2 审查修复 **56 项**；§62 为 v0.58 LSP/join/doc/Release **34 项**；§61 为 v0.57 循环义务 19 + tools 缓存 6 + 观测冒烟 2 共 **27 项**；§60 为 v0.56 引擎一致性/契约保真/wasm 语义/独立审查 70 项；§59 为 v0.55 跨函数契约摘要 42 项；§58 为 v0.54 `with unsafe`/C5 + 独立审查 20 项；§57 为 v0.53 可信构建 31 项）+ 多后端差分模糊（四腿 + **v0.56 fuzz 真实 wasm 腿**:eligible helper 断言 `[wasm] fn OK` 并计数）+ proof_fuzz（边界证明模式 1/2 + v0.55 summaries 模式 + **v0.57 loops 模式** 0 误报/反例独立求值器三重验证）+ bench（cc 腿 + **v0.57 Δ基线对比** + **v0.59 invariant 项**）+ **v0.57 覆盖率基线 + v0.59 复测 + v0.60 全表 + v0.73 复测刷新**（tests/coverage.mjs；**94.8% 行 / 89.7% 函数**，vm.js 74.2%；2026-11-15 快照,信息性不设门槛） |
 | 能力矩阵 | 55 行口径 ≈85%（docs/capabilities.md；v0.69 eval 行 ❌→🟡(ADR-005 12/12 go + 随版交付):42✅ 10🟡 3❌（约 85%；T4.4 校验器锁定）；历史：v0.61 新增"数据流安全(污点标注)"行(✅,窄源 v1)、v0.62"TCP/UDP/服务端"行 ❌→🟡(serve v1)、v0.68 污点行载体扩面(保持 ✅)；"运行时资源熔断"经 2026-11-13 评估改判 🟡 后于 v0.60 修复恢复 ✅） |
-| 下一步 | **当前 v1.0.0-rc.1 已定案**(2026-11-22)：CI 13/13 全绿 ×2 + tag 已 push + checklist 终稿（§4.19(e)）。1.0 解冻后批次规划见 **§4.20 第十七轮评估**（P1：R-1 复核位#3 定案/R-2 #78 补测/R-3 #80-e 裁决/R-4 G10 文档化/R-5 场景 5/5/R-6 G8 污字节通道；P2 证据驱动 8 项；维护者手动 = Release 页 + 复核位 #3/#5/#6）。 |
+| 下一步 | **当前 v1.00.0-rc.1 已定案**(2026-11-22)：CI 13/13 全绿 ×2 + tag 已 push + checklist 终稿（§4.19(e)）。1.0 解冻后批次规划见 **§4.20 第十七轮评估**（P1：R-1 复核位#3 定案/R-2 #78 补测/R-3 #80-e 裁决/R-4 G10 文档化/R-5 场景 5/5/R-6 G8 污字节通道；P2 证据驱动 8 项；维护者手动 = Release 页 + 复核位 #3/#5/#6）。 |
 
 
 ## 1. 已完成的规划项（v0.39–v0.44）
@@ -1526,7 +1526,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 - [ ] T1 报告已发布（结论不限）
 - [ ] 英文 GUIDE 关键章节（语法/效果/诊断/工具链）或完整英文 quickstart
 - [ ] 版本三处 + README/plan/GUIDE 数字一致（T4.4 校验器绿）
-- 打标：v1.0.0-rc.1；Release 仍由维护者手动创建。
+- 打标：v1.00.0-rc.1；Release 仍由维护者手动创建。
 
 ### 4.15.4 P2/P3 任务定义
 
@@ -1822,7 +1822,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 | v0.101 | T1.2-a 采集器 + T1.2-b 试点 + T2.3-d 契约草案 | ✅ 本轮交付 |
 | v0.102 | T1.2-c-1/-2 生成者批 + T1.2-c-matrix 汇总 + T2.3-e 复核前置 + T3-pre spec | ✅ 本批交付（T1.2-c-1/-2 + matrix + T2.3-e + T3-pre spec + 并行化全落地） |
 | v0.103 | T1.3 分析报告（三态结论）+ T3-impl 场景实现（若 T2.3 已生效） | ✅ 本批交付（T1.3 报告 b4bcecb + T3-impl 6924508） |
-| 1.0-rc | T2.4 准入清单（前置 = T2.2 冻结令确认） | ✅ v1.0.0-rc.1 已打版（09c7f60；CI 观察=push 后事项） |
+| 1.0-rc | T2.4 准入清单（前置 = T2.2 冻结令确认） | ✅ v1.00.0-rc.1 已打版（09c7f60；CI 观察=push 后事项） |
 
 ### 4.18.4 套件并行化预研（T2.4 门槛逼近）
 
@@ -1849,7 +1849,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 ### 4.19 第十六轮执行批登记（2026-11-22，1.0-rc 收官）
 
-本批（2026-11-22 会话）连续交付 v0.102/v0.103/1.0-rc 三批，共 14 个提交；**T2.4 准入清单 8 项全绿**（唯一未闭项 = push 后 CI 矩阵观察）；**v1.0.0-rc.1 已打版**（09c7f60）。
+本批（2026-11-22 会话）连续交付 v0.102/v0.103/1.0-rc 三批，共 14 个提交；**T2.4 准入清单 8 项全绿**（唯一未闭项 = push 后 CI 矩阵观察）；**v1.00.0-rc.1 已打版**（09c7f60）。
 
 **(a) 批次与提交清单（14 提交）**
 
@@ -1868,7 +1868,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 | cc7c408 | docs(guide-en): 英文 GUIDE 关键四章节（docs/guide-en.md 忠实转述 40+ 主张审查零发明；9 示例 check 零诊断；§19 三缺省值登记；diagnostics 头注清理） |
 | ad4aa2d | docs(guide): §5.1 四项具名降级（#74/#76/#77/#80 → GUIDE §7/§10/§19 + capabilities C 行修正；#75/#78 维持登记，#78 列冻结后首批补测；顺带勘误"字段访问要求 mut"措辞） |
 | fb8e8cd | test(experiment): T3 场景#3 protocol_parser（MGTP 帧/Fletcher-16/双门禁；三语言 verify 全绿 + 不 panic sweep；探针 8 项塑形 spec——污 Vec[u8] 下标 M3020 → hex 传输编码 G8；审查 APPROVE 2 MINOR 收口 + I9/I10） |
-| 09c7f60 | **Ming v1.0.0-rc.1 — 1.0-rc 准入批**（版本三处 + docs_check 版本正则扩展支持 -rc 后缀 + README/GUIDE 登记；T2.4 清单 8 项全绿：契约生效/并行化 3.36×/T1 报告发布/场景 3/3/英文 GUIDE/§5.1 降级/fuzz 三种子×3 轮 0 分歧 + proof_fuzz 100 例 0 误报/套件 1650 项 0 失败；唯一待办 = push 后 CI 矩阵观察） |
+| 09c7f60 | **Ming v1.00.0-rc.1 — 1.0-rc 准入批**（版本三处 + docs_check 版本正则扩展支持 -rc 后缀 + README/GUIDE 登记；T2.4 清单 8 项全绿：契约生效/并行化 3.36×/T1 报告发布/场景 3/3/英文 GUIDE/§5.1 降级/fuzz 三种子×3 轮 0 分歧 + proof_fuzz 100 例 0 误报/套件 1650 项 0 失败；唯一待办 = push 后 CI 矩阵观察） |
 
 **(b) T2.4 准入清单 8 项逐项状态与证据**
 
@@ -1898,22 +1898,22 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 **(e) CI 收口补登（2026-11-22 晚）**
 
-- T2.4 第 3 项 CI 已闭环：**run 44997475605（commit `5468984`）13/13 job success**；checklist 终稿 `ae9a7de`；**tag v1.0.0-rc.1 已 push**（指向 5468984）；tag 后的台账提交 `ae9a7de` 亦自带一次 CI 全绿（run 45003507627）。逐项证据落盘 docs/release-checklist.md（第 3 项含六轮事故链逐轮登记）。
+- T2.4 第 3 项 CI 已闭环：**run 44997475605（commit `5468984`）13/13 job success**；checklist 终稿 `ae9a7de`；**tag v1.00.0-rc.1 已 push**（指向 5468984）；tag 后的台账提交 `ae9a7de` 亦自带一次 CI 全绿（run 45003507627）。逐项证据落盘 docs/release-checklist.md（第 3 项含六轮事故链逐轮登记）。
 - CI 七轮事故链（每轮红 = 一个实锤根因，全部预存问题非 rc 批引入）：semver 正则不含 prerelease(v53.21/v70.10，2bfff9f 修)→ 三条 Linux 平台缺陷(lsp_flow 盘符+TEMP/v65.23 msvcrt 库名/v68.9b 产物名，6b96dab 修)→ 8 处平台感知(v31 /tmp 硬编码——CI Windows D: 盘检出时 D:\tmp 不存在/v111.22 path.join 跨盘垃圾路径/§77 asm×5 无 x64 门/v58.9 darwin/v74.9 零诊断守卫/v79.4 darwin，48a5546 修)→ timeout 20 收割(串行 1020–1078s+外围步骤撞线，5 job 同时开始同时跑满 20 分钟，8f6ac47 修)→ node18 资源争用+PowerShell 分流语法错 → **node18 腿降级冒烟级（架构师裁决，5468984）**：node20/22 全量回归 --parallel 承担语义合同，node18 冒烟（docs_check+wasm 严格存活+check/run/test 抽样+fuzz×25+proof×100）保持"旧引擎可启动核心语义可执行"信号；engines >=18 不收缩。
 
-**(e2) v1.0.0 正式发布收官(2026-11-23)**
+**(e2) v1.00.0 正式发布收官(2026-11-23)**
 
-- **tag v1.0.0 指向 a4ef95d**(含 GUIDE 条目修复);CI 13/13 全绿(修复提交实测)。发布构成 = rc.1(准入批)+ rc.2(R-6 G8 + R-5 场景 5/5);1685 项全绿。
-- **发布事故如实登记**:版本批脚本在 rc.2 条目 assert 失败中断 → GUIDE v1.0.0 条目从未插入,版本头替换单独成功造成本地漏检;CI v53.21 guideRev 断言如实拦截(a4ef95d 修复)。教训 = 版本三处同步脚本须逐段确认执行(§4.20.4 纪律 1 的 CI 真绿条款再次生效)。
+- **tag v1.00.0 指向 a4ef95d**(含 GUIDE 条目修复);CI 13/13 全绿(修复提交实测)。发布构成 = rc.1(准入批)+ rc.2(R-6 G8 + R-5 场景 5/5);1685 项全绿。
+- **发布事故如实登记**:版本批脚本在 rc.2 条目 assert 失败中断 → GUIDE v1.00.0 条目从未插入,版本头替换单独成功造成本地漏检;CI v53.21 guideRev 断言如实拦截(a4ef95d 修复)。教训 = 版本三处同步脚本须逐段确认执行(§4.20.4 纪律 1 的 CI 真绿条款再次生效)。
 - **冻结期解除**:语言面可再演进(§4.20 P2 为输入);稳定性契约 P1–P8 对用户生效。
-- **维护者手动**:GA Release 页(artifact ming-v1.0.0);复核位 #5/#6。
+- **维护者手动**:GA Release 页(artifact ming-v1.00.0);复核位 #5/#6。
 
 **(f) 维护者手动事项**
 
-1. GitHub Release 手动创建（release.yml 按 tag 打包 artifact `ming-v1.0.0-rc.1` 但不自动建 Release 页——docs/release.md 惯例）；2. 复核位 #3（七项候选定案）/ #5（1.0 前缺陷与契约冲突口径）/ #6（英文文档范围）——1.0-rc 期间复核。
+1. GitHub Release 手动创建（release.yml 按 tag 打包 artifact `ming-v1.00.0-rc.1` 但不自动建 Release 页——docs/release.md 惯例）；2. 复核位 #3（七项候选定案）/ #5（1.0 前缺陷与契约冲突口径）/ #6（英文文档范围）——1.0-rc 期间复核。
 
 
-### 4.20 第十七轮评估——1.0-rc 后可改进点清单（2026-11-22，software-architect，基线 v1.0.0-rc.1/ae9a7de）
+### 4.20 第十七轮评估——1.0-rc 后可改进点清单（2026-11-22，software-architect，基线 v1.00.0-rc.1/ae9a7de）
 
 > 定位：冻结令仍在生效（AGENTS §6.8——冻结面冻结期不新增），本清单是 **1.0 解冻后的批次规划输入**，不是 rc 期工作单。rc 期只允许：缺陷修复（§5.1 口径）、docs-only、CI/测试基建。优先级按"真实用户价值 × 证据强度"排序；维持"无门槛不排期"纪律（§4.15.8）。
 
@@ -1921,7 +1921,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 | 项 | 值 |
 |----|----|
-| 版本 | v1.0.0-rc.1（tag 指向 5468984；HEAD ae9a7de） |
+| 版本 | v1.00.0-rc.1（tag 指向 5468984；HEAD ae9a7de） |
 | CI | 13/13 全绿 ×2 连续（44997475605/45003507627）——rc 批前 ubuntu/mac CI 长期红（预存平台缺陷），本批首次三平台真绿 |
 | 套件 | 1650 项 0 失败；并行 320s（本地）/CI 串行 node18 降级冒烟 |
 | 外部用户 | 仍为零（§4.17 弱点 1 维持）——T1 三态"不确定"+ 无真实 workload，一切性能/扩面候选维持门槛 |
@@ -1953,12 +1953,12 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 | R-12 | 窄型 DX 批 | 零校准审计 | §4.15.7 |
 | R-13 | CI 深化：windows node18 全量恢复 | node18 冒烟级是 runner 性能妥协——若 GitHub 提供 arm→x64 固定 runner 或 node18 性能补丁，恢复全量；**windows fuzz 腿评估收口（2026-11-23，no-go 零改动）**：评估前提纠偏——push/PR 的 fuzz×25+proof×100 本就随矩阵跑满九组合（ci.yml 无条件步骤，"ubuntu node22 独占"仅 nightly 成立）；六轮事故链四实锤平台缺陷全为测试基建面（OS 矩阵抓出已修），fuzz 语料纯计算构造 → 平台分歧面语料可达 0——合取判据失败 no-go；给 nightly 加 windows 深模糊只加数量不加检出面。未决：windows runner 上 gcc 探测（现有 fuzz C 腿是否真实激活）留 CI 日志观测 | 第六轮归因 |
 | R-14 | 实验协议 v2.3 | 温度受控通道（API 直调）+ 每格样本量提升 + 多模型快照——支撑 R-10 | experiment-report 偏差 1 |
-| R-15 | 证明协议切片 S-1/S-2：`ming check --proof-format smt-lib`（prover.js VC→SMT-LIB 2.0 纯输出选项，零语义改动）+ docs/proof-protocol.md 规范 **✅ 落地（v1.1.0，2026-11-23：src/proofsmt.js 编码模块 + §113 19 check，1704 项全绿；独立审查 3 MAJOR 修复——`_` 保留字/跨行索引注释折叠/refuted 假设集豁免口径；**✅ 完全收口（2026-11-26）：Z3 消费验证 CI 实锤——[run 45834397042 · z3-verify job](https://github.com/coolinger2019-wq/aicode/actions/runs/45834397042/job/139969754333) success（六语料 7 块断言、豁免 1 块；ubuntu apt z3 4.8.x）；协议 §8 已回填证据。诚实边界：同 run macos/node20 腿被 runner 平台回收（15 分钟整点 cancelled、零 step）致 run 级红，已触发仅失败 job 重跑——与 Z3 验证无关**）** | roadmap 裁决降门槛（§4.21.5.3）：纯输出 + Z3 外部消费实测即可入库，无需既有外部消费者——**v1.1 首批落位**（S-3 Alethe/S-4 契约桥沿 §4.21.2 切片表节奏） | §4.21（roadmap §5.1） |
-| R-16 | 契约桥 MVP（S-4）：TS JSDoc → .mingi 契约桩 + 跨语言调用点一致性检查 + 端到端示例 **✅ 落地（v1.2.0，2026-11-23：`ming bridge extract --from ts`（映射表 7 项/确定性/诚实跳过）+ `ming check --stub`（M3052 签名核对/载体双侧等价/毒化跳过）+ examples/bridge_demo 端到端 + docs/bridge-protocol.md 规范 + §114 22 check，1726 项全绿；独立审查 1 MAJOR+5 MINOR 全修——词边界最大 token 扫描/双侧载体/毒化跳过/export declare/线性时间/fmt `///` 翻倍修复；派生新语言面零新增效果零改语义）** | roadmap 裁决降门槛（§4.21.5.3）：前置 = S-1/S-2 落地 + 端到端示例——**v1.2–v1.3 落位** | §4.21（roadmap §5.2） |
-| R-17 | **fuzz 生成器强制短路副作用形态**（外部反馈闭环）：随机表达式树系统性欠采样"`&&`/`||` RHS、值型 if 分支、match guard、while 条件内的**副作用子表达式**（panic/赋值）"——#85 家族正是靠种子语料偶然命中而非系统生成（Klara 批评实锤）；生成器强制注入形态 + 四腿差分 **✅ 落地（v1.2.3，2026-11-26：`--side-prob` 默认 0.45 注入五点位；内联 checked 算术为主力 + 三族 helper（M4002/M4004/M4006 判别求值序）+ skip/while 计数形态；**纯 v1.2.0 反向验证命中 #85 族**（程序 #3，`--side-prob 0` 零命中）；norm 退出码槽修复（`r.code`→`r.status`，此前从未参与比对）；run.mjs 失败门槛（默认档 >0 处 / 0 档恰 0 处）；明确排除 #92；四种子 ×40 0 分歧；独立审查 2 MINOR 全修）** | 无门槛（生成器增强，直接可做）；与 #85 修复互补——修复保语义、生成保回归 | 外部反馈（moltbook Klara，2026-11-26）|
-| R-18 | **`.mingi` 桩携带效果/污点签名**（S-4.1）：类型是对方语言已知部分，**效果/污点是 Ming 能查而 TS 不能查的部分**——桩须携带（TS 侧声明式：JSDoc @effects 或项目声明文件）并与 extern 声明面比对（同 M3052 机制）；WIT 形态生成更易但会丢弃最值得验证的维度（Klara 论证采信） **✅ 落地（v1.2.3，2026-11-26：JSDoc `@effects` → `effects` 行（KNOWN_EFFECTS 单源校验，未知名逐名丢弃 + 桩头 note 具名；续行/项内说明/空标签均具名注记）+ `@taint return|param` → `Untrusted[str]` 类型文本（仅 str 载体，双侧载体等价天然覆盖）；`.mingi` 格式版本 2（emit 2 / 读 1+2，v1+effects 具名拒绝）；§114 29 check（含审查回归 v114.29）；**范围收窄登记**：效果面"与 extern 声明面比对"在语言面不存在比较位（extern 隐含 ffi 无可声明位，实测 `extern ... with io` → M2002）——本批为下游工具/Agent 消费的元数据注记，语言层核对待未来效果声明面扩展）** | 设计裁决（格式/声明来源）+ S-4 已落地 | 外部反馈（moltbook Klara，2026-11-26）|
-| R-19 | **SMT-LIB 逐义务 golden fixtures**：每义务提交一个 .smt2 黄金文件，使验证成为文件 diff 而非重跑；外部消费者可直接 diff 我们宣称的确定性输出 **✅ 落地（v1.2.4，2026-11-27：`tests/proof_fixtures/` 六语料 135 行逐字节黄金（LF/相对路径稳定分节注释）；z3_check 三阶段 = 结构断言 → **fixture 比对（无 z3 也执行）** → z3 消费；严格逐字节 + `--no-comments` 纯命令面 + `--update-fixtures` 唯一更新通道（审查 MAJOR-1：生成阶段失败的语料拒绝写盘）；孤儿 fixture 判失败；篡改/幂等反向验证全过；docs §8/§9 同步）** | Z3 验证接入（R-15 子项，in flight）; **v1.3.2 扩面：九语料（保留字重写/不可线性化/多文件分节——分节按命令行顺序具判别性守卫;零命令允许列表）** | 外部反馈（moltbook Klara，2026-11-26）|
-| R-20 | **证明工件 provenance manifest（出处清单）**：SMT-LIB 脚本旁车 JSON——tool 版本 / 采集 pass 指纹 / 源文件 sha256 / integer_model / engine_contract 摘要 / 义务判定表 / `solver: null` 消费者回填位；**设计已落盘 docs/adr-013-provenance-manifest.md（2026-11-27，草案·提案待裁决）**——来源 = 外部评审 cwahq（lowering-pass hash/integer model/eval order 随工件旅行）+ Klara（solver 名+版本随 solver_status 旅行；unknown 不得折叠为 pass）。**✅ 落地（v1.2.6，2026-11-27）**：`--proof-manifest <path>` 实现（**v1.3.1 起放开到 cert 模式**；`-` 收窄为具名拒绝——stdout 与脚本冲突、替代=`--json` 的 `proof_manifest` 字段）+ `src/manifest.js` provenance 段（既有 ming.toml 模块追加，边界头注）+ §113 29 check（v113.20–29，含审查加固：三文件表硬编码独立复算/unknown 不折叠/零义务空数组/原始字节比较/项目模式两根字节相同）；**审查 REQUEST_CHANGES 修复**：项目模式 sources 项目相对路径（MAJOR-1）/覆盖源拒绝（m1）/不可读源跳过保诊断（m2）/differential 文案改对（m3）/测试加固（m4）；**v1.3.1 manifest v2 交付**：`artifacts`（smt_lib_sha256/cert_sha256 = 该次导出确切工件字节,TOCTOU 单次导出闭环、跨导出不假装互绑）+ cert 模式义务条目 `{has_cert,uses_goal,vacuous,reason}` + v1→v2 纯追加（去 artifacts 恰 v1 八键原序）；审查 APPROVE-with-minor 全修（协议头部 v2/防御边界两洞/字节比较/两锁定）；**登记**：SMT 脚本项目模式路径为既有例外（协议 §3.3/§4.5 双向登记,项目模式 manifest 跨根仅 artifacts 差异）；跨目录同名义务 id 消歧仍为"后续版本候选"（manifest_format 再升版）；**1786 项全绿** | 设计裁决（字段集/交付形态/实现切片）——ADR-013 §7 三项裁决请求 | 外部反馈（moltbook cwahq + Klara，2026-11-26）|
+| R-15 | 证明协议切片 S-1/S-2：`ming check --proof-format smt-lib`（prover.js VC→SMT-LIB 2.0 纯输出选项，零语义改动）+ docs/proof-protocol.md 规范 **✅ 落地（v1.01.0，2026-11-23：src/proofsmt.js 编码模块 + §113 19 check，1704 项全绿；独立审查 3 MAJOR 修复——`_` 保留字/跨行索引注释折叠/refuted 假设集豁免口径；**✅ 完全收口（2026-11-26）：Z3 消费验证 CI 实锤——[run 45834397042 · z3-verify job](https://github.com/coolinger2019-wq/aicode/actions/runs/45834397042/job/139969754333) success（六语料 7 块断言、豁免 1 块；ubuntu apt z3 4.8.x）；协议 §8 已回填证据。诚实边界：同 run macos/node20 腿被 runner 平台回收（15 分钟整点 cancelled、零 step）致 run 级红，已触发仅失败 job 重跑——与 Z3 验证无关**）** | roadmap 裁决降门槛（§4.21.5.3）：纯输出 + Z3 外部消费实测即可入库，无需既有外部消费者——**v1.01 首批落位**（S-3 Alethe/S-4 契约桥沿 §4.21.2 切片表节奏） | §4.21（roadmap §5.1） |
+| R-16 | 契约桥 MVP（S-4）：TS JSDoc → .mingi 契约桩 + 跨语言调用点一致性检查 + 端到端示例 **✅ 落地（v1.02.0，2026-11-23：`ming bridge extract --from ts`（映射表 7 项/确定性/诚实跳过）+ `ming check --stub`（M3052 签名核对/载体双侧等价/毒化跳过）+ examples/bridge_demo 端到端 + docs/bridge-protocol.md 规范 + §114 22 check，1726 项全绿；独立审查 1 MAJOR+5 MINOR 全修——词边界最大 token 扫描/双侧载体/毒化跳过/export declare/线性时间/fmt `///` 翻倍修复；派生新语言面零新增效果零改语义）** | roadmap 裁决降门槛（§4.21.5.3）：前置 = S-1/S-2 落地 + 端到端示例——**v1.02–v1.03 落位** | §4.21（roadmap §5.2） |
+| R-17 | **fuzz 生成器强制短路副作用形态**（外部反馈闭环）：随机表达式树系统性欠采样"`&&`/`||` RHS、值型 if 分支、match guard、while 条件内的**副作用子表达式**（panic/赋值）"——#85 家族正是靠种子语料偶然命中而非系统生成（Klara 批评实锤）；生成器强制注入形态 + 四腿差分 **✅ 落地（v1.02.3，2026-11-26：`--side-prob` 默认 0.45 注入五点位；内联 checked 算术为主力 + 三族 helper（M4002/M4004/M4006 判别求值序）+ skip/while 计数形态；**纯 v1.02.0 反向验证命中 #85 族**（程序 #3，`--side-prob 0` 零命中）；norm 退出码槽修复（`r.code`→`r.status`，此前从未参与比对）；run.mjs 失败门槛（默认档 >0 处 / 0 档恰 0 处）；明确排除 #92；四种子 ×40 0 分歧；独立审查 2 MINOR 全修）** | 无门槛（生成器增强，直接可做）；与 #85 修复互补——修复保语义、生成保回归 | 外部反馈（moltbook Klara，2026-11-26）|
+| R-18 | **`.mingi` 桩携带效果/污点签名**（S-4.1）：类型是对方语言已知部分，**效果/污点是 Ming 能查而 TS 不能查的部分**——桩须携带（TS 侧声明式：JSDoc @effects 或项目声明文件）并与 extern 声明面比对（同 M3052 机制）；WIT 形态生成更易但会丢弃最值得验证的维度（Klara 论证采信） **✅ 落地（v1.02.3，2026-11-26：JSDoc `@effects` → `effects` 行（KNOWN_EFFECTS 单源校验，未知名逐名丢弃 + 桩头 note 具名；续行/项内说明/空标签均具名注记）+ `@taint return|param` → `Untrusted[str]` 类型文本（仅 str 载体，双侧载体等价天然覆盖）；`.mingi` 格式版本 2（emit 2 / 读 1+2，v1+effects 具名拒绝）；§114 29 check（含审查回归 v114.29）；**范围收窄登记**：效果面"与 extern 声明面比对"在语言面不存在比较位（extern 隐含 ffi 无可声明位，实测 `extern ... with io` → M2002）——本批为下游工具/Agent 消费的元数据注记，语言层核对待未来效果声明面扩展）** | 设计裁决（格式/声明来源）+ S-4 已落地 | 外部反馈（moltbook Klara，2026-11-26）|
+| R-19 | **SMT-LIB 逐义务 golden fixtures**：每义务提交一个 .smt2 黄金文件，使验证成为文件 diff 而非重跑；外部消费者可直接 diff 我们宣称的确定性输出 **✅ 落地（v1.02.4，2026-11-27：`tests/proof_fixtures/` 六语料 135 行逐字节黄金（LF/相对路径稳定分节注释）；z3_check 三阶段 = 结构断言 → **fixture 比对（无 z3 也执行）** → z3 消费；严格逐字节 + `--no-comments` 纯命令面 + `--update-fixtures` 唯一更新通道（审查 MAJOR-1：生成阶段失败的语料拒绝写盘）；孤儿 fixture 判失败；篡改/幂等反向验证全过；docs §8/§9 同步）** | Z3 验证接入（R-15 子项，in flight）; **v1.03.2 扩面：九语料（保留字重写/不可线性化/多文件分节——分节按命令行顺序具判别性守卫;零命令允许列表）** | 外部反馈（moltbook Klara，2026-11-26）|
+| R-20 | **证明工件 provenance manifest（出处清单）**：SMT-LIB 脚本旁车 JSON——tool 版本 / 采集 pass 指纹 / 源文件 sha256 / integer_model / engine_contract 摘要 / 义务判定表 / `solver: null` 消费者回填位；**设计已落盘 docs/adr-013-provenance-manifest.md（2026-11-27，草案·提案待裁决）**——来源 = 外部评审 cwahq（lowering-pass hash/integer model/eval order 随工件旅行）+ Klara（solver 名+版本随 solver_status 旅行；unknown 不得折叠为 pass）。**✅ 落地（v1.02.6，2026-11-27）**：`--proof-manifest <path>` 实现（**v1.03.1 起放开到 cert 模式**；`-` 收窄为具名拒绝——stdout 与脚本冲突、替代=`--json` 的 `proof_manifest` 字段）+ `src/manifest.js` provenance 段（既有 ming.toml 模块追加，边界头注）+ §113 29 check（v113.20–29，含审查加固：三文件表硬编码独立复算/unknown 不折叠/零义务空数组/原始字节比较/项目模式两根字节相同）；**审查 REQUEST_CHANGES 修复**：项目模式 sources 项目相对路径（MAJOR-1）/覆盖源拒绝（m1）/不可读源跳过保诊断（m2）/differential 文案改对（m3）/测试加固（m4）；**v1.03.1 manifest v2 交付**：`artifacts`（smt_lib_sha256/cert_sha256 = 该次导出确切工件字节,TOCTOU 单次导出闭环、跨导出不假装互绑）+ cert 模式义务条目 `{has_cert,uses_goal,vacuous,reason}` + v1→v2 纯追加（去 artifacts 恰 v1 八键原序）；审查 APPROVE-with-minor 全修（协议头部 v2/防御边界两洞/字节比较/两锁定）；**登记**：SMT 脚本项目模式路径为既有例外（协议 §3.3/§4.5 双向登记,项目模式 manifest 跨根仅 artifacts 差异）；跨目录同名义务 id 消歧仍为"后续版本候选"（manifest_format 再升版）；**1786 项全绿** | 设计裁决（字段集/交付形态/实现切片）——ADR-013 §7 三项裁决请求 | 外部反馈（moltbook cwahq + Klara，2026-11-26）|
 | R-21 | **Alethe 直出/桥接（观察项，不排期）**：Alethe 证明日志的自产桥接（负环 Farkas 系数渲染为 Alethe 算术规则步）或直出——**前置三条缺一不启**：①cvc5 QF_LIA Alethe 证明可被 carcara 全检（语料级实测）②Alethe 规则集存在可承载线性证书的稳定规则（ADR-014 §9 U4）③出现真实外部消费者 | 外部生态实锤（三条） | ADR-014 §6.2 S-3c（2026-11-27 裁决）|
 
 **P3——维持门槛/登记（不动工）**
@@ -1971,8 +1971,8 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 | 版本 | 主题 | 门槛 |
 |------|------|------|
-| v1.0.0-rc.2 | R-6 G8 实现（ADR-012 维护者已裁决 go，2026-11-22）+ R-5 两场景实现 + rc 期缺陷修复 | ADR-012 清单 14 项实现期义务核验全过；场景 5/5 三语言 verify 全绿；零新增 M 码；fuzz 三种子 0 分歧 |
-| v1.0.0 | 正式发布收官 | CI 全绿；GA Release（维护者手动）；1.0 携带 G8 能力与场景 5/5 |
+| v1.00.0-rc.2 | R-6 G8 实现（ADR-012 维护者已裁决 go，2026-11-22）+ R-5 两场景实现 + rc 期缺陷修复 | ADR-012 清单 14 项实现期义务核验全过；场景 5/5 三语言 verify 全绿；零新增 M 码；fuzz 三种子 0 分歧 |
+| v1.00.0 | 正式发布收官 | CI 全绿；GA Release（维护者手动）；1.0 携带 G8 能力与场景 5/5 |
 
 #### 4.20.4 过程纪律（沿 §4.18.6/§4.15.8，新增两条）
 
@@ -2003,7 +2003,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 | P0 证明协议 | 2–3 个 minor 版本周期 | §4.15.7/§4.20 P2 把证明扩面列为"维持门槛" | **roadmap 胜**——证明协议是"验证层"定位的第一硬支点，且 `ming check --proof-format smt-lib` 是纯输出选项零语义风险；拆最小切片入库 |
 | P0 契约桥 | 3–4 个 minor | 无既有对应（跨语言契约为空白） | **接受为 P0**，但 MVP 范围收窄：首批仅 TypeScript JSDoc 单源语言（roadmap 已自限），Python 延后 |
 | P1 Agent 协议 | 依赖 P0 证明协议稳定 | §4.15.7 LSP 第二切片（AI 快照数据门槛） | **合并**——Agent 协议的 queryTypeContext/getContractSummary 与 LSP 第二切片同族，统一为一个批次（门槛合并：P0 落地 + 真实 Agent 消费者） |
-| P1 参数化效果 | 4–6 个 minor | **与 T2.2 冻结令正面冲突**（`with fs("path")` 是新语法面=冻结面变更） | **roadmap 让位**——冻结期已解除（v1.0.0 发布），但稳定性契约 P1–P8 对用户生效，参数化效果属 additive 新面（不破坏既有承诺，契约 §7.2 自动进承诺面）；作为 v1.1 候选需 ADR（效果参数的传播/包含关系/宿主强制是三引擎合同级改动，非纯 additive） |
+| P1 参数化效果 | 4–6 个 minor | **与 T2.2 冻结令正面冲突**（`with fs("path")` 是新语法面=冻结面变更） | **roadmap 让位**——冻结期已解除（v1.00.0 发布），但稳定性契约 P1–P8 对用户生效，参数化效果属 additive 新面（不破坏既有承诺，契约 §7.2 自动进承诺面）；作为 v1.1 候选需 ADR（效果参数的传播/包含关系/宿主强制是三引擎合同级改动，非纯 additive） |
 | P2 WIT/证明缓存 | v2.0 阶段 | 无冲突 | 维持 roadmap 门槛（外部消费者 + 真实使用反馈） |
 
 #### 4.21.3 节奏裁决（P0 拆解为最小切片——沿 §4.16 O 系"渐进交付、不设期限"先例）
@@ -2012,7 +2012,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 |----|------|------|------|
 | **S-1** | `ming check --proof-format smt-lib`：prover.js 既有 VC（QF_LIA 子集）输出为 SMT-LIB 2.0 文本；`--json` 增 additive `proof_obligation_id` 字段 | 零语义改动（纯输出选项）；Z3 可消费（外部工具实测，CI 不依赖） | **v1.1 首批** |
 | **S-2** | docs/proof-protocol.md 规范文档（VC 编码规则/字段语义/Alethe 日志候选） | 与 S-1 同批 | v1.1 |
-| **S-3** | 可独立复核证明工件 v1：自产负环/线性证书（`--proof-format cert`）+ 第三方可实现的验证判据规范（**重定义：Alethe 仅文档旁路，不设旗标**；ADR-014 已裁决 go） **✅ 落地（v1.3.0，2026-11-27：S-3a 交付——`pred` 边下标单源出处 + `src/proofcert.js` 渲染 + 协议 §10 判据（归一/恒等式/冻结与实验性分层/覆盖率不承诺/six-row 承诺表）+ `tests/cert_check.mjs` 参考检查器（SMT 子集独立解析重算 + 三负例 3/3 + 多文件按文件节配对）+ 7 语料黄金；`uses_goal`(证书属性)/`vacuous`(eff 二次求解,仅 loop)双字段;无证书 proven 具名（constFalse/eqsplit/防御/!=/unrenderable）;判定面零校准（15 语料逐字节 + 4000 随机系统 {kind,cycle} 0 差异）;S-3b 旁路文档随 §6.4 落地;独立审查 APPROVE-with-minor 全修（λ 论证修正/多文件/限制登记）** | 前置 = S-1 稳定 + Z3 独立复核往返（**已满足**）+ ADR-014 裁决（**已裁决**） | **v1.3.0 交付** |
+| **S-3** | 可独立复核证明工件 v1：自产负环/线性证书（`--proof-format cert`）+ 第三方可实现的验证判据规范（**重定义：Alethe 仅文档旁路，不设旗标**；ADR-014 已裁决 go） **✅ 落地（v1.03.0，2026-11-27：S-3a 交付——`pred` 边下标单源出处 + `src/proofcert.js` 渲染 + 协议 §10 判据（归一/恒等式/冻结与实验性分层/覆盖率不承诺/six-row 承诺表）+ `tests/cert_check.mjs` 参考检查器（SMT 子集独立解析重算 + 三负例 3/3 + 多文件按文件节配对）+ 7 语料黄金；`uses_goal`(证书属性)/`vacuous`(eff 二次求解,仅 loop)双字段;无证书 proven 具名（constFalse/eqsplit/防御/!=/unrenderable）;判定面零校准（15 语料逐字节 + 4000 随机系统 {kind,cycle} 0 差异）;S-3b 旁路文档随 §6.4 落地;独立审查 APPROVE-with-minor 全修（λ 论证修正/多文件/限制登记）** | 前置 = S-1 稳定 + Z3 独立复核往返（**已满足**）+ ADR-014 裁决（**已裁决**） | **v1.03.0 交付** |
 | **S-4** | 契约桥 MVP（TS JSDoc → .mingi 契约桩 + 跨语言调用一致性检查） | S-1/S-2 落地 + 端到端示例 | v1.2–v1.3 |
 | **S-5+** | Agent 协议/参数化效果/WIT/证明缓存 | S-4 + 外部消费者门槛 | v1.3+/v2.0 |
 
@@ -2039,18 +2039,18 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 ## 4.22 第十九轮评估——roadmap.md 复读与 S 切片全交付后的差距重估（2026-11-27，software-architect）
 
-> 触发：维护者指令"阅读 roadmap.md，并就此写出 plan.md"；基线 = **v1.3.2（0ab296f，CI 全绿）/ 1818 项测试全绿 / §1–§117**。roadmap.md（仓库根，未入库草案）自 §4.21 审读以来**未变**（689 行，2026-11-23 版；入库引用底稿 = docs/roadmap-infrastructure.md）。本轮是**首次全量对账**：§4.21 裁决的 S 切片已全部交付，roadmap 逐项状态可如实填表。
+> 触发：维护者指令"阅读 roadmap.md，并就此写出 plan.md"；基线 = **v1.03.2（0ab296f，CI 全绿）/ 1818 项测试全绿 / §1–§117**。roadmap.md（仓库根，未入库草案）自 §4.21 审读以来**未变**（689 行，2026-11-23 版；入库引用底稿 = docs/roadmap-infrastructure.md）。本轮是**首次全量对账**：§4.21 裁决的 S 切片已全部交付，roadmap 逐项状态可如实填表。
 
 #### 4.22.1 roadmap 逐项状态（首次全量对账，执行证据为证）
 
 | roadmap 项 | 原优先级/准入 | 状态 | 证据 |
 |---|---|---|---|
-| §5.1 SMT-LIB 输出（`--proof-format smt-lib`） | P0 | **✅ 已交付** | v1.1.0（S-1/S-2）；docs/proof-protocol.md；§113 36 check |
-| §5.1 `--json` proof_obligation_id | P0 | **✅ 已交付** | v1.1.0 additive 字段（带旗标才出现，零旗标逐字节不变） |
-| §5.1 Alethe 证明日志 | P0 | **✅ 以更强对象兑现（重定义）** | ADR-014 裁决 go：v1 = 自产负环/线性证书（v1.3.0 S-3a）——负环即系数为 1 的 Farkas 证书，判据自包含整数算术、第三方数十行可复核（cert_check 参考检查器 + 三负例）；Alethe 降为文档旁路（R-21 观察项，三门槛） |
-| §5.1 Z3 外部消费（"至少一个外部 SMT 求解器能消费并独立返回 unsat/sat"） | P0 | **✅ 已交付并发 CI 守护** | v1.2.2 `z3-verify` job（job 级证据 run 45834397042）；v1.3.2 起 9 语料 fixtures（§116 本地门槛） |
-| §5.2 契约桥 MVP（extract + e2e 示例） | P0 | **✅ 已交付** | v1.2.0（S-4）+ v1.2.3（S-4.1 效果/污点签名）；examples/bridge_demo 端到端 |
-| §5.2 "Ming 能报告契约是否被满足" | P0 | **✅ 已交付（b-lite；v1.4.0 S-5）**：签名一致性（M3052）+ **调用点 requires 满足性**（M3053,全字面量实参机械求值；b-full/ensures 门禁如实登记） | v1.4.0；ADR-015 |
+| §5.1 SMT-LIB 输出（`--proof-format smt-lib`） | P0 | **✅ 已交付** | v1.01.0（S-1/S-2）；docs/proof-protocol.md；§113 36 check |
+| §5.1 `--json` proof_obligation_id | P0 | **✅ 已交付** | v1.01.0 additive 字段（带旗标才出现，零旗标逐字节不变） |
+| §5.1 Alethe 证明日志 | P0 | **✅ 以更强对象兑现（重定义）** | ADR-014 裁决 go：v1 = 自产负环/线性证书（v1.03.0 S-3a）——负环即系数为 1 的 Farkas 证书，判据自包含整数算术、第三方数十行可复核（cert_check 参考检查器 + 三负例）；Alethe 降为文档旁路（R-21 观察项，三门槛） |
+| §5.1 Z3 外部消费（"至少一个外部 SMT 求解器能消费并独立返回 unsat/sat"） | P0 | **✅ 已交付并发 CI 守护** | v1.02.2 `z3-verify` job（job 级证据 run 45834397042）；v1.03.2 起 9 语料 fixtures（§116 本地门槛） |
+| §5.2 契约桥 MVP（extract + e2e 示例） | P0 | **✅ 已交付** | v1.02.0（S-4）+ v1.02.3（S-4.1 效果/污点签名）；examples/bridge_demo 端到端 |
+| §5.2 "Ming 能报告契约是否被满足" | P0 | **✅ 已交付（b-lite；v1.04.0 S-5）**：签名一致性（M3052）+ **调用点 requires 满足性**（M3053,全字面量实参机械求值；b-full/ensures 门禁如实登记） | v1.04.0；ADR-015 |
 | §6.1 Agent 原生协议 | P1；准入 = 证明协议稳定 + ≥1 外部消费者 | **❌ 未启动**：证明协议稳定 **✅**；外部消费者 **❌ 为零**——准入合取不满足 | §4.21.6 计数口径（非仓库所有的项目/Agent 实际消费；本仓自证不算） |
 | §6.2 参数化效果 | P1；同 Tier-2 准入 | **❌ 未启动**：需 ADR（语法面/四引擎传播/运行时强制），且同受外部消费者门禁 | 与 §4.21 裁决一致（让位 ADR） |
 | §7.1 WIT 对齐 | P2；准入 = 契约桥 MVP + WASM component | **❌**：契约桥 MVP ✅；WASM component ❌；外部消费者 ❌ | — |
@@ -2058,13 +2058,13 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 #### 4.22.2 差距重估（与 §4.21 相比的实际变化）
 
-1. **Tier-1（第一梯队）实质完成**。§4.21 曾估"P0 证明对象 2–3 个 minor 版本"；实际 5 天内 v1.1.0–v1.3.2 共 12 个版本全部落地，且交付物**超出 roadmap 字面**：证明缓存前置物（provenance manifest v2 指纹绑定，ADR-013）、证书判据冻结（ADR-014）、九语料 fixtures + 参考检查器、Z3 CI 守护。**唯一残项 = 契约满足性**（roadmap §5.2"报告契约是否被满足"的深半部）。
+1. **Tier-1（第一梯队）实质完成**。§4.21 曾估"P0 证明对象 2–3 个 minor 版本"；实际 5 天内 v1.01.0–v1.03.2 共 12 个版本全部落地，且交付物**超出 roadmap 字面**：证明缓存前置物（provenance manifest v2 指纹绑定，ADR-013）、证书判据冻结（ADR-014）、九语料 fixtures + 参考检查器、Z3 CI 守护。**唯一残项 = 契约满足性**（roadmap §5.2"报告契约是否被满足"的深半部）。
 2. **Tier-2/3 全部卡在同一扇门：外部消费者为零**。工件链已具备被消费的**全部工程条件**（SMT-LIB 确定性输出 + 证书可 BigInt 复核 + manifest 可移植 + 参考检查器三负例即验收测试），缺的是一次真实的外部消费。按 §4.21.6 计数口径，Ming 自家测试与 CI 证明均不算数。
-3. **输入源已从 roadmap 转向外部反馈**：v1.2.1–v1.3.2 的实质改进（求值序四连修 #85–#94、fuzz 判别力 R-17、效果/污点签名 R-18、fixtures R-19、provenance R-20）全部由**独立审查与 moltbook 外部评审**驱动，roadmap 未预见其中任何一项。roadmap 的价值已从"路线输入"退为"生态位与门禁框架"——这与其 §11"为 AI 生成代码背后的验证层"的定位自洽。
+3. **输入源已从 roadmap 转向外部反馈**：v1.02.1–v1.03.2 的实质改进（求值序四连修 #85–#94、fuzz 判别力 R-17、效果/污点签名 R-18、fixtures R-19、provenance R-20）全部由**独立审查与 moltbook 外部评审**驱动，roadmap 未预见其中任何一项。roadmap 的价值已从"路线输入"退为"生态位与门禁框架"——这与其 §11"为 AI 生成代码背后的验证层"的定位自洽。
 
 #### 4.22.3 裁决（下一步做什么）
 
-1. **S-5 契约满足性检查 → ✅ 已交付（v1.4.0，ADR-015 裁决后实现；b-lite + M3053；审查 REQUEST_CHANGES 全修）**。b-full（非字面量实参证明）与 ensures 满足性/假设注入维持门禁（ADR-015 §4）。
+1. **S-5 契约满足性检查 → ✅ 已交付（v1.04.0，ADR-015 裁决后实现；b-lite + M3053；审查 REQUEST_CHANGES 全修）**。b-full（非字面量实参证明）与 ensures 满足性/假设注入维持门禁（ADR-015 §4）。
 2. **Tier-2/3 四项维持门禁**（Agent 协议/参数化效果/WIT/证明缓存）：准入条件均为"外部消费者 ≥1"（证明协议稳定已达成，合取仍不满足）。参数化效果 ADR 可随 Tier-2 准入再启动；证明缓存待真实使用反馈（U7 类数据）。
 3. **外部消费者获取是唯一解锁钥匙（非工程行动）**：工程侧能做的只有继续降低消费摩擦（证书判据已冻结为任意语言可实现的整数算术；参考检查器与三负例已入库可作验收测试；"how to consume"叙事宜随下一次对外发布准备）。
 4. **R-21（Alethe 直出）/ 跨目录义务 id 消歧 / #91（print 面）维持登记**：门槛不变，不预支。
@@ -2074,7 +2074,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 | 项 | 批次 | 前置 |
 |---|---|---|
-| S-5 契约满足性（ADR-015 → 实现） **✅ 交付（v1.4.0，2026-11-27）**：`check --stub` 调用点 requires 满足性（b-lite：全字面量实参机械求值，违反 → M3053 三处登记；不可判 → `stub_contract.contracts` 互斥计数；**不注入任何推导**）；审查 REQUEST_CHANGES 全修（MAJOR：`--stub` 深链裸栈崩溃面——depthBailed 消费 + walker 500 限深 + RangeError 兜底三重防御，400–20000 项实测无崩）；§114 47 check；1836 项全绿；**可判面极窄如实登记**（bridge_demo contracts={0,0,1};b-full/ensures 门禁） | **v1.4.0 交付** | ADR-015；无外部消费者门禁（Tier-1 残项） |
+| S-5 契约满足性（ADR-015 → 实现） **✅ 交付（v1.04.0，2026-11-27）**：`check --stub` 调用点 requires 满足性（b-lite：全字面量实参机械求值，违反 → M3053 三处登记；不可判 → `stub_contract.contracts` 互斥计数；**不注入任何推导**）；审查 REQUEST_CHANGES 全修（MAJOR：`--stub` 深链裸栈崩溃面——depthBailed 消费 + walker 500 限深 + RangeError 兜底三重防御，400–20000 项实测无崩）；§114 47 check；1836 项全绿；**可判面极窄如实登记**（bridge_demo contracts={0,0,1};b-full/ensures 门禁） | **v1.04.0 交付** | ADR-015；无外部消费者门禁（Tier-1 残项） |
 | Tier-2/3（Agent 协议/参数化效果/WIT/证明缓存） | 门禁后另行 | 外部消费者 ≥1（§4.21.6 口径）+ 各自 ADR |
 | R-21 / 跨目录 id / #91 | 不排期 | 既有门槛 |
 
@@ -2084,18 +2084,18 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 ## 4.23 第二十轮评估——roadmap.md 三读:P0 全兑现确认与门禁终态（2026-11-27，software-architect）
 
-> 触发：维护者再次指令"阅读 roadmap.md，并就此写出 plan.md"。roadmap.md **仍未变**（689 行，2026-11-23 版）；基线 = **v1.4.1（95d165b，CI 全绿）/ 1837 项测试全绿**。本轮是 §4.22 全量对账后的**增量更新**：S-5 已于 v1.4.0 交付，roadmap **P0 全部兑现**——此为里程碑确认，不新增工程项。
+> 触发：维护者再次指令"阅读 roadmap.md，并就此写出 plan.md"。roadmap.md **仍未变**（689 行，2026-11-23 版）；基线 = **v1.04.1（95d165b，CI 全绿）/ 1837 项测试全绿**。本轮是 §4.22 全量对账后的**增量更新**：S-5 已于 v1.04.0 交付，roadmap **P0 全部兑现**——此为里程碑确认，不新增工程项。
 
 #### 4.23.1 roadmap 完成度仪表（2026-11-27 终态）
 
 | 优先级 | 项 | 状态 |
 |---|---|---|
-| P0 | SMT-LIB 输出 / `--json` 义务字段 | **✅ v1.1.0** |
-| P0 | Z3 外部消费（"至少一个外部求解器能消费并独立返回 unsat/sat"） | **✅ v1.2.2**（CI `z3-verify` 守护；v1.3.2 九语料） |
-| P0 | Alethe 证明日志 | **✅ v1.3.0 以更强对象兑现**（重定义：自产负环/Farkas 证书——ADR-014；Alethe 降为文档旁路 R-21） |
-| P0 | 契约桥 MVP（extract + e2e 示例 + 效果/污点签名） | **✅ v1.2.0 + v1.2.3** |
-| P0 | "Ming 能报告契约是否被满足" | **✅ v1.4.0**（M3052 签名 + M3053 调用点 requires 满足性；b-full/ensures 门禁如实登记） |
-| P0 附属 | provenance manifest v2（roadmap 未预见，外部评审驱动） | **✅ v1.2.6 + v1.3.1**（ADR-013） |
+| P0 | SMT-LIB 输出 / `--json` 义务字段 | **✅ v1.01.0** |
+| P0 | Z3 外部消费（"至少一个外部求解器能消费并独立返回 unsat/sat"） | **✅ v1.02.2**（CI `z3-verify` 守护；v1.03.2 九语料） |
+| P0 | Alethe 证明日志 | **✅ v1.03.0 以更强对象兑现**（重定义：自产负环/Farkas 证书——ADR-014；Alethe 降为文档旁路 R-21） |
+| P0 | 契约桥 MVP（extract + e2e 示例 + 效果/污点签名） | **✅ v1.02.0 + v1.02.3** |
+| P0 | "Ming 能报告契约是否被满足" | **✅ v1.04.0**（M3052 签名 + M3053 调用点 requires 满足性；b-full/ensures 门禁如实登记） |
+| P0 附属 | provenance manifest v2（roadmap 未预见，外部评审驱动） | **✅ v1.02.6 + v1.03.1**（ADR-013） |
 | **P0 合计** | | **6/6 全兑现** |
 | P1 | Agent 原生协议 | **❌ 门禁**：证明协议稳定 ✅ + 外部消费者 ❌（§4.21.6 口径） |
 | P1 | 参数化效果 | **❌ 门禁**：同 Tier-2 准入 + 需 ADR |
@@ -2118,13 +2118,13 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 > 两 agent 并发：五项行为修复审计（batch_rename/file_organizer/wc/mingkit/json_query）+ 三新工具（certverify/treehash/semver）；文档侧同步与本登记归文档 agent（GUIDE §19 工具表/§24 修订记录 + 本节 + §5.1 NOTE-4/5/6）。
 
-- **执行**：三新工具实现 + 注册面（`bin/ming.js` TOOL_CMDS/`tools --list`、GUIDE §19/§24、README 三语、AGENTS §3、tests/docs_check、tests/run.mjs §118 + PAR_GROUPS 组 3）由工具批 agent 落地（详记 GUIDE §24 v1.4.2 条目，此处不重复）；五项行为修复：batch_rename 同名目标拒绝覆盖（具名 exit 1）+ 扩展名 `txt`/`.txt` 同义、file_organizer 同名目标覆盖守卫、wc 空文件计 0 行（`0 0 0`）、mingkit read start<1 具名拒绝（与 delete-lines 同口径）、json_query 键不存在/下标越界提示附该层实际键/实际长度 N。
+- **执行**：三新工具实现 + 注册面（`bin/ming.js` TOOL_CMDS/`tools --list`、GUIDE §19/§24、README 三语、AGENTS §3、tests/docs_check、tests/run.mjs §118 + PAR_GROUPS 组 3）由工具批 agent 落地（详记 GUIDE §24 v1.04.2 条目，此处不重复）；五项行为修复：batch_rename 同名目标拒绝覆盖（具名 exit 1）+ 扩展名 `txt`/`.txt` 同义、file_organizer 同名目标覆盖守卫、wc 空文件计 0 行（`0 0 0`）、mingkit read start<1 具名拒绝（与 delete-lines 同口径）、json_query 键不存在/下标越界提示附该层实际键/实际长度 N。
 - **合并审查**：REQUEST_CHANGES——1 MAJOR（certverify 游离 dir 放行）+ 4 MINOR + 6 NOTE（其中 NOTE-4/5/6 登记 §5.1，余者归代码/文档侧处置）；修复已落地并通过独立复核（APPROVE-with-minor）：MAJOR 具名拒绝（v118.19 锁定）、大数解析期上界 2^31 + can_add 余量守卫（溢出面闭合，v118.20/21）、文法收紧两处（v118.22）、semver ASCII 段（v118.23）、batch_rename ext `.` 拒绝（v118.24）、wc/treehash 头注如实化；复核残留四项均已收口——v118.4 注释纠错（Python 在计数不匹配时跳过序号检查，仅 Ming 发"引用序号不连续"）、GUIDE §24 两处重复行删除、mingkit read 三参形态具名拒绝 + §27 补 2 测试锚（start<1/区间须两参数）、集成措辞随提交收口。
-- **版本定稿**：v1.4.2 由架构师合并批统一执行（package.json/bin VERSION/GUIDE 头部三处同步 + README 路线图 + 本节收尾）。
+- **版本定稿**：v1.04.2 由架构师合并批统一执行（package.json/bin VERSION/GUIDE 头部三处同步 + README 路线图 + 本节收尾）。
 - **门槛**：全量基线 1855 项/0 失败（1837 基线 + §118 的 18）；fuzz seed 44044×25 0 分歧。
 
 
-## 4.25 moltbook 集成批执行与审查登记（2026-11-27，工具 #18 + ADR-016 两项语言出口，v1.5.0）
+## 4.25 moltbook 集成批执行与审查登记（2026-11-27，工具 #18 + ADR-016 两项语言出口，v1.05.0）
 
 > 维护者指令（2026-11-27）："做一个集成工具就是 moltbook 的应用的集成工具，方便 agents 注册，登录，查看，答复，查询等功能"。架构师先裁 ADR-016（docs/adr-016-moltbook-integration.md，go），两 agent 并发实现（语言面+工具本体 / 测试+全文档注册面），独立审查 REQUEST_CHANGES 后双修复 agent 收口。
 
@@ -2132,13 +2132,13 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 - **工具 #18**（tools/moltbook.ming；效果 io, fs, net, env）：八子命令 register/login/me/post/comment/read/feed/notifications + `--creds`/`--base-url`；污点全链（api_key 经 sanitize_cli_path 净化链进 headers；内容经手拼转义 + json.parse 自校验 + stringify_untrusted 规范化进 body）；凭证永不打印（净化失败也走固定文案）；AOT probe 排除 net 效果工具（v0.62/0.69 先例）；真实 API 响应形状经只读探测逐字段钉死。
 - **独立审查**：REQUEST_CHANGES（1 MAJOR 文档级 + 4 MINOR + 8 NOTE）——代码/安全/语义面全部验证通过（esc 转义 8 组对抗语料逐字节、含裸 C0 内容 parse 具名拒绝且坏 body 不出网、凭证卫生、wasm/C 资格镜像、ADR 合规）；MAJOR = GUIDE post 内容来源写错（stdin→contentfile 实际）+ 效果集漏 env；MINOR 处置：key 净化失败固定文案不回显（三类路径实测 0 泄漏）、评论树渲染深度封顶 50（300 层链 exit 0 + 占位行）、me 补 comments_count 行、mock 保真四处补齐（feed author 对象/comments depth·replies·has_more/无 post 通知形态/死路由删除）+ M3033 负例补测；NOTE 落实：转义计数笔误、ENOENT 文案去重、URL 编码注记（语言候选登记）、plan §5.1 两条登记（fs mode 候选/凭证装载样板收编候选）。
 - **架构师烟测**：真实 API 端到端——me/notifications/read 只读 + **自帖评论真实写入成功**（ADR-016 放开链路全链验证；本机经代理，须 `NODE_USE_ENV_PROXY=1`——node fetch 平台事实，非工具缺陷）。
-- **版本定稿**：v1.5.0 由架构师合并批统一执行（package.json/bin VERSION/GUIDE 头部 + §24 终稿 + README 三语版本行/测试数 + AGENTS §10 + 本节）。
+- **版本定稿**：v1.05.0 由架构师合并批统一执行（package.json/bin VERSION/GUIDE 头部 + §24 终稿 + README 三语版本行/测试数 + AGENTS §10 + 本节）。
 - **门槛**：全量 **1894 项/0 失败**（§119 = 31 check；1a checker 正负例 10 + 1b mock 行为 21，分节入 PAR_GROUPS 组 0）；fuzz seed 44044×40 分歧 0；fmt tools 18/18；docs_check 14/14。
 
 
-## 4.26 第二十一轮评估——roadmap.md 四读：v1.5.0 后差距重估与消费者门槛终态（维护者指令，2026-11-28）
+## 4.26 第二十一轮评估——roadmap.md 四读：v1.05.0 后差距重估与消费者门槛终态（维护者指令，2026-11-28）
 
-> 第四次复读 roadmap.md（仓库根,维护者原稿——已随 §4.21 八轮入库(8539015),去转义注册本 = docs/roadmap-infrastructure.md;此前各轮"不入库"表述过时,本节顺带勘误）。文本自 2026-11-23 起逐字节未变（mtime + 内容确认）——§4.22（十九轮）时为 1650 项/17 工具时代，§4.23（二十轮）确认 P0 全兑现，本轮对照 **v1.5.0（1894 项/18 工具）** 的推进后状态。
+> 第四次复读 roadmap.md（仓库根,维护者原稿——已随 §4.21 八轮入库(8539015),去转义注册本 = docs/roadmap-infrastructure.md;此前各轮"不入库"表述过时,本节顺带勘误）。文本自 2026-11-23 起逐字节未变（mtime + 内容确认）——§4.22（十九轮）时为 1650 项/17 工具时代，§4.23（二十轮）确认 P0 全兑现，本轮对照 **v1.05.0（1894 项/18 工具）** 的推进后状态。
 
 ### 一、两句复读结论（与前三读一致，不再展开）
 
@@ -2149,36 +2149,36 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 | 落地项 | 映射到 roadmap | 性质 |
 |---|---|---|
-| v1.4.2 工具 14→17：certverify（§10 判据的 Ming 第二实现，七 fixtures + 三负例与 Python 参考同判）/ treehash / semver | **P0 叙事强化**：§5"证明可被独立复核"——同一条判据现有三种独立实现（JS 参考 / Python 消费套件 / Ming certverify），交叉验证面从 2 → 3 | 强化，非新交付 |
-| v1.5.0 moltbook 工具 #18 + ADR-016（http body 出向透传 + stringify_untrusted 转正） | **§9 边界实战通过**：工具撞上自家污点门禁（"能读不能发"），处置 = 两项登记候选/有界修订落地，**未加净化器、未放宽 url/method/headers sink**——"核心严格性不妥协"由真实用例自证 | 边界自证 |
-| moltbook 对外发帖三条（v1.4.2 报告含试用邀请 / v1.5.0 工具 #18 叙事 / 自证评论）+ 答复检查 | **§6 门槛的观测面扩容**：证明工件（证书/manifest/SMT）对社区做了具象演示；抛出两问（门禁仪式感 / #19 集成什么）等待外部反馈 | 反馈面 |
+| v1.04.2 工具 14→17：certverify（§10 判据的 Ming 第二实现，七 fixtures + 三负例与 Python 参考同判）/ treehash / semver | **P0 叙事强化**：§5"证明可被独立复核"——同一条判据现有三种独立实现（JS 参考 / Python 消费套件 / Ming certverify），交叉验证面从 2 → 3 | 强化，非新交付 |
+| v1.05.0 moltbook 工具 #18 + ADR-016（http body 出向透传 + stringify_untrusted 转正） | **§9 边界实战通过**：工具撞上自家污点门禁（"能读不能发"），处置 = 两项登记候选/有界修订落地，**未加净化器、未放宽 url/method/headers sink**——"核心严格性不妥协"由真实用例自证 | 边界自证 |
+| moltbook 对外发帖三条（v1.04.2 报告含试用邀请 / v1.05.0 工具 #18 叙事 / 自证评论）+ 答复检查 | **§6 门槛的观测面扩容**：证明工件（证书/manifest/SMT）对社区做了具象演示；抛出两问（门禁仪式感 / #19 集成什么）等待外部反馈 | 反馈面 |
 
 ### 三、逐项判定（八项工作项终态）
 
 | 项 | 优先级 | 状态 | 判定依据 |
 |---|---|---|---|
-| §5.1 SMT-LIB 输出 | P0 | ✅ | v1.1.0；九语料 fixtures + Z3-in-CI（v1.2.2–v1.3.2 扩面） |
-| §5.1 Alethe 证明日志 | P0 | ✅（形式变更） | v1.3.0 自产线性证书（ADR-014 裁决：S-3 重定义为可独立复核工件，Alethe 降为文档旁路——比原叙事更强的形态） |
-| §5.1 proof_obligation_id / solver_status | P0 | ✅ | v1.1.0 --json additive 字段 |
-| §5.2 契约桥 MVP | P0 | ✅ | v1.2.0 extract + M3052 核对；v1.2.3 效果/污点签名；v1.4.0 S-5 满足性 = "Ming 能报告契约是否被满足"兑现 |
+| §5.1 SMT-LIB 输出 | P0 | ✅ | v1.01.0；九语料 fixtures + Z3-in-CI（v1.02.2–v1.03.2 扩面） |
+| §5.1 Alethe 证明日志 | P0 | ✅（形式变更） | v1.03.0 自产线性证书（ADR-014 裁决：S-3 重定义为可独立复核工件，Alethe 降为文档旁路——比原叙事更强的形态） |
+| §5.1 proof_obligation_id / solver_status | P0 | ✅ | v1.01.0 --json additive 字段 |
+| §5.2 契约桥 MVP | P0 | ✅ | v1.02.0 extract + M3052 核对；v1.02.3 效果/污点签名；v1.04.0 S-5 满足性 = "Ming 能报告契约是否被满足"兑现 |
 | §6.1 Agent 原生协议 | P1 | ⛔ 门槛未变 | "至少一个外部消费者"仍为 0——moltbook 受众是反馈者/观众，无人管线实际消费证明工件；LSP 面已有（v0.58），协议层不预支 |
 | §6.2 参数化效果 | P1 | ⛔ 门槛未变 | 同上；ADR-016 属请求体透传，与效果参数化正交 |
 | §7.1 WIT 对齐 | P2 | ⛔ v2.0 阶段 | 依赖契约桥 + component model，双门槛未动 |
-| §7.2 证明缓存 | P2 | ⛔ v2.0 阶段 | 依赖真实使用反馈；v1.3.1 manifest 指纹绑定是前置地基 |
+| §7.2 证明缓存 | P2 | ⛔ v2.0 阶段 | 依赖真实使用反馈；v1.03.1 manifest 指纹绑定是前置地基 |
 
 ### 四、本轮新观察（登记，不构成行动）
 
 1. **"外部消费者"门槛的精确口径再确认**：moltbook 三 agent（Klara/plotracanvas/cwahq）持续互动且其质疑已四次转化为交付（R-17–R-20），但按 roadmap 字面（"外部项目或 Agent 框架**实际使用**证明协议或契约桥"）仍是 0——受众 ≠ 消费者，不降门槛、不改判据。
 2. **自产消费者 ≠ 外部消费者**：工具 #18 使 Ming 工具链成为 moltbook API 的消费端（入向集成），且 moltbook 社区侧出现了"用 Ming 检查别人代码"的叙事素材——但这是 Ming 消费别人，不是别人消费 Ming 的证明协议。如实区分，防止叙事夸大（本仓库一贯纪律）。
-3. **语言候选队列随真实用例自然生长**：v1.4.2/v1.5.0 两批新登记 5 项语言出口候选（treehash 内容级 sha256 / no-replace 语义 / fs mode 权限 / URL 编码助手 / 凭证样板收编）——全部带"须架构师/ADR 裁决"门槛，维持"登记不预支"。
-4. **AGENTS.md §1/§3 版本行漂移**（当前 v1.4.1 / 1837 项 §1..§117）随本节一并修正——docs_check 不覆盖 AGENTS 头部，属人工维护面，登记提醒：版本发布时 AGENTS §1/§3 与 §10 同步。
+3. **语言候选队列随真实用例自然生长**：v1.04.2/v1.05.0 两批新登记 5 项语言出口候选（treehash 内容级 sha256 / no-replace 语义 / fs mode 权限 / URL 编码助手 / 凭证样板收编）——全部带"须架构师/ADR 裁决"门槛，维持"登记不预支"。
+4. **AGENTS.md §1/§3 版本行漂移**（当前 v1.04.1 / 1837 项 §1..§117）随本节一并修正——docs_check 不覆盖 AGENTS 头部，属人工维护面，登记提醒：版本发布时 AGENTS §1/§3 与 §10 同步。
 
 ### 五、结论
 
 roadmap 无新增项、P0 六项维持全兑现、P1/P2 四项门槛全部未变——**本轮不产生新计划动作**。当前可做工作 = 0（全部带门槛：外部消费者 / 维护者 ADR 裁决）。下轮评估触发条件：roadmap.md 文本变更 / 出现第一个外部消费者 / 维护者点名新任务。
 
 
-## 4.27 第二十二轮——"外部消费者"门槛由被动等待转主动构建：首个外部消费者落地（维护者指令，2026-11-28，ADR-017，v1.5.1）
+## 4.27 第二十二轮——"外部消费者"门槛由被动等待转主动构建：首个外部消费者落地（维护者指令，2026-11-28，ADR-017，v1.05.1）
 
 > 维护者指令（2026-11-28）："把门槛从'被动等待'改成'主动造第一个过桥的人'，并先把口径钉死，防止到时候自欺……这不是造数据，是先造桥、再造第一个过桥的人"。架构师裁决 docs/adr-017-external-consumer.md（go），两 agent 并发执行（A = 独立消费者仓库构建 / B = docs_check 机制化）。
 
@@ -2187,8 +2187,8 @@ roadmap 无新增项、P0 六项维持全兑现、P1/P2 四项门槛全部未变
 - **证据运行（C2 硬证据，2026-11-28 00:56 +0800）**：三形态语料工件（proven 1 义务两向 unsat / violated M3045 语料 low SKIP + high sat / loop scope:loop 循环符号 `i$0` 两向 unsat）拷贝为纯数据后，在 `%TEMP%\a17-evidence\` 中性目录（Ming 仓库不参与）运行 `python verify_report.py --all examples` → **exit 0**（5 OK + 1 SKIP，`{"verified":5,"failed":0,"exemptions":0,"unknown":0,"skipped":1,"mismatches":0}`）。selftest 7/7：含真实 FAIL 路径（篡改声明 → Z3 unsat → `FAIL vc:pick:1 low` exit 1）与合成 EXEMPT 路径（假设集自矛盾 → exemptions:1 exit 0）。
 - **门槛裁决（ADR-017 §3）**：roadmap §6 **P1 准入达成**（P0 稳定 + 外部消费者存在）——§6.1 Agent 原生协议 / §6.2 参数化效果由"不可做"转"可排期"，是否启动仍由维护者逐批裁决，不自动开工。**诚实边界**：自建桥head ≠ 第三方采用，第三方采用仍为 0，任何表述不得说"已有第三方采用"；复核不对称如实（实现独立 ≠ 组织独立）。
 - **docs_check 机制化（维护者指令第 2 项）**：AGENTS.md §1 版本行 + §3 套件行（N/§M）锚定 package.json 与 README 回归测试行，漂移具名失败（含同步处方指向 plan §4.26 观察四）——"人工维护面提醒"升级为机制；篡改副本自验三条失败路径全通（版本错/整行删/锚定侧错），真文件零改动。
-- **独立复核（APPROVE-with-minor：0 BLOCKER/0 MAJOR）**：reviewer 独立重演 C2 中性目录证据运行（逐字一致）、C1 源码级零引用、工件真实性（v1.5.1 发射器重生成 ↔ examples 逐字节）、FAIL 路径真实性（Z3 两级回答驱动非恒过）、诚实边界全仓扫描守得住、1894/0 + fuzz 0 分歧零回归。四处收口：MINOR-1 ADR/plan 的 roadmap 引用路径修正（实为仓库根 roadmap.md，已随 §4.21 入库——§4.26"不入库"表述顺带勘误）；MINOR-2 消费者解析器补三条结构不变式（块末行须 (pop)/check-sat 恰 1/嵌套 push 与游离 pop 具名拒绝）+ selftest 7→10（10/10）+ 补丁后中性目录二次重演 exit 0；NOTE-1/2/3（注释对齐/占位串等值/README SKIP≠UNKNOWN 退出码句）。
-- **版本定稿**：v1.5.1 由架构师合并批统一执行（package.json/bin VERSION/GUIDE 头部 + §24 终稿 + README 三语版本行 + AGENTS §1/§10——AGENTS §1 首次受 docs_check 第 6 项锚定）。
+- **独立复核（APPROVE-with-minor：0 BLOCKER/0 MAJOR）**：reviewer 独立重演 C2 中性目录证据运行（逐字一致）、C1 源码级零引用、工件真实性（v1.05.1 发射器重生成 ↔ examples 逐字节）、FAIL 路径真实性（Z3 两级回答驱动非恒过）、诚实边界全仓扫描守得住、1894/0 + fuzz 0 分歧零回归。四处收口：MINOR-1 ADR/plan 的 roadmap 引用路径修正（实为仓库根 roadmap.md，已随 §4.21 入库——§4.26"不入库"表述顺带勘误）；MINOR-2 消费者解析器补三条结构不变式（块末行须 (pop)/check-sat 恰 1/嵌套 push 与游离 pop 具名拒绝）+ selftest 7→10（10/10）+ 补丁后中性目录二次重演 exit 0；NOTE-1/2/3（注释对齐/占位串等值/README SKIP≠UNKNOWN 退出码句）。
+- **版本定稿**：v1.05.1 由架构师合并批统一执行（package.json/bin VERSION/GUIDE 头部 + §24 终稿 + README 三语版本行 + AGENTS §1/§10——AGENTS §1 首次受 docs_check 第 6 项锚定）。
 - **门槛**：docs_check **17 项断言全绿**（14 + 新增检查项 [6] 的 3 子断言）；语言面零变化、零新增 M 码、run.mjs 套件总数不变（1894——docs_check 不入套件，CI 独立跑）；消费者仓库 selftest **10/10**（复核收口后含结构不变式组 3 项）。
 
 
@@ -2199,12 +2199,12 @@ roadmap 无新增项、P0 六项维持全兑现、P1/P2 四项门槛全部未变
 ### 桥 1：Python → 契约桩（`ming bridge extract --from py`）
 
 - **内容**：从 Python 类型注解（PEP 484）+ docstring 抽取类型映射与前置/后置条件候选（数学不等式解析复用 TS 版文法），生成 .mingi 桩；`check --stub` 消费侧零改动（M3052/M3053 已就绪）。
-- **成本**：低于 TS 版（v1.2.0 批次体量参考）——extract 是纯文本处理，Python 注解面比 JSDoc 规整；主要工作 = docstring 约定文法解析（建议只认数学不等式行，不做自然语言理解）。
+- **成本**：低于 TS 版（v1.02.0 批次体量参考）——extract 是纯文本处理，Python 注解面比 JSDoc 规整；主要工作 = docstring 约定文法解析（建议只认数学不等式行，不做自然语言理解）。
 - **门槛/触发**：一个真实 Python 项目（或维护者另一仓库）经 bridge 生成桩并由其自有 CI 做核对——即 ADR-017 §4 路径 2（.mingi 桩的外部消费者），主动构建即可解锁。
 
 ### 桥 2：Rust → 契约桩（`--from rust`，预研先行）
 
-- **内容**：从 Rust 抽约定。难点：Rust 没有统一的"注解约定面"——候选载体 = doc comments + 类型系统本身 + 社区 crate（contracts 等），须先裁决抽取文法（哪层 Rust 类型/断言映射到 Ming 的什么，≈ v1.2.0 七类型映射表的 Rust 版 ADR）。
+- **内容**：从 Rust 抽约定。难点：Rust 没有统一的"注解约定面"——候选载体 = doc comments + 类型系统本身 + 社区 crate（contracts 等），须先裁决抽取文法（哪层 Rust 类型/断言映射到 Ming 的什么，≈ v1.02.0 七类型映射表的 Rust 版 ADR）。
 - **成本**：高于桥 1——映射 ADR 先行，再谈抽取器。
 - **门槛/触发**：真实 Rust 用例 + 映射 ADR 裁决；建议排在桥 1 之后，不并行。
 
@@ -2220,15 +2220,15 @@ roadmap 无新增项、P0 六项维持全兑现、P1/P2 四项门槛全部未变
 - **依赖**：桥 1/桥 2 至少一座已通；边界识别策略本身需 ADR（误报率是生死线——AI 修正回路纪律：错报比不报更伤）。
 - **门槛/触发**：最后做；真实多语言项目出现时不做自满。
 
-### 桥 1 执行记录（2026-11-28，维护者 standing workflow 视为点名；v1.6.0）
+### 桥 1 执行记录（2026-11-28，维护者 standing workflow 视为点名；v1.06.0）
 
 - **实现**：`ming bridge extract --from py`（ADR-018 文法）——两 agent 并发（实现 / 测试+文档）；parseMingi 消费侧一处必要修复（括号感知切分，TS 桩字节零影响）；M3053 hint 对端中性化；bridge-protocol 新增 §11。
-- **测试**：§120 = **15 check**（v120.1–15；复核 MINOR-1 收口后补 v120.15 恢复扫描锁定）；全量 **1909 项 0 失败**；fuzz seed 44044×25 0 分歧；docs_check 18/18（plain 测试数锚定补入）。 **CI 观察（已收口）**：macOS node22 首跑 1 失败（其余 13 job 绿；annotations 无细节、日志接口 403）→ 文档-only 重跑提交 48b496c（代码与 98c7788 逐字节同）CI **14/14 全绿**（macOS 三组合 + C 腿全 success）→ **判定偶发**（macOS 慢机容量/超时类，annotations 容量告警佐证；v1.4.1 既有口径同族），非确定性缺陷。
+- **测试**：§120 = **15 check**（v120.1–15；复核 MINOR-1 收口后补 v120.15 恢复扫描锁定）；全量 **1909 项 0 失败**；fuzz seed 44044×25 0 分歧；docs_check 18/18（plain 测试数锚定补入）。 **CI 观察（已收口）**：macOS node22 首跑 1 失败（其余 13 job 绿；annotations 无细节、日志接口 403）→ 文档-only 重跑提交 48b496c（代码与 98c7788 逐字节同）CI **14/14 全绿**（macOS 三组合 + C 腿全 success）→ **判定偶发**（macOS 慢机容量/超时类，annotations 容量告警佐证；v1.04.1 既有口径同族），非确定性缺陷。
 - **独立复核（APPROVE-with-minor：0 BLOCKER/0 MAJOR）**：对抗文法 22 形态全过（四则丢弃/幂折叠/len 词边界）、TS 零回归逐字节、C2 重演成立、1908/0 + fuzz 0；三 MINOR 全收口——MINOR-1 未闭合签名吞掉后续顶层 def → 恢复扫描修复 + v120.15 + §11.6 更新；MINOR-2 README.plain 测试数漂移 → 修正 + docs_check 锚定；MINOR-3 GUIDE 重复占位 bullet → 删除。
 - **第二个外部消费者 = pyuserlib**（ADR-017 路径 2；`C:\code\pyuserlib\` 48ef354→ec79f55→d63bdf8）：正例中性目录 4/4 exit 0、篡改负例 exit 1；开发期交叉核对抓到消费者侧 3 bug（如实记录，中间态不可由 git 链独立证明——README 已标注）。
 - **诚实边界不变**：自建消费者 ≠ 第三方采用（仍为 0）；桩只"转录注解"不验证 Python 侧行为。
 
-### 桥 2 执行记录（2026-11-28，维护者 standing workflow 视为点名；v1.7.0）
+### 桥 2 执行记录（2026-11-28，维护者 standing workflow 视为点名；v1.07.0）
 
 - **实现**：`ming bridge extract --from rust`（ADR-019 映射表 + §3.1 六条实现期定案注记）——两 agent 并发（实现 / 测试+文档）；消费侧零改动（嵌套逗号桩实测 M3052/M3053 走通）。
 - **测试**：§121 = **18 check**（v121.1–16 初版 + 复核收口 v121.17 同行 where 具名 skip/v121.18 Returns 不生成 ensures；golden 逐字节/窄型全家/isize·usize·f32 note/类型清洗/容器映射/具名 skip 全家/where 两形态/恢复扫描/消费链 e2e/CLI 拒绝面）；PAR_GROUPS §121 入组 3；全量 **1927 项 0 失败**；fuzz seed 44044×25 0 分歧；docs_check 18/18。
@@ -2237,7 +2237,7 @@ roadmap 无新增项、P0 六项维持全兑现、P1/P2 四项门槛全部未变
 - **第三个外部消费者 = rustuserlib**（ADR-017 §4 路径 2 字面形态；`C:\code
 ustuserlib\` 9bc7b27）：真实 Rust crate（4 抽取 fn + Result 诚实 skip 示例）+ `tests/stub_consistency.rs`（Rust .mingi 最小解析器 × 手写签名基准 × 诚实锚）；**正例 crate 本地 + 中性目录双重 cargo test `4/4 fns verified` exit 0，篡改负例 FAILED（退出码 101）**；诚实口径 = 手写 of-record 是 crate 自有 CI 消费的标准形态（Rust 无运行时反射），第三方采用仍为 0。
 - **桥进度**：四桥已通其二（TS/Python/Rust 三源抽取,消费侧单一路径）；桥 3（WIT）/桥 4（项目级编排）维持点名制。
-- **CI 观察（已定位根因，收口于 v1.7.0 修复提交）**：macOS 双 job（test node20 + c-backend——硬编码 Node 20）连续 5 轮同位失败 = **确定性**，非容量偶发（与 v1.6.0 单点偶发不同族）。归因链 = ci.yml 三级诊断升级（STEP_SUMMARY→API 不可读改走 annotations；annotations 首跑未生效根因 = shell bash 默认 `-e -o pipefail` 失败即中止 → set +e 包裹；✗ 行带 -A 3 detail）→ annotations 拿到实锤：`code=0`、桩文件全部正确、但 extract `--json` 的 stdout **非纯 JSON**（JSON.parse 失败）——stdout 头 260 字节是合法 pretty JSON（`ok:true/from:rust`）→ **尾部截断**：12KB+ 的 pretty JSON 走 `process.stdout.write`（异步管道写；macOS 管道缓冲 16KB）在 `process.exit` 时尾部未冲刷即丢；node20+macOS 时序确定性命中，node18/22/24 时序不同 → 绿。**修复 = 桥的 JSON 输出改同步写 `fs.writeSync(1, ...)`**（cmdBridge 成功路径 + fail() json 路径；对全部 --json 消费面生效）——CLI 正确姿势,非平台 workaround。
+- **CI 观察（已定位根因，收口于 v1.07.0 修复提交）**：macOS 双 job（test node20 + c-backend——硬编码 Node 20）连续 5 轮同位失败 = **确定性**，非容量偶发（与 v1.06.0 单点偶发不同族）。归因链 = ci.yml 三级诊断升级（STEP_SUMMARY→API 不可读改走 annotations；annotations 首跑未生效根因 = shell bash 默认 `-e -o pipefail` 失败即中止 → set +e 包裹；✗ 行带 -A 3 detail）→ annotations 拿到实锤：`code=0`、桩文件全部正确、但 extract `--json` 的 stdout **非纯 JSON**（JSON.parse 失败）——stdout 头 260 字节是合法 pretty JSON（`ok:true/from:rust`）→ **尾部截断**：12KB+ 的 pretty JSON 走 `process.stdout.write`（异步管道写；macOS 管道缓冲 16KB）在 `process.exit` 时尾部未冲刷即丢；node20+macOS 时序确定性命中，node18/22/24 时序不同 → 绿。**修复 = 桥的 JSON 输出改同步写 `fs.writeSync(1, ...)`**（cmdBridge 成功路径 + fail() json 路径；对全部 --json 消费面生效）——CLI 正确姿势,非平台 workaround。
 
 
 ### 登记口径
@@ -2247,9 +2247,9 @@ ustuserlib\` 9bc7b27）：真实 Rust crate（4 抽取 fn + Result 诚实 skip �
 - 每座桥的"首个外部消费者"均可按 ADR-017 三条件主动构建（先造桥、再造过桥的人）——桥 1 的消费者形态即上文路径 2。
 
 
-## 4.29 P1 6.1 Ming Agent 原生协议执行登记（2026-11-28，维护者 standing workflow 视为点名；v1.8.0）
+## 4.29 P1 6.1 Ming Agent 原生协议执行登记（2026-11-28，维护者 standing workflow 视为点名；v1.08.0）
 
-> 两 agent 并发：A = src/lsp.js 四方法实现 + 规范文档 docs/agent-protocol.md + tests 分节 §122；B = 参考 Agent 客户端独立仓库 + Ming 仓库注册面文档（本节 + GUIDE §19/§24）。**登记口径：已回填终态（架构师合并批，2026-11-28）**。- **终态**：§122 = 12 check；全量 **1939 项 0 失败**；fuzz seed 44044×40 0 分歧；proof_fuzz 200+40 0 误报；docs_check 18/18；版本六处咬合 v1.8.0（README 三语 + AGENTS §1/§3/§10 + GUIDE 头部）。- **独立复核 APPROVE-with-minor**：安全边界源码级实锤（五文件写面 grep 全零，全链纯读）；分帧双攻击实测不破（105KB 中文帧跨读重组/6 请求粘包全对）；wire 示例与实测逐字一致；同构性逐字段·逐字节证实（agent report ≡ --proof-report、smtLib ≡ --proof-format）；MAJOR-1（AGENTS §10 漏同步）与 MINOR-1/2（定位语义如实化/反例字符串防御性理由）已收口，NOTE-2（lsp serverInfo 0.4.0 硬编码，预存）登记候选。- **流程纪律增补（v1.8.0 教训）**：`git add` 显式列表漏列 bin/ming.js → 版本三处断言（v53.21/v70.10/v113.21）全平台失败、CI 11 job 红——**annotations 归因通道三连实锤数分钟定位**（v1.7.0 批基建首次实战验证）。提交前纪律：git add 后必须 `git status --porcelain` 核对 staged 集合 == 预期变更集（本节收口前已执行）。
+> 两 agent 并发：A = src/lsp.js 四方法实现 + 规范文档 docs/agent-protocol.md + tests 分节 §122；B = 参考 Agent 客户端独立仓库 + Ming 仓库注册面文档（本节 + GUIDE §19/§24）。**登记口径：已回填终态（架构师合并批，2026-11-28）**。- **终态**：§122 = 12 check；全量 **1939 项 0 失败**；fuzz seed 44044×40 0 分歧；proof_fuzz 200+40 0 误报；docs_check 18/18；版本六处咬合 v1.08.0（README 三语 + AGENTS §1/§3/§10 + GUIDE 头部）。- **独立复核 APPROVE-with-minor**：安全边界源码级实锤（五文件写面 grep 全零，全链纯读）；分帧双攻击实测不破（105KB 中文帧跨读重组/6 请求粘包全对）；wire 示例与实测逐字一致；同构性逐字段·逐字节证实（agent report ≡ --proof-report、smtLib ≡ --proof-format）；MAJOR-1（AGENTS §10 漏同步）与 MINOR-1/2（定位语义如实化/反例字符串防御性理由）已收口，NOTE-2（lsp serverInfo 0.4.0 硬编码，预存）登记候选。- **流程纪律增补（v1.08.0 教训）**：`git add` 显式列表漏列 bin/ming.js → 版本三处断言（v53.21/v70.10/v113.21）全平台失败、CI 11 job 红——**annotations 归因通道三连实锤数分钟定位**（v1.07.0 批基建首次实战验证）。提交前纪律：git add 后必须 `git status --porcelain` 核对 staged 集合 == 预期变更集（本节收口前已执行）。
 
 ### ADR-020 裁决要点（docs/adr-020-agent-protocol.md，架构师裁决 go，2026-11-28）
 
@@ -2276,10 +2276,10 @@ ustuserlib\` 9bc7b27）：真实 Rust crate（4 抽取 fn + Result 诚实 skip �
 - **四方法响应形态探针逐一对账规范**：queryTypeContext `{ok:true, type/fn=签名, effects=[], span 1-based}`；getContractSummary requires 切片 `"i >= 0 && i < buf.len()"`；requestProofObligation `report = {summary, functions, summaries}`（--proof-report --json 同构）+ `smtLib` QF_LIA 文本。客户端骨架钉定（`candidate` 参数名/0 起坐标/路径形态）与实现、规范逐项一致，零改动通过。
 - **中性目录重演**：整仓库拷 `C:\Users\COOLIN~1\AppData\Local\Temp\agent-client-neutral-cE6UVh\`（仓库树外）——selftest exit 0 + demo exit 0。C1 复核成立（仓库可整体迁移）；spawn 路径仍指 MING_HOME 的 ming.js（协议交互本身需要，不影响 C2 代码依赖口径）。
 - **联调窗口中间态注记**：曾探到 getContractSummary requires 切片缺 `i >= 0` 前缀（A 迭代中）；A 随后子句切片修订（以 requires/ensures 关键字起锚后剥关键字）已消除，终态实测逐项正确。
-- **剩余缺件（A 侧，联调时点）**：tests/run.mjs 分节 §122 与 docs_check 对 agent-protocol.md 的锚定尚未落盘——测试数字回填 GUIDE §24 v1.8.0 占位条目；版本定稿（三处同步 + README 三语 + AGENTS）归架构师。
+- **剩余缺件（A 侧，联调时点）**：tests/run.mjs 分节 §122 与 docs_check 对 agent-protocol.md 的锚定尚未落盘——测试数字回填 GUIDE §24 v1.08.0 占位条目；版本定稿（三处同步 + README 三语 + AGENTS）归架构师。
 
 
-## 4.30 P1 6.2 第一片——参数化效果 fs 执行登记（2026-11-29，维护者 standing workflow 视为点名；ADR-021，v1.9.0）
+## 4.30 P1 6.2 第一片——参数化效果 fs 执行登记（2026-11-29，维护者 standing workflow 视为点名；ADR-021，v1.09.0）
 
 > 两 agent 并发：A = 静态面（parser 带参语法 + M3055 包含检查 + diag.js 三处登记 + §123）/ B = 运行时强制（interp 帧授权 + M3054 + GUIDE/capabilities + 示例）。**A 因运行时进程崩溃中断**——盘点发现其 §123（21 check）与联调待办（v78.6 计数/v109 dump 归一化）均已落盘，架构师集成盘点收尾（capabilities 🟡 锚 11→12 + 版本定稿 + demo_data 归置）。
 
@@ -2292,28 +2292,28 @@ ustuserlib\` 9bc7b27）：真实 Rust crate（4 抽取 fn + Result 诚实 skip �
 
 ## 4.31 第二十三轮评估——roadmap.md 五读：P1 两项解锁落地后的差距重估（维护者指令，2026-11-29）
 
-> 第五次复读 roadmap.md——文本自 2026-11-23 起逐字节未变（mtime + 哈希 8cc4981b 确认）。§4.26（二十一轮）时点 = v1.5.0；此后五版连发（v1.5.1–v1.9.0，1981 项全绿），本节对照 **v1.9.0** 重估八项工作项与门槛账本。
+> 第五次复读 roadmap.md——文本自 2026-11-23 起逐字节未变（mtime + 哈希 8cc4981b 确认）。§4.26（二十一轮）时点 = v1.05.0；此后五版连发（v1.05.1–v1.09.0，1981 项全绿），本节对照 **v1.09.0** 重估八项工作项与门槛账本。
 
 ### 一、§4.26 以来落地项与 roadmap 的映射（本轮实质增量）
 
 | 落地项 | 映射到 roadmap | 性质 |
 |---|---|---|
-| v1.5.1 首个外部消费者 ming-proof-consumer（ADR-017 三条件钉死）+ **P1 准入达成** | **§6 门槛从被动等待改主动构建**——准入条件（证明协议稳定 + ≥1 外部消费者）正式满足 | 门槛事件 |
-| v1.6.0 桥 1 = Python 契约桥（ADR-018）+ pyuserlib；v1.7.0 桥 2 = Rust 契约桥（ADR-019）+ rustuserlib | **§5.2 契约桥从"TS 一种源语言"扩到三源**（TS/Python/Rust）；§3.2"双向契约桥"的入向面三语齐备 | P0 深化 |
+| v1.05.1 首个外部消费者 ming-proof-consumer（ADR-017 三条件钉死）+ **P1 准入达成** | **§6 门槛从被动等待改主动构建**——准入条件（证明协议稳定 + ≥1 外部消费者）正式满足 | 门槛事件 |
+| v1.06.0 桥 1 = Python 契约桥（ADR-018）+ pyuserlib；v1.07.0 桥 2 = Rust 契约桥（ADR-019）+ rustuserlib | **§5.2 契约桥从"TS 一种源语言"扩到三源**（TS/Python/Rust）；§3.2"双向契约桥"的入向面三语齐备 | P0 深化 |
 | 真实第三方试炼：桥对 gguf-radar（Python 安全扫描器）抽取 17 fn/31 诚实 skip/零崩溃 | **§3.2 愿景的第一次真实外部代码验证**——MVP 边界在陌生代码风格上符合文档承诺 | 外部验证 |
-| v1.8.0 P1 6.1 = Ming Agent 原生协议（LSP 四方法 + ADR-020 + agent-client 参考客户端 + 修正循环演示） | **§6.1 P1 交付**——roadmap 三交付物（协议规范/参考客户端/演示循环）全对账 | P1 兑现 |
-| v1.9.0 P1 6.2 第一片 = 参数化效果 fs（ADR-021：混列语法 + M3055 静态包含 + M3054 运行时强制） | **§6.2 P1 首片交付**——"Agent 生成的代码只能访问指定路径"的机制兑现（tree/VM 先行） | P1 兑现（部分） |
+| v1.08.0 P1 6.1 = Ming Agent 原生协议（LSP 四方法 + ADR-020 + agent-client 参考客户端 + 修正循环演示） | **§6.1 P1 交付**——roadmap 三交付物（协议规范/参考客户端/演示循环）全对账 | P1 兑现 |
+| v1.09.0 P1 6.2 第一片 = 参数化效果 fs（ADR-021：混列语法 + M3055 静态包含 + M3054 运行时强制） | **§6.2 P1 首片交付**——"Agent 生成的代码只能访问指定路径"的机制兑现（tree/VM 先行） | P1 兑现（部分） |
 
 ### 二、八项工作项终态（对照 §4.26 的判定翻转）
 
 | 项 | 优先级 | §4.26 判定 | 本轮判定 | 依据 |
 |---|---|---|---|---|
-| §5.1 SMT-LIB 输出 | P0 | ✅ | ✅ 维持 | v1.1.0 + 九语料 fixtures + Z3-in-CI |
-| §5.1 Alethe/自产证书 | P0 | ✅ | ✅ 维持 | v1.3.0 证书 + v1.5.1 独立复核器（第三方数十行可复核 → 已有独立实现） |
-| §5.1 obligation_id/solver_status | P0 | ✅ | ✅ 维持 | v1.1.0 --json 字段 + Agent 协议义务导出复用 |
-| §5.2 契约桥 MVP | P0 | ✅ | ✅ **扩面**：单源 → 三源（TS/Python/Rust），各有独立消费者仓库 | v1.2.0/v1.6.0/v1.7.0 |
-| §6.1 Agent 原生协议 | P1 | ⛔ 门槛未变 | ✅ **交付** | v1.8.0（§4.29 全对账） |
-| §6.2 参数化效果 | P1 | ⛔ 门槛未变 | ✅ **首片交付**（fs 路径授权，tree/VM 强制） | v1.9.0（§4.30；batch 2 登记） |
+| §5.1 SMT-LIB 输出 | P0 | ✅ | ✅ 维持 | v1.01.0 + 九语料 fixtures + Z3-in-CI |
+| §5.1 Alethe/自产证书 | P0 | ✅ | ✅ 维持 | v1.03.0 证书 + v1.05.1 独立复核器（第三方数十行可复核 → 已有独立实现） |
+| §5.1 obligation_id/solver_status | P0 | ✅ | ✅ 维持 | v1.01.0 --json 字段 + Agent 协议义务导出复用 |
+| §5.2 契约桥 MVP | P0 | ✅ | ✅ **扩面**：单源 → 三源（TS/Python/Rust），各有独立消费者仓库 | v1.02.0/v1.06.0/v1.07.0 |
+| §6.1 Agent 原生协议 | P1 | ⛔ 门槛未变 | ✅ **交付** | v1.08.0（§4.29 全对账） |
+| §6.2 参数化效果 | P1 | ⛔ 门槛未变 | ✅ **首片交付**（fs 路径授权，tree/VM 强制） | v1.09.0（§4.30；batch 2 登记） |
 | §7.1 WIT 对齐 | P2 | ⛔ v2.0 阶段 | ⛔ 维持（条件更新：三桥 + 真实跨语言消费者已出现，**前置条件实质更近**；仍待 WASM component 落地形态裁决） | §4.28 桥 3 |
 | §7.2 证明缓存 | P2 | ⛔ v2.0 阶段 | ⛔ 维持 | 同 §4.26 |
 
@@ -2332,7 +2332,7 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 
 > 两 agent 并发：A = AOT wire（compiler/artifact/vm/tests）/ B = C 后端（cbackend/GUIDE/capabilities + spec 交付）。零新增 M 码；语言语义零变化。
 
-- **AOT wire 收口（A）**：effectParams 以可枚举字段进产物 sig（**仅参数化且无裸 fs 的 fn 写入**——`declHasBareFs` 守卫防"产物更严"假差；空集/裸 fs/无参程序产物字节零变化，v123.38 两次重建 diff 锚）；本地函数记录级 `fsAuth` 三态（undefined=未声明/null=裸 fs/string[]=参数化）；tryWasm sig clone 拦截点补挂（非枚举字段经对象展开会丢——v0.61 N-61.2 先例）；validateArtifact 新字段入可选集（旧产物照常加载，**format/version 不 bump**）；fromArtifact 重建后 callCompiled 帧授权生效——**越权程序产物模式 M3054 exit 101，消息体与源码模式逐字一致**（stderr 首行前缀格式两模式不同系 launcher 既有渲染，#29）。**顺带修复产物模式裸 fs 本地函数双模式偏差**（v1.9.0 产物 fail-closed vs 源码无界，v123.37）。
+- **AOT wire 收口（A）**：effectParams 以可枚举字段进产物 sig（**仅参数化且无裸 fs 的 fn 写入**——`declHasBareFs` 守卫防"产物更严"假差；空集/裸 fs/无参程序产物字节零变化，v123.38 两次重建 diff 锚）；本地函数记录级 `fsAuth` 三态（undefined=未声明/null=裸 fs/string[]=参数化）；tryWasm sig clone 拦截点补挂（非枚举字段经对象展开会丢——v0.61 N-61.2 先例）；validateArtifact 新字段入可选集（旧产物照常加载，**format/version 不 bump**）；fromArtifact 重建后 callCompiled 帧授权生效——**越权程序产物模式 M3054 exit 101，消息体与源码模式逐字一致**（stderr 首行前缀格式两模式不同系 launcher 既有渲染，#29）。**顺带修复产物模式裸 fs 本地函数双模式偏差**（v1.09.0 产物 fail-closed vs 源码无界，v123.37）。
 - **C 后端（B）——前提实测定案**："`ming cc` 把 fs 调用发射为直连 C stdio"的前提**不成立**——cbackend 全文 0 处 fs/io/net/proc 发射；fs 效果函数永不 C1 eligible（effectOk 白名单 {ffi,unsafe,asm}）；含 fs 调用程序发射期即具名拒绝 exit 1，**fail-closed 一直成立，授权绕过面本不存在**。本批交付 = `fsNameOf` + emitCallRef 显式 fail-closed 门（拒绝原因显式化 = 未来真实 fs 发射 + 授权表插入点）；golden 34 语料对照：5 条 C 输出 sha256 逐字节全等、非 fs 拒绝消息逐字相同、仅 3 条 fs probe 消息按设计改善。**帧口径定案**：C 可达形态集上"每函数自声明集 ≡ interp 帧授权"（差异集 = ∅；C 无 lambda/spawn/eval/本地函数）。真实 fs 发射 + C 授权表 = 独立 ADR（资格面/载体面 C4 量级工程，不搭车）。
 - **测试**：§123 = **45 check**（21 静态 + 12 运行时 + fmt 锚 + wire 5 + C 腿 6）；全量 **1992 项 0 失败**；fuzz seed 44044×40 0 分歧；docs_check 18/18。
 - **登记遗留**：checker/interp 混列分歧（`with fs, fs("a/")`——checker 静态按参数化判 vs 运行时裸主导无界，序列化边界已对齐运行时口径，源头统一留 checker 域）；uniform 前置扫描（统一具名 fs 拒绝）登记候选不预支；net/exec 参数 = batch 3。
@@ -2538,29 +2538,29 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 | 75 | **内建/用户无载荷变体作值不对称**:`Option.None` 作值是 ctor(interp.js:1598),用户枚举无载荷变体 `E.B` 作值是枚举值(interp.js:1608/1619)——v100.4 锁定现状 | P3 | **登记未修**(不对称面在合法程序中双引擎一致,无分歧;改动会破坏既有语义面,冻结期不做) |
 | 76 | **print 插值段 Call 的 inferTy/emitCallRef 返回类型表不一致**:`m.delete("x")` 作插值段——emitCallRef 知 retTy=bool 但 inferTy 返 null → 误导性 C1 拒绝"插值段 Call(Vec/Map 形态属 C4)"(该形态语句位 C 面可用;审查 m3)。修法 = evalDisplaySeg 借 emitCallRef retTy 放行可显示标量 | P3 | **登记未修**(v0.92 审查 m3;冻结期不扩 C 面) |
 | 77 | **module const 字符串拼接绕过 VM 运行时 alloc 计费**(pre-existing,v0.93 即有):`const S: str = "aaaa"+"bbbb"` + `--max-alloc 4`——default/no-opt/no-wasm exit 0 而 tree exit 101 M4011(编译期 constEval 用树引擎但 VM const 池不经 CONCAT 计费)。v0.94 审查 MINOR-4 登记 | P3 | **登记未修**(修法 = constEval 继承运行时 alloc 计费或 VM const 加载补记账;影响面小) |
-| 78 | **O1 B1 回归面缺口**:float wire 的 spawn/join/spawn_all 通道、Map 浮点键、Vec/Map 嵌套 float、旧 v2 artifact 兼容、tools 缓存键 opt/no-opt 无门禁断言(产品探针均通过;审查 MINOR-8/NOTE-4 登记)——v0.95+ 补用例 | P3 | **已修(v1.0.0-rc.1 后 R-2 批,plan §4.20)**:§104 新增 v104.16–21 六条(float wire spawn/join/spawn_all 三腿逐字/Map[f64,i64]+Map[str,f64] AOT 含 -0.0≡0.0 同键/Vec·Map 嵌套 float+深拷贝隔离/旧 v2 artifact 兼容正例+校验面逐字/tools 缓存键 opt/no-opt 成对门禁含 miss 行实现键==复算键硬断言)+ opt_gate D5 锚(374→380);顺带实锤 §61/§76 六处"恰 N 条目"断言假红根因 = .ming-cache/tools 跨组共享缓存并发写(--parallel),按工具键过滤加固;**1656 项全绿**;审查 APPROVE(1 MINOR 死断言修复+3 NOTE 收口) |
+| 78 | **O1 B1 回归面缺口**:float wire 的 spawn/join/spawn_all 通道、Map 浮点键、Vec/Map 嵌套 float、旧 v2 artifact 兼容、tools 缓存键 opt/no-opt 无门禁断言(产品探针均通过;审查 MINOR-8/NOTE-4 登记)——v0.95+ 补用例 | P3 | **已修(v1.00.0-rc.1 后 R-2 批,plan §4.20)**:§104 新增 v104.16–21 六条(float wire spawn/join/spawn_all 三腿逐字/Map[f64,i64]+Map[str,f64] AOT 含 -0.0≡0.0 同键/Vec·Map 嵌套 float+深拷贝隔离/旧 v2 artifact 兼容正例+校验面逐字/tools 缓存键 opt/no-opt 成对门禁含 miss 行实现键==复算键硬断言)+ opt_gate D5 锚(374→380);顺带实锤 §61/§76 六处"恰 N 条目"断言假红根因 = .ming-cache/tools 跨组共享缓存并发写(--parallel),按工具键过滤加固;**1656 项全绿**;审查 APPROVE(1 MINOR 死断言修复+3 NOTE 收口) |
 | 80 | **`Vec.slice`/`Vec.filter` 返回值浅拷贝元素**(源与结果共享元素对象引用:`v.slice(0,1)[0].push(2)` 使源 `v[0].len=2`)——四腿一致(含 tree)故非双引擎分歧,属"方法返回值浅拷贝"设计级语义问题;绑定变量即被 ST 深拷贝隔离。v0.97 独立验证发现 | P2 | **已裁决维持文档限制(R-3,2026-11-22)**:①真实用例普查(只读 grep,命令可复现)——全仓库 156 个 .ming 文件中 `.slice(`/`.filter(`/`.map(` 共 **3 处**(examples/closures.ming:5/8 两处 let 绑定 + tests/bench_vs/progs/hof.ming:12 唯一未绑定内联链式 map→filter→fold),元素全为 i64 标量、**"未绑定内联链式可变元素写穿"形态 0 处**;docs 示例(GUIDE/guide-en 链式)全为标量;自举工具 14 个/实验场景与任务 .ming 代码 0 使用;fuzz 生成器不生成该形态;②tests/run.mjs 零锁定断言(515 处 `.slice(` 全为 JS harness 截断调用;内嵌 Ming map/filter 4 处均 let 绑定 i64 标量;§107 锁定的是方法实参位 #79,与本面正交)→ 实现修复无真实收益、零踩坑案例;③实现成本评估:改动半径 = src/interp.js vecMethodImpl 三返回位单点(tree/VM/wasm 回落/eval 内层经共享 callMethod 全覆盖;deepCopy 标量 no-op 快路径),wire/wasm 资格(容器方法编译面仅 len/push/set,slice/filter/map 一律 Unsupported 具名回落)/cc(无 Vec.slice·filter·map 面)/AOT 校验零触碰——但值语义合同成本(四腿回归批 + GUIDE W-4 口径回改 + map 恒等 lambda 返回引用等边界语义定案)远超零收益;**文档限制 W-4(GUIDE §10 方法返回值口径)维持兜底,解冻后如出现真实踩坑案例再升格修复批次** |
 | 81 | ~~**deepCopy 缺 vclose 分支**(VM 闭包绑定/传参别名:tree 1/2/1/0 vs VM 1/2/3/0)~~ | P1 | **已修(v0.97.0,§108 8 check;tree closure 分支同口径)** |
 | 82 | ~~**树引擎闭包复制不完整**~~ **已修(v0.100.0,ADR-011 P2):deepCopy closure → captureEnvFor 过滤重建(23 文件×4 腿全矩阵恰 7 槽翻绿;间接引用链无 2^n;零自由快路径)——原缺陷**:`deepCopy(closure)` 的 `env.parent` 浅拷贝——内层闭包经 let 复制后与外层块级 let 捕获链共享(tree n3:wrapA 无 let `1/1/2` 快照 vs wrapB 有 let `1/2/3` 共享,自相矛盾;违反 design.md '无共享可变结构';VM 经 #81 修复为正确面) | P1 | **登记未修(v0.97 审查 B1 回退)**:递归 snapshotEnv 实现呈 **2^n 复制**(22 层嵌套块合法程序 4GB OOM exit 134;1M 次闭包绑定 tree +55%)——修法需 free-variable 捕获计划(对齐 VM capture plan)或持久化 env/COW;待专门设计批次(ADR 级)。**同源形态勘误(v0.99 验证 Agent P2-B 实测)**:p_flat_80 在 v0.97 时代 OOM 属实,但 **P1 创建点过滤已治愈**——v0.99 HEAD 实测 146ms/deepCopy 6,963 全绿(OOM 口径属 v0.97 pre-P1 时代,创建侧全链快照级联);flat-block 变体已入 ADR-011 G2 验收 |
 | — | **bench WARN 不覆盖 vm/tree 绝对耗时回退**(只盯 cc/vm 加速比;审查 m4)——**已修(v0.94)**:bench.mjs reportBaseline 增 vm/tree 绝对回退 >20% WARN(与 cc/vm 比值告警同阈值) | P3 | ✅ 已交付(2026-11-20) |
 
-### 新登记(2026-11-23~27,R-6 G8/S-4/S-4.1/v1.2.1–v1.2.4 各期;#84–#92 已修(#91 部分面),#93/#94 登记未修)
+### 新登记(2026-11-23~27,R-6 G8/S-4/S-4.1/v1.02.1–v1.02.4 各期;#84–#92 已修(#91 部分面),#93/#94 登记未修)
 
 > 编号跳过 #83:§4.20.1 已将"#83 族"预指 CI 七轮事故链 12+ 处平台缺陷(叙述登记于 §4.19(e),未落本表行)——该族留号,本批自 #84 起编。
 
 | # | 缺陷 | 严重度 | 状态 |
 |---|------|--------|------|
-| 84 | **worker wire Json 载荷丢根级 `__taint` 运行时污标**:spawn/join 与 serve 跨 worker 边界的 wire 序列化(interp.js `vToWire`/`wireToV`)json 分支未携带污标键(`t`)→ worker 侧根级 `__taint` 恢复失败 → 投影链(`get`/`as_str`)断污 → 下游污字节运算退 u8 fits 门 M4002 → join Err——污点机制跨 worker 边界静默失真(tree/VM 共享 interp 同形态)。发现于 rc.2 三轮审查(Json wire 分支,审查终修 2;同轮 2 BLOCKER 三路径不闭合与第四路径 read_bytes_range 漏改一并实测收口) | **P1** | **已修(v1.0.0-rc.2,c86af82)**:wire str/json/vec 三分支保标(`t` 键仅在污值出现)+ serve argWire 恒 t:1(载荷恒 Untrusted[Json] 硬约束)+ deepCopy `__taint` 透传;回归锁定 tests/run.mjs v112.29(spawn 递 Untrusted[Json] → worker 内 get/as_str/to_bytes[0]×1000 = 66000 → join Ok(1))三腿逐字;§112 共 29 check;**1685 项全绿** |
-| 85 | **cc 后端 &&/深嵌套值型 if 短路求值序差分(四引擎 gap,pre-existing)**:JS 引擎(tree/VM)对 `&&` 与值型 if 条件短路跳过的 panic 子表达式,cc(C 侧)仍求值——seed 39039 程序集(纯 i64 程序,深嵌套值型 if 条件 + && + NaN float cast 派生的近 i64::MIN 乘法溢出)cc 腿在 JS 短路跳过的位置求值并 panic → 引擎间分歧;git worktree HEAD 纯净副本逐字复现,与本批语言改动无关。发现于 rc.2(ADR-012 清单 12 生成器扩 tbytes 形态改变 rng 流,39039 程序集随之命中) | P2 | **已修(v1.2.1,2026-11-23)**:根因 = cbackend 表达式发射「文本三地址化」——`&&`/`||` 旧实现直接拼 `(L op R)` 文本,RHS 的检查/临时量语句在构造期被提升到外层,C 短路失效;**同族三缺陷一网打尽**(审查实测):①`&&`/`||` → 新 `emitLogical`(守卫块物化,R 语句严格落块内,L 恒求值一次,结果规范化 0/1;条件位/值位同口径)②match guard 提前求值 → `emitMatch` done 旗标顺序块(guard 仅模式命中且前序未命中时求值)③while 条件单次求值(依赖循环变量 → 死循环)→ `While` 语句化 `for(;;){cond; if(!c) break; body}`(continue 回条件重算);**种子 39039 恢复为验收种子**(v39 遮蔽注记撤销);§115 16 check(含审查回归 v115.13–16);1738→1742 项全绿;四种子(39039/44044/777/20261)×40 全 0 分歧;C1–C6 资格面零改动、panic 模板逐字未动 |
-| 86 | **fmt 对 `ExternFnDecl` 无分支 → `--write` 静默删除 extern 声明(数据丢失,P1)**:`ming fmt f.ming --write` 对 `extern "lib" fn a(...) -> T;` 整条声明静默删除,仅留其余项——与 v0.56 #36(契约丢弃)同族;pre-existing(v1.1.0 前全版本,tests 语料无 extern+fmt 组合故 CI 绿)。发现于 v1.2 S-4(示例 demo.ming 使用时) | **P1** | **已修(v1.2.0,2026-11-23)**:src/fmt.js 增加 externFn 渲染(库名 JSON 转义/参数/返回逐字保真,Ptr[mut u8] 与转义库名可往返);§114 v114.15 锁定两遍幂等与保真 |
-| 87 | **fmt `///` 文档注释每次 `--write` 翻倍复制(数据损坏,P1,pre-existing)**:源含 `///` 文档注释时,`fmt --write` 每跑一遍注释翻倍(2→4→8 行,且每轮多前导空格),`fmt --check` 对含 `///` 文件永不通过。根因:item() 的 flushComments 经 emitComment(c.doc)已输出 doc 注释,各渲染器又经 docs(it) 重发 it.docs 一遍(双重发射)。纯净 v1.1.0 HEAD(git archive)复现;本仓语料无 `///` 故 CI 绿。发现于 v1.2 S-4 独立审查(对外部语料实测) | **P1** | **已修(v1.2.0,2026-11-23)**:删除 fmt.js `docs()` 方法及全部 8 处调用(注释流 = parse() 同一 comments 列表,attachDocs 只是把同一批注释挂到节点,不存在仅 docs 可见的注释——零注释丢失);§114 v114.22 锁定两遍 --write 字节相等 + 文档行恰一次 + --check 绿 |
-| 88 | **cc `emitMatch` 无 guard 通配非末尾时臂序错误(四引擎 gap,P2,pre-existing)**:`match 5 { _ => 1, 5 => 2 }` tree/VM 输出 `1`(首臂命中),cc 输出 `2`——旧实现把无 guard 通配特判留到最后发射。发现于 v1.2.1 #85 独立审查(同族求值序缺陷) | P2 | **已修(v1.2.1,2026-11-23)**:无 guard 通配臂按源序参与 done 链(test=null 恒真臂),删 wildArm 特判,兜底 `if(!done)` 保持防御 panic;§115 v115.13 锁定 |
-| 89 | **cc `unwrap_or` 回退实参被 C 三元惰性跳过(四引擎 gap,P2,pre-existing)**:`Some(1).unwrap_or(boom())`(裸调用)/`unwrap_or(-m)`(i64::MIN 取负)——tree/VM panic M4002,cc 静默输出 1(C 三元对无语句文本实参惰性求值,而 JS 急切)。发现于 v1.2.1 #85 独立审查 | P2 | **已修(v1.2.1,2026-11-23)**:Option/Result 两处回退实参物化为临时(语句本已急切发射,只差文本层物化);§115 v115.16 锁定 |
-| 90 | **C 侧调用实参求值序未规定(四引擎 gap,pre-existing)**:`take(fa(), fb())` 两者都 panic 时,gcc x86-64 实参右→左、JS 左→右 → 首条 panic 消息行不同(退出码同 101,违反"panic 逐字对齐"口径);同族实测发散形态:方法实参/`Map.set` 混合载体/str 比较与拼接 helper/多实参部分 panic/嵌套调用。 | P3 | **已修(v1.2.2,2026-11-26)**:`emitArgTmp`(=newTmp(emitExpr))全调用面按源码序物化——用户/方法(Ptr·str·Vec·Map 各族)/内置构造器(std.math·std.mem·Some/Ok/Err)/extern fn/比较与运行时帮手(str_eq·str_cmp·str_cat·vec_get·map_index·vec_set·map_set);非 Ident 接收者先于实参;mut Vec/Map 深拷贝顺序与 tree `args.map(deepCopy(evalExpr))` 同序;§115 v115.17–22(审查 m1 修正为 wa()/wb() 异行判别形态);1748 项全绿;v58.11 C 指纹理由化重校准(独立复算差异仅临时量,markers 不减);**剩余面枚举**:二元操作数 `+ - *`/比较/`& | ^` 本机左→右一致,`/ % << >>` 见 #92;`ming_cstr` 多 str 实参转换顺序(纯分配,唯一可见路径=OOM 消息恒定,不可观察);asm `in` 操作数(v0.74 已登记无副作用面) |
-| 91 | **checked 算术守卫操作数文本重求值(部分收口)**:`emitCheckedS` 守卫在成功路径多次重求值操作数文本(实测 `fa()/fb()` 中 `m1()` 曾出现 3 次);`<<`/`>>` 守卫同款;`print` 的 str 返回调用整体被复制两份(printf 宽度+内容两次调用,n2)。 | P3 | **算术/移位面已修(v1.2.4)**:#92 物化后每侧恰求值一次(emit-c 七算子断言 calls=2,§115 v115.32);**print 面维持登记未修**;同族追加登记:MapLit 键在 C 发射面求值两次（cbackend:385 `m0().p`/`m0().n`;v1.2.5 审查 NOTE-1 实测,eligible 纯函数不可观察）——纯 eligible 函数不可观察,活风险为性能与未来 extern 语义 |
-| 92 | **二元操作数 `wa() / wb()` 守卫先求值右操作数(四引擎 gap,pre-existing)**:`/`、`%`、`<<`、`>>` 不走 `__builtin_*_overflow` 实参位而是先发守卫(守卫语句只引用 RHS 且先于任何 LHS 引用——语句序确定地先求值 RHS;成功路径还多次重求值)→ 双 panic 时 cc 首行 = wb、tree/VM = wa(违反 panic 逐字对齐);`+ - *`/比较/`& \| ^` 不受影响 | P3 | **已修(v1.2.4,2026-11-27)**:emitBin checked 算术按源码序物化左右操作数(emitArgTmp;#90 同哲学),守卫/消息/正式运算只引用临时——每侧恰一次、跨编译器顺序稳定;消息经 fprintf 值实参零漂移;extern/ffi 操作数副作用按源码序单次(行为变化属修复面,如 `putchar(65)/putchar(66)` 输出 `BBAB0`→`AB0`);§115 v115.23–33(11 check,审查 MINOR 全修);1755→1767 项全绿(含 §116 本地 fixture 门槛);v58.11 指纹理由化重校准;独立审查 APPROVE-with-minor(MINOR-1 根因表述/用户可见面限定、MINOR-2 七算子+最强形态用例均落实) |
-| 93 | **比较/f64/位运算二元操作数求值序未规定(残余登记)**:`src/cbackend.js` 数值比较、f64 `+ - * /`、`& \| ^` 仍是单表达式(C 未规定操作数求值序);本机 gcc 16.2 实测左先(与 JS 一致,无观测分歧)——跨编译器确定性未闭合;与 #92 修复同族但不在 checked 算术面 | P3 | **登记未修**(v1.2.4 审查 NOTE-3;若物化,同 emitArgTmp 定式 + 消息零漂移 + BASE_C_SHA 重校准) |
-| 94 | **`<<=`/`>>=` 死分支(语法不支持但实现有分支)**:`src/parser.js` ASSIGN_OPS 无移位复合(实测 M2001);`src/cbackend.js` 白名单含 `<<=`/`>>=`(若可达 `op=s.op[0]='<'` → 误导性错误);`src/compiler.js` 通用路径 `BIN['<']=13`/`BIN['>']=15`——**若未来语法放开,VM 会静默发射比较指令**;`src/wasm.js` 注释已自认死分支 | P3 | **登记未修**(v1.2.4 审查 NOTE-4;建议三处一并删除死分支或加显式断言,单一事实来源) |
+| 84 | **worker wire Json 载荷丢根级 `__taint` 运行时污标**:spawn/join 与 serve 跨 worker 边界的 wire 序列化(interp.js `vToWire`/`wireToV`)json 分支未携带污标键(`t`)→ worker 侧根级 `__taint` 恢复失败 → 投影链(`get`/`as_str`)断污 → 下游污字节运算退 u8 fits 门 M4002 → join Err——污点机制跨 worker 边界静默失真(tree/VM 共享 interp 同形态)。发现于 rc.2 三轮审查(Json wire 分支,审查终修 2;同轮 2 BLOCKER 三路径不闭合与第四路径 read_bytes_range 漏改一并实测收口) | **P1** | **已修(v1.00.0-rc.2,c86af82)**:wire str/json/vec 三分支保标(`t` 键仅在污值出现)+ serve argWire 恒 t:1(载荷恒 Untrusted[Json] 硬约束)+ deepCopy `__taint` 透传;回归锁定 tests/run.mjs v112.29(spawn 递 Untrusted[Json] → worker 内 get/as_str/to_bytes[0]×1000 = 66000 → join Ok(1))三腿逐字;§112 共 29 check;**1685 项全绿** |
+| 85 | **cc 后端 &&/深嵌套值型 if 短路求值序差分(四引擎 gap,pre-existing)**:JS 引擎(tree/VM)对 `&&` 与值型 if 条件短路跳过的 panic 子表达式,cc(C 侧)仍求值——seed 39039 程序集(纯 i64 程序,深嵌套值型 if 条件 + && + NaN float cast 派生的近 i64::MIN 乘法溢出)cc 腿在 JS 短路跳过的位置求值并 panic → 引擎间分歧;git worktree HEAD 纯净副本逐字复现,与本批语言改动无关。发现于 rc.2(ADR-012 清单 12 生成器扩 tbytes 形态改变 rng 流,39039 程序集随之命中) | P2 | **已修(v1.02.1,2026-11-23)**:根因 = cbackend 表达式发射「文本三地址化」——`&&`/`||` 旧实现直接拼 `(L op R)` 文本,RHS 的检查/临时量语句在构造期被提升到外层,C 短路失效;**同族三缺陷一网打尽**(审查实测):①`&&`/`||` → 新 `emitLogical`(守卫块物化,R 语句严格落块内,L 恒求值一次,结果规范化 0/1;条件位/值位同口径)②match guard 提前求值 → `emitMatch` done 旗标顺序块(guard 仅模式命中且前序未命中时求值)③while 条件单次求值(依赖循环变量 → 死循环)→ `While` 语句化 `for(;;){cond; if(!c) break; body}`(continue 回条件重算);**种子 39039 恢复为验收种子**(v39 遮蔽注记撤销);§115 16 check(含审查回归 v115.13–16);1738→1742 项全绿;四种子(39039/44044/777/20261)×40 全 0 分歧;C1–C6 资格面零改动、panic 模板逐字未动 |
+| 86 | **fmt 对 `ExternFnDecl` 无分支 → `--write` 静默删除 extern 声明(数据丢失,P1)**:`ming fmt f.ming --write` 对 `extern "lib" fn a(...) -> T;` 整条声明静默删除,仅留其余项——与 v0.56 #36(契约丢弃)同族;pre-existing(v1.01.0 前全版本,tests 语料无 extern+fmt 组合故 CI 绿)。发现于 v1.2 S-4(示例 demo.ming 使用时) | **P1** | **已修(v1.02.0,2026-11-23)**:src/fmt.js 增加 externFn 渲染(库名 JSON 转义/参数/返回逐字保真,Ptr[mut u8] 与转义库名可往返);§114 v114.15 锁定两遍幂等与保真 |
+| 87 | **fmt `///` 文档注释每次 `--write` 翻倍复制(数据损坏,P1,pre-existing)**:源含 `///` 文档注释时,`fmt --write` 每跑一遍注释翻倍(2→4→8 行,且每轮多前导空格),`fmt --check` 对含 `///` 文件永不通过。根因:item() 的 flushComments 经 emitComment(c.doc)已输出 doc 注释,各渲染器又经 docs(it) 重发 it.docs 一遍(双重发射)。纯净 v1.01.0 HEAD(git archive)复现;本仓语料无 `///` 故 CI 绿。发现于 v1.2 S-4 独立审查(对外部语料实测) | **P1** | **已修(v1.02.0,2026-11-23)**:删除 fmt.js `docs()` 方法及全部 8 处调用(注释流 = parse() 同一 comments 列表,attachDocs 只是把同一批注释挂到节点,不存在仅 docs 可见的注释——零注释丢失);§114 v114.22 锁定两遍 --write 字节相等 + 文档行恰一次 + --check 绿 |
+| 88 | **cc `emitMatch` 无 guard 通配非末尾时臂序错误(四引擎 gap,P2,pre-existing)**:`match 5 { _ => 1, 5 => 2 }` tree/VM 输出 `1`(首臂命中),cc 输出 `2`——旧实现把无 guard 通配特判留到最后发射。发现于 v1.02.1 #85 独立审查(同族求值序缺陷) | P2 | **已修(v1.02.1,2026-11-23)**:无 guard 通配臂按源序参与 done 链(test=null 恒真臂),删 wildArm 特判,兜底 `if(!done)` 保持防御 panic;§115 v115.13 锁定 |
+| 89 | **cc `unwrap_or` 回退实参被 C 三元惰性跳过(四引擎 gap,P2,pre-existing)**:`Some(1).unwrap_or(boom())`(裸调用)/`unwrap_or(-m)`(i64::MIN 取负)——tree/VM panic M4002,cc 静默输出 1(C 三元对无语句文本实参惰性求值,而 JS 急切)。发现于 v1.02.1 #85 独立审查 | P2 | **已修(v1.02.1,2026-11-23)**:Option/Result 两处回退实参物化为临时(语句本已急切发射,只差文本层物化);§115 v115.16 锁定 |
+| 90 | **C 侧调用实参求值序未规定(四引擎 gap,pre-existing)**:`take(fa(), fb())` 两者都 panic 时,gcc x86-64 实参右→左、JS 左→右 → 首条 panic 消息行不同(退出码同 101,违反"panic 逐字对齐"口径);同族实测发散形态:方法实参/`Map.set` 混合载体/str 比较与拼接 helper/多实参部分 panic/嵌套调用。 | P3 | **已修(v1.02.2,2026-11-26)**:`emitArgTmp`(=newTmp(emitExpr))全调用面按源码序物化——用户/方法(Ptr·str·Vec·Map 各族)/内置构造器(std.math·std.mem·Some/Ok/Err)/extern fn/比较与运行时帮手(str_eq·str_cmp·str_cat·vec_get·map_index·vec_set·map_set);非 Ident 接收者先于实参;mut Vec/Map 深拷贝顺序与 tree `args.map(deepCopy(evalExpr))` 同序;§115 v115.17–22(审查 m1 修正为 wa()/wb() 异行判别形态);1748 项全绿;v58.11 C 指纹理由化重校准(独立复算差异仅临时量,markers 不减);**剩余面枚举**:二元操作数 `+ - *`/比较/`& | ^` 本机左→右一致,`/ % << >>` 见 #92;`ming_cstr` 多 str 实参转换顺序(纯分配,唯一可见路径=OOM 消息恒定,不可观察);asm `in` 操作数(v0.74 已登记无副作用面) |
+| 91 | **checked 算术守卫操作数文本重求值(部分收口)**:`emitCheckedS` 守卫在成功路径多次重求值操作数文本(实测 `fa()/fb()` 中 `m1()` 曾出现 3 次);`<<`/`>>` 守卫同款;`print` 的 str 返回调用整体被复制两份(printf 宽度+内容两次调用,n2)。 | P3 | **算术/移位面已修(v1.02.4)**:#92 物化后每侧恰求值一次(emit-c 七算子断言 calls=2,§115 v115.32);**print 面维持登记未修**;同族追加登记:MapLit 键在 C 发射面求值两次（cbackend:385 `m0().p`/`m0().n`;v1.02.5 审查 NOTE-1 实测,eligible 纯函数不可观察）——纯 eligible 函数不可观察,活风险为性能与未来 extern 语义 |
+| 92 | **二元操作数 `wa() / wb()` 守卫先求值右操作数(四引擎 gap,pre-existing)**:`/`、`%`、`<<`、`>>` 不走 `__builtin_*_overflow` 实参位而是先发守卫(守卫语句只引用 RHS 且先于任何 LHS 引用——语句序确定地先求值 RHS;成功路径还多次重求值)→ 双 panic 时 cc 首行 = wb、tree/VM = wa(违反 panic 逐字对齐);`+ - *`/比较/`& \| ^` 不受影响 | P3 | **已修(v1.02.4,2026-11-27)**:emitBin checked 算术按源码序物化左右操作数(emitArgTmp;#90 同哲学),守卫/消息/正式运算只引用临时——每侧恰一次、跨编译器顺序稳定;消息经 fprintf 值实参零漂移;extern/ffi 操作数副作用按源码序单次(行为变化属修复面,如 `putchar(65)/putchar(66)` 输出 `BBAB0`→`AB0`);§115 v115.23–33(11 check,审查 MINOR 全修);1755→1767 项全绿(含 §116 本地 fixture 门槛);v58.11 指纹理由化重校准;独立审查 APPROVE-with-minor(MINOR-1 根因表述/用户可见面限定、MINOR-2 七算子+最强形态用例均落实) |
+| 93 | **比较/f64/位运算二元操作数求值序未规定(残余登记)**:`src/cbackend.js` 数值比较、f64 `+ - * /`、`& \| ^` 仍是单表达式(C 未规定操作数求值序);本机 gcc 16.2 实测左先(与 JS 一致,无观测分歧)——跨编译器确定性未闭合;与 #92 修复同族但不在 checked 算术面 | P3 | **登记未修**(v1.02.4 审查 NOTE-3;若物化,同 emitArgTmp 定式 + 消息零漂移 + BASE_C_SHA 重校准) |
+| 94 | **`<<=`/`>>=` 死分支(语法不支持但实现有分支)**:`src/parser.js` ASSIGN_OPS 无移位复合(实测 M2001);`src/cbackend.js` 白名单含 `<<=`/`>>=`(若可达 `op=s.op[0]='<'` → 误导性错误);`src/compiler.js` 通用路径 `BIN['<']=13`/`BIN['>']=15`——**若未来语法放开,VM 会静默发射比较指令**;`src/wasm.js` 注释已自认死分支 | P3 | **登记未修**(v1.02.4 审查 NOTE-4;建议三处一并删除死分支或加显式断言,单一事实来源) |
 
 ### 新登记(2026-11-27,工具批合并审查 NOTE-4/5/6;登记不修)
 

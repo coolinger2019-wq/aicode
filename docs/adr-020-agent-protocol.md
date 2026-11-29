@@ -1,6 +1,6 @@
 # ADR-020: Ming Agent 原生协议——LSP 之上的四个 Agent 方法（roadmap §6.1）
 
-> **状态**:**已裁决 go（架构师，2026-11-28，维护者 standing workflow 视为点名；P1 6.1 准入已达成——ADR-017）**。版本 v1.8.0（minor）。
+> **状态**:**已裁决 go（架构师，2026-11-28，维护者 standing workflow 视为点名；P1 6.1 准入已达成——ADR-017）**。版本 v1.08.0（minor）。
 > **来源**：roadmap §6.1（P1 准入达成后启动）；§4.27 P1 解锁登记。
 > **关联**：src/lsp.js（stdio JSON-RPC,字节分帧 v0.58）、--json 诊断协议、--proof-report（v0.52/v1.1 义务追溯字段）、docs/proof-protocol.md、examples/consumers/（消费套件先例）。
 

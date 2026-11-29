@@ -1,6 +1,6 @@
 # ADR-021: 参数化效果 MVP——`fs` 路径授权（roadmap §6.2 第一片）
 
-> **状态**:**已裁决 go（架构师，2026-11-29，维护者 standing workflow 视为点名；P1 6.2 准入达成——ADR-017）**。版本 v1.9.0（minor，additive 语言面）。MVP = `fs` 单效果带路径授权参数；net/exec 参数与 C/WASM 运行时强制 = 后续批次登记。
+> **状态**:**已裁决 go（架构师，2026-11-29，维护者 standing workflow 视为点名；P1 6.2 准入达成——ADR-017）**。版本 v1.09.0（minor，additive 语言面）。MVP = `fs` 单效果带路径授权参数；net/exec 参数与 C/WASM 运行时强制 = 后续批次登记。
 > **来源**：roadmap §6.2（P1 准入达成后启动；"至少在 C 后端和 WASM 宿主中实现 fs 参数的范围检查"——本批先交付 tree/VM,C/WASM 登记 batch 2）；§4.27 P1 解锁。
 > **关联**：ADR-016/018/019/020 先例纪律（裁决先行/确定性/诚实边界）；src/parser.js:428（with 解析）；src/interp.js fs switch（1938–2081,运行时单点）；诊断 M3054/M3055（空号已核）。
 

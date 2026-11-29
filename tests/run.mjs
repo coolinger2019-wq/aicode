@@ -1477,7 +1477,7 @@ secBegin('31');
   const rrb = runMing(['run', rb]);
   check('v31:read_bytes 缺文件 Err', rrb.code === 0 && rrb.stdout === 'err-ok\n', rrb.stderr.slice(0, 150));
 
-  // v1.0.0-rc.2 校准(ADR-012 清单 1,负例翻正理由化):v0.77 的"污字节下标读拒绝 M3020"
+  // v1.00.0-rc.2 校准(ADR-012 清单 1,负例翻正理由化):v0.77 的"污字节下标读拒绝 M3020"
   // 负例随元素读解锁翻转——读取不构成洗白出口("校验 ≠ 净化"),v[i] 现产出 Untrusted[i64]
   // (运行时擦除,与净 Vec 同一求值路径);元素消费面语义由 §112 全表接管,本位保留
   // "下标读合法 + 越界 panic 同轨"的最小正例锚(0x00 → str(0) = "0")。
@@ -2053,14 +2053,14 @@ secBegin('34b');
   }
 
   // 模糊器 v0.39 快速档(新形态:f64+math/match/loop/Option/Vec/str 方法)。
-  // v1.0.0-rc.2 曾因生成器扩污字节形态(tbytes)改变 rng 流,新 seed 39039 程序集命中
+  // v1.00.0-rc.2 曾因生成器扩污字节形态(tbytes)改变 rng 流,新 seed 39039 程序集命中
   // 一个**既有 C 后端缺陷**(纯 i64:深嵌套值型 if 条件 + && + NaN float cast 派生的
   // 近 i64::MIN 乘法溢出——cc 在 JS 短路跳过的位置求值 panic 子表达式;plan §5.1 #85),
-  // 临时重钉为标准验收种子 44044。v1.2.1 #85 修复(emitLogical 守卫块 / match guard
+  // 临时重钉为标准验收种子 44044。v1.02.1 #85 修复(emitLogical 守卫块 / match guard
   // 惰性 / while 条件语句化)后**恢复原种子 39039**:实测 40/40 程序 0 分歧(含 C 腿;
   // 专项回归见 §115)。标准验收种子集 44044/777/20261 的快速档按文档手动跑。
   const fuzz39 = spawnSync(process.execPath, [path.join(ROOT, 'tests', 'fuzz.mjs'), '--count', '40', '--seed', '39039'], { encoding: 'utf8', cwd: ROOT, timeout: 300000 });
-  check('v39:模糊器加深形态(40 程序一致;v1.2.1 #85 修复后种子恢复原 39039)',
+  check('v39:模糊器加深形态(40 程序一致;v1.02.1 #85 修复后种子恢复原 39039)',
     fuzz39.status === 0 && /分歧 0/.test(fuzz39.stdout ?? ''), 'code=' + fuzz39.status + ' tail=' + (fuzz39.stdout ?? '').slice(-150));
 }
 
@@ -2454,7 +2454,7 @@ secBegin('39');
 
   // 5) 模糊器快档
   const fuzz44 = spawnSync(process.execPath, [path.join(ROOT, 'tests', 'fuzz.mjs'), '--count', '40', '--seed', '44044'], { encoding: 'utf8', cwd: ROOT, timeout: 300000 });
-  // v1.2.3(R-17 审查 MINOR-2):强制短路形态能力必须有失败门槛——生成器注入失效时
+  // v1.02.3(R-17 审查 MINOR-2):强制短路形态能力必须有失败门槛——生成器注入失效时
   // sideStats 仅 stderr 警告,套件不得静默全绿。默认档须有注入、--side-prob 0 须为 0 处。
   const fuzz44off = spawnSync(process.execPath, [path.join(ROOT, 'tests', 'fuzz.mjs'), '--count', '4', '--seed', '44044', '--side-prob', '0'], { encoding: 'utf8', cwd: ROOT, timeout: 120000 });
   check('v44:模糊器快档(40 程序多后端一致;R-17 强制短路形态门槛:默认档 >0 处 / --side-prob 0 恰 0 处)',
@@ -4648,7 +4648,7 @@ secBegin('58');
   // v0.83 再校准(c18cc21f… → d60e3c89…):#58 收口——ming_vec_set 写 flavor 去"(用 .get(i)
   // 返回 Option)"读后缀(interp.js:889 单一事实;读 flavor ming_vec_get 保持后缀)。
   // 运行时助手是静态前导文本,指纹随合法语义统一变化;markers 与 cc==VM 两断言不受影响。
-  const BASE_C_SHA = '8119f5de9454e774d24a99d25b93a59e08d62b984fe70eeae6a661877686d6e4'; /* v1.2.5 #93 重校准理由化:数值/bool 比较、f64 四则、位运算(& | ^)按源码序物化两侧操作数(emitBin/emitCond→emitArgTmp;C 不规定同语句子表达式求值序)——本夹具 `1.5 + 2.0` 新增两条 f64 操作数临时声明(逐字 diff 仅此:__t13=1.5/__t14=2.0,其后的 str 临时编号顺移 __t15..__t17;纯净副本(git archive HEAD 723552e)归一化 C diff 逐字核对,无其他改动),markers 与 cc==VM 两断言不减。原值 d1d1821a31d488fa26628ec1832a87b787ce9ea444bc44b7bcb2efe9b325fcd3(v1.2.4 #92 checked 算术物化;更早 701c1cd3… v1.2.2 #90 实参物化、d8623cd9… v0.92 负零归一) */
+  const BASE_C_SHA = '8119f5de9454e774d24a99d25b93a59e08d62b984fe70eeae6a661877686d6e4'; /* v1.02.5 #93 重校准理由化:数值/bool 比较、f64 四则、位运算(& | ^)按源码序物化两侧操作数(emitBin/emitCond→emitArgTmp;C 不规定同语句子表达式求值序)——本夹具 `1.5 + 2.0` 新增两条 f64 操作数临时声明(逐字 diff 仅此:__t13=1.5/__t14=2.0,其后的 str 临时编号顺移 __t15..__t17;纯净副本(git archive HEAD 723552e)归一化 C diff 逐字核对,无其他改动),markers 与 cc==VM 两断言不减。原值 d1d1821a31d488fa26628ec1832a87b787ce9ea444bc44b7bcb2efe9b325fcd3(v1.02.4 #92 checked 算术物化;更早 701c1cd3… v1.02.2 #90 实参物化、d8623cd9… v0.92 负零归一) */
   if (hasCC58) {
     const baseC = ccRun58(baseU, path.join(dir, 'c5-baseline-run'));
     check('v58.11:既有 C 输出不变抽查(非 unsafe 程序不发射 ming_mem_alloc/std.mem;cc 输出与 VM 逐字一致;渲染 C 指纹逐字节不变)',
@@ -10761,7 +10761,7 @@ secBegin('65');
   // v65.22 `as` 洗白禁面 + 载体禁面(M3050 锁码):白名单方法结果经 as 数值位 OK;
   // 直接 u as str / u as i64 → M3050(洗白通道关闭,污载体不受 ADR-012 污标量代数影响);
   // Untrusted[Untrusted[str]] 声明 → M3050(嵌套仍拒,扩载体不得静默)。
-  // v1.0.0-rc.2(ADR-012 清单 3):Untrusted[i64] 载体随污标量白名单 +i64 翻转为正例(下方)。
+  // v1.00.0-rc.2(ADR-012 清单 3):Untrusted[i64] 载体随污标量白名单 +i64 翻转为正例(下方)。
   {
     const fWl = m65('k22a_as_whitelist.ming', [
       'use std.unstr;',
@@ -10800,7 +10800,7 @@ secBegin('65');
       'fn main() {',
       '}',
     ].join('\n'));
-    // v1.0.0-rc.2 校准(ADR-012 清单 3,负例翻正理由化):v0.61 的"Untrusted[i64] 载体禁面
+    // v1.00.0-rc.2 校准(ADR-012 清单 3,负例翻正理由化):v0.61 的"Untrusted[i64] 载体禁面
     // M3050(载体 v1 仅 str)"随污标量载体白名单 +i64 翻转——污标量可声明才能过 helper
     // 签名(元素读/算术衍生的承接位);翻转为正例(check exit 0)。嵌套 Untrusted[Untrusted[str]]
     // 负例维持 M3050 不动(嵌套仍拒)。
@@ -16530,10 +16530,10 @@ secBegin('78');
       `exit=${res.code} json=${res.j !== null} M4005=${m.length} codes=${codes78(res).join(',')} 裸崩=${crash78(res)}`);
   }
 
-  // ---- v78.6:合法面不误伤——全部 examples + tools check exit 0(40 文件冒烟;v0.79 工具 12→14;v1.4.2 工具 14→17;v1.5.0 工具 17→18;v1.9.0 参数化效果批 examples 20→22:+fs_effect_demo/fs_effect_demo_denied——denied 语料是运行时 M3054 演示,check 面 exit 0 合法)----
+  // ---- v78.6:合法面不误伤——全部 examples + tools check exit 0(40 文件冒烟;v0.79 工具 12→14;v1.04.2 工具 14→17;v1.05.0 工具 17→18;v1.09.0 参数化效果批 examples 20→22:+fs_effect_demo/fs_effect_demo_denied——denied 语料是运行时 M3054 演示,check 面 exit 0 合法)----
   {
     // 合法程序各域嵌套深度个位数~低两位,守卫阈值 450/950/1450/2000 远离;改前基线同。
-    // 本条同时锁"examples(22)+ 自举工具(18)= 40 文件"两个面(v1.4.2:certverify/treehash/semver;v1.5.0:moltbook;v1.9.0:+2 fs 效果演示)。
+    // 本条同时锁"examples(22)+ 自举工具(18)= 40 文件"两个面(v1.04.2:certverify/treehash/semver;v1.05.0:moltbook;v1.09.0:+2 fs 效果演示)。
     const dirs = ['examples', 'tools'];
     const files = [];
     for (const d of dirs) {
@@ -17011,7 +17011,7 @@ secBegin('79');
     const runs = runAll80(f80);
     check('v80.2:read_bytes → Untrusted[Vec[u8]] 标污(清单 3)——len/is_empty 白名单消费三引擎逐字(3/nonempty)',
       same80(runs, '3\nnonempty\n'), fmtRuns80(runs));
-    // v1.0.0-rc.2 校准(ADR-012 清单 1,负例翻正理由化):v80.2 的"污字节下标读 → M3020"
+    // v1.00.0-rc.2 校准(ADR-012 清单 1,负例翻正理由化):v80.2 的"污字节下标读 → M3020"
     // 随元素读解锁翻转(理由同 §31 位——读取不构成洗白出口;污点在标量上保污,越界
     // M4003 同轨)。翻转后本位锁定:污下标读进比较(净 bool 出)三引擎逐字合法。
     const neg = m80('v80_2_readbytes_neg.ming', [
@@ -19853,7 +19853,7 @@ secBegin('89');
     const r6 = run89(['run', tool89('mingkit.ming'), '--', 'replace', kf, 'nope', 'X']);
     const ef = path.join(dir89, 'edit89.txt');
     const r7 = run89(['run', tool89('edit.ming'), '--', 'set', ef, '99', 'x']);
-    check('v89.9d:json_query/mingkit/edit 错误文本逐字——键不存在(含该层实际键提示,v1.4.2 审计)/未找到目标串(0 处)/行号超出范围(嵌参回显)',
+    check('v89.9d:json_query/mingkit/edit 错误文本逐字——键不存在(含该层实际键提示,v1.04.2 审计)/未找到目标串(0 处)/行号超出范围(嵌参回显)',
       r5.code === 1 && r5.stderr === 'json_query: 键不存在: nope(路径 nope;该层实际键: name, v, servers)\n'
       && r6.code === 1 && r6.stderr === 'mingkit: 未找到目标串(0 处): nope\n'
       && r7.code === 1 && r7.stderr === 'edit: 行号超出范围(99,实际 3 行)\n',
@@ -26680,7 +26680,7 @@ secBegin('111');
   //      函数名;四个 token 均不出现在任何字符串字面量中,剥注释不影响判定);
   //      captureEnvFor 单一路径(创建点 e.body/复制点 v.body 两调用位)。
   {
-    // v1.9.0 修订(§123 批):改对原文扫描(不再剥注释)。根因:参数化效果批(ADR-021)后
+    // v1.09.0 修订(§123 批):改对原文扫描(不再剥注释)。根因:参数化效果批(ADR-021)后
     // interp.js 的 fs 授权公式**代码内**含 '/**' 与 '/*' 字符串字面量(src/interp.js:957-958),
     // 任何块注释剥法都会把字面量里的 "/*" 误认块注释起点,吞掉其后 ~4 万字符(含
     // captureEnvFor 创建点调用位)→ v111.15 假失败(先剥行注释的中间方案同样被代码内字面量
@@ -26960,7 +26960,7 @@ secBegin('111');
   }
 }
 
-// ===================== 112. v1.0.0-rc.2:R-6 G8 污字节消费通道(ADR-012 清单 1–7/9)=====================
+// ===================== 112. v1.00.0-rc.2:R-6 G8 污字节消费通道(ADR-012 清单 1–7/9)=====================
 // 覆盖矩阵:元素读双形态(清单 1)/算术位运算 11 算符×污污·污净·净污三向(清单 4)/
 // 比较六符放宽(清单 5)/unpack 载体感知槽(清单 6)/to_hex 双载体(清单 7)/洗白负例
 // 全表(清单 9 + 义务 5/6)/M3013 宽度门禁(§4.2)/复合赋值两向(义务 7)/签名声明
@@ -27836,7 +27836,7 @@ secBegin('113');
   // v113.3 未知取值拒绝(空格形式 + 等号形式):不静默,exit 1,不输出脚本
   const r113u1 = runMing(['check', okF, '--proof-format', 'json']);
   const r113u2 = runMing(['check', okF, '--proof-format=json']);
-  check('v113.3:未知取值拒绝(--proof-format json / =json 两形式)——exit 1 + stderr 具名(消息同时列出 smt-lib 与 cert;v1.3.0 取值扩展)+ 无脚本输出',
+  check('v113.3:未知取值拒绝(--proof-format json / =json 两形式)——exit 1 + stderr 具名(消息同时列出 smt-lib 与 cert;v1.03.0 取值扩展)+ 无脚本输出',
     r113u1.code === 1 && r113u1.stderr.includes('--proof-format 仅支持 "smt-lib" 或 "cert"') && r113u1.stderr.includes('"json"') && !r113u1.stdout.includes('set-logic')
     && r113u2.code === 1 && r113u2.stderr.includes('仅支持 "smt-lib" 或 "cert"') && r113u2.stderr.includes('"json"'),
     `space=${r113u1.code}/${JSON.stringify(r113u1.stderr.slice(0, 80))} eq=${r113u2.code}/${JSON.stringify(r113u2.stderr.slice(0, 80))}`);
@@ -28003,7 +28003,7 @@ secBegin('113');
     && r113ls.code === 1 && r113ls.stdout.includes(REFUTED_113) && smtStruct113(r113ls.stdout) === 2 && lsM3045,
     `us=${r113us.code}/${r113us.stdout.includes('(declare-const __v Int)')} ml=${r113ml.code}/${mlLinesOk}/${r113ml.stdout.includes('索引 n + 1(scope: body)')} ls=${r113ls.code}/${r113ls.stdout.includes(REFUTED_113)}/${lsM3045}`);
 
-  // ==================== v1.2.6 R-20:provenance manifest(ADR-013)====================
+  // ==================== v1.02.6 R-20:provenance manifest(ADR-013)====================
   // sidecar 确定性出处清单:旗标组合(缺 --proof-format / 缺值 / `-` 拒绝并给替代指引)/
   // 字段形状与固定序/solver 恒 null/义务 id 与内部判定原值(与 --proof-report 聚合一致)/
   // 确定性双跑逐字节/pass_hash 独立复算(含作用域敏感度)/sources sha256 独立复算
@@ -28016,7 +28016,7 @@ secBegin('113');
   const manifestPath113 = path.join(dir113, 'mixed.manifest.json');
   const prevManifest113 = path.join(dir113, 'mixed.manifest.prev.json');
 
-  // v113.20 旗标组合:缺 --proof-format(空格/= 两形式)→ exit 1 具名(v1.3.1:消息列出
+  // v113.20 旗标组合:缺 --proof-format(空格/= 两形式)→ exit 1 具名(v1.03.1:消息列出
   // smt-lib 与 cert 两取值——manifest v2 放开 cert);缺值 → 解析层"需要一个值";
   // `-`(空格/= 两形式)→ exit 1 具名 + 替代指引(写文件),零工件输出、零 manifest 落盘。
   const rMnoFmt = runMing(['check', okF, '--proof-manifest', manifestPath113]);
@@ -28168,7 +28168,7 @@ secBegin('113');
     && baseText.stdout === '' && !baseText.stderr.includes('provenance manifest'),
     `same=${JSON.stringify(jM?.proof_manifest) === JSON.stringify(m)} additiveRaw=${additiveRaw113} twice=${baseJson1.stdout === baseJson2.stdout} leak=${baseJson1.stdout.includes('proof_manifest')}/${baseText.stderr.includes('provenance manifest')}`);
 
-  // v113.26 项目模式(审查 MAJOR-1;v1.3.1 v2 语义更新):裸 check + ming.toml 时 sources.file
+  // v113.26 项目模式(审查 MAJOR-1;v1.03.1 v2 语义更新):裸 check + ming.toml 时 sources.file
   // 必须是项目相对路径(相对 ming.toml 所在目录);**v1 面(除 artifacts 外全部字段)在两个不同
   // 临时根下逐字节相同**;同一根重跑 manifest 逐字节相同(v2 的权威确定性口径)。
   // 已知例外(§4.5 v2 / §3.3 传导):脚本文件分节在项目模式沿用入口解析路径(绝对),而 v2 的
@@ -28247,7 +28247,7 @@ secBegin('113');
   // v113.29 同名跨目录重复 id 的登记性断言(NOTE-3;记录后续版本候选,不阻断):§2.3 口径下
   // 不同模块可有同名 vc:f:1——manifest 无 file 字段消歧,消费者按 obligations 序对照脚本
   // 文件分节;sources 提供文件清单。当前行为锁定,消歧方案 = 后续版本候选(id 携带文件限定;
-  // v1.3.1 的 manifest v2 已用于 artifacts 证书指纹绑定,本项未随 v2 交付)。
+  // v1.03.1 的 manifest v2 已用于 artifacts 证书指纹绑定,本项未随 v2 交付)。
   const dupSrc113 = [
     'fn f(buf: Vec[i64], i: i64) -> i64 requires i >= 0 && i < buf.len() {',
     '    return buf[i];',
@@ -28268,14 +28268,14 @@ secBegin('113');
   let mDup113 = null, jDup113 = null;
   try { mDup113 = JSON.parse(fs.readFileSync(dupMan113, 'utf8')); jDup113 = JSON.parse(rDup113.stdout); } catch { /* 下方具名失败 */ }
   const dupIds113 = (mDup113?.obligations ?? []).map((o) => o.id);
-  check('v113.29:同名跨目录重复 id 登记(NOTE-3)——两目录各含 f.ming(fn f)时 obligations 为 ["vc:f:1","vc:f:1"](§2.3 跨模块消歧靠 file/脚本分节,manifest 无 file 字段;后续版本候选:条目携带文件限定——v1.3.1 的 v2 已用于 artifacts,本项未随 v2 交付),sources 2 条、脚本 2 个文件分节',
+  check('v113.29:同名跨目录重复 id 登记(NOTE-3)——两目录各含 f.ming(fn f)时 obligations 为 ["vc:f:1","vc:f:1"](§2.3 跨模块消歧靠 file/脚本分节,manifest 无 file 字段;后续版本候选:条目携带文件限定——v1.03.1 的 v2 已用于 artifacts,本项未随 v2 交付),sources 2 条、脚本 2 个文件分节',
     rDup113.code === 0 && dupIds113.length === 2 && dupIds113[0] === 'vc:f:1' && dupIds113[1] === 'vc:f:1'
     && mDup113?.collection?.sources?.length === 2
     && (jDup113?.proof_smt?.match(/; ===== 文件:/g) ?? []).length === 2
     && mDup113.collection.sources[0].file !== mDup113.collection.sources[1].file,
     `code=${rDup113.code} ids=${JSON.stringify(dupIds113)} src=${mDup113?.collection?.sources?.length} sections=${(jDup113?.proof_smt?.match(/; ===== 文件:/g) ?? []).length}`);
 
-  // ==================== v1.3.1:manifest v2(证书指纹绑定,ADR-013 §6 / ADR-014 §9 U8)====================
+  // ==================== v1.03.1:manifest v2(证书指纹绑定,ADR-013 §6 / ADR-014 §9 U8)====================
   // v2 = v1 的 8 键原序 + **末尾** artifacts(manifest_format 升 2;字段只增不改);
   // artifacts 绑定"manifest ↔ 该次导出实际产出的工件文本字节"(键序 smt_lib_sha256 →
   // cert_sha256,各自存在才输出);smt 模式 obligations 条目形状与 v1 逐字节相同;
@@ -28401,14 +28401,14 @@ secBegin('113');
   const v1View113 = { ...(mHashText113 ?? {}) };
   delete v1View113.artifacts;
   const protoText113 = fs.readFileSync(path.join(ROOT, 'docs', 'proof-protocol.md'), 'utf8');
-  check('v113.34:v1→v2 兼容锚点——删掉 artifacts 后顶层恰为 v1 的 8 键且原序(v2 字段只增不改);协议头部含 "v1.3.1 manifest v2" 与 "schema v2(v1→v2,§4.5)"(M1 防头部漂移);§4.5 含兼容句("v2 = v1"/"字段只增不改"/严格校验 manifest_format === 1 的预期口径)',
+  check('v113.34:v1→v2 兼容锚点——删掉 artifacts 后顶层恰为 v1 的 8 键且原序(v2 字段只增不改);协议头部含 "v1.03.1 manifest v2" 与 "schema v2(v1→v2,§4.5)"(M1 防头部漂移);§4.5 含兼容句("v2 = v1"/"字段只增不改"/严格校验 manifest_format === 1 的预期口径)',
     JSON.stringify(Object.keys(v1View113)) === JSON.stringify(wantTop113.slice(0, 8))
     && protoText113.includes('v2 = v1')
     && protoText113.includes('字段只增不改')
-    && protoText113.includes('v1.3.1 manifest v2')
+    && protoText113.includes('v1.03.1 manifest v2')
     && protoText113.includes('schema v2(v1→v2,§4.5)')
     && protoText113.includes('manifest_format === 1'),
-    `keys=${JSON.stringify(Object.keys(v1View113))} doc=${protoText113.includes('v2 = v1')}/${protoText113.includes('字段只增不改')}/${protoText113.includes('v1.3.1 manifest v2')}/${protoText113.includes('schema v2(v1→v2,§4.5)')}/${protoText113.includes('manifest_format === 1')}`);
+    `keys=${JSON.stringify(Object.keys(v1View113))} doc=${protoText113.includes('v2 = v1')}/${protoText113.includes('字段只增不改')}/${protoText113.includes('v1.03.1 manifest v2')}/${protoText113.includes('schema v2(v1→v2,§4.5)')}/${protoText113.includes('manifest_format === 1')}`);
 
   // v113.35 cert 视图的 vacuous:true 锁定(空区间 0..0:eff 自身矛盾)——proven 两方向
   // has_cert:true + uses_goal:false + vacuous:true + reason:null,与证书文本 `; uses_goal: false`
@@ -28850,7 +28850,7 @@ secBegin('114');
     && r114dfc.code === 0,
     `code=${r114df1.code}/${r114df2.code} docs=${cnt(t114df2, '/// 文档行一')} check=${r114dfc.code} same=${t114df1 === t114df2}`);
 
-  // ---- v1.2.3 R-18:`.mingi` 桩携带效果/污点签名(v114.23–v114.28)----
+  // ---- v1.02.3 R-18:`.mingi` 桩携带效果/污点签名(v114.23–v114.28)----
   // 效果面 = 元数据(@effects → effects 行;未知名逐名丢弃 + note);污点面 = @taint →
   // Untrusted[str](载体等价参与既有核对);格式版本 2(解析器仍读 1)。
 
@@ -29572,13 +29572,13 @@ secBegin('114');
     `platform=${process.platform} code=${r114s5v.code} parse=${j114s5v !== null} winStrict=${winStrict114} tolerant=${tolerant114} stderr=${JSON.stringify(r114s5v.stderr.slice(0, 100))} contracts=${JSON.stringify(j114s5v?.stub_contract?.contracts)}`);
 }
 
-// ===================== §115 #85:cc 短路求值序(&&/|| + 值型 if / match guard / while 条件;v1.2.1)====================
+// ===================== §115 #85:cc 短路求值序(&&/|| + 值型 if / match guard / while 条件;v1.02.1)====================
 // 缺陷(plan §5.1 #85,pre-existing 四引擎 gap):JS 引擎(tree/VM)对 && 与值型 if 条件中
 // 短路跳过的 panic 子表达式不求值;cc(C 侧)仍求值。原始命中 = seed 39039 程序集(纯 i64:
 // 深嵌套值型 if 条件 + && + NaN float cast 派生的近 i64::MIN 乘法溢出)——cc 腿在 JS 短路
 // 跳过的位置求值并 panic M4002。根因 = cbackend 表达式发射的三地址化:checked 算术/值型 if
 // 以**语句**形式提升到当前语句位,`(L && R)` 的 C 短路救不了已提升的 R 语句。
-// 修复(v1.2.1):emitLogical(物化 i64 临时量 + C if/else 守卫块,R 语句严格落在守卫块内)+
+// 修复(v1.02.1):emitLogical(物化 i64 临时量 + C if/else 守卫块,R 语句严格落在守卫块内)+
 // match guard 惰性(done 旗标顺序块)+ while 条件语句化(for(;;){ cond stmts; if(!c) break; })
 // ——后者是 && 物化后 while 条件只求值一次的必然配套(全引擎每轮求值)。
 // 差分口径:stdout/退出码全等 + panic stderr 首行逐字(AGENTS §9:cc 只复刻 panic 首行)。
@@ -29881,7 +29881,7 @@ secBegin('115');
       `${fmtLegs115(ra)} | ${fmtLegs115(rb)}`);
   }
 
-  // ---- 2026-11-26 v1.2.2 #90:调用实参求值序(plan §5.1)----
+  // ---- 2026-11-26 v1.02.2 #90:调用实参求值序(plan §5.1)----
   // 缺陷(登记形态):C 标准不规定函数实参求值顺序——本机 gcc x86-64 实测右→左;两个实参
   // 都 panic 时 cc 的首条 panic 行与 tree/VM(源码序左→右)相反(退出码同为 101,违反
   // AGENTS §9 "panic 逐字对齐"口径)。二元操作数实测左→右与 JS 一致(非问题面,本批不动)。
@@ -29973,7 +29973,7 @@ secBegin('115');
       fmtLegs115(r));
   }
 
-  // ---- v115.23+ #92(v1.2.4):`/ % << >>` 守卫先求值右操作数(四引擎 gap,pre-existing)----
+  // ---- v115.23+ #92(v1.02.4):`/ % << >>` 守卫先求值右操作数(四引擎 gap,pre-existing)----
   // 缺陷形态:四算子不走 __builtin_*_overflow 实参位,发射文本是"守卫 + 正式运算"多次
   // 引用操作数文本(C 不规定求值序;gcc x86-64 实测守卫 `(b == 0LL)`/`(b < 0 || b >= 64)`
   // 先求值 RHS)→ wa()/wb() 双 panic 时 cc 首行 = wb(第 2 行),tree/VM = wa(第 1 行);
@@ -30102,8 +30102,8 @@ secBegin('115');
       fmtLegs115(r));
   }
 
-  // ---- v115.34+ #93(v1.2.5,plan §5.1):数值/bool 比较、f64 `+ - * /`、`& | ^` 的操作数求值序 ----
-  // 缺陷(残余登记,v1.2.4 审查 NOTE-3):三类二元运算仍发射为单条 C 表达式,C 标准不规定
+  // ---- v115.34+ #93(v1.02.5,plan §5.1):数值/bool 比较、f64 `+ - * /`、`& | ^` 的操作数求值序 ----
+  // 缺陷(残余登记,v1.02.4 审查 NOTE-3):三类二元运算仍发射为单条 C 表达式,C 标准不规定
   // 同语句子表达式求值序。**观测面经审查 MINOR-2 修正**:同码双 panic 形态(v115.34–36)
   // 本机 gcc 16.2 修复前也通过(恰好左→右);但 RHS 含 checked 算术的比较形态(v115.37)
   // 在修复前即可观测分歧(HEAD cc 报 RHS 守卫 M4004、tree/VM 报左 M4003);跨编译器确定性
@@ -30246,7 +30246,7 @@ secBegin('115');
       okAll93, 'results=' + JSON.stringify(results));
   }
 
-  // ---- v115.40 #94(v1.2.5,plan §5.1):`<<=`/`>>=` 死分支收口 ----
+  // ---- v115.40 #94(v1.02.5,plan §5.1):`<<=`/`>>=` 死分支收口 ----
   // parser.js ASSIGN_OPS 不含移位复合(词法 OPS2 把 `<<=` 拆成 `<<` + `=` → RHS 起始 `=`
   // → M2001),Assign 节点不可达;cbackend/wasm 白名单与 compiler 通用路径的移位分支是
   // 死代码——compiler 侧 BIN['<']=13/BIN['>']=15 若被未来语法误触会静默发射比较指令。
@@ -30338,13 +30338,13 @@ secBegin('116');
 }
 
 
-// ===================== §117 S-3a:自产线性(负环/Farkas 型)证书(v1.3.0,ADR-014 §6.2)====================
+// ===================== §117 S-3a:自产线性(负环/Farkas 型)证书(v1.03.0,ADR-014 §6.2)====================
 secBegin('117');
 {
   // 证书 = 判定阶段负环的直接视图:`Σ λ_i c_i = 0`(逐变量)且 `Σ λ_i K_i < 0`。
   // 面覆盖:旗标值矩阵(新增 cert 取值 / 未知值具名)、文本形状、proven/loop/vacuous/常量矛盾/
   // 不可线性化/保留字符号面、uses_goal 与 vacuous 两字段独立、`--json` additive `proof_cert`、
-  // 无旗标零变化、`--proof-manifest` 与 cert 同用(v1.3.1 manifest v2 放开 + 证书指纹绑定)、
+  // 无旗标零变化、`--proof-manifest` 与 cert 同用(v1.03.1 manifest v2 放开 + 证书指纹绑定)、
   // `--proof-report` 并存、多文件分节(含**同名
   // vc:<fn>:<n> 按文件节分家**)、零义务、参考检查器(tests/cert_check.mjs)全绿 + 三负例经
   // import 直测、SMT 输出零变化、run 不消费、纵深防御原因渲染契约。
@@ -30521,7 +30521,7 @@ secBegin('117');
     && r117baseText.stdout === '' && r117base1.stdout === r117base2.stdout,
     `keys=${JSON.stringify(Object.keys(j117base))} obKeys=${JSON.stringify(obKeys117)} text=${JSON.stringify(r117baseText.stdout.slice(0, 40))}`);
 
-  // v117.14 --proof-manifest 与 cert 同用(v1.3.1 manifest v2 放开,ADR-014 §9 U8):
+  // v117.14 --proof-manifest 与 cert 同用(v1.03.1 manifest v2 放开,ADR-014 §9 U8):
   // 合法——manifest 落盘、证书 stdout 逐字节不变(旁车不改工件)、artifacts 恰 cert_sha256
   // (测试侧独立复算)+ 回执一行。
   const manifest117 = path.join(dir117, 'c.manifest.json');
@@ -30675,7 +30675,7 @@ secBegin('117');
 // ---- §117-END
 
 
-// ===================== §118 自举工具 14→17:certverify/treehash/semver(v1.4.2 合并批统一)=====================
+// ===================== §118 自举工具 14→17:certverify/treehash/semver(v1.04.2 合并批统一)=====================
 secBegin('118');
 {
   // 三个新自举工具(全部 Ming 自写,tools/*.ming;`ming tools` 统一入口派发):
@@ -30911,7 +30911,7 @@ secBegin('118');
     fmt118.every((r) => r.code === 0),
     `codes=${fmt118.map((r) => r.code).join(',')}`);
 
-  // ---- 审查修复批(v1.4.2 工具批独立审查 REQUEST_CHANGES 收口;F1/F2/F3 = certverify,
+  // ---- 审查修复批(v1.04.2 工具批独立审查 REQUEST_CHANGES 收口;F1/F2/F3 = certverify,
   // F4 = semver,F5 = batch_rename;wc/treehash 为纯头注修正不设测)----
   // v118.19 F1(MAJOR-1):义务节外的游离 dir 节 = 结构错误,两份参考实现同判
   // (verify_cert.py "第 N 行 dir 不在任何义务节内" / cert_check.mjs 同文)——修复前该
@@ -31022,7 +31022,7 @@ secBegin('118');
 // ---- §118-END
 
 secBegin('119');
-// v1.5.0 合并批:moltbook 集成工具(tools/moltbook.ming,自举工具 #18)+ ADR-016 两项语言出口。
+// v1.05.0 合并批:moltbook 集成工具(tools/moltbook.ming,自举工具 #18)+ ADR-016 两项语言出口。
 // 语义权威:docs/adr-016-moltbook-integration.md(已裁决 go,2026-11-27)——
 //   ① http 请求 **body 槽位出向透传**(v0.77 清单 6 扩面:本地存储 → 网络出向数据面;
 //     url/method/headers sink 不变,M3049 负例双向锁定);
@@ -31956,7 +31956,7 @@ secBegin('120');
   ].join('\n'));
   const r120rec = runMing(['bridge', 'extract', '--from', 'py', recoverPy, '--out', path.join(dir120, 'recout')]);
   const recText120 = (() => { try { return fs.readFileSync(path.join(dir120, 'recout', 'recover.mingi'), 'utf8'); } catch { return ''; } })();
-  check('v120.15:未闭合签名(默认值串含括号)→ weird 具名 skipped,其后合法 sane 照常抽取(恢复扫描,v1.6.0 复核 MINOR-1)',
+  check('v120.15:未闭合签名(默认值串含括号)→ weird 具名 skipped,其后合法 sane 照常抽取(恢复扫描,v1.06.0 复核 MINOR-1)',
     r120rec.code === 0 && recText120.includes('fn sane(x: i64) -> i64') && recText120.includes('requires 0 <= x')
     && recText120.includes('// skipped: weird') && !recText120.includes('fn weird'),
     `code=${r120rec.code} sane=${recText120.includes('fn sane')} weirdSkip=${recText120.includes('// skipped: weird')}`);
@@ -33040,7 +33040,7 @@ secBegin('123');
       `bare=${rBare.code}/${JSON.stringify(rBare.stdout)} hello=${rHello.code}/${JSON.stringify(rHello.stdout.split('\n')[0])}`);
   }
 
-  // ---- v123.22:lambda panic 调用栈三帧锚(复核 M2;§24 v1.9.0 顺带修复的回归锁) ----
+  // ---- v123.22:lambda panic 调用栈三帧锚(复核 M2;§24 v1.09.0 顺带修复的回归锁) ----
   // 语料形态:main → 闭包 wrap → 本地 fn boom 内 panic——三帧 at boom / at <闭包> / at main。
   // 修复前 tree 的 callClosure lambda 帧 catch 不填 e.stack → 缺 <闭包> 帧(HEAD 基线实测);
   // 修复后 interp 的 lambda catch 在弹栈前填全链(与 callUser/callLocalFn/callCompiled 同序,
@@ -33387,7 +33387,7 @@ secBegin('123');
   //     (null = 裸 fs 无界/模式数组 = 参数化,编译器 fsFrameAuth({decl}) 与运行时副表
   //     同源提取)。validateArtifact 新字段可选(缺失 = 旧产物照常加载,零破坏),非法
   //     形态 → "不是 Ming 字节码产物"稳定诊断族。语义目标:越权程序 build → 产物 run
-  //     → M3054 exit 101,与源码模式一致(v1.9.0 产物模式 exit 0 的诚实缺口收口)。
+  //     → M3054 exit 101,与源码模式一致(v1.09.0 产物模式 exit 0 的诚实缺口收口)。
   //   stderr 首行口径(实测):panic 消息体(函数/请求路径/活跃授权集)双模式逐字一致;
   //   前缀格式各按既定渲染——源码模式 `file:line:col: error M3054[fs-path-denied]:`,
   //   产物模式恒 `M3054: `(AOT panic 渲染 = v0.56 #29 既有格式,全 panic 码同款,非本批引入)。
@@ -33458,7 +33458,7 @@ secBegin('123');
       `src=${src.code} art=${art.code} srcFirst=${JSON.stringify(srcFirst.slice(0, 120))} artFirst=${JSON.stringify(artFirst.slice(0, 120))} lfAuth=${JSON.stringify(lfRec?.fsAuth)}`);
   }
 
-  // ---- v123.37:裸 fs 本地函数产物语义对齐——fsAuth null(无界)编码,修复 v1.9.0 产物 fail-closed 偏差 ----
+  // ---- v123.37:裸 fs 本地函数产物语义对齐——fsAuth null(无界)编码,修复 v1.09.0 产物 fail-closed 偏差 ----
   {
     const proj = mkProj123('v123proj_aot_bare', [
       'use std.fs;',
@@ -33478,7 +33478,7 @@ secBegin('123');
     const art = runDist123(proj);
     let lfAuth = '?';
     try { lfAuth = JSON.parse(fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json'), 'utf8')).functions.find((f) => f.name === 'lf').fsAuth; } catch { /* 下条具名失败 */ }
-    check('v123.37:裸 fs 本地函数产物语义对齐——fsAuth null 编码(裸 fs = 无界);双模式 exit 0 stdout 逐字("7";v1.9.0 产物模式经 fail-closed 空集曾拒一切 fs = 双模式偏差,wire 收口后与源码模式一致)',
+    check('v123.37:裸 fs 本地函数产物语义对齐——fsAuth null 编码(裸 fs = 无界);双模式 exit 0 stdout 逐字("7";v1.09.0 产物模式经 fail-closed 空集曾拒一切 fs = 双模式偏差,wire 收口后与源码模式一致)',
       src.code === 0 && art.code === 0 && src.stdout === art.stdout && art.stdout === '7\n' && lfAuth === null,
       `src=${src.code} art=${art.code} out=${JSON.stringify(src.stdout)}/${JSON.stringify(art.stdout)} lfAuth=${JSON.stringify(lfAuth)}`);
   }
@@ -33519,7 +33519,7 @@ secBegin('123');
     ].join('\n'));
     const b39 = buildProj123(proj);
     const a39 = JSON.parse(fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json'), 'utf8'));
-    // 旧产物形态:剥离全部新字段(v1.9.0 及更早产物不含 effectParams/fsAuth)
+    // 旧产物形态:剥离全部新字段(v1.09.0 及更早产物不含 effectParams/fsAuth)
     const legacy = JSON.parse(JSON.stringify(a39));
     for (const f of legacy.functions) { delete f.fsAuth; if (f.sig) delete f.sig.effectParams; }
     let legacyOk = false, legacyExit = null;
