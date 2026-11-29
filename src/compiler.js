@@ -9,7 +9,7 @@
 //
 // 指令编码:[op, a, b, spanIdx](数组);操作码见 OP。
 
-import { V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, declaredSpecOfTyAst, declaredSpecOfPatAst, declaredSpecOfTy } from './interp.js';
+import { V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, declaredSpecOfTyAst, declaredSpecOfPatAst, declaredSpecOfTy, fsFrameAuth } from './interp.js';
 import { Interp } from './interp.js';
 import { resolveT, typeStr } from './checker.js';
 import { tryCompileWasm } from './wasm.js';
@@ -262,6 +262,10 @@ class BytecodeCompiler {
         ...f.entry,
         sig: {
           ...f.entry.sig,
+          // v1.9.x batch 2(ADR-021 §5 wire 收口):effectParams 是非枚举挂载(checker
+          // defineProperty 先例),对象展开不复制——clone 显式携带(同一 Map 引用,只读
+          // 消费),否则 AOT 序列化(sigToWire 读 clone)永远看不到参数集。
+          effectParams: f.entry.sig.effectParams,
           params: (f.entry.sig.params ?? []).map((p) => ({ ...p, type: carrier(p.type) })),
           ret: carrier(f.entry.sig.ret),
         },
@@ -556,8 +560,17 @@ class BytecodeCompiler {
     // v0.59(#44):附带最小 entry(仅签名、无 decl.body)——AOT artifact 序列化契约要求
     // 每个函数有 entry.sig(此前本地函数缺签名使 ming build 回退源码模式);无 body 使
     // wasm 资格判定(isEligibleShape 要求 entry.decl.body)保持保守拒绝,不影响 wasm 覆盖。
+    // v1.9.x(batch 2,ADR-021 §5 wire 收口):帧授权随产物携带——fsAuth 用 interp 导出的
+    // fsFrameAuth({decl}) 直读 AST 效果节点提取(与 fsCollectLocalAuthTable 副表同一
+    // 函数对象,并集/去重/裸 dominates 零漂移;选定理由:d.checkedSig.effectParams 是
+    // checker 口径,对"裸 fs 与参数化 fs 混列"形态与运行时 fsAuthOfEffects 有已登记分歧,
+    // 副表同源提取保证产物模式 ≡ 源码模式)。三态:undefined = 未声明 fs(不写字段,
+    // 透明继承);null = 裸 fs(无界);string[] = 参数化模式集。仅产物模式消费
+    //(源码模式 fsLocalAuth 副表优先命中,值同源一致);artifact.js 只在该字段存在时序列化。
+    const localFsAuth = fsFrameAuth({ decl: d });
     this.functions[idx] = {
       name: d.name, modFile: st.mod.file, nParams: d.params.length, nLocals: sub.nLocals, code: sub.code, local: true,
+      ...(localFsAuth !== undefined ? { fsAuth: localFsAuth } : {}),
       entry: {
         kind: 'fn',
         decl: { name: d.name, span: d.span ?? null },

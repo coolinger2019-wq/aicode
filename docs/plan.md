@@ -2328,6 +2328,16 @@ ustuserlib\` 9bc7b27）：真实 Rust crate（4 抽取 fn + Result 诚实 skip �
 roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首片）、P2 两项 ⛔ 维持**——roadmap 主线的 P0+P1 六项全部进入"已交付或首片交付"状态，这是 §4.21 基础设施化路线启动以来首次。剩余全部为点名制：P1 6.2 batch 2 / 桥 3 / 桥 4 / R-21 / 第三方采用（真门槛）/ 语言出口候选。本轮不产生新计划动作；下轮触发 = roadmap 变更 / 第三方采用出现 / 维护者点名。
 
 
+## 4.32 P1 6.2 batch 2 执行登记——AOT wire 收口 + C 后端 fail-closed 门（2026-11-29，维护者 standing workflow 视为点名；ADR-021 §5 登记项兑现，v1.10.0）
+
+> 两 agent 并发：A = AOT wire（compiler/artifact/vm/tests）/ B = C 后端（cbackend/GUIDE/capabilities + spec 交付）。零新增 M 码；语言语义零变化。
+
+- **AOT wire 收口（A）**：effectParams 以可枚举字段进产物 sig（**仅参数化且无裸 fs 的 fn 写入**——`declHasBareFs` 守卫防"产物更严"假差；空集/裸 fs/无参程序产物字节零变化，v123.38 两次重建 diff 锚）；本地函数记录级 `fsAuth` 三态（undefined=未声明/null=裸 fs/string[]=参数化）；tryWasm sig clone 拦截点补挂（非枚举字段经对象展开会丢——v0.61 N-61.2 先例）；validateArtifact 新字段入可选集（旧产物照常加载，**format/version 不 bump**）；fromArtifact 重建后 callCompiled 帧授权生效——**越权程序产物模式 M3054 exit 101，消息体与源码模式逐字一致**（stderr 首行前缀格式两模式不同系 launcher 既有渲染，#29）。**顺带修复产物模式裸 fs 本地函数双模式偏差**（v1.9.0 产物 fail-closed vs 源码无界，v123.37）。
+- **C 后端（B）——前提实测定案**："`ming cc` 把 fs 调用发射为直连 C stdio"的前提**不成立**——cbackend 全文 0 处 fs/io/net/proc 发射；fs 效果函数永不 C1 eligible（effectOk 白名单 {ffi,unsafe,asm}）；含 fs 调用程序发射期即具名拒绝 exit 1，**fail-closed 一直成立，授权绕过面本不存在**。本批交付 = `fsNameOf` + emitCallRef 显式 fail-closed 门（拒绝原因显式化 = 未来真实 fs 发射 + 授权表插入点）；golden 34 语料对照：5 条 C 输出 sha256 逐字节全等、非 fs 拒绝消息逐字相同、仅 3 条 fs probe 消息按设计改善。**帧口径定案**：C 可达形态集上"每函数自声明集 ≡ interp 帧授权"（差异集 = ∅；C 无 lambda/spawn/eval/本地函数）。真实 fs 发射 + C 授权表 = 独立 ADR（资格面/载体面 C4 量级工程，不搭车）。
+- **测试**：§123 = **45 check**（21 静态 + 12 运行时 + fmt 锚 + wire 5 + C 腿 6）；全量 **1992 项 0 失败**；fuzz seed 44044×40 0 分歧；docs_check 18/18。
+- **登记遗留**：checker/interp 混列分歧（`with fs, fs("a/")`——checker 静态按参数化判 vs 运行时裸主导无界，序列化边界已对齐运行时口径，源头统一留 checker 域）；uniform 前置扫描（统一具名 fs 拒绝）登记候选不预支；net/exec 参数 = batch 3。
+
+
 ## 5.1 已知缺陷(2026-11-11 code-review + 2026-11-13 三方评估 + 2026-11-14 第三/四轮,已逐项复核)
 
 > 来源:两个 code-reviewer 子智能体 + 主会话复现 + 2026-11-13 三方评估/安全审计。**状态:v0.50.1–v0.59.0 的已修复项逐行标注;#47/#51–#54 已于 v0.60.0 收口(资源门禁一致性:参数搬运计费/外部输入计费/--max-ms 钳制/test 旗标传播/tree 契约重入);#55–#57(P2)Backlog/随 v0.61。**`已验证` = 有可复现命令/输出;`源码确认` = 代码路径明确但未跑运行期。

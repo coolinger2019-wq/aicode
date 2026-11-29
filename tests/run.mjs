@@ -33380,6 +33380,229 @@ secBegin('123');
       && src34.includes('fs(' + q123 + 'q' + bs123 + q123 + 'b/' + q123 + ')') && !src34.includes('q' + q123 + 'b/'),
       `w1=${w1.code} w2=${w2.code} r3=${r3.code} diag=${JSON.stringify((n34?.diagnostics ?? []).map((d) => d.code))} src=${JSON.stringify(src34.slice(0, 90))}`);
   }
+
+  // ---- v123.35–v123.39:AOT wire 收口(P1 6.2 batch 2 之一;ADR-021 §5,plan §4.30 诚实登记) ----
+  //   effectParams 进产物:模块 fn 经 sig.effectParams({fs:["模式",...]},仅参数化且无裸 fs
+  //     混列时写入——产物字节对既有无参/裸效果程序零变化);本地函数经记录级 fsAuth
+  //     (null = 裸 fs 无界/模式数组 = 参数化,编译器 fsFrameAuth({decl}) 与运行时副表
+  //     同源提取)。validateArtifact 新字段可选(缺失 = 旧产物照常加载,零破坏),非法
+  //     形态 → "不是 Ming 字节码产物"稳定诊断族。语义目标:越权程序 build → 产物 run
+  //     → M3054 exit 101,与源码模式一致(v1.9.0 产物模式 exit 0 的诚实缺口收口)。
+  //   stderr 首行口径(实测):panic 消息体(函数/请求路径/活跃授权集)双模式逐字一致;
+  //   前缀格式各按既定渲染——源码模式 `file:line:col: error M3054[fs-path-denied]:`,
+  //   产物模式恒 `M3054: `(AOT panic 渲染 = v0.56 #29 既有格式,全 panic 码同款,非本批引入)。
+  const runDist123 = (proj) => spawnT(process.execPath, [path.join(proj, 'dist', 'ming-app.mjs')], { cwd: proj, encoding: 'utf8', timeout: 60000 });
+  const buildProj123 = (proj) => runMing(['build'], { cwd: proj });
+  const mkProj123 = (name, src) => {
+    const proj = path.join(dir123, name);
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(path.join(proj, 'ming.toml'), '[project]\nname = "' + name + '"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+    fs.writeFileSync(path.join(proj, 'main.ming'), src.endsWith('\n') ? src : src + '\n', 'utf8');
+    return proj;
+  };
+  const M3054_MSG_MAIN = 'fs 路径未授权: 函数 main 请求 "secret.txt",活跃授权集 [fs("demo_data/")];提示:在 with fs(...) 声明中加入覆盖该路径的模式(精确 "f.ext"/目录前缀 "dir/"/显式通配 "dir/**"/直接子项 "dir/*")';
+
+  // ---- v123.35:产物模式 M3054 强制(模块 fn sig.effectParams 路径)——越权程序源码/产物双模式 exit 101 ----
+  {
+    const proj = mkProj123('v123proj_aot', [
+      'use std.fs;',
+      '',
+      'fn main() with io, fs("demo_data/") {',
+      '    let _ = std.fs.read_file("secret.txt");',
+      '}',
+    ].join('\n'));
+    const src = runMing(['run', path.join(proj, 'main.ming')], { cwd: proj });
+    const b = buildProj123(proj);
+    const art = runDist123(proj);
+    const srcFirst = src.stderr.split('\n')[0] ?? '';
+    const artFirst = art.stderr.split('\n')[0] ?? '';
+    let ep35 = null;
+    try { ep35 = JSON.parse(fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json'), 'utf8')).functions.find((f) => f.name === 'main').sig.effectParams; } catch { /* 下条具名失败 */ }
+    check('v123.35:产物模式 M3054 强制(模块 fn)——越权程序源码模式 exit 101 + 产物 run exit 101;panic 消息体双模式逐字(函数 main 请求 "secret.txt",活跃授权集 [fs("demo_data/")],前缀各按既定渲染:源码 file:line:col: error M3054[..] / 产物恒 M3054: v0.56 #29);产物 main.sig.effectParams == {fs:["demo_data/"]}',
+      src.code === 101 && art.code === 101
+      && srcFirst.includes('M3054[fs-path-denied]: ') && srcFirst.includes(M3054_MSG_MAIN)
+      && artFirst.startsWith('M3054: ') && artFirst.slice('M3054: '.length) === M3054_MSG_MAIN
+      && JSON.stringify(ep35) === JSON.stringify({ fs: ['demo_data/'] }),
+      `src=${src.code} art=${art.code} srcFirst=${JSON.stringify(srcFirst.slice(0, 120))} artFirst=${JSON.stringify(artFirst.slice(0, 120))} ep=${JSON.stringify(ep35)}`);
+  }
+
+  // ---- v123.36:产物模式本地函数强制(fsAuth wire 路径)——参数化本地函数产物 run M3054 exit 101 ----
+  {
+    const proj = mkProj123('v123proj_aot_lf', [
+      'use std.fs;',
+      '',
+      'fn main() with io, fs {',
+      '    let r = lf();',
+      '    print(r);',
+      '    fn lf() -> i64 with io, fs("data/inner/") {',
+      '        let _ = std.fs.read_file("data/a.txt");',
+      '        return 1;',
+      '    }',
+      '}',
+    ].join('\n'));
+    const src = runMing(['run', path.join(proj, 'main.ming')], { cwd: proj });
+    const b = buildProj123(proj);
+    const art = runDist123(proj);
+    let artJson = null;
+    try { artJson = JSON.parse(fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json'), 'utf8')); } catch { /* 下条具名失败 */ }
+    const lfRec = artJson?.functions.find((f) => f.name === 'lf');
+    const mainRec = artJson?.functions.find((f) => f.name === 'main');
+    const srcFirst = src.stderr.split('\n')[0] ?? '';
+    const artFirst = art.stderr.split('\n')[0] ?? '';
+    const msgLf = 'fs 路径未授权: 函数 lf 请求 "data/a.txt",活跃授权集 [fs("data/inner/")];提示:在 with fs(...) 声明中加入覆盖该路径的模式(精确 "f.ext"/目录前缀 "dir/"/显式通配 "dir/**"/直接子项 "dir/*")';
+    check('v123.36:产物模式本地函数强制(fsAuth)——参数化本地 fn 产物 run exit 101,消息体与源码模式逐字(函数 lf 请求 "data/a.txt");产物 lf.fsAuth == ["data/inner/"](编译器 fsFrameAuth({decl}) 同源提取);main 裸 fs 零新字段(fsAuth/effectParams 均缺省 = 无界名单语义)',
+      src.code === 101 && art.code === 101
+      && srcFirst.includes(msgLf) && artFirst === 'M3054: ' + msgLf
+      && JSON.stringify(lfRec?.fsAuth) === JSON.stringify(['data/inner/'])
+      && mainRec?.fsAuth === undefined && mainRec?.sig?.effectParams === undefined,
+      `src=${src.code} art=${art.code} srcFirst=${JSON.stringify(srcFirst.slice(0, 120))} artFirst=${JSON.stringify(artFirst.slice(0, 120))} lfAuth=${JSON.stringify(lfRec?.fsAuth)}`);
+  }
+
+  // ---- v123.37:裸 fs 本地函数产物语义对齐——fsAuth null(无界)编码,修复 v1.9.0 产物 fail-closed 偏差 ----
+  {
+    const proj = mkProj123('v123proj_aot_bare', [
+      'use std.fs;',
+      '',
+      'fn main() with io, fs {',
+      '    print(lf());',
+      '    fn lf() -> i64 with io, fs {',
+      '        let _ = std.fs.read_file("data/a.txt");',
+      '        return 7;',
+      '    }',
+      '}',
+    ].join('\n'));
+    fs.mkdirSync(path.join(proj, 'data'), { recursive: true });
+    fs.writeFileSync(path.join(proj, 'data', 'a.txt'), 'hello', 'utf8');
+    const src = runMing(['run', path.join(proj, 'main.ming')], { cwd: proj });
+    const b = buildProj123(proj);
+    const art = runDist123(proj);
+    let lfAuth = '?';
+    try { lfAuth = JSON.parse(fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json'), 'utf8')).functions.find((f) => f.name === 'lf').fsAuth; } catch { /* 下条具名失败 */ }
+    check('v123.37:裸 fs 本地函数产物语义对齐——fsAuth null 编码(裸 fs = 无界);双模式 exit 0 stdout 逐字("7";v1.9.0 产物模式经 fail-closed 空集曾拒一切 fs = 双模式偏差,wire 收口后与源码模式一致)',
+      src.code === 0 && art.code === 0 && src.stdout === art.stdout && art.stdout === '7\n' && lfAuth === null,
+      `src=${src.code} art=${art.code} out=${JSON.stringify(src.stdout)}/${JSON.stringify(art.stdout)} lfAuth=${JSON.stringify(lfAuth)}`);
+  }
+
+  // ---- v123.38:无参程序产物字节零变化锚——两次全量重建字节全等 + 零新字段 ----
+  {
+    const proj = mkProj123('v123proj_aot_noparam', [
+      'fn helper() -> i64 with io {',
+      '    return 42;',
+      '}',
+      '',
+      'fn main() with io {',
+      '    print(helper());',
+      '}',
+    ].join('\n'));
+    const b1 = runMing(['build', '--clean-cache'], { cwd: proj });
+    const bytes1 = fs.existsSync(path.join(proj, 'dist', 'app.bytecode.json')) ? fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json')) : null;
+    const b2 = runMing(['build', '--clean-cache'], { cwd: proj });
+    const bytes2 = fs.existsSync(path.join(proj, 'dist', 'app.bytecode.json')) ? fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json')) : null;
+    const art = runDist123(proj);
+    const txt = bytes2 ? bytes2.toString('utf8') : '';
+    check('v123.38:无参程序产物字节零变化锚——无参数化效果程序两次 --clean-cache 全量重建 app.bytecode.json 逐字节全等(确定性);产物全文不含 effectParams/fsAuth(新字段仅参数化 fs fn 写入,既有无参/裸效果程序产物零变化);产物 run exit 0 输出 "42"',
+      b1.code === 0 && b2.code === 0 && bytes1 !== null && bytes2 !== null && bytes1.equals(bytes2)
+      && !txt.includes('effectParams') && !txt.includes('fsAuth')
+      && art.code === 0 && art.stdout === '42\n',
+      `b1=${b1.code} b2=${b2.code} byteEq=${bytes1 !== null && bytes2 !== null && bytes1.equals(bytes2)} hasEp=${txt.includes('effectParams')} hasFa=${txt.includes('fsAuth')} art=${art.code}/${JSON.stringify(art.stdout)}`);
+  }
+
+  // ---- v123.39:旧产物兼容 + 非法形态白盒(deserializeArtifact 单一入口) ----
+  {
+    const { deserializeArtifact } = await import('../src/artifact.js');
+    const proj = mkProj123('v123proj_wb', [
+      'use std.fs;',
+      '',
+      'fn main() with io, fs("demo_data/") {',
+      '    let _ = std.fs.read_file("secret.txt");',
+      '}',
+    ].join('\n'));
+    const b39 = buildProj123(proj);
+    const a39 = JSON.parse(fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json'), 'utf8'));
+    // 旧产物形态:剥离全部新字段(v1.9.0 及更早产物不含 effectParams/fsAuth)
+    const legacy = JSON.parse(JSON.stringify(a39));
+    for (const f of legacy.functions) { delete f.fsAuth; if (f.sig) delete f.sig.effectParams; }
+    let legacyOk = false, legacyExit = null;
+    try {
+      const vm39 = (await import('../src/vm.js')).VMInterp.fromArtifact(legacy, {});
+      const r39 = vm39.runMain([]);
+      legacyOk = true; legacyExit = r39.exitCode;
+    } catch (e) { legacyExit = 'throw:' + String(e?.message ?? e).slice(0, 80); }
+    // 非法形态:validateArtifact 稳定诊断族("不是 Ming 字节码产物: ..."具名原因)
+    const mkBad = (mut) => { const a = JSON.parse(JSON.stringify(a39)); mut(a); return a; };
+    const bads = [
+      ['effectParams 非对象', mkBad((a) => { a.functions[0].sig.effectParams = 42; }), 'effectParams 必须是对象'],
+      ['effectParams 模式非字符串', mkBad((a) => { a.functions[0].sig.effectParams = { fs: [42] }; }), 'effectParams.fs 必须是非空字符串数组'],
+      ['fsAuth 非法形态', mkBad((a) => { a.functions[0].fsAuth = 42; }), 'fsAuth 必须是 null(裸 fs)或非空字符串数组'],
+    ];
+    const rejects = bads.map(([_, art, reason]) => {
+      try { deserializeArtifact(art); return false; } catch (e) { return String(e?.message ?? e).startsWith('不是 Ming 字节码产物:') && String(e?.message ?? e).includes(reason); }
+    });
+    check('v123.39:旧产物兼容 + 非法形态白盒——剥离新字段产物照常加载并按旧(降级)语义运行 exit 0(零破坏锚);effectParams 非对象/模式非字符串数组/fsAuth 非法三种损坏统一 "不是 Ming 字节码产物" 稳定诊断族且原因具名',
+      b39.code === 0 && legacyOk && legacyExit === 0 && rejects.every(Boolean),
+      `b39=${b39.code} legacyOk=${legacyOk} legacyExit=${JSON.stringify(legacyExit)} rejects=${JSON.stringify(rejects)}`);
+  }
+
+  // ---- C 腿接口预留(P1 6.2 batch 2,B 并行:cbackend 参数化声明编译 + M3054 强制) ----
+  //   B 的语料 .zcode/b22-c/probe_fs_cc.ming 已出,断言口径(cc 腿 exit 101/消息渲染/首行
+  //   对齐基准)待 B 交付后按其口径在本节顺延编号写入;cc 测试无 gcc 自动跳过机制照旧
+  //   (AGENTS §5:探测顺序 MING_CC → PATH → 已知便携位置)。
+
+  // ---- v123.40–45:C 后端 fs fail-closed 门(batch 2 之二落地,B 交付 spec A1–A7b;--emit-c 面平台无关,编译运行段门控 gcc)----
+  //   前提实测定案(spec.md §0):cc 无 fs 发射——含 fs 调用程序发射期具名拒绝,fail-closed 一直成立,授权绕过面不存在;
+  //   本批 = 拒绝原因显式化(fsNameOf 门,ADR-021 batch 2):golden 34 语料仅 3 条 fs probe 消息按设计改善,其余逐字。
+  {
+    const ccDir123 = path.join(dir123, 'cc');
+    fs.mkdirSync(ccDir123, { recursive: true });
+    const w123f = (name, arr) => { const f = path.join(ccDir123, name); fs.writeFileSync(f, arr.join('\n'), 'utf8'); return f; };
+    const gate123 = 'C1 不支持该程序形态:fs.read_file(C 面无 fs 发射;fail-closed,ADR-021 batch 2)';
+    // v123.40 裸形式:--emit-c exit 1 + 具名拒绝
+    const f40 = w123f('cc_bare.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    fs.read_file("d/a.txt");', '}']);
+    const r40 = runMing(['cc', f40, '--emit-c']);
+    check('v123.40:cc fs fail-closed 门(裸形式)——--emit-c exit 1 + stderr 含具名拒绝(未来真实 fs 发射+授权表的插入点,ADR-021 batch 2)',
+      r40.code === 1 && (r40.stderr || '').includes(gate123),
+      `code=${r40.code} err=${JSON.stringify((r40.stderr || '').split('\n')[0])}`);
+    // v123.41 全限定 + use 别名:同消息逐字(别名不进消息,用真实模块名 fs)
+    const f41a = w123f('cc_qual.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    std.fs.read_file("d/a.txt");', '}']);
+    const f41b = w123f('cc_alias.ming', ['use std.fs as f;', '', 'fn main() with io, fs("d/") {', '    f.read_file("d/a.txt");', '}']);
+    const r41a = runMing(['cc', f41a, '--emit-c']);
+    const r41b = runMing(['cc', f41b, '--emit-c']);
+    check('v123.41:cc fs 门(全限定/use 别名)——同具名拒绝逐字(全限定/别名两形式,B spec A2/A3)',
+      r41a.code === 1 && r41b.code === 1 && (r41a.stderr || '').includes(gate123) && (r41b.stderr || '').includes(gate123),
+      `a=${r41a.code} b=${r41b.code}`);
+    // v123.42 decl-only 参数化声明:--emit-c exit 0 + 两次产物逐字节(自洽零校准锚,取代外部 golden);gcc 可用则编译运行 42
+    const f42 = w123f('cc_decl.ming', ['fn helper(n: i64) -> i64 {', '    return n * 2;', '}', '', 'fn main() -> i64 with io, fs("d/**") {', '    let x = helper(21);', '    print(x);', '    return 0;', '}']);
+    const r42 = runMing(['cc', f42, '--emit-c', '--out', path.join(ccDir123, 'out1')]);
+    const r42b = runMing(['cc', f42, '--emit-c', '--out', path.join(ccDir123, 'out2')]);
+    const out1 = fs.existsSync(path.join(ccDir123, 'out1', 'cc_decl.c')) ? fs.readFileSync(path.join(ccDir123, 'out1', 'cc_decl.c'), 'utf8') : '';
+    const out2p = path.join(ccDir123, 'out2', 'cc_decl.c');
+    const out2 = fs.existsSync(out2p) ? fs.readFileSync(out2p, 'utf8') : '';
+    const det123 = (() => { const cands = []; if (process.env.MING_CC) cands.push(process.env.MING_CC); cands.push('gcc', 'clang', 'cc'); for (const pp of ['C:/w64devkit/bin/gcc.exe', 'C:/mingw64/bin/gcc.exe']) { if (fs.existsSync(pp)) cands.push(pp); } for (const c of cands) { try { const rr = spawnSync(c, ['--version'], { encoding: 'utf8', timeout: 15000 }); if (rr.status === 0) return c; } catch { /* 次优 */ } } return null; })();
+    let run42 = null;
+    if (det123 && r42.code === 0) {
+      const cbase = path.join(ccDir123, 'out1', 'cc_decl');
+      const rc = spawnSync(det123, [cbase + '.c', '-o', cbase + '.exe'], { encoding: 'utf8', timeout: 60000 });
+      if (rc.status === 0) { const re = spawnSync(cbase + '.exe', [], { encoding: 'utf8', timeout: 30000, cwd: ccDir123 }); run42 = (re.stdout || '').trim(); }
+    }
+    check('v123.42:decl-only 参数化声明——声明是元数据不产 C 代码:--emit-c exit 0、两次产物逐字节(自洽零校准锚,B spec A4)、gcc 可用则运行 42',
+      r42.code === 0 && out1.length > 0 && out1 === out2 && (run42 === null || run42 === '42'),
+      `code=${r42.code} bytes=${out1.length} eq=${out1 === out2} run=${JSON.stringify(run42)}`);
+    // v123.43 死码 fs 函数:不进产物不可达,--emit-c exit 0
+    const f43 = w123f('cc_dead.ming', ['use std.fs;', '', 'fn dead() -> i64 with fs("x/") {', '    return 1;', '}', '', 'fn main() -> i64 with io {', '    print(str(42));', '    return 0;', '}']);
+    const r43 = runMing(['cc', f43, '--emit-c']);
+    check('v123.43:死码 fs 函数——编译缺席不可达,--emit-c exit 0(fs 执行面在 C 不可达,fail-closed 成立,B spec A5)',
+      r43.code === 0, `code=${r43.code} err=${JSON.stringify((r43.stderr || '').slice(0, 80))}`);
+    // v123.44 遮蔽守卫不误伤:局部同名 fs 的方法调用合法
+    const f44 = w123f('cc_shadow.ming', ['fn main() -> i64 with io {', '    let fs: Vec[i64] = [1, 2];', '    print(str(fs.len()));', '    return 0;', '}']);
+    const r44 = runMing(['cc', f44, '--emit-c']);
+    check('v123.44:遮蔽守卫不误伤——局部同名 fs 的方法调用合法,--emit-c exit 0(零误伤,B spec A6)',
+      r44.code === 0, `code=${r44.code} err=${JSON.stringify((r44.stderr || '').slice(0, 80))}`);
+    // v123.45 exit code 与 --json 协议面(B spec A7/A7b)
+    const r45a = runMing(['cc', f40, '--emit-c', '--json']);
+    check('v123.45:cc fs 门 exit code 与 --json——--emit-c --json → {ok:false,error:具名消息} exit 1(既有 fail() 形态,B spec A7b;--emit-c 面平台无关)',
+      r45a.code === 1 && (r45a.stdout || '').includes('"ok":false') && (r45a.stdout || '').includes(gate123),
+      `code=${r45a.code} out=${JSON.stringify((r45a.stdout || '').slice(0, 140))}`);
+  }
 }
 
 

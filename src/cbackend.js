@@ -330,6 +330,24 @@ class CEmit {
     return null;
   }
 
+  // b22(batch 2 之二):fs 模块调用识别(std.fs.* 全限定 / use std.fs [as 别名] 后的
+  // 绑定.*;局部同名遮蔽时不识别——与 memNameOf 同构)。返回 fs 内建名或 null。
+  // 用途 = emitCallRef 的 fail-closed 具名拒绝门(下方):C1 面无 fs 发射,任何到达
+  // 发射器的 fs 调用一律拒绝(exit 1,不产 C 产物)。真实 fs 发射 + 运行时授权表
+  // (逐字符前缀匹配,对齐 interp fsPatternMatch)属 ADR-021 batch 2 后续批次——
+  // 本门即届时授权检查的插入点。此前 fs 调用经"类型级 fs.*"/"调用目标 Field"
+  // 意外拒绝(fail-closed 成立但具名失准),本门把拒绝原因显式化。
+  fsNameOf(callee, ctx) {
+    if (callee.nt !== 'Field') return null;
+    if (callee.base.nt === 'Ident' && !ctx.scopeHas(callee.base.name)) {
+      const imp = this.modulesByFile.get(ctx.modFile)?.imports?.get(callee.base.name);
+      if (imp?.std === 'fs') return callee.name;
+    }
+    if (callee.base.nt === 'Field' && callee.base.base.nt === 'Ident' && callee.base.base.name === 'std'
+      && callee.base.name === 'fs' && !ctx.scopeHas('std')) return callee.name;
+    return null;
+  }
+
   // ---- 表达式:返回 C 表达式文本;含检查的子式先把语句写进 ctx(三地址化)----
   emitExpr(e, ty, ctx) {
     switch (e.nt) {
@@ -816,6 +834,13 @@ class CEmit {
       }
       throw new Unsupported('std.mem.' + memFn + '(C5 面:alloc/free)');
     }
+    // b22(batch 2 之二):fs 调用 fail-closed 具名拒绝门。C1 面无 fs 发射(无 ming_fs_*
+    // 运行时、无 Result[*,str]/Vec[str] 载体、list_dir 次序等 fs 语义对齐未做)——任何
+    // 到达发射器的 fs 调用一律在此拒绝,cc 产物不存在可执行 fs 的路径(授权绕过面不
+    // 存在;含参声明的 main 本体照常发射,decl-only 程序零变化)。真实 fs 发射 + 授权
+    // 表 = ADR-021 batch 2 后续批次,插入点 = 本门。
+    const fsFn = this.fsNameOf(e.callee, ctx);
+    if (fsFn) throw new Unsupported('fs.' + fsFn + '(C 面无 fs 发射;fail-closed,ADR-021 batch 2)');
     // 方法调用:str / Vec[i64] 的 C2 方法面(纯方法允许任意 base 表达式;变异方法须局部)
     if (e.callee.nt === 'Field') {
       const m = e.callee.name;

@@ -81,19 +81,66 @@ function typeToWire(t) {
     default: return { k: t.k, ...(t.name ? { name: t.name } : {}) };
   }
 }
-function sigToWire(sig) {
-  return {
+// v1.9.x batch 2(ADR-021 §5 wire 收口):checker sig.effectParams(Map<'fs', string[]>,
+// 非枚举挂载)→ wire 纯对象 { fs: ["模式", ...] }。仅当存在非空参数集时返回(空集/裸 fs
+// 不写字段——既有无参/裸效果程序产物 JSON 字节零变化,v109 门禁与 tools 缓存零校准)。
+function effectParamsToWire(sig) {
+  const ep = sig?.effectParams;
+  if (!ep || typeof ep.entries !== 'function') return undefined;
+  const out = {};
+  let n = 0;
+  for (const [k, arr] of ep.entries()) {
+    if (Array.isArray(arr) && arr.length > 0) { out[k] = arr.slice(); n++; }
+  }
+  return n > 0 ? out : undefined;
+}
+
+// 声明 AST 是否含裸 fs 节点(`with fs` 无参;节点形态 {name, span, param?},兼容读取链
+// 与 interp fsAuthOfEffects 同款)。裸 fs 混列(如 `with fs, fs("a/")`)时声明序裸 dominates
+// = 帧授权无界(interp 运行时口径);此形态不写 effectParams,产物侧按 effects 名单
+// ('fs')还原为裸 fs 无界语义——源码/产物双模式一致,不引入"产物更严"的假差。
+function declHasBareFs(decl) {
+  const effects = decl?.effects;
+  if (!Array.isArray(effects)) return false;
+  return effects.some((e) => {
+    if (!e || e.name !== 'fs') return false;
+    const raw = e.params ?? e.patterns ?? e.args ?? e.param ?? e.arg;
+    return raw === undefined || raw === null;
+  });
+}
+
+function sigToWire(sig, decl) {
+  const w = {
     params: (sig.params ?? []).map(p => ({ name: p.name, mut: !!p.mut, type: typeToWire(p.type) })),
     ret: typeToWire(sig.ret),
     effects: [...(sig.effects ?? [])],
   };
+  // v1.9.x batch 2(ADR-021 §5 wire 收口):effectParams 以可枚举字段进 sig wire——仅当
+  // fn 声明了参数化 fs 且声明中无裸 fs 节点(见 declHasBareFs;additive 字段,缺失 =
+  // 无参数化 = 既有语义,旧产物照常加载零破坏)。
+  const ep = effectParamsToWire(sig);
+  if (ep && !declHasBareFs(decl)) w.effectParams = ep;
+  return w;
 }
 function sigFromWire(w) {
-  return {
+  const sig = {
     params: (w?.params ?? []).map(p => ({ name: p.name, mut: !!p.mut, type: p.type })),
     ret: w?.ret ?? { k: 'unit' },
     effects: new Set(w?.effects ?? []),
   };
+  // v1.9.x batch 2(ADR-021 §5 wire 收口):effectParams 还原为 Map 并按 checker 形态
+  // 非枚举挂载(fsAuthOfSig 经属性读取消费;非枚举 = sig 整对象 JSON 序列化/日志不泄
+  // 字段,与 checker defineProperty 先例同口径)。形态合法性已由 validateArtifact 前置
+  // 把关,这里只做结构性防御(非对象/值非数组跳过 → 退化 effects 名单语义)。
+  const ep = w?.effectParams;
+  if (ep && typeof ep === 'object' && !Array.isArray(ep)) {
+    const m = new Map();
+    for (const k of Object.keys(ep)) {
+      if (Array.isArray(ep[k])) m.set(k, ep[k].slice());
+    }
+    if (m.size > 0) Object.defineProperty(sig, 'effectParams', { value: m, configurable: true, writable: true });
+  }
+  return sig;
 }
 
 // 编译产物 → JSON 可序列化对象
@@ -119,7 +166,11 @@ export function serializeArtifact(compiled, opts = {}) {
       local: !!f.local,
       modFile: relFile(f.modFile), // 项目内相对路径:不泄漏绝对路径
       code: f.code.flat(), // [op,a,b,c,spanIdx] × n → 扁平数字数组
-      sig: sigToWire(f.entry.sig),
+      sig: sigToWire(f.entry.sig, f.entry.decl),
+      // v1.9.x batch 2(ADR-021 §5 wire 收口):本地函数帧授权(fsAuth)随产物携带——
+      // 仅本地函数且声明了 fs 时写入(裸 fs = null/参数化 = 模式数组;未声明 = 不写字段,
+      // 既有产物字节零变化)。模块 fn 的授权经 sig.effectParams(上方 sigToWire)。
+      ...(f.fsAuth !== undefined ? { fsAuth: f.fsAuth } : {}),
     };
   });
   return {
@@ -223,6 +274,26 @@ function validateArtifact(a) {
     const fname = f && typeof f.name === 'string' ? `"${f.name}"` : `#${fi}`;
     if (!f || typeof f !== 'object' || !Array.isArray(f.code)) bad(`函数 ${fname} 缺少 code 数组`);
     if (f.code.length % 5 !== 0) bad(`函数 ${fname} 的 code 长度不是 5 的倍数(${f.code.length})`);
+    // v1.9.x batch 2(ADR-021 §5 wire 收口):新增可选字段形态校验——缺失 = 无参数化
+    //(旧产物照常加载);出现但非法 = 损坏,统一进"不是 Ming 字节码产物"稳定诊断族。
+    //   sig.effectParams: 纯对象,每值为非空字符串数组(checker 不产生空集);
+    //   fsAuth: null(裸 fs = 无界)或非空字符串数组(参数化模式集)。
+    const epW = f.sig?.effectParams;
+    if (epW !== undefined) {
+      if (!epW || typeof epW !== 'object' || Array.isArray(epW)) bad(`函数 ${fname} 的 effectParams 必须是对象(实际 ${desc(epW)})`);
+      for (const k of Object.keys(epW)) {
+        const arr = epW[k];
+        if (!Array.isArray(arr) || arr.length === 0 || arr.some((s) => typeof s !== 'string')) {
+          bad(`函数 ${fname} 的 effectParams.${k} 必须是非空字符串数组(实际 ${desc(arr)})`);
+        }
+      }
+    }
+    if (f.fsAuth !== undefined) {
+      const fa = f.fsAuth;
+      if (fa !== null && (!Array.isArray(fa) || fa.length === 0 || fa.some((s) => typeof s !== 'string'))) {
+        bad(`函数 ${fname} 的 fsAuth 必须是 null(裸 fs)或非空字符串数组(实际 ${desc(fa)})`);
+      }
+    }
     const nIns = f.code.length / 5;
     for (let k = 0; k < f.code.length; k += 5) {
       const at = `函数 ${fname} 指令 #${k / 5}`;
@@ -272,6 +343,10 @@ export function deserializeArtifact(a) {
       local: !!f.local,
       modFile: f.modFile,
       code,
+      // v1.9.x batch 2(ADR-021 §5 wire 收口):本地函数帧授权还原(三态见 validateArtifact
+      // 注;缺失 = 旧产物,落入 vm 既有 fail-closed/透明继承分支)。非本地函数无此字段
+      //(模块 fn 授权经 entry.sig.effectParams 还原,fsFrameAuth 消费)。
+      ...(f.fsAuth !== undefined ? { fsAuth: f.fsAuth } : {}),
       entry: { kind: 'fn', sig: sigFromWire(f.sig), decl: { name: f.name, span: null }, mod: null },
     };
   });

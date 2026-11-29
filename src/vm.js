@@ -688,6 +688,14 @@ export class VMInterp extends Interp {
     let fsAuth;
     if (fn.local && this.fsLocalAuth && this.fsLocalAuth.has(fsLocalKey)) {
       fsAuth = this.fsLocalAuth.get(fsLocalKey);
+    } else if (fn.local && fn.fsAuth !== undefined) {
+      // v1.9.x batch 2(ADR-021 §5 wire 收口):产物函数记录携带 fsAuth(编译器
+      // compileLocalFn 经 fsFrameAuth({decl}) 提取,artifact 序列化/还原同字段)——
+      // null = 裸 fs(无界)/string[] = 参数化模式集。源码模式副表(上一分支)优先命中
+      //(同名歧义 fail-closed 守卫在其内),本分支仅副表 miss 时可达 = 产物模式(无 AST,
+      // 副表恒空)或副表漏采形态;值与副表同源提取,双模式一致。旧产物缺字段 → 落入
+      // 下方 fail-closed/透明继承分支(既有语义不变)。
+      fsAuth = fn.fsAuth;
     } else if (fn.local && fsLocalEntryDeclaresFs(fn.entry)) {
       fsAuth = [];
     } else {
