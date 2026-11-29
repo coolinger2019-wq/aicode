@@ -638,7 +638,7 @@ fn main() with io, fs("data/**") {          // 根授权 = main 声明的模式�
 - **零开销锚**:无参声明程序完全不进检查分支(活跃帧链无参数化 fs 时门禁短路)——既有 fs 程序输出逐字节不变。
 - **边界与 batch 2 登记(诚实面)**:
   - **C 后端(batch 2 之二,已交付 = fail-closed 具名门)**:`ming cc` 的 C1 面**无 fs 发射**(无 ming_fs_* 运行时、无 Result[*,str]/Vec[str] 载体)——**含 fs 调用的程序在发射期整体具名拒绝(exit 1,不产 C 产物)**:`C1 不支持该程序形态:fs.<名>(C 面无 fs 发射;fail-closed,ADR-021 batch 2)`(裸 `fs.*`/`std.fs.*`/use 别名三形式同口径;局部同名遮蔽不误伤)。**C 产物不存在可执行 fs 的路径——授权绕过面不存在**;带参声明但无 fs 调用的程序照常编译(声明是元数据,C 产物逐字节不变,golden 零校准实测)。此前 fs 调用经"类型级 fs.*"/"调用目标 Field"**意外**拒绝(fail-closed 成立但原因失准),现拒绝原因显式化——该门即未来真实 fs 发射 + 运行时授权表的插入点(授权口径:**每函数用其自身声明集**,与 tree/VM 帧授权在 C 可达形态集上等价——C 无 lambda/spawn/eval,透明继承面不存在;详证见本批 B 报告/spec)。**WASM 宿主内强制** = batch 2 登记不预支(wasm 路径现状:带 fs 效果函数永不 eligible,主程序回落 VM 得 M3054 强制);
-  - **AOT 产物**:`ming build` 字节码产物的 wire 签名目前只保效果名、不保 fs 参数(编译器为产物帧存最小 entry)——**产物运行按裸 fs 语义降级(无运行时强制;实测:同一越权程序源码模式 M3054 exit 101,`ming build` 产物 exit 0)**。单文件 `ming run` 恒全量编译、不受影响;tools AOT 缓存不受影响(自举工具均裸 fs)。batch 2 收口 wire 形态(effectParams 进产物);
+  - **AOT 产物(v1.10.0 wire 已收口)**:`ming build` 产物 wire 携带 effectParams(仅参数化且无裸 fs 的 fn 写入;无参程序产物字节零变化)——**产物运行与源码同强度 M3054 强制(实测:同一越权程序源码/产物双模式 exit 101,消息逐字)**;本地函数记录级 fsAuth 三态(undefined/null/string[]);validateArtifact additive 不 bump,旧产物照常加载。tools AOT 缓存键含 compiler 指纹自愈;单文件 `ming run` 恒全量编译不受影响。
   - **REPL**:会话代码包在 `with <全集>` 裸效果 main 中执行(无界授权,现行为);
   - **字面匹配风险**:授权按字面路径匹配,`..` 段/符号链接不做归一——`fs("data/")` 不防 `"data/../secret"` 形态的字面命中路径;**推荐配合 `std.unstr.sanitize_path` 使用**(先净化后进 fs);
   - `net(host=...)`/`exec(allow=[...])` 参数化 = 后续批次(ADR-021 §5);
@@ -1497,9 +1497,10 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
-### v1.10.0 batch 2 之二(2026-11-29):C 后端 fs fail-closed 显式门:C 后端 fs 路径授权强制面 = fail-closed 具名门
+### v1.10.0(2026-11-29):P1 6.2 batch 2 = AOT wire 收口(effectParams 进产物)+ C 后端 fs fail-closed 显式门
 
-> P1 6.2 batch 2 之一(= AOT wire 收口,agent A 并行,另行登记)。本条 = agent B 的 C 后端片。
+> P1 6.2 batch 2 两片(agent A = wire,见下首条;agent B = C 后端,见下次条)。
+- **AOT wire 收口(agent A 交付)**:effectParams 以可枚举字段进产物 sig(**仅参数化且无裸 fs 的 fn 写入**——`declHasBareFs` 守卫防"产物更严"假差;无参程序产物字节零变化,v123.38 两次重建 diff 锚);本地函数记录级 `fsAuth` 三态(undefined=未声明/null=裸 fs/string[]=参数化;选定记录级而非 entry.sig 内——三态无歧义);tryWasm sig clone 补挂 effectParams(非枚举字段经对象展开会丢,v0.61 N-61.2 先例);validateArtifact 新字段入可选集(旧产物照常加载,**format/version 不 bump**);fromArtifact 重建后 callCompiled 帧授权生效——**越权程序产物模式 M3054 exit 101,消息体与源码模式逐字一致**(stderr 首行前缀格式两模式不同系 launcher 既有渲染,#29;测试按"消息体逐字+各自前缀"断言,v123.35–39)。**顺带修复产物模式裸 fs 本地函数双模式偏差**(v1.9.0 产物 fail-closed vs 源码无界,v123.37);**预存 checker/interp 混列分歧登记**(`with fs, fs("a/")`——checker 静态按参数化判 vs 运行时裸主导无界,序列化边界已对齐运行时口径,源头统一留 checker 域)。
 
 - **任务前提修正(实测定案,诚实登记)**:`ming cc` **不存在** "fs 调用直连 C stdio" 的发射路径——`src/cbackend.js` 全文 0 处 fs/io/net/proc 发射(无 ming_fs_* 运行时、无 fopen/fgets 包装;std 模块仅 std.math/std.mem 有发射)。**含 fs 调用的程序在 cc 发射期即整体拒绝(exit 1,不产 C 产物)**——此前经 "类型级 fs.*"(裸形式)/"调用目标 Field"(全限定形式)意外具名拒绝,fail-closed 一直成立,授权绕过面不存在;多数实际 fs 程序更早失败于既有 C1 限制(Result[*,str]/Vec[str] 无载体、match 语句位)。
 - **资格面定案**:带 fs 效果的函数**永不 C1 eligible**(`wasm.js isEligibleShape` effectOk 仅 {ffi,unsafe,asm});C 产物中唯一效果函数是 main——fs 调用只可能出现在 main 体或死码函数(死码函数不进产物、不可达,实测编译运行正常)。
