@@ -77,8 +77,8 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 
 | Item | Value |
 |------|-------|
-| Current version | **v1.11.0** (2026-11-29) |
-| Regression suite | **2011 checks, all green** (§1–§123; full run every time) |
+| Current version | **v1.12.0** (2026-11-30) |
+| Regression suite | **2037 checks, all green** (§1–§123; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 programs — 0 divergences; proof_fuzz 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (v0.96 refresh 2026-11-20; 16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
 | Self-hosted tools | **18** (written in Ming; unified `ming tools` entry) |
@@ -92,6 +92,7 @@ Strictly descending. Full table and per-version details: [README.md](README.md#�
 
 | Version | Date | Theme | Tests |
 |---------|------|-------|-------|
+| v1.12.0 | 2026-11-30 | P1 6.2 batch 4 = real C backend fs emission MVP (five builtins read_file/write_file/append_file/exists/is_dir; per-fn auth tables + ming_fs_match mirroring fsPatternMatch + M3054 C-side first-line enforcement; remaining fs builtins stay fail-closed named rejections) + net scheme parameter (ADR-023: second authorization dimension; undeclared scheme = any scheme allowed, zero-breakage) | 2037 |
 | v1.11.0 | 2026-11-29 | P1 6.2 batch 3 = net(host=)/exec(allow=) parameterized effects (ADR-022: named/array forms; M3056[net-host-denied] pre-connect enforcement / M3057[exec-cmd-denied] basename matching; spawn_all penetration; M3055 three-domain extension; fmt tri-domain echo close-out + artifact tri-domain wire) | 2011 |
 | v1.10.0 | 2026-11-29 | P1 6.2 batch 2 = AOT wire close-out (effectParams into artifacts; violating programs now M3054 exit 101 in artifact mode, matching source; zero-byte change for parameter-free programs) + C backend explicit fs fail-closed gate (premise corrected: cc never emitted fs; 34-corpus golden zero-calibration) | 1992 |
 | v1.09.0 | 2026-11-29 | P1 6.2 slice 1 = parameterized effects fs (ADR-021: `with fs("/data/**")` mixed syntax + three-form pattern grammar + M3055 static containment + M3054 runtime enforcement — 17 fs builtins gated at the callStd single point, dynamic-path overreach panics) + fix of a pre-existing dual-engine divergence (lambda panic call-stack missing <closure> frame on tree) | 1981 |

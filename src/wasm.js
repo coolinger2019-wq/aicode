@@ -439,12 +439,16 @@ export class WasmCompiler {
     // 内联汇编仅由 ming cc 真实执行);wasm 路径不传该旗标 → with asm 永不 wasm eligible
     // (零守护自动拒绝:asm 函数不进 wasm,其调用方经资格不动点同步回落)
     this.asmEffectsAllowed = !!opts.asm;
+    // v1.12(ADR-023):C 后端专用 fs 扩展——效果 ⊆ {..., fs} 放行(仅当 cbackend run 以
+    // "fs 真实发射已实现"设定;wasm 路径不传该旗标 → fs 函数永不 wasm eligible 现状不变,
+    // VM 回落维持 interp callStd 单点 M3054 强制)
+    this.fsEffectsAllowed = !!opts.fsEffects;
     // 资格分析(形状)
     for (let i = 0; i < fns.length; i++) {
       const f = fns[i];
       if (f && !(f.entry?.decl?.requires || f.entry?.decl?.ensures)
           && !declHasNarrowLet(f.entry?.decl?.body)
-          && this.isEligibleShape(f, !!opts.sigExt, !!opts.sigExt2, !!opts.sigExt3) && (!numericOnly || this.isNumericSig(f, !!opts.sigExt, !!opts.sigExt2, !!opts.sigExt3))) {
+          && this.isEligibleShape(f, !!opts.sigExt, !!opts.sigExt2, !!opts.sigExt3, !!opts.sigExt4) && (!numericOnly || this.isNumericSig(f, !!opts.sigExt, !!opts.sigExt2, !!opts.sigExt3, !!opts.sigExt4))) {
         this.eligible.set(i, { exportName: 'm' + i, nParams: f.nParams });
       }
     }
@@ -452,7 +456,7 @@ export class WasmCompiler {
     if (this.ffiEffectsAllowed) {
       for (let i = 0; i < fns.length; i++) {
         const f = fns[i];
-        if (f?.entry?.decl?.nt === 'ExternFnDecl' && this.isNumericSig(f, !!opts.sigExt, !!opts.sigExt2, !!opts.sigExt3)) {
+        if (f?.entry?.decl?.nt === 'ExternFnDecl' && this.isNumericSig(f, !!opts.sigExt, !!opts.sigExt2, !!opts.sigExt3, !!opts.sigExt4)) {
           this.eligible.set(i, { exportName: 'm' + i, nParams: f.nParams });
         }
       }
@@ -482,7 +486,7 @@ export class WasmCompiler {
 
   // 数值签名:C1 = 仅 i64/u64/f64(返回可为 unit);ext(C2)= + str/Vec[i64];
   // ext2(C3)= + Map[str,i64]/Option[i64];ext3(v0.43)= + Result[i64,str](C 后端全消费面)
-  isNumericSig(f, ext = false, ext2 = false, ext3 = false) {
+  isNumericSig(f, ext = false, ext2 = false, ext3 = false, ext4 = false) {
     const sig = f.entry?.sig;
     if (!sig) return false;
     const numOk = (t) => {
@@ -492,6 +496,10 @@ export class WasmCompiler {
       if (ext2 && t?.k === 'map' && t.kt?.k === 'str' && t.vt?.k === 'int' && t.vt?.bits === 64 && t.vt?.signed) return true;
       if (ext2 && t?.k === 'opt' && t.el?.k === 'int' && t.el?.bits === 64 && t.el?.signed) return true;
       if (ext3 && t?.k === 'res' && t.ok?.k === 'int' && t.ok?.bits === 64 && t.ok?.signed && t.err?.k === 'str') return true;
+      // v1.12(ADR-023):Result[str,str]/Result[bool,str](str/bool 载荷变体)仅 C 后端
+      // 扩展面(wasm 不传 opts.sigExt4);ok 载体穿透 Untrusted[str](运行时擦除 ≡ str,
+      // fs.read_file 返回 Result[Untrusted[str],str] 即此形态)
+      if (ext4 && this.resStrPayloadOk(t)) return true;
       // v0.54/C5:Ptr[u8]/Ptr[mut u8] 仅 C unsafe 扩展面(wasm 不传 opts.unsafe)
       if (this.unsafeEffectsAllowed && t?.k === 'ptr' && t.el?.k === 'int' && t.el.bits === 8 && t.el.signed === false) return true;
       return false;
@@ -503,8 +511,17 @@ export class WasmCompiler {
     return true;
   }
 
-  // v0.43:ext/ext2/ext3 贯穿形状检查(wasm 不传 → 严格;C 后端按 opts 放行)
-  isEligibleShape(f, ext = false, ext2 = false, ext3 = false) {
+  // v1.12(ADR-023):Result[str,*]/Result[bool,*] 载体判定(ext4 面;err 载荷必须 str;
+  // ok 载体穿透 Untrusted[str] —— 运行时擦除,v0.61 先例)。**wasm 侧永不放行**:
+  // 本判定仅被 ext4(opts.sigExt4,C 后端)消费,wasm 路径 analyze 不传 → 现状不变。
+  resStrPayloadOk(t) {
+    if (t?.k !== 'res' || t.err?.k !== 'str') return false;
+    const ok = t.ok?.k === 'untrusted' ? t.ok.el : t.ok; // Untrusted 运行时擦除
+    return ok?.k === 'str' || ok?.k === 'bool';
+  }
+
+  // v0.43:ext/ext2/ext3/ext4 贯穿形状检查(wasm 不传 → 严格;C 后端按 opts 放行)
+  isEligibleShape(f, ext = false, ext2 = false, ext3 = false, ext4 = false) {
     const sig = f.entry?.sig;
     if (!sig || !f.entry.decl.body) return false;
     if (f.entry.decl.name.startsWith('__repl_')) return false;
@@ -512,12 +529,13 @@ export class WasmCompiler {
     // 发射器均无本地函数路径(此前靠调用图巧合:未被调用的 FnStmt 仍使整模块
     // emit 失败 → strict fallback;现在形状阶段即排除,strict 三态一致)。
     if (this.bodyContainsFnStmt(f.entry.decl.body)) return false;
-    // 基线 = wasm 既有形状(数值/str/Vec/Map);opt(ext2)/Result(ext3)为 C 后端扩展面
+    // 基线 = wasm 既有形状(数值/str/Vec/Map);opt(ext2)/Result(ext3)/Result[str·bool 载荷](ext4)为 C 后端扩展面
     const numOk = (t) => (t?.k === 'int' && t.bits === 64) || (t?.k === 'float' && t.bits === 64) || t?.k === 'str' // u64/i64/f64/str(v0.15)
       || (t?.k === 'vec' && numOkElem(t.el))
       || (t?.k === 'map' && t.kt?.k === 'str' && numOkElem(t.vt)) // v0.18
       || (ext2 && t?.k === 'opt' && numOkElem(t.el)) // v0.41(C 形参)
       || (ext3 && t?.k === 'res' && t.ok?.k === 'int' && t.ok?.bits === 64 && t.ok?.signed && t.err?.k === 'str') // v0.43(C 形参)
+      || (ext4 && this.resStrPayloadOk(t)) // v1.12(ADR-023):Result[str/bool,*](C 形参/返回)
       || (this.unsafeEffectsAllowed && t?.k === 'ptr' && t.el?.k === 'int' && t.el.bits === 8 && t.el.signed === false); // v0.54/C5
     for (const p of sig.params) {
       if (!numOk(p.type)) return false;
@@ -529,9 +547,12 @@ export class WasmCompiler {
       // v0.43:C 后端 opts.ffi 允许效果 ⊆ {ffi}(extern 调用;wasm 路径仍严格拒绝)
       // v0.54/C5:opts.unsafe 额外允许 unsafe(ffi/unsafe 各自独立放行,不互相隐含)
       // v0.74/C6:opts.asm 额外允许 asm(内联汇编仅由 C 后端真实执行;wasm 路径不传 → 拒绝)
+      // v1.12(ADR-023):opts.fsEffects 额外允许 fs(仅 C 后端 fs 真实发射启用;wasm
+      // 路径不传 → fs 函数永不 wasm eligible 现状保持,VM 回落得 interp M3054 强制)
       const effectOk = (e) => (e === 'ffi' && this.ffiEffectsAllowed)
         || (e === 'unsafe' && this.unsafeEffectsAllowed)
-        || (e === 'asm' && this.asmEffectsAllowed);
+        || (e === 'asm' && this.asmEffectsAllowed)
+        || (e === 'fs' && this.fsEffectsAllowed);
       if (![...sig.effects].every(effectOk)) return false;
     }
     return true;

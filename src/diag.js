@@ -72,7 +72,7 @@ export const CODES = {
   M3053: 'bridge-contract-violated', // v1.4(S-5/ADR-015 MVP):调用点字面量实参不满足同名桩的 requires 子句(纯报告,不改语义)
   M3054: 'fs-path-denied', // v1.9.0(ADR-021 §4):运行时 fs 路径越权(路径 ∉ 活跃授权集;发射点 = interp fs switch,参数化效果批的运行时面)
   M3055: 'fs-effect-param-containment', // v1.9.0(ADR-021 §3):参数化调用方 fs(P) 无法证明覆盖被调方 fs(Q);v1.11(ADR-022 §2)扩展:同一码覆盖 net(host 集精确相等)/exec(allow 子集)——已发布码不改名,名字沿用 fs 首批注册
-  M3056: 'net-host-denied', // v1.11.0(ADR-022 §2):运行时 net host 越权(URL host ∉ 活跃 host 授权集,或 URL 解析失败 fail-closed;发射点 = interp callStd netGate,连接前强制)
+  M3056: 'net-host-denied', // v1.11.0(ADR-022 §2):运行时 net host 越权(URL host ∉ 活跃 host 授权集,或 URL 解析失败 fail-closed;发射点 = interp callStd netGate,连接前强制);v1.12.0(ADR-023 §3):net scheme 越权同码(URL scheme ∉ 活跃 scheme 授权集,声明 scheme 键时生效,连接前强制)
   M3057: 'exec-cmd-denied', // v1.11.0(ADR-022 §2):运行时 exec 命令越权(argv 首参基名 ∉ allowlist;发射点 = interp callStd execGate)
   // ---- 警告 ----
   W3101: 'unused-variable',
@@ -123,7 +123,11 @@ export const CODE_HINTS = {
   // v1.11.0(ADR-022):M3056/M3057 = M3054 同族运行时码(interp callStd 单点强制,连接前/
   // 派生前 panic exit 101)。hint 修复语义与 interp netGate/execGate panic 消息内"提示:"段
   // 对齐(消息模板终稿见 interp——静态面 agent 登记,hint 文案以此处为准)。
-  M3056: "程序只被授予声明的 net host 授权集:让请求 URL 的 host 段(\"://\" 之后至首个 \"/\"、\"?\" 或 \":\")落在活跃授权集内(精确相等,不做通配/子域),或扩宽所在函数的 with net(host = \"...\") 声明(需同步满足调用链的静态包含关系 M3055);URL 解析失败按拒绝处理(fail-closed)。",
+  // v1.12.0(ADR-023 §3):hint 扩 scheme 维——声明了 scheme 授权的函数,请求 URL 的
+  // scheme 段("://"之前)也须落在 scheme 授权集内(精确相等,不大小写归一);未声明
+  // scheme 键 = 任意 scheme 授权(向后兼容裁决)。与 interp netGate panic 消息内
+  // "提示:"段同语义(panic 消息逐字锁定在 §123,本 hint 为 check/doc 面终稿)。
+  M3056: "程序只被授予声明的 net host/scheme 授权集:让请求 URL 的 host 段(\"://\" 之后至首个 \"/\"、\"?\" 或 \":\")落在活跃授权集内(精确相等,不做通配/子域),且所在函数声明了 scheme 授权时请求 URL 的 scheme 段(\"://\" 之前)也须落在活跃 scheme 授权集内(精确相等,不大小写归一),或扩宽所在函数的 with net(host = \"...\", scheme = \"...\") 声明(需同步满足调用链的静态包含关系 M3055;不声明 scheme 键 = 任意 scheme 授权);URL 解析失败按拒绝处理(fail-closed)。",
   M3057: "程序只被授予声明的 exec allow 列表:让命令的 argv 首元素基名(路径剥离到最后一个 \"/\" 或 \"\\\\\" 之后,\"git\" 与 \"/usr/bin/git\" 皆匹配 \"git\")落在 allow 列表内(精确相等),或扩宽所在函数的 with exec(allow = [\"...\"]) 声明(需同步满足调用链的静态包含关系 M3055)。",
   M3053: "这是跨语言边界的前置条件事实报告(纯 check 面,不改运行时/证明语义):调用点字面量不满足桩 requires。修正实参,或与对端核对契约后重新生成桩;若契约不符实际,改对端契约源(TS JSDoc / Python docstring,ADR-018)而非绕过本检查。可判子集与求值语义见 docs/bridge-protocol.md。",
   M4016: 'unsafe 指针操作仅由 C 原生后端(ming cc)执行;tree/VM 不伪装内存语义。',

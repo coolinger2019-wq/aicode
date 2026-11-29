@@ -379,29 +379,48 @@ function fsParamGrammarIllegal(s) {
 // 值 = string[](net = host 授权集;exec = allow 基名授权集;exec 空数组 = 允许集为空 = 全拒,
 // 合法,ADR-022 §1 如实允许)。与 fs 同口径:并集、声明序去重(确定性)、裸名节点不登记
 //(缺省 = 无界授权,零破坏锚)。AST 形态(A 定稿,parser 单一事实来源):net/exec 节点
-// params = { host?: string[], allow?: string[] };parser 保证只挂合法键(M2008 已在解析层
-// 入账,非法键/值不入 AST——与 fs "文法非法也保留" 不同,net/exec 非法面无可保留信息),
-// 此处仅形态防御,不引入行为。wire 序列化(artifact.js effectParamsToWire)按键展开通用,
-// net/exec 键自然进产物(fs 同款;exec 空数组不写 wire = 产物侧降级裸语义——登记缺口,
-// 与 interp collectLocalAuthTable 注记同源,联调报告交架构师)。
+// params = { host?: string[], scheme?: string[], allow?: string[] };parser 保证只挂合法键
+//(M2008 已在解析层入账,非法键/值不入 AST——与 fs "文法非法也保留" 不同,net/exec 非法面
+// 无可保留信息),此处仅形态防御,不引入行为。wire 序列化(artifact.js effectParamsToWire)
+// 按键展开通用,net/exec/net-scheme 键自然进产物(fs 同款;exec 空数组不写 wire = 产物侧
+// 降级裸语义——登记缺口,与 interp collectLocalAuthTable 注记同源,联调报告交架构师)。
+// v1.12.0(ADR-023 §3,batch 4):net 的 scheme 键入独立域键 'net-scheme'(string[])——
+// 同 Map、同并集口径;裸 net 节点两域均不登记(缺省 = 无界 = 覆盖一切,零破坏锚);net 带
+// host 无 scheme → 'net' 有 'net-scheme' 无(运行时/包含判定按"未声明 scheme = 任意 scheme
+// 授权"裁决口径,ADR-023 §3)。
 function regNetExecParams(effectParams, e) {
   if (e.params == null || typeof e.params !== 'object') return;
   const key = e.name === 'net' ? 'host' : 'allow';
-  if (!Array.isArray(e.params[key])) return; // 未知形态不登记(防御;parser 不产生)
-  const arr = effectParams.get(e.name) ?? [];
-  for (const v of e.params[key]) {
-    if (typeof v !== 'string') continue; // 形态防御
-    if (!arr.includes(v)) arr.push(v); // 声明序去重
+  if (Array.isArray(e.params[key])) {
+    const arr = effectParams.get(e.name) ?? [];
+    for (const v of e.params[key]) {
+      if (typeof v !== 'string') continue; // 形态防御
+      if (!arr.includes(v)) arr.push(v); // 声明序去重
+    }
+    effectParams.set(e.name, arr);
   }
-  effectParams.set(e.name, arr);
+  // v1.12.0(ADR-023 §3):net scheme 域——键 'net-scheme'(仅 net 节点;exec 无此域)。
+  if (e.name === 'net' && Array.isArray(e.params.scheme)) {
+    const sch = effectParams.get('net-scheme') ?? [];
+    for (const v of e.params.scheme) {
+      if (typeof v !== 'string') continue; // 形态防御
+      if (!sch.includes(v)) sch.push(v); // 声明序去重(同 host 并集口径)
+    }
+    effectParams.set('net-scheme', sch);
+  }
 }
 
 // v1.11.0(ADR-022):M3055 消息中的授权集显示形态——按各域源码语法(net 多 host 逐键
 // 重复,与解析文法一致;exec 为数组字面量)。仅诊断显示,不参与判定。hint 按域具名
 //(CODE_HINTS.M3055 为 fs 域注册文案——已发布码不改名,net/exec 发射位传域感知 hint)。
 const netParamDisp = (arr) => 'net(' + arr.map((h) => `host = "${h}"`).join(', ') + ')';
+const netSchemeParamDisp = (arr) => 'net(' + arr.map((s) => `scheme = "${s}"`).join(', ') + ')';
 const execParamDisp = (arr) => 'exec(allow = [' + arr.map((c) => `"${c}"`).join(', ') + '])';
 const M3055_HINT_NET = '扩调用方的 with net(host = "...") 声明使每个被调方 host 都被覆盖(精确相等,不做通配/子域),或把被调方声明收窄为调用方已授予的子集;调用方改裸 net(无参)即无界授权(覆盖一切)。';
+// v1.12.0(ADR-023 §3):net scheme 域 hint——裁决口径:调用方不声明 scheme 键 = 任意
+// scheme 授权(覆盖一切,向后兼容);被调方未声明 scheme 键 = 任意 scheme 请求(无界要求,
+// 窄授权调用方不可证明覆盖)。
+const M3055_HINT_NET_SCHEME = '扩调用方的 with net(host = "...", scheme = "...") 声明使每个被调方 scheme 都被覆盖(精确相等),或把被调方声明收窄为调用方已授予的子集;调用方不声明 scheme 键即任意 scheme 授权(覆盖一切)。';
 const M3055_HINT_EXEC = '扩调用方的 with exec(allow = ["..."]) 列表使每个被调方命令都被覆盖(argv 首参基名精确相等),或把被调方声明收窄为调用方已授予的子集;调用方改裸 exec(无参)即无界授权(覆盖一切)。';
 
 // ===================== prelude traits =====================
@@ -1307,6 +1326,14 @@ export class Checker {
           }
           if (e.name === 'net' || e.name === 'exec') regNetExecParams(effectParams, e);
         }
+        // v1.12.0 联调批(独立审查 M1 修复,option ②):纯 scheme-only 声明(帧内 net 节点
+        // 只声明 scheme 键)登记空 host 集 []——与 exec(allow = []) = 全拒合法的既有空集
+        // 先例同构(ADR-022 §1"合法但无意义,如实允许")。运行时 netAuthOfEffects 对该形态
+        // 本就产出空 host 集(全拒,fail-closed 实测 M3056 活跃授权集 []);不登记 'net' 键
+        // 则包含判定误读为"调用方裸 = 无界"(check 绿/运行时恒拒的反向失准)、wire 误读为
+        // 裸 net。登记后三面一致:包含按空集判定(仅空对空/空被调方 vacuous 通过),wire
+        // 空集照写(batch 3 既有序列化),sig 还原路径 ep.has('net') 命中(注释口径成立)。
+        if (effectParams.has('net-scheme') && !effectParams.has('net')) effectParams.set('net', []);
         // v0.46 修复:解析恢复产物——顶层 fn 带裸 self(type:null)只可能来自
         // "impl 缺 for"的恢复路径(真实错误 M2002 已由解析器报告),此处不得崩溃;
         // 标记 poisoned,函数体检查跳过(调用方类型检查必然失败,编译不会发生)
@@ -1749,6 +1776,9 @@ export class Checker {
           }
           if (e.name === 'net' || e.name === 'exec') regNetExecParams(effectParams, e);
         }
+        // v1.12.0 联调批(审查 M1 修复):impl 方法与模块 fn 同口径——纯 scheme-only 登记
+        // 空 host 集 [](详见 resolveSigs 同款注释)。
+        if (effectParams.has('net-scheme') && !effectParams.has('net')) effectParams.set('net', []);
         const sig = {
           tparams: item.tparams.slice(),
           bounds: implBounds.slice(),
@@ -2278,13 +2308,48 @@ export class Checker {
     }
   }
 
+  // v1.12.0(ADR-023 §3,batch 4):net scheme 域包含判定(M3055 同码,域具名消息)。
+  // 授权形态(effectParams):'net-scheme' 键存在 = 调用方/被调方声明了 scheme 集;
+  // 键缺省分两种语义(裁决口径,ADR-023 §3):
+  //   * 调用方键缺省(裸 net,或 net(host = ...) 未声明 scheme)= 任意 scheme 授权
+  //     = 覆盖一切 scheme(向后兼容,零破坏锚)→ 直接通过;
+  //   * 被调方键缺省且其 net 参数化('net' 键存在)= 任意 scheme 请求(无界要求)——
+  //     窄授权调用方不可证明覆盖 → M3055(列调用方 scheme 集);
+  //   * 被调方键缺省且 net 裸('net' 键亦缺省)= 无界 net——host 域 M3055 已具名
+  //     (checkExactParamContainment 'net'),本域跳过不双报。
+  // 双方均声明 → 精确相等集合包含(∀q∈Q: q ∈ P),同 host 口径。
+  checkNetSchemeParamContainment(ctx, calleeSig, span, calleeName) {
+    if (!calleeSig?.effects?.has('net')) return;
+    if (!ctx.effects?.has('net')) return; // 缺效果已由 checkEffects 具名,不双报
+    const P = ctx.effectParams?.get('net-scheme') ?? null;
+    if (P === null) return; // 调用方 scheme 无界(裸 net 或未声明 scheme 键)= 覆盖一切(裁决)
+    const caller = ctx.fnName ?? '?';
+    const calleeHasNetParams = calleeSig.effectParams?.has('net') ?? false;
+    const Q = calleeSig.effectParams?.get('net-scheme') ?? null;
+    if (Q === null) {
+      if (!calleeHasNetParams) return; // 被调方裸 net:host 域 M3055 已报,不双报
+      this.diags.push(err('M3055',
+        `效果 net scheme 参数包含失败:被调方 "${calleeName}" 的 net 未声明 scheme 授权(任意 scheme 请求),调用方 "${caller}" 仅授予 ${netSchemeParamDisp(P)}——不可证明覆盖`,
+        span, M3055_HINT_NET_SCHEME));
+      return;
+    }
+    const uncovered = Q.filter((q) => !P.includes(q));
+    if (uncovered.length) {
+      this.diags.push(err('M3055',
+        `效果 net scheme 参数包含失败:被调方 "${calleeName}" 需要 ${netSchemeParamDisp(Q)},调用方 "${caller}" 仅授予 ${netSchemeParamDisp(P)}——以下 scheme 不可证明覆盖: ${uncovered.map((s) => `"${s}"`).join(', ')}`,
+        span, M3055_HINT_NET_SCHEME));
+    }
+  }
+
   // v1.11.0(ADR-022):三域包含判定入口(调用点单一入口)——fs 域公式与消息逐字保留
   //(ADR-021);net/exec 域 = 精确相等集合包含(本批)。授权集显示形态按各域源码语法:
   // net(host = "h")逐键重复 / exec(allow = ["c", ...])数组字面量。
+  // v1.12.0(ADR-023 §3):net scheme 域入口接入(第四域,同码同入口)。
   checkEffectParamContainment(ctx, calleeSig, span, calleeName) {
     this.checkFsParamContainment(ctx, calleeSig, span, calleeName); // fs 域(ADR-021,不变)
     this.checkExactParamContainment(ctx, calleeSig, span, calleeName, 'net', netParamDisp);
     this.checkExactParamContainment(ctx, calleeSig, span, calleeName, 'exec', execParamDisp);
+    this.checkNetSchemeParamContainment(ctx, calleeSig, span, calleeName); // net-scheme 域(ADR-023 §3)
   }
 
   // v0.74(ADR-006 §1/§3):asm 块操作数校验(仅 out/in;模板/约束/clobber 的字面量性

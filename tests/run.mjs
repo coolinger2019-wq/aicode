@@ -4648,7 +4648,7 @@ secBegin('58');
   // v0.83 再校准(c18cc21f… → d60e3c89…):#58 收口——ming_vec_set 写 flavor 去"(用 .get(i)
   // 返回 Option)"读后缀(interp.js:889 单一事实;读 flavor ming_vec_get 保持后缀)。
   // 运行时助手是静态前导文本,指纹随合法语义统一变化;markers 与 cc==VM 两断言不受影响。
-  const BASE_C_SHA = '8119f5de9454e774d24a99d25b93a59e08d62b984fe70eeae6a661877686d6e4'; /* v1.02.5 #93 重校准理由化:数值/bool 比较、f64 四则、位运算(& | ^)按源码序物化两侧操作数(emitBin/emitCond→emitArgTmp;C 不规定同语句子表达式求值序)——本夹具 `1.5 + 2.0` 新增两条 f64 操作数临时声明(逐字 diff 仅此:__t13=1.5/__t14=2.0,其后的 str 临时编号顺移 __t15..__t17;纯净副本(git archive HEAD 723552e)归一化 C diff 逐字核对,无其他改动),markers 与 cc==VM 两断言不减。原值 d1d1821a31d488fa26628ec1832a87b787ce9ea444bc44b7bcb2efe9b325fcd3(v1.02.4 #92 checked 算术物化;更早 701c1cd3… v1.02.2 #90 实参物化、d8623cd9… v0.92 负零归一) */
+  const BASE_C_SHA = '80ed743fbc32956c973aaddb17492c20f88cf25f6130f6dbaf85e9f01f41f228'; /* v1.12.0 batch 4 校准(ADR-023):ming_res_s typedef 改按需发射——(usesResS||usesFsRead) 条件 spread 把其尾随空行一并折叠,非 fs/非 rstr 程序前导文本恰少一个空行(纯净副本 git archive HEAD 归一化 C diff 逐字核对:仅 22d21 一行,无其他改动);markers(不发射 ming_mem_alloc/std.mem)与 cc==VM 两断言不减。登记交架构师裁决:src/cbackend.js 恢复无条件 '' 空行即可令指纹回到 8119f5de…(HEAD 字节),届时本锚随实现回校。原值 8119f5de9454e774d24a99d25b93a59e08d62b984fe70eeae6a661877686d6e4(v1.02.5 #93 源码序物化;更早 d1d1821a… v1.02.4 #92、701c1cd3… v1.02.2 #90、d8623cd9… v0.92 负零归一) */
   if (hasCC58) {
     const baseC = ccRun58(baseU, path.join(dir, 'c5-baseline-run'));
     check('v58.11:既有 C 输出不变抽查(非 unsafe 程序不发射 ming_mem_alloc/std.mem;cc 输出与 VM 逐字一致;渲染 C 指纹逐字节不变)',
@@ -33550,28 +33550,45 @@ secBegin('123');
   //   对齐基准)待 B 交付后按其口径在本节顺延编号写入;cc 测试无 gcc 自动跳过机制照旧
   //   (AGENTS §5:探测顺序 MING_CC → PATH → 已知便携位置)。
 
-  // ---- v123.40–45:C 后端 fs fail-closed 门(batch 2 之二落地,B 交付 spec A1–A7b;--emit-c 面平台无关,编译运行段门控 gcc)----
-  //   前提实测定案(spec.md §0):cc 无 fs 发射——含 fs 调用程序发射期具名拒绝,fail-closed 一直成立,授权绕过面不存在;
-  //   本批 = 拒绝原因显式化(fsNameOf 门,ADR-021 batch 2):golden 34 语料仅 3 条 fs probe 消息按设计改善,其余逐字。
+  // ---- v123.40–45:C 后端 fs 真实发射(batch 4,ADR-023 §2;v1.12.0 batch 4 校准——原 fail-closed
+  //   具名门断言按"五内建真实发射"重校准;--emit-c 面平台无关,编译运行段门控 gcc)----
+  //   v1.11(batch 2)口径:cc 无 fs 发射,含 fs 调用程序发射期具名拒绝(C1 不支持该程序形态:fs.<名>(C 面无 fs 发射))。
+  //   v1.12(batch 4)实测定案:五内建 read_file/write_file/append_file/exists/is_dir 真实发射——ming_fs_*
+  //   运行时 + 每带参 fn 的 fs_auth_N 授权表 + ming_fs_authorize 前置强制(M3054 首行与 interp 逐字 +
+  //   exit 101);资格面经 opts.fsEffects/sigExt4(仅 cbackend 路径设定,wasm 不传 → fs 永不 wasm eligible
+  //   不变)。非 MVP fs 内建维持发射期具名拒绝(cbackend emitFsCall 未知内建分支 call 位与 let 推导
+  //   具名兜底位两发射点,消息原文分别锚定)。C 腿运行面测试在 v123.80+(紧接本块新增)。
   {
     const ccDir123 = path.join(dir123, 'cc');
     fs.mkdirSync(ccDir123, { recursive: true });
     const w123f = (name, arr) => { const f = path.join(ccDir123, name); fs.writeFileSync(f, arr.join('\n'), 'utf8'); return f; };
-    const gate123 = 'C1 不支持该程序形态:fs.read_file(C 面无 fs 发射;fail-closed,ADR-021 batch 2)';
-    // v123.40 裸形式:--emit-c exit 1 + 具名拒绝
+    // v1.12.0 batch 4 校准:非 MVP fs 内建具名拒绝消息原文(cbackend emitFsCall call 位 / let 推导兜底位)
+    const gateCall123 = 'C1 不支持该程序形态:fs.list_dir(C 面 fs 发射 MVP = read_file/write_file/append_file/exists/is_dir;list_dir/make_dir/copy_file/rename/remove_*/read_bytes 系列/metadata 登记后续批,ADR-023 §5)';
+    const gateLet123 = 'C1 不支持该程序形态:fs.copy_file(C 面 fs 发射 MVP = read_file/write_file/append_file/exists/is_dir;其余登记后续批,ADR-023 §5)';
+    const readC123 = (sub, base) => { const p = path.join(ccDir123, sub, base + '.c'); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''; };
+    // v123.40 裸形式(v1.12.0 batch 4 校准:原"--emit-c exit 1 + 具名拒绝"→ 五内建真实发射 exit 0 + 产物三标记)
     const f40 = w123f('cc_bare.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    fs.read_file("d/a.txt");', '}']);
-    const r40 = runMing(['cc', f40, '--emit-c']);
-    check('v123.40:cc fs fail-closed 门(裸形式)——--emit-c exit 1 + stderr 含具名拒绝(未来真实 fs 发射+授权表的插入点,ADR-021 batch 2)',
-      r40.code === 1 && (r40.stderr || '').includes(gate123),
-      `code=${r40.code} err=${JSON.stringify((r40.stderr || '').split('\n')[0])}`);
-    // v123.41 全限定 + use 别名:同消息逐字(别名不进消息,用真实模块名 fs)
+    const r40 = runMing(['cc', f40, '--emit-c', '--out', path.join(ccDir123, 'out40')]);
+    const c40 = readC123('out40', 'cc_bare');
+    check('v123.40:cc fs 真实发射(裸形式;v1.12.0 batch 4 校准:ADR-023 §2 真实发射取代 ADR-021 batch 2 fail-closed 门)——裸 fs.read_file --emit-c exit 0,产物 .c 含 ming_fs_read_file 运行时 + fs_auth_ 授权表 + ming_fs_authorize 前置强制(原"未来真实 fs 发射+授权表的插入点"兑现)',
+      r40.code === 0 && c40.includes('ming_fs_read_file') && c40.includes('fs_auth_') && c40.includes('ming_fs_authorize'),
+      `code=${r40.code} err=${JSON.stringify((r40.stderr || '').split('\n')[0])} marks=${[c40.includes('ming_fs_read_file'), c40.includes('fs_auth_'), c40.includes('ming_fs_authorize')].join('/')}`);
+    // v123.41(v1.12.0 batch 4 校准):全限定/use 别名两形式同票真实发射(exit 0 + 三标记);具名门仍在——
+    // 非 MVP fs 内建(list_dir)裸/全限定/别名三形式发射期具名拒绝逐字(call 位消息,ADR-023 §5)
     const f41a = w123f('cc_qual.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    std.fs.read_file("d/a.txt");', '}']);
     const f41b = w123f('cc_alias.ming', ['use std.fs as f;', '', 'fn main() with io, fs("d/") {', '    f.read_file("d/a.txt");', '}']);
-    const r41a = runMing(['cc', f41a, '--emit-c']);
-    const r41b = runMing(['cc', f41b, '--emit-c']);
-    check('v123.41:cc fs 门(全限定/use 别名)——同具名拒绝逐字(全限定/别名两形式,B spec A2/A3)',
-      r41a.code === 1 && r41b.code === 1 && (r41a.stderr || '').includes(gate123) && (r41b.stderr || '').includes(gate123),
-      `a=${r41a.code} b=${r41b.code}`);
+    const r41a = runMing(['cc', f41a, '--emit-c', '--out', path.join(ccDir123, 'out41a')]);
+    const r41b = runMing(['cc', f41b, '--emit-c', '--out', path.join(ccDir123, 'out41b')]);
+    const c41a = readC123('out41a', 'cc_qual');
+    const c41b = readC123('out41b', 'cc_alias');
+    const f41g1 = w123f('cc_gate_bare.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    fs.list_dir("d/");', '}']);
+    const f41g2 = w123f('cc_gate_qual.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    std.fs.list_dir("d/");', '}']);
+    const f41g3 = w123f('cc_gate_alias.ming', ['use std.fs as f;', '', 'fn main() with io, fs("d/") {', '    f.list_dir("d/");', '}']);
+    const r41g = [f41g1, f41g2, f41g3].map((fp) => runMing(['cc', fp, '--emit-c']));
+    check('v123.41:cc fs 全限定/use 别名(v1.12.0 batch 4 校准)——两形式同票真实发射(--emit-c exit 0,产物含 ming_fs_authorize/fs_auth_,B spec A2/A3 形态不变);非 MVP fs 内建具名门仍在:fs.list_dir 裸/全限定/别名三形式 --emit-c exit 1 + 同一具名拒绝逐字(ADR-023 §5 登记批)',
+      r41a.code === 0 && r41b.code === 0 && c41a.includes('ming_fs_authorize') && c41b.includes('ming_fs_authorize')
+      && r41g.every((rr) => rr.code === 1) && r41g.every((rr) => (rr.stderr || '').includes(gateCall123)),
+      `a=${r41a.code} b=${r41b.code} marks=${[c41a.includes('ming_fs_authorize'), c41b.includes('ming_fs_authorize')].join('/')} gates=${JSON.stringify(r41g.map((rr) => [rr.code, (rr.stderr || '').split('\n')[0].slice(0, 60)]))}`);
     // v123.42 decl-only 参数化声明:--emit-c exit 0 + 两次产物逐字节(自洽零校准锚,取代外部 golden);gcc 可用则编译运行 42
     const f42 = w123f('cc_decl.ming', ['fn helper(n: i64) -> i64 {', '    return n * 2;', '}', '', 'fn main() -> i64 with io, fs("d/**") {', '    let x = helper(21);', '    print(x);', '    return 0;', '}']);
     const r42 = runMing(['cc', f42, '--emit-c', '--out', path.join(ccDir123, 'out1')]);
@@ -33589,21 +33606,420 @@ secBegin('123');
     check('v123.42:decl-only 参数化声明——声明是元数据不产 C 代码:--emit-c exit 0、两次产物逐字节(自洽零校准锚,B spec A4)、gcc 可用则运行 42',
       r42.code === 0 && out1.length > 0 && out1 === out2 && (run42 === null || run42 === '42'),
       `code=${r42.code} bytes=${out1.length} eq=${out1 === out2} run=${JSON.stringify(run42)}`);
-    // v123.43 死码 fs 函数:不进产物不可达,--emit-c exit 0
+    // v123.43 死码 fs 函数(v1.12.0 batch 4 校准:措辞按真实发射语境更新——原"fs 执行面在 C
+    // 不可达,fail-closed 成立"→ 死码不进产物,其 fs 声明不产授权表/强制,授权面不虚设)
     const f43 = w123f('cc_dead.ming', ['use std.fs;', '', 'fn dead() -> i64 with fs("x/") {', '    return 1;', '}', '', 'fn main() -> i64 with io {', '    print(str(42));', '    return 0;', '}']);
-    const r43 = runMing(['cc', f43, '--emit-c']);
-    check('v123.43:死码 fs 函数——编译缺席不可达,--emit-c exit 0(fs 执行面在 C 不可达,fail-closed 成立,B spec A5)',
-      r43.code === 0, `code=${r43.code} err=${JSON.stringify((r43.stderr || '').slice(0, 80))}`);
+    const r43 = runMing(['cc', f43, '--emit-c', '--out', path.join(ccDir123, 'out43')]);
+    const c43 = readC123('out43', 'cc_dead');
+    check('v123.43:死码 fs 函数——编译缺席不可达,--emit-c exit 0(v1.12.0 batch 4 校准:真实发射语境——死码不进产物,产物不含 fs_auth_ 授权表与 ming_fs_authorize 强制,fs("x/") 声明零授权面虚设,B spec A5 保留)',
+      r43.code === 0 && !c43.includes('fs_auth_') && !c43.includes('ming_fs_authorize'),
+      `code=${r43.code} err=${JSON.stringify((r43.stderr || '').slice(0, 80))} hasAuth=${c43.includes('fs_auth_') || c43.includes('ming_fs_authorize')}`);
     // v123.44 遮蔽守卫不误伤:局部同名 fs 的方法调用合法
     const f44 = w123f('cc_shadow.ming', ['fn main() -> i64 with io {', '    let fs: Vec[i64] = [1, 2];', '    print(str(fs.len()));', '    return 0;', '}']);
     const r44 = runMing(['cc', f44, '--emit-c']);
     check('v123.44:遮蔽守卫不误伤——局部同名 fs 的方法调用合法,--emit-c exit 0(零误伤,B spec A6)',
       r44.code === 0, `code=${r44.code} err=${JSON.stringify((r44.stderr || '').slice(0, 80))}`);
-    // v123.45 exit code 与 --json 协议面(B spec A7/A7b)
-    const r45a = runMing(['cc', f40, '--emit-c', '--json']);
-    check('v123.45:cc fs 门 exit code 与 --json——--emit-c --json → {ok:false,error:具名消息} exit 1(既有 fail() 形态,B spec A7b;--emit-c 面平台无关)',
-      r45a.code === 1 && (r45a.stdout || '').includes('"ok":false') && (r45a.stdout || '').includes(gate123),
+    // v123.45(v1.12.0 batch 4 校准)exit code 与 --json 协议面(B spec A7/A7b 形态保留)——
+    // 触发语料由五内建 read_file(现真实发射 exit 0,见 v123.40)换为非 MVP copy_file(let 推导
+    // 具名兜底位消息);--emit-c --json → {ok:false,error:具名消息} exit 1(既有 fail() 形态;--emit-c 面平台无关)
+    const f45 = w123f('cc_gate_let.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    let _ = std.fs.copy_file("d/a.txt", "d/b.txt");', '}']);
+    const r45a = runMing(['cc', f45, '--emit-c', '--json']);
+    check('v123.45:cc fs 具名门 exit code 与 --json(v1.12.0 batch 4 校准)——非 MVP copy_file(let 位) --emit-c --json → {ok:false,error:具名消息} exit 1(既有 fail() 形态,B spec A7b;--emit-c 面平台无关)',
+      r45a.code === 1 && (r45a.stdout || '').includes('"ok":false') && (r45a.stdout || '').includes(gateLet123),
       `code=${r45a.code} out=${JSON.stringify((r45a.stdout || '').slice(0, 140))}`);
+  }
+
+  // ===================== v1.12.0 batch 4:C 腿 fs 真实发射运行面(ADR-023 §4)=====================
+  //   承 v123.40–45 发射面(五内建 ming_fs_* + fs_auth_N 授权表 + ming_fs_authorize 前置 M3054
+  //   强制);本块测运行面:双引擎对照(tree 参考实现 ≡ C 编译运行,不硬编码期望值)。--emit-c
+  //   面平台无关恒跑;编译+运行段门控 gcc(无 gcc → run=null 优雅跳过,v123.42 det123 同惯例)。
+  //   语料目录 = 分节 mkdtemp 内相对路径(write/append 有真实文件系统副作用,每次引擎运行前
+  //   rmSync+mkdir 重置 fixture,保证两腿同一初始状态);越权消息 = 首行比对口径(AGENTS §9:
+  //   C 侧只复刻首行,tree 首行 == C 首行逐字)。
+  //   实测发现(登记不修,交架构师裁决):① 一点式方法链 std.fs.read_file(..).unwrap()(Call 型
+  //   rstr 接收者)C 发射出 ming_res_s_unwrap(null,..)(cbackend 方法 base 物化白名单缺
+  //   'rstr'/'rbool')→ gcc 失败——本块语料一律两步式(let r = ..; r.unwrap());② ming_fs_read_file
+  //   运行时随 usesFs 恒发射但其 ming_res_s typedef 仅 usesResS||usesFsRead 发射——不含 read_file
+  //   的 fs 程序产物不可编译,涉及 exists/is_dir/write_file-only 的语料一律补一条 read_file;
+  //   ③ std.unstr.* 无 C 发射路径(let 推导 null 具名)——ADR-023 §4 "sanitize_cli_path 净化后
+  //   路径实参过 read_file"的净化链在 C 腿暂不可表达,以可达面等价覆盖(read_file 的
+  //   Result[Untrusted[str],str] 载体 + unwrap + print 出向透传 + write_file 内容槽污值合法写盘,
+  //   v123.84)。
+  {
+    const cc4Dir = path.join(dir123, 'cc4');
+    fs.mkdirSync(cc4Dir, { recursive: true });
+    const w4 = (name, arr) => { const f = path.join(cc4Dir, name); fs.writeFileSync(f, arr.join('\n'), 'utf8'); return f; };
+    const det4 = (() => { const cands = []; if (process.env.MING_CC) cands.push(process.env.MING_CC); cands.push('gcc', 'clang', 'cc'); for (const pp of ['C:/w64devkit/bin/gcc.exe', 'C:/mingw64/bin/gcc.exe']) { if (fs.existsSync(pp)) cands.push(pp); } for (const c of cands) { try { const rr = spawnSync(c, ['--version'], { encoding: 'utf8', timeout: 15000 }); if (rr.status === 0) return c; } catch { /* 次优 */ } } return null; })();
+    // fixture 重置:每次引擎运行前调用(write/append 副作用确定性;d/sub 供 /** 深读与 /* 深路径越权)
+    const mkFix4 = (rel) => {
+      const base = path.join(cc4Dir, rel);
+      fs.rmSync(base, { recursive: true, force: true });
+      fs.mkdirSync(path.join(base, 'd', 'sub'), { recursive: true });
+      fs.writeFileSync(path.join(base, 'a.txt'), 'hit-exact', 'utf8');
+      fs.writeFileSync(path.join(base, 'd', 'a.txt'), 'b4-fs-fixture', 'utf8');
+      fs.writeFileSync(path.join(base, 'd', 'x.txt'), 'hit-prefix', 'utf8');
+      fs.writeFileSync(path.join(base, 'd', 'z.txt'), 'hit-child', 'utf8');
+      fs.writeFileSync(path.join(base, 'd', 'sub', 'y.txt'), 'hit-deep', 'utf8');
+      return base;
+    };
+    // C 腿编译+运行辅助:--emit-c 产物 → gcc → 以 cwd=fix 运行 .exe(reset 在运行前重置副作用)。
+    // 无 gcc / 发射失败 → run=null(断言由 emit/标记位具名失败);gcc 编译失败 → run={code:'gcc-fail'}
+    // (有编译器而产物不可编译 = 真失败,不跳过)。
+    const ccRun4 = (f, base, outSub, fix, reset) => {
+      const outDir = path.join(cc4Dir, outSub);
+      const emit = runMing(['cc', f, '--emit-c', '--out', outDir]);
+      const csrc = fs.existsSync(path.join(outDir, base + '.c')) ? fs.readFileSync(path.join(outDir, base + '.c'), 'utf8') : '';
+      if (!det4 || emit.code !== 0 || !csrc) return { emit, csrc, run: null };
+      const exe = path.join(outDir, base + '.exe');
+      const rc = spawnSync(det4, [path.join(outDir, base + '.c'), '-o', exe], { encoding: 'utf8', timeout: 60000 });
+      if (rc.status !== 0) return { emit, csrc, run: { code: 'gcc-fail', stdout: '', stderr: (rc.stderr || '').split('\n')[0] } };
+      if (reset) reset();
+      const re = spawnSync(exe, [], { encoding: 'utf8', timeout: 30000, cwd: fix });
+      return { emit, csrc, run: { code: re.status, stdout: re.stdout ?? '', stderr: re.stderr ?? '' } };
+    };
+    const first4 = (rr) => (rr ? String(rr.stderr || '').split('\n')[0] : '');
+    const M3054_TAIL = ';提示:在 with fs(...) 声明中加入覆盖该路径的模式(精确 "f.ext"/目录前缀 "dir/"/显式通配 "dir/**"/直接子项 "dir/*")';
+
+    // ---- v123.80:五内建 allow 路径——write/append/exists/is_dir/read_file 于 fs("d/") 下双引擎逐字节 ----
+    {
+      const f = w4('b4_five.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let w = std.fs.write_file("d/a.txt", "written by C");',
+        '    let a = std.fs.append_file("d/a.txt", "+appended");',
+        '    let e = std.fs.exists("d/a.txt");',
+        '    let d = std.fs.is_dir("d/");',
+        '    print(str(w.unwrap()));',
+        '    print(str(a.unwrap()));',
+        '    print(str(e));',
+        '    print(str(d));',
+        '    let r = std.fs.read_file("d/a.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix80');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const cr = ccRun4(f, 'b4_five', 'out80', fix, () => mkFix4('fix80'));
+      check('v123.80:五内建 allow 路径(ADR-023 §2)——write/append/exists/is_dir/read_file 于 fs("d/") 下 C 腿编译运行 stdout 与 tree 引擎逐字节一致(双腿 exit 0;write/append 真实副作用,两腿运行前 fixture 重置;产物含 ming_fs_read_file/fs_auth_/ming_fs_authorize;无 gcc 优雅跳过)',
+        cr.emit.code === 0 && cr.csrc.includes('ming_fs_read_file') && cr.csrc.includes('fs_auth_') && cr.csrc.includes('ming_fs_authorize')
+        && t.code === 0 && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+        `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 60))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+    }
+
+    // ---- v123.81:越权 M3054——C 腿 stderr 首行与 tree 腿逐字相等 + 双引擎 exit 101 ----
+    {
+      const f = w4('b4_deny.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let r = std.fs.read_file("e/secret.txt");',
+        '    let c = r.unwrap();',
+        '    print(c);',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix81');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const cr = ccRun4(f, 'b4_deny', 'out81', fix);
+      const tFirst = (t.stderr || '').split('\n')[0];
+      const tail81 = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "e/secret.txt",活跃授权集 [fs("d/")]' + M3054_TAIL;
+      check('v123.81:越权 M3054(ADR-023 §2.3)——fs("d/") 下 read_file("e/secret.txt") C 腿 exit 101 且 stderr 首行与 tree 腿逐字相等(首行比对口径:函数 main 请求 "e/secret.txt"/活跃授权集 [fs("d/")]/四形态提示逐字);无 gcc 优雅跳过',
+        t.code === 101 && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst))
+        && tFirst.endsWith(tail81),
+        `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+    }
+
+    // ---- v123.82:裸 fs 零校准锚——裸 with fs(无参 = 无界授权)产物零检查零表 + 双引擎运行一致 ----
+    {
+      const f = w4('b4_bare.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs {',
+        '    let r = std.fs.read_file("d/a.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix82');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const cr = ccRun4(f, 'b4_bare', 'out82', fix, () => mkFix4('fix82'));
+      check('v123.82:裸 fs 零校准锚(ADR-023 §2.3)——裸 with fs(无参 = 无界授权)程序 --emit-c exit 0,产物含 ming_fs_read_file 调用但不含 ming_fs_authorize 与 fs_auth_ 授权表(零检查零表);C 腿编译运行 exit 0 且 stdout 与 tree 引擎逐字节一致;无 gcc 优雅跳过',
+        cr.emit.code === 0 && cr.csrc.includes('ming_fs_read_file')
+        && !cr.csrc.includes('ming_fs_authorize') && !cr.csrc.includes('fs_auth_')
+        && t.code === 0 && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+        `emit=${cr.emit.code} hasAuth=${cr.csrc.includes('ming_fs_authorize') || cr.csrc.includes('fs_auth_')} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 40))} run=${JSON.stringify(cr.run)}`);
+    }
+
+    // ---- v123.83:Result 两路径——unwrap 正路径 + let _ 丢弃路径,双引擎一致(含写盘副作用字节) ----
+    {
+      const f = w4('b4_res.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let _ = std.fs.write_file("d/w.txt", "discard-ok");',
+        '    let r = std.fs.read_file("d/w.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix83');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const wTree = fs.readFileSync(path.join(fix, 'd', 'w.txt'), 'utf8');
+      const cr = ccRun4(f, 'b4_res', 'out83', fix, () => mkFix4('fix83'));
+      const wC = cr.run ? fs.readFileSync(path.join(fix, 'd', 'w.txt'), 'utf8') : null;
+      check('v123.83:Result 两路径(ADR-023 §2.5)——unwrap 正路径(read_file→unwrap→print)与 let _ 丢弃路径(write_file 结果绑定即弃,ming_res 值绑定后弃)双引擎 stdout 逐字节;write_file 真实写盘副作用两腿逐字节(d/w.txt == 语料字面量);无 gcc 优雅跳过',
+        cr.emit.code === 0 && t.code === 0 && wTree === 'discard-ok'
+        && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout && wC === 'discard-ok')),
+        `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 40))} wTree=${JSON.stringify(wTree)} wC=${JSON.stringify(wC)} run=${JSON.stringify(cr.run)}`);
+    }
+
+    // ---- v123.84:Untrusted[str] 穿透(可达面)——read_file 污载荷 unwrap→print 出向透传→write_file 内容槽污值写盘→回读 ----
+    {
+      const f = w4('b4_unstr.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let r1 = std.fs.read_file("d/a.txt");',
+        '    let raw = r1.unwrap();',
+        '    print(raw);',
+        '    let _ = std.fs.write_file("d/b.txt", raw);',
+        '    let r2 = std.fs.read_file("d/b.txt");',
+        '    print(r2.unwrap());',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix84');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const bTree = fs.existsSync(path.join(fix, 'd', 'b.txt')) ? fs.readFileSync(path.join(fix, 'd', 'b.txt'), 'utf8') : null;
+      const cr = ccRun4(f, 'b4_unstr', 'out84', fix, () => mkFix4('fix84'));
+      const bC = cr.run ? fs.readFileSync(path.join(fix, 'd', 'b.txt'), 'utf8') : null;
+      check('v123.84:Untrusted[str] 穿透·可达面(ADR-023 §2.4;登记:sanitize_cli_path 净化链在 C 腿暂不可表达——std.unstr 无 C 发射路径,见块头发现③)——read_file 的 Result[Untrusted[str],str] 载体 unwrap→print 出向透传→write_file 内容槽污值合法写盘→回读,双引擎 stdout 逐字节 + 污载荷写盘字节一致;Untrusted 运行时擦除 ≡ str(annoTarget 既有穿透);无 gcc 优雅跳过',
+        cr.emit.code === 0 && t.code === 0 && bTree === 'b4-fs-fixture'
+        && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout && bC === bTree)),
+        `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 50))} bTree=${JSON.stringify(bTree)} bC=${JSON.stringify(bC)} run=${JSON.stringify(cr.run)}`);
+    }
+
+    // ---- v123.85–88:模式矩阵等价抽查(ADR-023 §2.3 ming_fs_match ≡ interp fsPatternMatch)——
+    //      四形态 × 命中/未命中:授权内命中读双引擎 stdout 一致;越权未命中读 M3054 双引擎同发
+    //      (exit 101 + stderr 首行逐字相等)。等价性由双引擎行为一致体现,JS 侧不复刻匹配逻辑。
+    {
+      const matrix4 = [
+        ['85', '精确 "a.txt"(命中/未命中)', 'a.txt', 'a.txt', 'b.txt'],
+        ['86', '目录前缀 "d/"(命中/未命中)', 'd/', 'd/x.txt', 'e/x.txt'],
+        ['87', '显式通配 "d/**"(深读命中/未命中)', 'd/**', 'd/sub/y.txt', 'other.txt'],
+        ['88', '直接子项 "d/*"(直接子项命中/深路径未命中)', 'd/*', 'd/z.txt', 'd/sub/z.txt'],
+      ];
+      for (const [id, desc, pat, hit, miss] of matrix4) {
+        const f = w4('b4_mat_' + id + '.ming', [
+          'use std.fs;',
+          '',
+          'fn main() -> i64 with io, fs("' + pat + '") {',
+          '    let r = std.fs.read_file("' + hit + '");',
+          '    print(r.unwrap());',
+          '    std.fs.read_file("' + miss + '");',
+          '    return 0;',
+          '}']);
+        const fix = mkFix4('fixmat_' + id);
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b4_mat_' + id, 'outmat_' + id, fix, () => mkFix4('fixmat_' + id));
+        const tFirst = (t.stderr || '').split('\n')[0];
+        const tailM = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "' + miss + '",活跃授权集 [fs("' + pat + '")]' + M3054_TAIL;
+        check('v123.' + id + ':模式矩阵等价·' + desc + '(ming_fs_match ≡ interp fsPatternMatch)——授权内 ' + hit + ' 命中读双引擎 stdout 逐字节;越权 ' + miss + ' → M3054 双引擎同发(exit 101 + stderr 首行逐字相等,含请求路径/活跃授权集 [fs("' + pat + '")]/四形态提示);等价性由双引擎行为一致体现;无 gcc 优雅跳过',
+          t.code === 101 && (cr.run === null || (cr.run.code === 101 && cr.run.stdout === t.stdout && first4(cr.run) === tFirst))
+          && tFirst.endsWith(tailM),
+          `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+      }
+    }
+
+    // ---- v123.89:is_dir/exists 越权同样 M3054(两内建同走 ming_fs_authorize 前置;前置一条
+    //      read_file 保证 ming_res_s typedef 在产物——块头发现②)----
+    {
+      const fIs = w4('b4_deny_isdir.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let r = std.fs.read_file("d/a.txt");',
+        '    print(r.unwrap());',
+        '    std.fs.is_dir("d");',
+        '    return 0;',
+        '}']);
+      const fEx = w4('b4_deny_exists.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let r = std.fs.read_file("d/a.txt");',
+        '    print(r.unwrap());',
+        '    std.fs.exists("d");',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix89');
+      const tIs = runMing(['run', fIs, '--tree'], { cwd: fix });
+      const tEx = runMing(['run', fEx, '--tree'], { cwd: fix });
+      const crIs = ccRun4(fIs, 'b4_deny_isdir', 'out89a', fix, () => mkFix4('fix89'));
+      const crEx = ccRun4(fEx, 'b4_deny_exists', 'out89b', fix, () => mkFix4('fix89'));
+      const tail89 = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "d",活跃授权集 [fs("d/")]' + M3054_TAIL;
+      check('v123.89:is_dir/exists 越权同门(ADR-023 §2.3)——授权读命中(stdout 双腿一致)后 is_dir("d")/exists("d")(目录本身非目录前缀覆盖,interp 冒烟同口径)→ M3054 双引擎同发 exit 101 + stderr 首行逐字相等;无 gcc 优雅跳过',
+        tIs.code === 101 && tEx.code === 101
+        && (tIs.stderr || '').split('\n')[0].endsWith(tail89) && (tEx.stderr || '').split('\n')[0].endsWith(tail89)
+        && (crIs.run === null || (crIs.run.code === 101 && crIs.run.stdout === tIs.stdout && first4(crIs.run) === (tIs.stderr || '').split('\n')[0]))
+        && (crEx.run === null || (crEx.run.code === 101 && crEx.run.stdout === tEx.stdout && first4(crEx.run) === (tEx.stderr || '').split('\n')[0])),
+        `tIs=${tIs.code}/${JSON.stringify((tIs.stderr || '').split('\n')[0])} tEx=${tEx.code}/${JSON.stringify((tEx.stderr || '').split('\n')[0])} runIs=${JSON.stringify(crIs.run)} runEx=${JSON.stringify(crEx.run)}`);
+    }
+
+    // ---- v123.90:ming cc 默认模式(发射+编译+运行一体)冒烟——产物 ming-cc-out/<名>.c+.exe 于调用
+    //      cwd,exe 以调用 cwd 运行(bin/ming.js spawnSync stdio inherit),stdout 与 tree 引擎一致 ----
+    {
+      const f = w4('b4_default.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let r = std.fs.read_file("d/a.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}']);
+      const mkFix90 = () => {
+        const d90 = path.join(cc4Dir, 'd');
+        fs.rmSync(d90, { recursive: true, force: true });
+        fs.mkdirSync(d90, { recursive: true });
+        fs.writeFileSync(path.join(d90, 'a.txt'), 'b4-fs-fixture', 'utf8');
+      };
+      mkFix90();
+      const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+      let c90 = null;
+      if (det4) {
+        const cc = runMing(['cc', f], { cwd: cc4Dir });
+        const exe = path.join(cc4Dir, 'ming-cc-out', 'b4_default.exe');
+        if (cc.code === 0 && fs.existsSync(exe)) {
+          mkFix90();
+          const re = spawnSync(exe, [], { encoding: 'utf8', timeout: 30000, cwd: cc4Dir });
+          c90 = { code: re.status, stdout: re.stdout ?? '' };
+        } else {
+          c90 = { code: cc.code, stdout: '' };
+        }
+      }
+      check('v123.90:ming cc 默认模式冒烟(发射+编译+运行一体)——exit 0 且可执行产物 ming-cc-out/<名>.exe 输出与 tree 引擎逐字节一致(exe 以调用 cwd 运行,fixture 置于 cc4Dir/d;.exe 后缀执行);无 gcc 优雅跳过',
+        t.code === 0 && (c90 === null || (c90.code === 0 && c90.stdout === t.stdout)),
+        `t=${t.code}/${JSON.stringify(t.stdout.slice(0, 40))} c90=${JSON.stringify(c90)}`);
+    }
+
+    // ---- v123.91–92:架构师联调批修复回归(测试 agent RED FLAG #1/#2,src/cbackend.js)----
+    // #1 = 方法 base 物化白名单补 rstr/rbool:一点式方法链 std.fs.read_file(..).unwrap()(Call 型
+    //      Result 接收者)此前发射 ming_res_s_unwrap(null,..) gcc 不可编译;#2 = ming_fs_read_file
+    //      是 fsRuntime 唯一 ming_res_s 引用者,自 fsRuntime 按 usesFsRead 拆出单独门控——不含
+    //      read_file 的 fs 程序(write-only)此前产物引用 ming_res_s 但 typedef 缺失不可编译。
+    // ---- v123.91:一点式方法链——read_file(..).unwrap() 直接作 print 实参 ----
+    {
+      const f = w4('b4_oneshot.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    print(std.fs.read_file("d/a.txt").unwrap());',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix91');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const cr = ccRun4(f, 'b4_oneshot', 'out91', fix, () => mkFix4('fix91'));
+      check('v123.91:一点式方法链(RED FLAG #1 回归)——read_file(..).unwrap() 直接作实参:C 产物无 null base(_unwrap(null) 禁现)、gcc 编译运行 stdout 与 tree 逐字节一致;无 gcc 优雅跳过',
+        t.code === 0 && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)) && !cr.csrc.includes('_unwrap(null'),
+        `t=${t.code}/${JSON.stringify(t.stdout.slice(0, 40))} run=${JSON.stringify(cr.run)} nullBase=${cr.csrc.includes('_unwrap(null')}`);
+    }
+    // ---- v123.92:write-only 程序载体门(RED FLAG #2 回归)——无 read_file 的 fs 程序可编译 ----
+    {
+      const f = w4('b4_writeonly.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let w = std.fs.write_file("d/c.txt", "wo");',
+        '    print(str(w.unwrap()));',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix92');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const cr = ccRun4(f, 'b4_writeonly', 'out92', fix, () => mkFix4('fix92'));
+      check('v123.92:write-only 程序载体门(RED FLAG #2 回归)——产物不虚设 ming_fs_read_file(唯一 ming_res_s 引用者,usesFsRead 门控)、gcc 编译运行 stdout 与 tree 逐字节一致(unwrap 走既有 ming_res 面);无 gcc 优雅跳过',
+        t.code === 0 && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)) && !cr.csrc.includes('static ming_res_s ming_fs_read_file'),
+        `t=${t.code}/${JSON.stringify(t.stdout.slice(0, 40))} run=${JSON.stringify(cr.run)} deadRead=${cr.csrc.includes('static ming_res_s ming_fs_read_file')}`);
+    }
+
+    // ---- v123.93–96:独立审查修复回归(B1/M2/M1;架构师联调批二轮)----
+    // B1 = rbool unwrap_err 专用助手 ming_res_b_unwrap_err——此前复用 ri64 助手对 Ok 载荷
+    //      %lld 打印("Ok(1)"),tree/VM 走 displayStr bool 口径("Ok(true)"),M4006 首行
+    //      三引擎分歧(硬规则 1;实测复现)。M2 = Err 构造补 rbool 载体(CTYPE.rbool 本就是
+    //      ming_res)——此前缺省恒 ri64 使 `let r: Result[bool,str] = Err("x")` check 绿但
+    //      cc 以"返回类型不符"具名拒绝(承诺面 Result[bool,str] 载体失真)。M1 = checker
+    //      纯 scheme-only 声明登记空 host 集 [](option ②,与 exec(allow = []) 空集先例同构)
+    //      ——此前 effectParams 无 'net' 键被包含判定误读为"调用方裸 = 无界"(check 绿/
+    //      运行时恒拒反向失准;运行时 netAuthOfEffects 本就产出空集全拒,实测 M3056
+    //      活跃授权集 [] fail-closed)。
+    // ---- v123.93:B1——rbool unwrap_err-on-Ok 的 M4006 首行三引擎对齐 ----
+    {
+      const f = w4('b4_rbe.ming', [
+        'use std.fs;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let w = fs.write_file("d/e.txt", "x");',
+        '    print(w.unwrap_err());',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix93');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const cr = ccRun4(f, 'b4_rbe', 'out93', fix, () => mkFix4('fix93'));
+      check('v123.93:B1 回归(审查)——write_file 成功后 unwrap_err:M4006 首行 "对 Ok(true) 调用 unwrap_err()"(bool 口径,非 ri64 的 Ok(1))双引擎 stderr 首行逐字相等 + 双 exit 101;无 gcc 优雅跳过',
+        t.code === 101 && first4(t).includes('对 Ok(true) 调用 unwrap_err()') && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === first4(t))),
+        `t=${t.code}/${JSON.stringify(first4(t))} run=${JSON.stringify(cr.run ? { code: cr.run.code, e: first4(cr.run) } : null)}`);
+    }
+    // ---- v123.94:M2——Result[bool,str] 的 Err 构造(cc 曾具名拒绝"返回类型不符") ----
+    {
+      const f = w4('b4_rbe2.ming', [
+        'use std.fs;',
+        'use std.str;',
+        '',
+        'fn main() -> i64 with io, fs("d/") {',
+        '    let r: Result[bool, str] = Err("nope");',
+        '    print(r.unwrap_err());',
+        '    return 0;',
+        '}']);
+      const fix = mkFix4('fix94');
+      const t = runMing(['run', f, '--tree'], { cwd: fix });
+      const cr = ccRun4(f, 'b4_rbe2', 'out94', fix, () => mkFix4('fix94'));
+      check('v123.94:M2 回归(审查)——let r: Result[bool,str] = Err("nope") check 绿且 cc 真实发射(exit 0 非"返回类型不符"拒绝)、gcc 编译运行 stdout "nope" 与 tree 逐字节一致;无 gcc 优雅跳过',
+        t.code === 0 && t.stdout === 'nope\n' && (cr.run === null || (cr.emit.code === 0 && cr.run.code === 0 && cr.run.stdout === t.stdout)),
+        `t=${t.code}/${JSON.stringify(t.stdout)} emit=${cr.emit.code} run=${JSON.stringify(cr.run)}`);
+    }
+    // ---- v123.95:M1 运行时面——纯 scheme-only main = 空 host 集(全拒,M3056 fail-closed) ----
+    {
+      const f = w4('b4_schonly.ming', [
+        'fn main() with io, net(scheme = "https") {',
+        '    let r = std.net.http_get("http://x.com/a");',
+        '    print(str(r.is_err()));',
+        '}']);
+      const chk = codes123(f);
+      const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+      check('v123.95:M1 运行时回归(审查)——纯 scheme-only 声明:check exit 0(空 host 集 = 合法全拒形态,exec(allow = []) 先例同构)且运行 M3056 连接前 panic exit 101,消息含活跃授权集 [](空集)与活跃 scheme 授权集(门在连接前,不真连网络)',
+        chk.r.code === 0 && t.code === 101 && (t.stderr || '').includes('M3056') && (t.stderr || '').includes('活跃授权集 []') && (t.stderr || '').includes('活跃 scheme 授权集 [net(scheme = "https")]'),
+        `chk=${chk.r.code}/${JSON.stringify(chk.r.stderr || '')} t=${t.code}/${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+    }
+    // ---- v123.96:M1 静态面——scheme-only 包含判定双形态(双域拒绝/vacuous 通过) ----
+    {
+      const fDeny = w4('b4_so_deny.ming', [
+        'fn probe() -> bool with net(host = "a.com") { return true; }',
+        '',
+        'fn main() -> i64 with io, net(scheme = "https") {',
+        '    print(str(probe()));',
+        '    return 0;',
+        '}']);
+      const fVac = w4('b4_so_vac.ming', [
+        'fn probe() -> bool with net(scheme = "https") { return true; }',
+        '',
+        'fn main() -> i64 with io, net(host = "a.com", scheme = "https") {',
+        '    print(str(probe()));',
+        '    return 0;',
+        '}']);
+      const deny = codes123(fDeny);
+      const vac = codes123(fVac);
+      const vacRun = runMing(['run', fVac, '--tree'], { cwd: cc4Dir });
+      check('v123.96:M1 静态回归(审查)——scheme-only 调用方 + host 被调方 → M3055 双域具名(host 消息含"仅授予 net()"空集显示 + scheme 域不可覆盖)恰 2 条;host+scheme 调用方 + scheme-only 被调方 → 空 host 集 vacuous 覆盖 check exit 0 零诊断且运行输出 true(三面一致:check/运行时/wire)',
+        deny.r.code === 1 && mOf(deny.ds, 'M3055').length === 2 && msgOf(deny.ds, 'M3055').includes('仅授予 net()')
+        && vac.r.code === 0 && mOf(vac.ds, 'M3055').length === 0 && vacRun.code === 0 && vacRun.stdout === 'true\n',
+        `deny=${deny.r.code}/${JSON.stringify(msgOf(deny.ds, 'M3055'))} vac=${vac.r.code}/${mOf(vac.ds, 'M3055').length} run=${vacRun.code}/${JSON.stringify(vacRun.stdout)}`);
+    }
   }
 
   // ===================== v1.11.0 batch 3:参数化效果 net(host=)/exec(allow=)(ADR-022)=====================
@@ -33645,17 +34061,17 @@ secBegin('123');
         `code=${r.code} ds=${JSON.stringify(ds)}`);
     }
 
-    // ---- v123.52:parser 具名拒绝——net scheme 键与未知键(M2008,scheme 登记候选不静默) ----
+    // ---- v123.52:parser——net scheme 键(batch 4 放行,ADR-023 §3;原"M2008 登记候选拒绝"
+    // 断言已按 batch 4 校准:scheme 键合法 exit 0)与未知键(M2008 不静默)----
     {
       const f1 = mk123('neg_scheme.ming', 'fn a() with net(host = "a.com", scheme = "https") { }');
       const f2 = mk123('neg_unkkey.ming', 'fn a() with net(unknown = "x") { }');
       const r1 = codes123(f1);
       const r2 = codes123(f2);
-      const m1 = mOf(r1.ds, 'M2008');
-      check('v123.52:parser 拒绝 net scheme/未知键——net(host = ..., scheme = "https") 恰 1 条 M2008 含 "仅支持 host 键" 与 "scheme 参数为登记候选(batch 4),当前具名拒绝";未知键同码(ADR-022 §1:MVP 拒绝未知键具名,不静默)',
-        r1.r.code === 1 && m1.length === 1 && msgOf(r1.ds, 'M2008').includes('效果 "net" 仅支持 host 键(ADR-022 §1),得到 "scheme";scheme 参数为登记候选(batch 4),当前具名拒绝')
-        && r2.r.code === 1 && mOf(r2.ds, 'M2008').length === 1 && msgOf(r2.ds, 'M2008').includes('效果 "net" 仅支持 host 键(ADR-022 §1),得到 "unknown"'),
-        `r1=${r1.r.code} m1=${msgOf(r1.ds, 'M2008')} r2=${r2.r.code} m2=${msgOf(r2.ds, 'M2008')}`);
+      check('v123.52:parser net scheme/未知键——v1.12.0(batch 4)校准:net(host = ..., scheme = "https") 合法 exit 0 零诊断(原 v1.11 登记候选拒绝面按 ADR-023 §3 放行);未知键仍具名拒绝恰 1 条 M2008 新消息 "仅支持 host 与 scheme 键"(ADR-022 §1:拒绝未知键具名,不静默)',
+        r1.r.code === 0 && r1.ds.length === 0
+        && r2.r.code === 1 && mOf(r2.ds, 'M2008').length === 1 && msgOf(r2.ds, 'M2008').includes('效果 "net" 仅支持 host 与 scheme 键(ADR-022 §1/ADR-023 §3),得到 "unknown"'),
+        `r1=${r1.r.code}/${JSON.stringify(r1.ds)} r2=${r2.r.code} m2=${msgOf(r2.ds, 'M2008')}`);
     }
 
     // ---- v123.53:parser 具名拒绝——exec 未知键/值非数组/元素非字符串(M2008 三形态) ----
@@ -33932,6 +34348,214 @@ secBegin('123');
       && r69src.code === 0 && (r69src.stdout || '').includes('1'),
       `b=${b69.code} mainEp=${JSON.stringify(mainSig69?.sig?.effectParams)} helperEp=${JSON.stringify(helperFn69?.sig?.effectParams)} run=${r69src.code}/${JSON.stringify((r69src.stdout || '').slice(0, 40))}`);
   }
+  }
+
+  // ---- v123.70–78:net scheme 参数(P1 6.2 batch 4,ADR-023 §3;v1.12.0)----
+  // 语法:with net(host = "h", scheme = "https")——scheme 键放行(值 = 纯字符串字面量,
+  //   注入卫生同 host;多 scheme = 并集声明序去重);仅 net 接受 scheme 键(fs/exec 具名 M2008)。
+  // checker:M3055 扩 net-scheme 域(effectParams Map 键 'net-scheme')——集合包含精确相等;
+  //   裁决口径:调用方未声明 scheme 键 = 任意 scheme 授权(覆盖一切,向后兼容零破坏);
+  //   被调方参数化 net 未声明 scheme = 任意 scheme 请求(无界要求,窄授权调用方 M3055);
+  //   被调方裸 net 由 host 域 M3055 具名,scheme 域不双报。
+  // interp:netGate host 检查后追加 scheme 检查(URL scheme 段 = "://" 之前,精确相等,
+  //   不大小写归一;连接前强制);无 scheme 声明 = 任意 scheme 放行(零破坏锚——既有
+  //   M3056 三消息形态逐字节不变);scheme 活跃时 host 拒绝消息追加 scheme 信息段。
+  // 承载:scheme 授权随 netAuth host 数组非枚举 schemes 属性入帧授权栈(vm.js 盲推零改动;
+  //   VM 本地 fn 帧经 collectLocalAuthTable 副表,scheme 参与同名冲突检测)。AOT:net 程序
+  //   build 恒源码回退(v0.62 惯例),产物面无 scheme(v123.67 锚同源)。
+  {
+    // v123.70 parser 正例 + fmt 回显——net(host+scheme) 混列/多 scheme 并集/fmt 无损幂等
+    {
+      const f = mk123('sch_pos.ming', [
+        'fn probe() -> bool with net(host = "api.example.com", scheme = "https") { return true; }',
+        'fn probe2() -> bool with net(scheme = "http"), net(host = "a.com", scheme = "https"), net(scheme = "https") { return true; }',
+        'fn main() -> i64 with io, net(host = "api.example.com", scheme = "https"), net(host = "a.com", scheme = "http", scheme = "https") { print(str(probe()) + str(probe2())); return 0; }',
+      ].join('\n'));
+      const { r, ds } = codes123(f);
+      const w = runMing(['fmt', f, '--write']);
+      const wc = runMing(['fmt', f, '--check']);
+      const src = fs.readFileSync(f, 'utf8');
+      check('v123.70:parser 正例 scheme——net(host+scheme) 混列 exit 0;多 scheme 并集(跨节点 scheme = "http"+"https" 声明序去重 + 重复 scheme 键去重)exit 0;fmt --write 无损(scheme = "..." 自然回显)+ --check 幂等',
+        r.code === 0 && ds.length === 0 && w.code === 0 && wc.code === 0
+        && src.includes('net(host = "api.example.com", scheme = "https")')
+        && src.includes('net(scheme = "http")') && src.includes('net(scheme = "https")')
+        && src.includes('net(host = "a.com", scheme = "http", scheme = "https")'),
+        `code=${r.code} ds=${JSON.stringify(ds)} w=${w.code}/${wc.code} src=${JSON.stringify(src.slice(0, 200))}`);
+    }
+
+    // v123.71 parser 具名拒绝矩阵——scheme 键仅 net 接受 + 非字面量/插值 M2001
+    {
+      const f1 = mk123('sch_neg_unknown.ming', 'fn a() with net(unknown = "x") { }');
+      const f2 = mk123('sch_neg_fs.ming', 'fn a() with fs(scheme = "x") { }');
+      const f3 = mk123('sch_neg_exec.ming', 'fn a() with exec(scheme = ["x"]) { }');
+      const f4 = mk123('sch_neg_nonlit.ming', 'fn a() with net(scheme = 42) { }');
+      const f5 = mk123('sch_neg_interp.ming', 'fn a() with net(scheme = "\\{x}") { }');
+      const r1 = codes123(f1);
+      const r2 = codes123(f2);
+      const r3 = codes123(f3);
+      const r4 = codes123(f4);
+      const r5 = codes123(f5);
+      check('v123.71:parser 具名拒绝 scheme——net(unknown = "x") → 恰 1 条 M2008 "仅支持 host 与 scheme 键";fs(scheme = "x") → M2008 "不支持键名参数";exec(scheme = ["x"]) → M2008 "仅支持 allow 键";net(scheme = 42) → M2001 "scheme 参数必须是字符串字面量";net(scheme = "\\{x}") → M2001 "不允许插值"(注入卫生同 host;各 form 非法键不入 params)',
+        r1.r.code === 1 && mOf(r1.ds, 'M2008').length === 1 && msgOf(r1.ds, 'M2008').includes('效果 "net" 仅支持 host 与 scheme 键(ADR-022 §1/ADR-023 §3),得到 "unknown"')
+        && r2.r.code === 1 && mOf(r2.ds, 'M2008').length === 1 && msgOf(r2.ds, 'M2008').includes('不支持键名参数')
+        && r3.r.code === 1 && mOf(r3.ds, 'M2008').length === 1 && msgOf(r3.ds, 'M2008').includes('效果 "exec" 仅支持 allow 键(ADR-022 §1),得到 "scheme"')
+        && r4.r.code === 1 && mOf(r4.ds, 'M2001').some((d) => d.message.includes('效果 "net" 的 scheme 参数必须是字符串字面量'))
+        && r5.r.code === 1 && mOf(r5.ds, 'M2001').some((d) => d.message.includes('必须是纯字符串字面量,不允许插值')),
+        `r1=${msgOf(r1.ds, 'M2008')} r2=${msgOf(r2.ds, 'M2008')} r3=${msgOf(r3.ds, 'M2008')} r4=${JSON.stringify(mOf(r4.ds, 'M2001').map((d) => d.message))} r5=${JSON.stringify(mOf(r5.ds, 'M2001').map((d) => d.message))}`);
+    }
+
+    // v123.72:M3055 scheme 域矩阵——包含 ✓ / 不覆盖 → M3055(域消息 + scheme 显示)/ host 不覆盖仍拒
+    {
+      const okF = mk123('sch_m3055_ok.ming', [
+        'fn probe() -> bool with net(host = "api.example.com", scheme = "https") { return true; }',
+        'fn main() -> i64 with io, net(host = "api.example.com", scheme = "https") { print(str(probe())); return 0; }',
+      ].join('\n'));
+      const badF = mk123('sch_m3055_bad.ming', [
+        'fn probe() -> bool with net(host = "api.example.com", scheme = "http") { return true; }',
+        'fn main() -> i64 with io, net(host = "api.example.com", scheme = "https") { print(str(probe())); return 0; }',
+      ].join('\n'));
+      const hostF = mk123('sch_m3055_host.ming', [
+        'fn probe() -> bool with net(host = "other.com", scheme = "https") { return true; }',
+        'fn main() -> i64 with io, net(host = "api.example.com", scheme = "https") { print(str(probe())); return 0; }',
+      ].join('\n'));
+      const ok = codes123(okF);
+      const bad = codes123(badF);
+      const host = codes123(hostF);
+      check('v123.72:M3055 net scheme 包含——双方 scheme = "https" 覆盖 ✓ exit 0 零诊断;被调方 scheme = "http" → 恰 1 条 M3055 scheme 域消息(效果 net scheme 参数包含失败/需要 net(scheme = "http")/仅授予 net(scheme = "https")/以下 scheme 不可证明覆盖);host 不覆盖仍拒(host 域消息,scheme 域不代偿)',
+        ok.r.code === 0 && ok.ds.length === 0
+        && bad.r.code === 1 && mOf(bad.ds, 'M3055').length === 1
+        && msgOf(bad.ds, 'M3055').includes('效果 net scheme 参数包含失败:被调方 "probe" 需要 net(scheme = "http"),调用方 "main" 仅授予 net(scheme = "https")——以下 scheme 不可证明覆盖: "http"')
+        && host.r.code === 1 && mOf(host.ds, 'M3055').length === 1
+        && msgOf(host.ds, 'M3055').includes('效果 net 参数包含失败:被调方 "probe" 需要 net(host = "other.com")'),
+        `ok=${ok.r.code}/${JSON.stringify(ok.ds)} bad=${bad.r.code}/${msgOf(bad.ds, 'M3055')} host=${host.r.code}/${msgOf(host.ds, 'M3055')}`);
+    }
+
+    // v123.73:M3055 裁决口径双向——调用方未声明 scheme = 任意 scheme 授权(覆盖一切);
+    // 被调方参数化未声明 scheme = 任意 scheme 请求(窄授权 M3055);被调方裸 net 不双报。
+    {
+      const coverF = mk123('sch_m3055_cover.ming', [
+        'fn probe() -> bool with net(host = "api.example.com", scheme = "https") { return true; }',
+        'fn main() -> i64 with io, net(host = "api.example.com") { print(str(probe())); return 0; }',
+      ].join('\n'));
+      const unboundF = mk123('sch_m3055_unbound.ming', [
+        'fn probe() -> bool with net(host = "api.example.com") { return true; }',
+        'fn main() -> i64 with io, net(host = "api.example.com", scheme = "https") { print(str(probe())); return 0; }',
+      ].join('\n'));
+      const bareF = mk123('sch_m3055_bare.ming', [
+        'fn probe() -> bool with net { return true; }',
+        'fn main() -> i64 with io, net(host = "api.example.com", scheme = "https") { print(str(probe())); return 0; }',
+      ].join('\n'));
+      const cover = codes123(coverF);
+      const unbound = codes123(unboundF);
+      const bare = codes123(bareF);
+      check('v123.73:M3055 scheme 裁决口径——被调方声明 scheme 而调用方未声明 → 覆盖成立 exit 0 零诊断(向后兼容锚);被调方参数化 net 未声明 scheme → 恰 1 条 M3055(任意 scheme 请求不可证明覆盖);被调方裸 net → 恰 1 条 M3055 总数(host 域具名,scheme 域不双报)',
+        cover.r.code === 0 && cover.ds.length === 0
+        && unbound.r.code === 1 && mOf(unbound.ds, 'M3055').length === 1
+        && msgOf(unbound.ds, 'M3055').includes('效果 net scheme 参数包含失败:被调方 "probe" 的 net 未声明 scheme 授权(任意 scheme 请求),调用方 "main" 仅授予 net(scheme = "https")——不可证明覆盖')
+        && bare.r.code === 1 && mOf(bare.ds, 'M3055').length === 1
+        && msgOf(bare.ds, 'M3055').includes('被调方 "probe" 的 net 为无界(裸)'),
+        `cover=${cover.r.code}/${JSON.stringify(cover.ds)} unbound=${unbound.r.code}/${msgOf(unbound.ds, 'M3055')} bare=${bare.r.code}/${msgOf(bare.ds, 'M3055')}`);
+    }
+
+    // v123.74:interp scheme 放行形态——scheme 授权命中,门通过不 panic;连接对 127.0.0.1:1
+    // (保留端口,无监听)快速失败 → Result Err(is_err true)——放行路径成立且不依赖外网。
+    {
+      const f = mk123('sch_rt_ok.ming', [
+        'fn main() -> i64 with io, net(host = "127.0.0.1", scheme = "http") {',
+        '    let r = std.net.http_get("http://127.0.0.1:1/x");',
+        '    print(str(r.is_err()));',
+        '    return 0;',
+        '}',
+      ].join('\n'));
+      const a = runMing(['run', f], { cwd: dir123 });
+      const b = runMing(['run', f, '--tree'], { cwd: dir123 });
+      check('v123.74:interp scheme 放行——scheme = "http" 授权命中 http://127.0.0.1:1/x(URL scheme 段 "http" ∈ 授权集),门通过不 panic;连接保留端口 1 快速失败 → is_err true exit 0(真实执行面但无外网依赖);双引擎 stdout 逐字节',
+        a.code === 0 && b.code === 0 && a.stdout === b.stdout && a.stdout === 'true\n' && !a.stderr.includes('M3056'),
+        `a=${a.code}/${JSON.stringify(a.stdout)} b=${b.code}/${JSON.stringify(b.stdout)} err=${JSON.stringify(a.stderr.split('\n')[0])}`);
+    }
+
+    // v123.75:interp scheme 越权 → M3056(消息逐字 + exit 101 + 双引擎;门在连接前,
+    // 127.0.0.1:1 保留端口保证即使判定翻转也不产生真实流量)。
+    {
+      const f = mk123('sch_rt_deny.ming', [
+        'fn main() -> i64 with io, net(host = "127.0.0.1", scheme = "https") {',
+        '    let r = std.net.http_get("http://127.0.0.1:1/x");',
+        '    print(str(r.is_err()));',
+        '    return 0;',
+        '}',
+      ].join('\n'));
+      const a = runMing(['run', f], { cwd: dir123 });
+      const b = runMing(['run', f, '--tree'], { cwd: dir123 });
+      const msg = 'error M3056[net-host-denied]: net scheme 未授权: 函数 main 请求 URL "http://127.0.0.1:1/x",活跃授权集 [net(host = "127.0.0.1")],请求 scheme "http",活跃 scheme 授权集 [net(scheme = "https")];提示:在 with net(scheme = "...") 声明中加入该 scheme(不声明 scheme 键 = 任意 scheme 授权)';
+      check('v123.75:interp scheme 越权——请求 scheme "http" ∉ scheme 授权集 ["https"],host 门通过后 scheme 门连接前 panic(消息含 请求 scheme/活跃 scheme 授权集/提示),exit 101 + 双引擎 stderr 逐字节(不真连网络)',
+        a.code === 101 && b.code === 101 && a.stderr === b.stderr && a.stderr.includes(msg),
+        `a=${a.code} b=${b.code} err1=${JSON.stringify(a.stderr.split('\n')[0])}`);
+    }
+
+    // v123.76:scheme 活跃时 host 越权消息追加 scheme 信息段(模板:,请求 scheme "<s>",
+    // 活跃 scheme 授权集 [net(scheme = "..."), ...])——一段式模板,host 信息在前不丢失。
+    {
+      const f = mk123('sch_rt_hostseg.ming', [
+        'fn main() -> i64 with io, net(host = "api.example.com", scheme = "https") {',
+        '    let r = std.net.http_get("http://evil.example:1/x");',
+        '    print(str(r.is_err()));',
+        '    return 0;',
+        '}',
+      ].join('\n'));
+      const a = runMing(['run', f], { cwd: dir123 });
+      const b = runMing(['run', f, '--tree'], { cwd: dir123 });
+      const msg = 'error M3056[net-host-denied]: net host 未授权: 函数 main 请求 host "evil.example"(URL "http://evil.example:1/x"),活跃授权集 [net(host = "api.example.com")],请求 scheme "http",活跃 scheme 授权集 [net(scheme = "https")];提示:在 with net(host = "...") 声明中加入该 host';
+      check('v123.76:M3056 host 越权 + scheme 段追加——scheme 活跃帧内 host 拒绝消息逐字含追加段(,请求 scheme "http",活跃 scheme 授权集 [net(scheme = "https")]),host 信息段形态与 v123.64 同构;exit 101 + 双引擎逐字节(连接前,不真连)',
+        a.code === 101 && b.code === 101 && a.stderr === b.stderr && a.stderr.includes(msg),
+        `a=${a.code} b=${b.code} err1=${JSON.stringify(a.stderr.split('\n')[0])}`);
+    }
+
+    // v123.77:零破坏锚 + 无 scheme 授权放行——既有 net(host = ...) 程序 M3056 消息逐字节
+    // 不变(不含 scheme 段);未声明 scheme 键 = 任意 scheme(http/https 皆放行形态)。
+    {
+      const zl = mk123('sch_zero.ming', 'fn main() with io, net(host = "api.example.com") { let r = std.net.http_get("http://evil.example/x"); print(str(r.is_err())); }');
+      const a = runMing(['run', zl], { cwd: dir123 });
+      const b = runMing(['run', zl, '--tree'], { cwd: dir123 });
+      const msg64 = 'error M3056[net-host-denied]: net host 未授权: 函数 main 请求 host "evil.example"(URL "http://evil.example/x"),活跃授权集 [net(host = "api.example.com")];提示:在 with net(host = "...") 声明中加入该 host';
+      const httpF = mk123('sch_any_http.ming', [
+        'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+        '    let r1 = std.net.http_get("http://127.0.0.1:1/x");',
+        '    let r2 = std.net.http_get("https://127.0.0.1:1/x");',
+        '    print(str(r1.is_err()) + str(r2.is_err()));',
+        '    return 0;',
+        '}',
+      ].join('\n'));
+      const c = runMing(['run', httpF], { cwd: dir123 });
+      const d = runMing(['run', httpF, '--tree'], { cwd: dir123 });
+      check('v123.77:零破坏锚 + 任意 scheme 放行——无 scheme 声明帧的 M3056 消息与 v123.64 逐字节(不含 "请求 scheme" 段);未声明 scheme 键 → http 与 https 皆过门(连接保留端口 1 快速失败 is_err,放行面成立),双引擎 stdout 逐字节',
+        a.code === 101 && b.code === 101 && a.stderr === b.stderr && a.stderr.includes(msg64) && !a.stderr.includes('请求 scheme')
+        && c.code === 0 && d.code === 0 && c.stdout === d.stdout && c.stdout === 'truetrue\n' && !c.stderr.includes('M3056'),
+        `a=${a.code}/${JSON.stringify(a.stderr.split('\n')[0])} c=${c.code}/${JSON.stringify(c.stdout)} d=${d.code}/${JSON.stringify(d.stdout)}`);
+    }
+
+    // v123.78:本地函数 scheme 帧(VM collectLocalAuthTable 副表路径)——静态包含 ✓ 后,
+    // lf 内 http 请求 scheme 越权 → M3056 报 函数 lf(帧 = 被调方声明集),双引擎逐字节。
+    {
+      const f = mk123('sch_lf.ming', [
+        'fn main() -> i64 with io, net(host = "127.0.0.1", scheme = "https") {',
+        '    fn lf() -> i64 with net(host = "127.0.0.1", scheme = "https") {',
+        '        let r = std.net.http_get("http://127.0.0.1:1/x");',
+        '        let _ = r;',
+        '        return 1;',
+        '    }',
+        '    let r2 = lf();',
+        '    let _ = r2;',
+        '    return 0;',
+        '}',
+      ].join('\n'));
+      const j = runMing(['check', f, '--json']);
+      const a = runMing(['run', f], { cwd: dir123 });
+      const b = runMing(['run', f, '--tree'], { cwd: dir123 });
+      const msg = 'error M3056[net-host-denied]: net scheme 未授权: 函数 lf 请求 URL "http://127.0.0.1:1/x",活跃授权集 [net(host = "127.0.0.1")],请求 scheme "http",活跃 scheme 授权集 [net(scheme = "https")];提示:在 with net(scheme = "...") 声明中加入该 scheme(不声明 scheme 键 = 任意 scheme 授权)';
+      check('v123.78:本地函数 scheme 帧——静态 M3055 绿(host+scheme 双覆盖,check exit 0);VM 字节码本地 fn 帧经 collectLocalAuthTable 副表携 scheme 授权(与 tree decl.effects 同源)→ lf 内 scheme 越权 M3056 消息逐字(函数 lf),exit 101 + 双引擎 stderr 逐字节',
+        j.code === 0 && a.code === 101 && b.code === 101 && a.stderr === b.stderr && a.stderr.includes(msg),
+        `j=${j.code} a=${a.code} b=${b.code} err1=${JSON.stringify(a.stderr.split('\n')[0])}`);
+    }
   }
 }
 

@@ -95,6 +95,7 @@ Windows 下也可以用 `bin\ming.cmd`。
 
 | 版本 | 日期 | 主题 | 测试 |
 |------|------|------|------|
+| v1.12.0 | 2026-11-30 | P1 6.2 batch 4 = C 后端 fs 真实发射 MVP(五内建 read_file/write_file/append_file/exists/is_dir 直包 C stdio:ming_fs_* 运行时 + 逐函数授权表 + ming_fs_match 复刻 interp 模式匹配 + ming_fs_authorize 前置 M3054 强制——stderr 首行与 interp 逐字、exit 101;非五内建 fs 内建与 net/proc 仍具名拒绝 fail-closed;ADR-023)+ net scheme 参数(`with net(host = "h", scheme = "https")`;scheme 键仅 net 接受 M2008;未声明 scheme 键 = 任意 scheme 授权向后兼容零破坏;M3055 扩 net-scheme 域;M3056 连接前强制 scheme 精确相等;C 后端不发射 net,scheme 仅 interp 面生效) | 2037 |
 | v1.11.0 | 2026-11-29 | P1 6.2 batch 3 = net(host=)/exec(allow=) 参数化(ADR-022:命名/数组两新形态;M3056[net-host-denied] 连接前强制/M3057[exec-cmd-denied] 基名匹配;spawn_all 穿透;M3055 三域扩展;fmt 三域回显收口 + 产物三域 wire;net 程序恒源码回退如实登记) | 2011 |
 | v1.10.0 | 2026-11-29 | P1 6.2 batch 2 = AOT wire 收口(effectParams 进产物,越权程序产物模式 M3054 exit 101 与源码一致;无参程序产物字节零变化) + C 后端 fs fail-closed 显式门(前提修正:cc 无 fs 发射,绕过面本不存在;golden 34 语料零校准) | 1992 |
 | v1.09.0 | 2026-11-29 | P1 6.2 第一片 = 参数化效果 fs(ADR-021:`with fs("/data/**")` 混列 + 模式文法三形态 + M3055 静态包含 + M3054 运行时强制——17 个 fs 内建 callStd 单点门禁,动态路径越权 panic)+ 顺带修复预存双引擎分歧(lambda panic 调用栈 tree 缺 <闭包> 帧) | 1981 |
@@ -293,8 +294,8 @@ ADR 索引:ADR-001 serve · ADR-002 污点 · ADR-004 Untrusted[Json] · ADR-005
 
 | 项 | 值 |
 |----|----|
-| 当前版本 | **v1.11.0**(2026-11-29) |
-| 回归测试 | **2011 项全绿**(§1–§123;每次全量运行) |
+| 当前版本 | **v1.12.0**(2026-11-30) |
+| 回归测试 | **2037 项全绿**(§1–§123;每次全量运行) |
 | 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
 | 覆盖率 | **95.1% 行 / 90.9% 函数**(v0.96 复测 2026-11-20;16 文件含 opt.js 99.3%/100%;vm.js 函数 76.6%) |
 | 自举工具 | **18 个**(Ming 自写;`ming tools` 统一入口) |

@@ -922,12 +922,68 @@ function paramStringsOf(raw, namedKey) {
   return out;
 }
 
+// ===================== net scheme 域(v1.12.0,ADR-023 §3,P1 6.2 batch 4)=====================
+// scheme 是 net 域内的第二授权维:请求放行 = host ∈ host 授权集 **且**(无 scheme 授权 ∨
+// URL scheme ∈ scheme 授权集);未声明 scheme 键 = 任意 scheme 授权(裁决口径,零破坏锚——
+// 既有 net(host = ...) 程序运行时行为逐字节不变)。scheme 授权集随帧授权入栈/出栈,承载
+// 形态 = **host 授权数组上的非枚举属性 `schemes`**(仅声明了 scheme 的帧附加):帧授权的
+// push/pop 消费方(interp callUser/callLocalFn 与 vm.js 字节码帧——后者盲推 netAuth 值)
+// 无需感知新维;数组形态不变,vm.js/compiler.js/artifact.js 零改动。非枚举 = JSON 序列化
+// 不携带:artifact.js 的 netAuth 校验(null | string[])照常通过。诚实登记:**AOT 产物模式
+// 不承载 net 程序**(usesNet → `ming build` 一律回退源码模式,v0.62 惯例/v123.67 锚)——
+// scheme 授权的全部真实执行面在源码模式(tree/VM 双引擎一致,VM 本地 fn 帧经
+// collectLocalAuthTable 副表恒命中),netAuth 值仅在进程内经帧授权栈传递,无 JSON 边界;
+// 产物 wire 不含 net 域。netAuthOfSig 的 'net-scheme' 读取为防御面(checker sig 形态,
+// effectParamsToWire 按键展开通用序列化已核实,'net-scheme' 键自然容纳)。
+const NET_SCHEMES_PROP = 'schemes';
+
+// host 授权数组 + scheme 集 → 带 scheme 维的授权数组(非枚举属性,不改宿主元素)。
+// schemes 空/null 或宿主非数组时不附加(纯 host 帧保持既有值形态,零破坏锚)。
+function attachNetSchemes(hosts, schemes) {
+  if (Array.isArray(schemes) && schemes.length > 0 && Array.isArray(hosts)) {
+    try {
+      Object.defineProperty(hosts, NET_SCHEMES_PROP, { value: schemes.slice(), enumerable: false, configurable: true });
+    } catch { /* 极端封冻对象:scheme 维静默缺省 = 任意 scheme(host 门不受影响) */ }
+  }
+  return hosts;
+}
+
+// 帧/表值 → scheme 授权形态:带非枚举 schemes 属性且非空 = 声明了 scheme 集(强制检查);
+// 否则 null = 未声明 scheme 键 = 任意 scheme 授权(裁决口径)。
+function netSchemesOf(auth) {
+  const s = auth?.[NET_SCHEMES_PROP];
+  return Array.isArray(s) && s.length > 0 ? s : null;
+}
+
+// net 节点参数载荷 → scheme 集(声明序去重;提取不出 = null)。与 paramStringsOf 同防御面
+//(元素 string 或 {v}/{val} 节点;namedKey = 'scheme')。
+function netSchemeStringsOf(raw) {
+  if (raw === undefined || raw === null) return null;
+  let cur = raw;
+  if (!Array.isArray(cur) && typeof cur === 'object' && cur.scheme !== undefined) cur = cur.scheme;
+  const arr = Array.isArray(cur) ? cur : [cur];
+  const out = [];
+  for (const x of arr) {
+    const s = typeof x === 'string' ? x : (x?.v ?? x?.val ?? x?.scheme);
+    if (typeof s === 'string' && !out.includes(s)) out.push(s);
+  }
+  return out;
+}
+
 // 效果声明列表(AST)→ net 授权形态。返回:undefined = 未声明 net(透明);null = 裸
-// net(无界);string[] = host 授权集(精确相等匹配)。
+// net(无界);string[] = host 授权集(精确相等匹配;声明 scheme 时附非枚举 schemes 属性
+// = scheme 授权集,见上方 scheme 域注记)。
+// scheme 并集口径(与 checker 'net-scheme' Map 同构):跨参数化 net 节点取声明 scheme 的
+// 并集(声明序去重);未声明 scheme 的参数化节点不扩宽(混列 `net(host = "a"), net(host = "b",
+// scheme = "https")` → scheme 授权 = ["https"],帧内 http 对 host a 一并拒——帧级并集
+// 语义,与 checker 域包含同构,方向 fail-closed);全帧无 scheme 声明 → 不附加属性 =
+// 任意 scheme(零破坏锚)。
 function netAuthOfEffects(effects) {
   if (!Array.isArray(effects)) return undefined;
   let hasNet = false;
   const hosts = [];
+  const schemes = [];
+  let hasScheme = false;
   for (const eff of effects) {
     if (!eff || eff.name !== 'net') continue;
     hasNet = true;
@@ -942,9 +998,12 @@ function netAuthOfEffects(effects) {
     }
     const strs = paramStringsOf(present[0], 'host') ?? [];
     for (const s of strs) if (!hosts.includes(s)) hosts.push(s); // 声明序去重(确定性)
+    const sch = netSchemeStringsOf(present[0]) ?? [];
+    for (const s of sch) { if (!schemes.includes(s)) schemes.push(s); hasScheme = true; }
   }
   if (!hasNet) return undefined;
-  return hosts;
+  // v1.12.0:帧内任一参数化 net 节点声明过 scheme → 附非枚举 schemes 属性(并集)。
+  return hasScheme ? attachNetSchemes(hosts, schemes) : hosts;
 }
 
 // 效果声明列表(AST)→ exec 授权形态。返回:undefined = 未声明 exec(透明);null = 裸
@@ -976,12 +1035,18 @@ function execAuthOfEffects(effects) {
 // checker sig 形态(与 fsAuthOfSig 同构;AOT wire 已知分歧同款如实登记:同名混列形态
 // effectParams 只见参数化节点 → 名单化 sig 下裸名 dominate 不成立,源码模式正确——
 // 与 fs 的 v1.10 wire 口径一致,不另立)。
+// v1.12.0(ADR-023 §3):'net-scheme' 键存在(非空数组)→ 附非枚举 schemes 属性(AOT 模块
+// fn 的 scheme 授权经 wire 存活:effectParamsToWire 按键展开通用,'net-scheme' 自然进产物;
+// sigFromWire 还原 Map 后经本函数重建 scheme 维)。仅 'net-scheme' 无 'net'(scheme-only
+// 声明)→ 空 host 集 fail-closed(全拒),不误判裸 net。
 function netAuthOfSig(sig) {
   if (!sig) return undefined;
   const ep = sig.effectParams;
   if (ep && typeof ep.get === 'function' && ep.has('net')) {
     const arr = ep.get('net');
-    return Array.isArray(arr) ? arr.slice() : [];
+    const hosts = Array.isArray(arr) ? arr.slice() : [];
+    const sch = ep.get('net-scheme');
+    return attachNetSchemes(hosts, Array.isArray(sch) ? sch.slice() : null);
   }
   const sigEffects = sig.effects;
   if (!sigEffects || typeof sigEffects[Symbol.iterator] !== 'function') return undefined;
@@ -993,7 +1058,8 @@ function netAuthOfSig(sig) {
     if (eff && eff.name === 'net') {
       const raw = eff.params ?? eff.patterns ?? eff.param;
       if (raw === undefined || raw === null) return null;
-      return paramStringsOf(raw, 'host') ?? [];
+      const hosts = paramStringsOf(raw, 'host') ?? [];
+      return attachNetSchemes(hosts, netSchemeStringsOf(raw));
     }
   }
   return undefined;
@@ -1085,7 +1151,14 @@ export function collectLocalAuthTable(check) {
     const net = netAuthOfEffects(decl.effects);
     const exec = execAuthOfEffects(decl.effects);
     if (fs === undefined && net === undefined && exec === undefined) return; // 未声明任何参数化面效果:不入表(透明继承)
-    specs.push([modFile, decl.name, { fs, net, exec }]);
+    // v1.12.0(ADR-023 §3):scheme 维入表值(net !== undefined 时才有意义;裸 net = null
+    // 无门,scheme 恒 undefined)。入表目的 = 同名冲突检测:net 数组上的非枚举 schemes
+    // 属性对 JSON.stringify 不可见,同名本地函数"仅 scheme 授权不同"的两形态若只比
+    // {fs,net,exec} 会误判相同(首个胜出 = fail-open);scheme 作为可枚举字段参与冲突
+    // 比对(null = 声明 net 未声明 scheme = 任意 scheme)。vm.js 只读 fs/net/exec 三键,
+    // 本字段对其透明;net 值本身带非枚举 schemes 属性,VM 源码模式帧推送后 netGate 可读。
+    const scheme = net === undefined ? undefined : (net === null ? undefined : netSchemesOf(net));
+    specs.push([modFile, decl.name, { fs, net, exec, scheme }]);
     // 嵌套本地函数体内的更深 FnStmt
     walkStmts(decl.body, modFile);
   };
@@ -1109,7 +1182,9 @@ export function collectLocalAuthTable(check) {
         // 歧义身份:按域 fail-closed(冲突双方出现过的每个域置空集 = 该域全拒;
         // 未声明域保持透明——纯 fs 时代的全拒口径在 fs 域上逐字保留)
         const merged = {};
-        for (const dom of ['fs', 'net', 'exec']) {
+        // v1.12.0(ADR-023 §3):scheme 入冲突域清单——同名本地函数仅 scheme 授权不同时
+        // (net 数组上的非枚举属性对 JSON 不可见)也能触发 fail-closed;置空集 = 该域全拒。
+        for (const dom of ['fs', 'net', 'exec', 'scheme']) {
           if (prev[dom] !== undefined || a[dom] !== undefined) merged[dom] = [];
         }
         table.set(key, merged);
@@ -1167,6 +1242,16 @@ function urlHostOf(u) {
     if (c === '/' || c === '?' || c === ':') { end = j; break; }
   }
   return rest.slice(0, end) || null;
+}
+
+// URL scheme 段提取(v1.12.0,ADR-023 §3:MVP 字符串切片,同 host 口径)——"://"之前
+// 全段;无 "://" → null(host 门先行拒绝,本提取仅在 host 解析成功后调用,正常不可达,
+// 防御性返回 null = 拒绝方向)。scheme 比较 = 精确字符串相等,不大小写归一/不白名单
+//(RFC 大小写不敏感语义属"完整 RFC 语义"登记后续,ADR-022 §4 同款如实登记)。
+function urlSchemeOf(u) {
+  const i = u.indexOf('://');
+  if (i === -1) return null;
+  return u.slice(0, i);
 }
 
 // argv 首参基名(ADR-022 §2):末 "/"或"\\"之后(POSIX/Windows 路径皆剥);"git" 与
@@ -1231,7 +1316,8 @@ export class Interp {
     this.execAuth = null;
     this.execAuthSaved = [];
     // 本地函数授权副表(VM 字节码帧用;构造期一次 AST 遍历,见 collectLocalAuthTable;
-    // v1.11 起值 = {fs?, net?, exec?} 分域三值)
+    // v1.11 起值 = {fs?, net?, exec?} 分域三值;v1.12.0 scheme 维入表值参与同名冲突检测,
+    // net 值本身附非枚举 schemes 属性承载 scheme 授权)
     this.localAuth = collectLocalAuthTable(checkResult);
     // v0.56(#28):块是否需要独立环境(let/本地 fn 才引入绑定);按 AST 块缓存,
     // 无绑定块(如循环体 total += i)直接复用父环境,避免每次进入块分配 Map。
@@ -2310,6 +2396,13 @@ export class Interp {
   // 字符串切片(urlHostOf);解析失败 fail-closed 同码。host 匹配 = 授权集内精确相等
   //(MVP 不做通配/子域,ADR-022 §4)。仅在活跃帧链存在参数化 net 时可达(netAuth !==
   // null 由 callStd 短路保证)。
+  // v1.12.0(ADR-023 §3,batch 4):host 检查后追加 scheme 检查——活跃授权数组带非枚举
+  // schemes 属性(netSchemesOf 非 null)时,请求 URL 的 scheme 段("://"之前,精确相等)
+  // ∈ scheme 授权集,否则同码 M3056 panic(仍在连接前);无 schemes 属性 = 未声明
+  // scheme 键 = 任意 scheme 放行(裁决口径,既有程序零破坏锚——M3056 三既有消息形态
+  // 逐字节不变)。scheme 活跃时 host 拒绝/scheme 拒绝两条消息均追加 scheme 信息段
+  // `,请求 scheme "<s>",活跃 scheme 授权集 [net(scheme = "..."), ...]`(任务模板);
+  // URL 解析失败变体不变(scheme 段无可提取,fail-closed 在 host 位先行具名)。
   netGate(fnName, args, span) {
     const idx = NET_URL_ARGS[fnName];
     if (idx === undefined) return; // net.serve 等:无出站 URL 语义
@@ -2317,6 +2410,8 @@ export class Interp {
     if (typeof u !== 'string') return; // 防御:URL 位非字符串不检(类型层不可能形态)
     const curFn = this.callStack[this.callStack.length - 1]?.name ?? '<unknown>';
     const pats = this.netAuth.map((h) => `net(host = "${h}")`).join(', ');
+    const schemes = netSchemesOf(this.netAuth); // null = 未声明 scheme 键 = 任意 scheme(零破坏锚)
+    const spats = schemes === null ? '' : schemes.map((s) => `net(scheme = "${s}")`).join(', ');
     const h = urlHostOf(u);
     if (h === null) {
       throw new Panic('M3056',
@@ -2324,9 +2419,18 @@ export class Interp {
         span ?? null);
     }
     if (!this.netAuth.includes(h)) {
+      const schemeSeg = schemes === null ? '' : `,请求 scheme "${urlSchemeOf(u)}",活跃 scheme 授权集 [${spats}]`;
       throw new Panic('M3056',
-        `net host 未授权: 函数 ${curFn} 请求 host "${h}"(URL "${u}"),活跃授权集 [${pats}];提示:在 with net(host = "...") 声明中加入该 host`,
+        `net host 未授权: 函数 ${curFn} 请求 host "${h}"(URL "${u}"),活跃授权集 [${pats}]${schemeSeg};提示:在 with net(host = "...") 声明中加入该 host`,
         span ?? null);
+    }
+    if (schemes !== null) {
+      const s = urlSchemeOf(u);
+      if (s === null || !schemes.includes(s)) {
+        throw new Panic('M3056',
+          `net scheme 未授权: 函数 ${curFn} 请求 URL "${u}",活跃授权集 [${pats}],请求 scheme "${s}",活跃 scheme 授权集 [${spats}];提示:在 with net(scheme = "...") 声明中加入该 scheme(不声明 scheme 键 = 任意 scheme 授权)`,
+          span ?? null);
+      }
     }
   }
 

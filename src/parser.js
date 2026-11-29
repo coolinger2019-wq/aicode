@@ -152,17 +152,22 @@ export class Parser {
   // 文法:键 = 标识符字面量、`=`、值;值形态 net = 纯字符串字面量,exec = 字符串数组字面量
   //(元素各纯字符串字面量;空数组 = 允许集为空 = 全拒,合法,如实允许——与裸名"无界"严格区分)。
   // 同一 `(...)` 内多对以 `,` 分隔(roadmap §6.2 原文形态);重复键/混列/多参数 = 并集(同 fs
-  // 先例,声明序去重,确定性)。仅 net(host)/exec(allow) 两键合法:
-  //   * net 未知键(含 scheme)→ M2008 具名拒绝(scheme 为 batch 4 登记候选,不静默——ADR-022 §1);
+  // 先例,声明序去重,确定性)。
+  // v1.12.0(ADR-023 §3,P1 6.2 batch 4):net 放行 scheme 键(值 = 纯字符串字面量,注入卫生
+  // 同 host;多 scheme = 并集声明序去重)——net 合法键 = {host, scheme},exec 合法键 = {allow}:
+  //   * net 未知键 → M2008 具名拒绝;
   //   * exec 未知键 / 值非数组 / 元素非字符串字面量 → M2008 具名拒绝;
   //   * 插值字符串(net 值/exec 元素)→ M2001(注入卫生同 fs/asm expectStrLit 先例);
-  //   * 其他效果的键名形态(fs(host=...)/io(...=...))→ M2008 具名拒绝后跳到 `)` 恢复。
+  //   * 其他效果的键名形态(fs(host=...)/io(...=...))→ M2008 具名拒绝后跳到 `)` 恢复;
+  //   * scheme 键仅 net 效果接受:fs(scheme = "x") 走"不支持键名参数"M2008,
+  //     exec(scheme = "x") 走"仅支持 allow 键"M2008(均具名,不静默)。
   // 非法键/值不入 AST params(M2008 已入账,管线不会带错执行;与 fs "文法非法也保留" 不同:
   // net/exec 的非法面是键/值形态,无可保留的合法授权信息)——checker 不级联 M3055。
   // AST 形态终稿(联调口径,fmt/lsp/interp 消费方按此读取):fs 节点保持 {name, span, param?}
-  // 单字符串不动;net/exec 节点 = {name, span, params?: { host?: string[], allow?: string[] }}
-  //(键 → 值数组;net 只会有 host 键、exec 只会有 allow 键,键名隐含在效果名里,checker
-  // effectParams/AOT wire 按 "效果名 → string[]" 展开,与 artifact.js 按键展开的通用序列化对齐)。
+  // 单字符串不动;net/exec 节点 = {name, span, params?: { host?: string[], scheme?: string[],
+  // allow?: string[] }}(键 → 值数组;net 只会有 host/scheme 键、exec 只会有 allow 键,键名
+  // 隐含在效果名里,checker effectParams/AOT wire 按 "效果名(或 net-scheme 域) → string[]"
+  // 展开,与 artifact.js 按键展开的通用序列化对齐)。
   parseEffectNamedParams(eTok, effItem) {
     const name = eTok.val;
     if (name !== 'net' && name !== 'exec') {
@@ -170,15 +175,15 @@ export class Parser {
       this.skipEffectParamParens();
       return;
     }
-    const key = name === 'net' ? 'host' : 'allow';
     const params = {};
     for (;;) {
       const keyTok = this.expectId(`效果 "${name}" 的参数键`);
       this.expectOp('=');
       const values = [];
       if (name === 'net') {
-        // 非字面量/插值 → M2001(expectStrLit,注入卫生同 fs 先例)
-        const vTok = this.expectStrLit(`效果 "net" 的 host 参数`);
+        // host 与 scheme 值同形态:纯字符串字面量(非字面量/插值 → M2001,expectStrLit
+        // 注入卫生同 fs 先例)。键合法性在值消费后统一判定(非法键不入 params)。
+        const vTok = this.expectStrLit(`效果 "net" 的 ${keyTok.val} 参数`);
         values.push(vTok.val);
       } else if (!this.atOp('[')) {
         this.fail('M2008', `效果 "exec" 的 allow 参数必须是字符串数组字面量(ADR-022 §1),实际是 ${tokDesc(this.cur())}`, this.cur().span);
@@ -200,20 +205,22 @@ export class Parser {
         }
         this.expectOp(']');
       }
-      if (keyTok.val !== key) {
-        this.fail('M2008', name === 'net'
-          ? `效果 "net" 仅支持 host 键(ADR-022 §1),得到 "${keyTok.val}";scheme 参数为登记候选(batch 4),当前具名拒绝`
-          : `效果 "exec" 仅支持 allow 键(ADR-022 §1),得到 "${keyTok.val}"`,
-        keyTok.span);
+      // 键合法性统一判定(值已消费;非法键具名拒绝不入 params——M2008 已入账,checker 不级联)。
+      if (name === 'net' && keyTok.val !== 'host' && keyTok.val !== 'scheme') {
+        this.fail('M2008', `效果 "net" 仅支持 host 与 scheme 键(ADR-022 §1/ADR-023 §3),得到 "${keyTok.val}"`,
+          keyTok.span);
+      } else if (name === 'exec' && keyTok.val !== 'allow') {
+        this.fail('M2008', `效果 "exec" 仅支持 allow 键(ADR-022 §1),得到 "${keyTok.val}"`,
+          keyTok.span);
       } else {
-        const arr = params[key] ?? (params[key] = []);
+        const arr = params[keyTok.val] ?? (params[keyTok.val] = []);
         for (const v of values) if (!arr.includes(v)) arr.push(v); // 重复键 = 并集,声明序去重
       }
       if (this.atOp(',')) { this.next(); continue; }
       break;
     }
     this.expectOp(')');
-    if (params[key]) effItem.params = params; // exec 空 allow = 允许集为空 = 全拒(合法,ADR-022 §1)——照常挂载
+    if (Object.keys(params).length > 0) effItem.params = params; // exec 空 allow = 允许集为空 = 全拒(合法,ADR-022 §1)——照常挂载
   }
 
   // 键名参数具名拒绝后的恢复:跳到与本参数 `(` 配对的 `)`(值形态只可能是字符串/数组
