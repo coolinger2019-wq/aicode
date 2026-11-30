@@ -423,24 +423,24 @@ fn main() with io {
   },
   {
     id: '19', form: 'read_bytes_range(最小流式范围读)',
-    note: 'v0.86 S1:范围读 + 短读合法(读 2 字节);AOT 真字节码可用',
+    note: 'v0.86 S1:范围读 + 短读合法(读 2 字节);AOT 真字节码可用。v1.13.0(batch 5)校准:消费形态 match-on-Result → unwrap(ADR-024 §1:C 消费 = unwrap/`let _ =`,match-on-Result 登记不做)、写盘设置位 write_bytes+to_bytes → write_file(语料收敛到 ADR 已承诺发射形态——write_file=ADR-023 §2、read_bytes_range=ADR-024 §1,不再依赖 Vec[u8] 构造位/str.to_bytes),probe 主旨(范围读+短读)不变',
     src: `use std.fs;
 fn main() with io, fs {
-    let _w = std.fs.write_bytes("probe.bin", "ABC".to_bytes());
+    let _w = std.fs.write_file("probe.bin", "ABC");
     let r = std.fs.read_bytes_range("probe.bin", 1, 2);
-    match r {
-        Ok(bytes) => print(str(bytes.len())),
-        Err(e) => print("err: " + e),
-    }
+    print(str(r.unwrap().len()));
 }
 `,
     exp: {
       tree: ok('2\n'),
       vmOnly: ok('2\n'),
       vm: ok('2\n'),
-      // v1.12.0(batch 4)校准:非 MVP fs 内建的 cc 拒绝消息具名化(首发命中 = 语料首个
-      // fs 调用 write_bytes;原 batch 2 泛型消息 "let 推导 null" 已不适用)
-      cc: reject('C1', 'C1 不支持该程序形态:fs.write_bytes(C 面 fs 发射 MVP = read_file/write_file/append_file/exists/is_dir;其余登记后续批,ADR-023 §5)'),
+      // v1.13.0(batch 5)校准(期望先行;**待实现落地后联调复核**):read_bytes_range 转
+      // 真实执行(ADR-024 §1),cc 格 reject C1 → ok;期望来源 = 语料四腿实跑(tree/vmOnly/
+      // vm/AOT 字节码形态全部输出 '2\n',2026-11-30 实测)+ ADR 推导(语料全部形态均为
+      // ADR 已承诺面:write_file=ADR-023 §2、read_bytes_range 与 unwrap+ming_vec len
+      // 消费=ADR-024 §1/§2.1;不含 Vec[u8] 构造位与 match-on-Result)
+      cc: ok('2\n'),
       aot: aotOk('bytecode', '2\n'),
     },
   },

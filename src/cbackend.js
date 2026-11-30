@@ -21,7 +21,14 @@
 // (ming_fs_match 严格复刻 interp fsPatternMatch 三形态)+ ming_fs_authorize 前置
 // M3054 强制(首行逐字);载体面 ming_res_s(Result[str,*])/rbool(Result[bool,*]
 // 复用 ming_res 的 long long v 槽);资格面 opts.fsEffects/sigExt4(C 专用,wasm 不传)。
-// list_dir/copy_file/rename 等(Vec[str] 载体批)与 net/proc 维持具名拒绝(登记 ADR-023)。
+// v1.13(ADR-024,P1 6.2 batch 5):fs 发射第二批 = 载体批——11 内建全量发射
+// (read_bytes/read_bytes_range/write_bytes/append_bytes/list_dir/make_dir/remove_file/
+// remove_dir/remove_dir_recursive/copy_file/rename)。载体面:Vec[u8] ≡ ming_vec 复用
+// (元素 long long 承载字节值,vu8)、Vec[str] = 新 ming_vecs(vs)、Result 载体
+// rvec(Result[Untrusted[Vec[u8]],str] 擦除 ≡ Vec[u8])/rvecs(Result[Vec[Untrusted[str]],str]
+// 擦除 ≡ Vec[str]);copy_file/rename 调用点前置两次 ming_fs_authorize(源/目标,实参源码序);
+// metadata 维持具名拒绝(Untrusted[Json] 载体批,ADR-024 §4);Vec[str] mut/for-in 具名拒绝。
+// net/proc 维持具名拒绝(独立 ADR)。
 
 import { Unsupported, analyzeEligibility } from './wasm.js';
 // v1.12(ADR-023):帧授权三值提取单一事实来源(undefined=未声明 fs / null=裸 fs 无界 /
@@ -37,7 +44,7 @@ function cstr(text) {
     .replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
 }
 
-const CTYPE = { i64: 'long long', u64: 'unsigned long long', f64: 'double', bool: 'long long', str: 'ming_str', vi64: 'ming_vec', mi64: 'ming_map', oi64: 'ming_opt', ri64: 'ming_res', rstr: 'ming_res_s', rbool: 'ming_res', pu8: 'unsigned char*', pcu8: 'const unsigned char*' }; // v0.54/C5:bool 局部 + Ptr[mut u8]/Ptr[u8];v1.12(ADR-023):rstr = Result[str,*](ming_res_s)/rbool = Result[bool,*](复用 ming_res 的 long long v 槽)
+const CTYPE = { i64: 'long long', u64: 'unsigned long long', f64: 'double', bool: 'long long', str: 'ming_str', vi64: 'ming_vec', vu8: 'ming_vec', vs: 'ming_vecs', mi64: 'ming_map', oi64: 'ming_opt', ri64: 'ming_res', rstr: 'ming_res_s', rbool: 'ming_res', rvec: 'ming_res_v', rvecs: 'ming_res_vs', pu8: 'unsigned char*', pcu8: 'const unsigned char*' }; // v0.54/C5:bool 局部 + Ptr[mut u8]/Ptr[u8];v1.12(ADR-023):rstr = Result[str,*](ming_res_s)/rbool = Result[bool,*](复用 ming_res 的 long long v 槽);v1.13(ADR-024):vu8 = Vec[u8] ≡ ming_vec 复用(元素 long long 承载字节值)/vs = Vec[str](新 ming_vecs)/rvec = Result[Untrusted[Vec[u8]],*](擦除 ≡ Vec[u8])/rvecs = Result[Vec[Untrusted[str]],*](擦除 ≡ Vec[str])
 const CSUF = { i64: 'LL', u64: 'ULL', f64: '' };
 const FMT = { i64: '%lld', u64: '%llu' };
 
@@ -47,18 +54,34 @@ const FMT = { i64: '%lld', u64: '%llu' };
 const MATH_SAFE = new Set(['sqrt', 'abs', 'floor', 'ceil', 'min', 'max']);
 const MATH_CNAME = { sqrt: 'sqrt', abs: 'fabs', floor: 'floor', ceil: 'ceil', min: 'fmin', max: 'fmax' };
 
-// v1.12(ADR-023):C 面 fs 发射 MVP = 恰这五内建(与 C 运行时 ming_fs_* 一一对应)。
-// ret 载体:read_file → rstr(Result[Untrusted[str],str] 运行时擦除 ≡ str)、
-// write_file/append_file → rbool(Result[bool,str])、exists/is_dir → bool。
-// 路径实参位:五内建恒第 0 参(interp FS_PATH_ARGS 同值;copy_file/rename 双路径位
-// 不在本批)。其余 fs 内建(list_dir/make_dir/copy_file/rename/remove_*/read_bytes
-// 系列/metadata)发射期具名拒绝(Vec[str]/Json 载体批,登记 ADR-023 §5)。
+// v1.12(ADR-023):C 面 fs 发射 = 五内建(batch 4)+ 载体批 11 内建(v1.13/ADR-024;
+// 与 C 运行时 ming_fs_* 一一对应)。ret 载体:read_file → rstr(Result[Untrusted[str],str]
+// 运行时擦除 ≡ str)、write_file/append_file → rbool(Result[bool,str])、exists/is_dir → bool;
+// v1.13(ADR-024):read_bytes/read_bytes_range → rvec(Result[Untrusted[Vec[u8]],str] 擦除
+// ≡ Vec[u8])、list_dir → rvecs(Result[Vec[Untrusted[str]],str] 擦除 ≡ Vec[str])、
+// write_bytes/append_bytes → rbool(实参 1 = vu8)、make_dir/remove_file/remove_dir/
+// remove_dir_recursive/copy_file/rename → rbool。
+// 路径实参位:interp FS_PATH_ARGS 同值——单路径内建恒第 0 参;copy_file/rename 双路径位
+// (paths: 2,emitFsCall 前置两次 authorize,源码序)。metadata 不发射(Untrusted[Json]
+// 载体批,ADR-024 §4,emitFsCall/let 兜底具名拒绝)。
 const FS_SIGS = {
   read_file: { arity: 1, ret: 'rstr' },
   write_file: { arity: 2, ret: 'rbool' },
   append_file: { arity: 2, ret: 'rbool' },
   exists: { arity: 1, ret: 'bool' },
   is_dir: { arity: 1, ret: 'bool' },
+  // v1.13(ADR-024):载体批 11 内建
+  read_bytes: { arity: 1, ret: 'rvec' },
+  read_bytes_range: { arity: 3, ret: 'rvec' },
+  write_bytes: { arity: 2, ret: 'rbool' },
+  append_bytes: { arity: 2, ret: 'rbool' },
+  list_dir: { arity: 1, ret: 'rvecs' },
+  make_dir: { arity: 1, ret: 'rbool' },
+  remove_file: { arity: 1, ret: 'rbool' },
+  remove_dir: { arity: 1, ret: 'rbool' },
+  remove_dir_recursive: { arity: 1, ret: 'rbool' },
+  copy_file: { arity: 2, ret: 'rbool', paths: 2 },
+  rename: { arity: 2, ret: 'rbool', paths: 2 },
 };
 
 // 诊断首行(= formatDiag 非TTY 第一行;panic 无 hint,调用栈节 C1 不复刻)
@@ -187,6 +210,11 @@ class CEmit {
     // v1.12(ADR-023):fs 面按需发射旗标——非 fs 程序 C 产物逐字节不变(golden 零校准锚)
     this.usesFs = false;      // 任一 fs 内建调用(五内建)已发射
     this.usesFsRead = false;  // read_file 已发射(其 C 实现用 ming_res_s 签名,与 resS 运行时同锁)
+    // v1.13(ADR-024):载体批按需发射旗标(usesFsRead 先例)——非载体批 fs 程序产物逐字节不变
+    this.usesFsBytesR = false; // read_bytes/read_bytes_range 已发射(ming_fs_read_bytes(+_range)/ming_res_v 运行时同锁)
+    this.usesFsBytesW = false; // write_bytes/append_bytes 已发射(ming_fs_write_bytes/append_bytes)
+    this.usesFsDir = false;    // list_dir 已发射(ming_fs_list_dir/ming_vecs/ming_res_vs 运行时同锁)
+    this.usesFsMut = false;    // make_dir/remove_*/copy_file/rename 已发射(mkdir_p/rm_rf + 六 ming_fs_*)
     this.usesResS = false;    // rstr 载体(Result[str,*])已出现(ming_res_s 运行时按需)
     this.usesResBU = false;   // rbool unwrap_err 已出现(专用助手,M4006 Ok 载荷按 bool 口径;审查 B1)
     this.fsAuthTables = new Map(); // 授权模式集 key('\u0000' join) → {idx, pats}(仅实际发射了检查的函数)
@@ -292,6 +320,34 @@ class CEmit {
             if (m === 'pop' || m === 'get') return 'oi64';
             return null;
           }
+          // v1.13(ADR-024):载体批消费面推断。vu8 = Vec[u8](ming_vec 复用;污源
+          // Untrusted[Vec[u8]] 擦除载体——checker 侧方法面 = UNTRUSTED_METHODS.vec
+          // len/is_empty/get,元素读 i64 拓宽 = 载体 i64 同口径);vs = Vec[str]
+          // (ming_vecs;MVP 只读 len/is_empty/下标读,get 的 Option[str] 载荷 C 面无载体);
+          // rvec/rvecs = Result 的 Vec 载体变体(unwrap → vu8/vs)。
+          if (bt === 'vu8') {
+            if (m === 'len') return 'i64';
+            if (m === 'is_empty') return 'bool';
+            if (m === 'get') return 'oi64';
+            return null;
+          }
+          if (bt === 'vs') {
+            if (m === 'len') return 'i64';
+            if (m === 'is_empty') return 'bool';
+            if (m === 'get') {
+              // v1.13 联调批(ADR-024):vs.get 不在 MVP 消费面(len/下标读/unwrap)——
+              // Option[str] 载荷 C 面无载体;此前未支持形态落入"let 推导 null"泛型消息,
+              // 具名化(fail-closed 不变;诊断质量纪律:未支持形态必须具名不泛型)。
+              throw new Unsupported('Vec[str].get(C 面 MVP 消费面 = len/下标读/unwrap;get 登记载体泛化批,ADR-024)');
+            }
+            return null;
+          }
+          if (bt === 'rvec' || bt === 'rvecs') {
+            if (m === 'is_ok' || m === 'is_err') return 'bool';
+            if (m === 'unwrap') return bt === 'rvec' ? 'vu8' : 'vs';
+            if (m === 'unwrap_err') return 'str';
+            return null;
+          }
           if (bt === 'mi64') {
             if (m === 'len') return 'i64';
             if (m === 'is_empty' || m === 'has') return 'bool';
@@ -356,8 +412,12 @@ class CEmit {
         return this.inferTy(a0, ctx);
       }
       case 'Index': {
-        // 下标读:Vec[i64]/Map[str,i64] → i64
-        if (e.base.nt === 'Ident' && (ctx.typeOf(e.base.name) === 'vi64' || ctx.typeOf(e.base.name) === 'mi64')) return 'i64';
+        // 下标读:Vec[i64]/Map[str,i64]/Vec[u8](擦除载体)→ i64;Vec[str] → str
+        if (e.base.nt === 'Ident') {
+          const bt = ctx.typeOf(e.base.name);
+          if (bt === 'vi64' || bt === 'mi64' || bt === 'vu8') return 'i64';
+          if (bt === 'vs') return 'str';
+        }
         return null;
       }
       case 'As': {
@@ -454,13 +514,16 @@ class CEmit {
         return `ming_str_lit(${name}, ${n})`;
       }
       case 'VecLit': {
-        if (ty !== 'vi64') throw new Unsupported('Vec 字面量位置');
+        // v1.13(ADR-024):ty 'vu8' = Vec[u8] 字面量(ming_vec 共享路径自然容纳——元素
+        // 同为 long long 承载;仅放行 64 位字面量元素,u8 后缀字面量(bits 8)维持既有
+        // '非 64 位字面量' 具名拒绝,ADR-024 §4 登记)。
+        if (ty !== 'vi64' && ty !== 'vu8') throw new Unsupported('Vec 字面量位置');
         const n = e.elems.length;
         if (n === 0) throw new Unsupported('空 Vec 字面量(需标注,先赋非空再用)');
         const an = `__a${++this.tmpSeq}`;
         ctx.line(`long long ${an}[${n}];`);
         for (let i = 0; i < n; i++) ctx.line(`${an}[${i}] = ${this.emitExpr(e.elems[i], 'i64', ctx)};`);
-        const t = this.newTmp(ctx, 'vi64');
+        const t = this.newTmp(ctx, ty);
         ctx.line(`${t} = ming_vec_lit(${an}, ${n});`);
         return t;
       }
@@ -479,14 +542,23 @@ class CEmit {
         return t;
       }
       case 'Index': {
-        // 下标读:Vec[i64](OOB M4003)/ Map[str,i64](缺键 M4007)
+        // 下标读:Vec[i64]/Vec[u8](OOB M4003)/ Map[str,i64](缺键 M4007)/ Vec[str](OOB M4003)
         if (e.base.nt !== 'Ident') throw new Unsupported('下标目标非局部');
         const bt = ctx.typeOf(e.base.name);
-        if (bt === 'vi64') {
+        if (bt === 'vi64' || bt === 'vu8') {
+          // v1.13(ADR-024):vu8 ≡ ming_vec 复用,发射与 vi64 全同(ming_vec_get)
           if (ty !== 'i64') throw new Unsupported('下标结果位置 ' + ty);
           const base = ctx.nameOf(e.base.name);
           const idx = this.emitArgTmp(e.index, 'i64', ctx); // #90:helper 实参按源码序物化
           return `ming_vec_get(${base}, ${idx}, "${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0})`;
+        }
+        if (bt === 'vs') {
+          // v1.13(ADR-024):Vec[str] 下标读(ming_vecs_get;越界 M4003 首行与 interp
+          // Vec 下标同族逐字——读 flavor 消息带 "(用 .get(i) 返回 Option)" 后缀)
+          if (ty !== 'str') throw new Unsupported('下标结果位置 ' + ty);
+          const base = ctx.nameOf(e.base.name);
+          const idx = this.emitArgTmp(e.index, 'i64', ctx); // #90
+          return `ming_vecs_get(${base}, ${idx}, "${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0})`;
         }
         if (bt === 'mi64') {
           if (ty !== 'i64') throw new Unsupported('下标结果位置 ' + ty);
@@ -931,11 +1003,13 @@ class CEmit {
         baseIsIdent = true;
       } else {
         bt = this.inferTy(e.callee.base, ctx);
-        if (bt === 'str' || bt === 'vi64' || bt === 'mi64' || bt === 'oi64' || bt === 'ri64' || bt === 'pu8' || bt === 'pcu8' || bt === 'rstr' || bt === 'rbool') {
+        if (bt === 'str' || bt === 'vi64' || bt === 'mi64' || bt === 'oi64' || bt === 'ri64' || bt === 'pu8' || bt === 'pcu8' || bt === 'rstr' || bt === 'rbool' || bt === 'vu8' || bt === 'vs' || bt === 'rvec' || bt === 'rvecs') {
           // 非 Ident base:求值一次入临时(方法体可能引用 baseText 两次,如 unwrap_or)。
           // v1.12.0 联调批(ADR-023):补 rstr/rbool——一点式方法链 `fs.read_file(..).unwrap()`
           // 的 base 是 Call,白名单缺 Result 载体时 baseText 留 null → 发射 ming_res_s_unwrap(null,..)
           // gcc 不可编译(测试 agent RED FLAG #1,架构师修复;CTYPE 已有 rstr/rbool 条目)。
+          // v1.13(ADR-024):补载体批四载体(vu8/vs/rvec/rvecs)——一点式链
+          // `fs.read_bytes(..).unwrap()` / `fs.list_dir(..).unwrap()` 同款预防。
           const txt = this.emitExpr(e.callee.base, bt, ctx);
           baseText = this.newTmp(ctx, bt, txt);
         }
@@ -1109,6 +1183,44 @@ class CEmit {
         }
         throw new Unsupported('Result.' + m + '(C 面:unwrap/unwrap_err/unwrap_or/is_ok/is_err)');
       }
+      // v1.13(ADR-024):Result 的 Vec 载体变体(rvec = Result[Untrusted[Vec[u8]],*] 擦除
+      // ≡ Result[Vec[u8],*];rvecs = Result[Vec[Untrusted[str]],*] 擦除 ≡ Result[Vec[str],*])。
+      // unwrap 走专用助手(M4006 Err 载荷消息与 ming_res_s_unwrap 同族逐字);unwrap_err 的
+      // Ok 载荷 display = interp debugStr(vec) 形态("[a, b]"/'["s", ...]',逐段 fprintf 同一行)。
+      if (bt === 'rvec' || bt === 'rvecs') {
+        const SPm = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
+        if (m === 'is_ok' && e.args.length === 0) return { call: `(${baseText}.ok)`, retTy: 'bool' };
+        if (m === 'is_err' && e.args.length === 0) return { call: `(!${baseText}.ok)`, retTy: 'bool' };
+        if (m === 'unwrap' && e.args.length === 0) {
+          if (bt === 'rvec') return { call: `ming_res_v_unwrap(${baseText}, ${SPm})`, retTy: 'vu8' };
+          return { call: `ming_res_vs_unwrap(${baseText}, ${SPm})`, retTy: 'vs' };
+        }
+        if (m === 'unwrap_err' && e.args.length === 0) {
+          if (bt === 'rvec') return { call: `ming_res_v_unwrap_err(${baseText}, ${SPm})`, retTy: 'str' };
+          return { call: `ming_res_vs_unwrap_err(${baseText}, ${SPm})`, retTy: 'str' };
+        }
+        throw new Unsupported('Result.' + m + '(Vec 载体 C 面:unwrap/unwrap_err/is_ok/is_err;unwrap_or 登记后续批,ADR-024 §4)');
+      }
+      // v1.13(ADR-024):Vec[u8](ming_vec 复用)消费面 = len/is_empty/get/下标读——
+      // 污源 Untrusted[Vec[u8]] 的 checker 方法面(UNTRUSTED_METHODS.vec)同口径;
+      // mut(push/set)具名拒绝(登记后续批)。下标读在 emitExpr Index(vu8 ≡ vi64 同发射)。
+      if (bt === 'vu8') {
+        if (m === 'len' && e.args.length === 0) return { call: `(${baseText}.n)`, retTy: 'i64' };
+        if (m === 'is_empty' && e.args.length === 0) return { call: `(${baseText}.n == 0)`, retTy: 'bool' };
+        if (m === 'get' && e.args.length === 1) {
+          const i = this.emitArgTmp(e.args[0], 'i64', ctx);
+          return { call: `ming_vec_get_opt(${baseText}, ${i})`, retTy: 'oi64' };
+        }
+        throw new Unsupported('Vec[u8].' + m + '(C 面 MVP = len/is_empty/get/下标读;mut 操作登记后续批,ADR-024 §4)');
+      }
+      // v1.13(ADR-024):Vec[str](ming_vecs)消费面 MVP = len/is_empty/下标读(越界 M4003
+      // 首行与 interp Vec 下标同族逐字);get 的 Option[Untrusted[str]] 载荷 C 面无载体、
+      // mut/for-in 具名拒绝(登记后续批,不静默)。
+      if (bt === 'vs') {
+        if (m === 'len' && e.args.length === 0) return { call: `(${baseText}.n)`, retTy: 'i64' };
+        if (m === 'is_empty' && e.args.length === 0) return { call: `(${baseText}.n == 0)`, retTy: 'bool' };
+        throw new Unsupported('Vec[str].' + m + '(C 面 MVP = len/is_empty/下标读;get/mut 操作登记后续批,ADR-024 §4)');
+      }
     }
     // 类型级数值函数:i64.max_value() / u64.min_value() / f64.infinity() 等
     if (e.callee.nt === 'Field' && e.callee.base.nt === 'Ident') {
@@ -1215,25 +1327,46 @@ class CEmit {
   // interp 帧级);裸 fs(null)/未声明(undefined)零检查零表。
   // 实参按源码序物化(#90 纪律;interp 在实参求值后才进 fsGate——write_file 的 content
   // 物化语句先于 authorize 与 emitFsCall 的调用文本,与 interp 实参求值序一致)。
+  // v1.13(ADR-024):扩至载体批 11 内建——write_bytes/append_bytes 实参 1 = vu8
+  // (Vec[u8] ming_vec 复用);read_bytes_range 实参 1/2 = i64(start/len);copy_file/rename
+  // 双路径位前置**两次** ming_fs_authorize(args[0] 源 → args[1] 目标,源码序,#90 纪律
+  // 两 authorize 间勿重排——interp FS_PATH_ARGS [0,1] 同序)。已知边界(如实登记):
+  // interp fsGate 对双路径位**收集全部 denied 后单次抛出**(两路径都越权 → 请求 "a", "b"
+  // 一条消息),C 侧两次独立 authorize 首条即 panic(两路径都越权 → 请求 "a")——首行
+  // 仅在恰一路径越权时逐字(测试覆盖源/目标各一);双越权形态登记差异。
   emitFsCall(name, e, ctx, ty) {
     const sig = FS_SIGS[name];
-    if (!sig) throw new Unsupported('fs.' + name + '(C 面 fs 发射 MVP = read_file/write_file/append_file/exists/is_dir;list_dir/make_dir/copy_file/rename/remove_*/read_bytes 系列/metadata 登记后续批,ADR-023 §5)');
+    if (!sig) throw new Unsupported('fs.' + name + '(C 面 fs 发射 = ADR-023 §2 五内建 + ADR-024 §1 十一内建;metadata 登记载体泛化批,ADR-024 §4)');
     if ((e.args?.length ?? 0) !== sig.arity) throw new Unsupported('fs.' + name + ' 参数数');
     this.usesFs = true;
     if (name === 'read_file') this.usesFsRead = true;
+    if (name === 'read_bytes' || name === 'read_bytes_range') this.usesFsBytesR = true;
+    if (name === 'write_bytes' || name === 'append_bytes') this.usesFsBytesW = true;
+    if (name === 'list_dir') this.usesFsDir = true;
+    if (name === 'make_dir' || name === 'remove_file' || name === 'remove_dir' || name === 'remove_dir_recursive' || name === 'copy_file' || name === 'rename') this.usesFsMut = true;
     if (sig.ret === 'rstr') this.usesResS = true;
-    // 路径实参(第 0 参,五内建同位)按源码序物化
-    const pt = this.emitArgTmp(e.args[0], 'str', ctx);
-    let ct = null;
-    if (sig.arity === 2) ct = this.emitArgTmp(e.args[1], 'str', ctx);
+    // 实参载体位:write_bytes/append_bytes 第 1 参 = vu8(Vec[u8]);read_bytes_range
+    // 第 1/2 参 = i64(start/len);其余全 str(路径/内容)。按源码序物化(#90)。
+    const argTy = (i) => {
+      if ((name === 'write_bytes' || name === 'append_bytes') && i === 1) return 'vu8';
+      if (name === 'read_bytes_range' && i >= 1) return 'i64';
+      return 'str';
+    };
+    const args = [];
+    for (let i = 0; i < sig.arity; i++) args.push(this.emitArgTmp(e.args[i], argTy(i), ctx));
     // 授权检查(仅参数化集函数;interp fsGate 同位——实参求值后、内建执行前)。
-    // 表 + 计数变量 = ADR-023 §2.3 形态(同集共享一表;调用点引用计数变量,零重复字面量)
+    // 表 + 计数变量 = ADR-023 §2.3 形态(同集共享一表;调用点引用计数变量,零重复字面量)。
+    // 路径位 = interp FS_PATH_ARGS 同值:单路径内建恒第 0 参;copy_file/rename = [0, 1]
+    // 源码序两次前置(源、目标;越权首行与 interp 逐字——恰一路径越权时)。
     if (ctx.fsAuth !== null && ctx.fsAuth !== undefined) {
       const idx = this.fsAuthIndexOf(ctx.fsAuth);
       const SP = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
-      ctx.line(`ming_fs_authorize(fs_auth_${idx}, fs_auth_${idx}_n, ${pt}, ${SP}, "${cstr(ctx.fsFnName)}");`);
+      const pathArgs = sig.paths === 2 ? [0, 1] : [0];
+      for (const pi of pathArgs) {
+        ctx.line(`ming_fs_authorize(fs_auth_${idx}, fs_auth_${idx}_n, ${args[pi]}, ${SP}, "${cstr(ctx.fsFnName)}");`);
+      }
     }
-    const call = sig.arity === 2 ? `ming_fs_${name}(${pt}, ${ct})` : `ming_fs_${name}(${pt})`;
+    const call = `ming_fs_${name}(${args.join(', ')})`;
     return { call, retTy: sig.ret };
   }
 
@@ -1349,10 +1482,11 @@ class CEmit {
           }
           // v0.54/C5:bool 局部(C 载体 long long)支持——Ptr 黄金程序需要 let b = p.is_null()
           if (!ty) {
-            // v1.12(ADR-023):fs/net/proc 内建在 let 推导位具名兜底——否则落到失准的
-            // "let 推导 null"(此前 fs 程序即此消息,精确归因补齐)
+            // v1.13(ADR-024):fs/net/proc 内建在 let 推导位具名兜底——载体批 16 内建经
+            // FS_SIGS 推导成功不再至此;唯一剩余 metadata 消息与 emitFsCall 未知内建分支
+            // 同模板(架构师钉死,支持矩阵期望一致)。
             const fsProbe = s.init?.nt === 'Call' ? this.fsNameOf(s.init.callee, ctx) : null;
-            if (fsProbe?.mod === 'fs') throw new Unsupported('fs.' + fsProbe.name + '(C 面 fs 发射 MVP = read_file/write_file/append_file/exists/is_dir;其余登记后续批,ADR-023 §5)');
+            if (fsProbe?.mod === 'fs') throw new Unsupported('fs.' + fsProbe.name + '(C 面 fs 发射 = ADR-023 §2 五内建 + ADR-024 §1 十一内建;metadata 登记载体泛化批,ADR-024 §4)');
             if (fsProbe) throw new Unsupported(fsProbe.mod + '.' + fsProbe.name + '(C 面无 net/proc 发射;fail-closed,ADR-022 batch 3)');
             throw new Unsupported('let 推导 ' + ty);
           }
@@ -1361,7 +1495,12 @@ class CEmit {
         const v = this.emitExpr(s.init, ty, ctx);
         const name = ctx.declare(s.pat.name, ty);
         // 值语义:Vec/Map 绑定即深拷贝(str 缓冲不可变,头部拷贝即可)
-        const cpy = ty === 'vi64' ? `ming_vec_copy(${v})` : ty === 'mi64' ? `ming_map_copy(${v})` : v;
+        // v1.13(ADR-024):vu8 ≡ ming_vec(ming_vec_copy 复用);vs 深拷贝 = ming_str 头部数组
+        // 拷贝(ming_vecs_copy;元素 str 缓冲不可变,与既有 str 头部拷贝同判)
+        const cpy = (ty === 'vi64' || ty === 'vu8') ? `ming_vec_copy(${v})`
+          : ty === 'mi64' ? `ming_map_copy(${v})`
+          : ty === 'vs' ? `ming_vecs_copy(${v})`
+          : v;
         ctx.line(`${CTYPE[ty]} ${name} = ${cpy};`);
         return;
       }
@@ -1395,7 +1534,11 @@ class CEmit {
         const dty = ctx.typeOf(s.target.name);
         if (s.op === '=') {
           const v = this.emitExpr(s.value, dty, ctx);
-          const cpy = dty === 'vi64' ? `ming_vec_copy(${v})` : dty === 'mi64' ? `ming_map_copy(${v})` : v;
+          // v1.13(ADR-024):载体批深拷贝口径与 let 绑定位同判(vu8 ≡ ming_vec 复用/vs ming_vecs_copy)
+          const cpy = (dty === 'vi64' || dty === 'vu8') ? `ming_vec_copy(${v})`
+            : dty === 'mi64' ? `ming_map_copy(${v})`
+            : dty === 'vs' ? `ming_vecs_copy(${v})`
+            : v;
           ctx.line(`${dst} = ${cpy};`);
           return;
         }
@@ -1505,6 +1648,11 @@ class CEmit {
         if (s.iter.nt !== 'Range' && s.iter.nt !== 'Ident') throw new Unsupported('for 迭代 ' + s.iter.nt);
         if (s.iter.nt === 'Ident') {
           const bt = ctx.typeOf(s.iter.name);
+          // v1.13(ADR-024):载体批 for-in 具名拒绝(Vec[u8]/Vec[str] C 面 MVP 只读消费
+          // = len/is_empty/下标读;for-in 登记后续批,不静默)
+          if (bt === 'vu8' || bt === 'vs') {
+            throw new Unsupported('for-in ' + (bt === 'vs' ? 'Vec[str]' : 'Vec[u8]') + '(C 载体批 MVP 只读消费 = len/is_empty/下标读;for-in 登记后续批,ADR-024 §4)');
+          }
           if (bt === 'str') {
             if (s.pat.nt !== 'PIdent') throw new Unsupported('str for-in 模式');
             const base = ctx.nameOf(s.iter.name);
@@ -1977,6 +2125,82 @@ class CEmit {
       '}',
       '',
     ] : [];
+    // v1.13(ADR-024):载体批消费面助手(按需发射;M4003/M4006 消息与 interp 同族逐字)。
+    // ming_vecs 下标读 = 读 flavor 消息(带 "(用 .get(i) 返回 Option)" 后缀,interp.js:1044 口径);
+    // unwrap_err 的 Ok 载荷 display = interp debugStr(vec):Vec[u8] → "[a, b]"(十进制)/
+    // Vec[str] → '["s", ...]'(str 引号 + \\\\ \\" \\n \\t 转义,interp.js:183 口径)。
+    const vecsRuntime = this.usesFsDir ? [
+      '/* v1.13(ADR-024):Vec[str] 载体(ming_vecs)——值语义深拷贝 + 下标读(M4003 读 flavor) */',
+      'static ming_vecs ming_vecs_copy(ming_vecs v) {',
+      '    ming_vecs c; c.n = v.n; c.cap = v.n > 4 ? v.n : 4;',
+      '    c.d = (ming_str*)ming_alloc((size_t)c.cap * sizeof(ming_str));',
+      '    if (v.n) memcpy(c.d, v.d, (size_t)v.n * sizeof(ming_str));',
+      '    return c;',
+      '}',
+      '',
+      'static ming_str ming_vecs_get(ming_vecs v, long long i, const char* f, int l, int c) {',
+      '    if (i < 0 || i >= v.n) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4003[index-out-of-bounds]: 索引越界:长度 %lld,访问 %lld(用 .get(i) 返回 Option)\\n", f, l, c, v.n, i);',
+      '        exit(101);',
+      '    }',
+      '    return v.d[i];',
+      '}',
+      '',
+    ] : [];
+    const resVRuntime = this.usesFsBytesR ? [
+      '/* v1.13(ADR-024):Result[Vec[u8],*] 载体 unwrap/unwrap_err(M4006 消息同族逐字;Ok 载荷 display = debugStr(vec) "[a, b]" 十进制) */',
+      'static ming_vec ming_res_v_unwrap(ming_res_v r, const char* f, int l, int c) {',
+      '    if (!r.ok) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4006[unwrap-failed]: 对 Err(%.*s) 调用 unwrap()\\n", f, l, c, (int)r.e.n, r.e.p);',
+      '        exit(101);',
+      '    }',
+      '    return r.v;',
+      '}',
+      '',
+      'static ming_str ming_res_v_unwrap_err(ming_res_v r, const char* f, int l, int c) {',
+      '    if (r.ok) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4006[unwrap-failed]: 对 Ok([", f, l, c);',
+      '        for (long long i = 0; i < r.v.n; i++) fprintf(stderr, "%s%lld", i ? ", " : "", r.v.d[i]);',
+      '        fprintf(stderr, "]) 调用 unwrap_err()\\n");',
+      '        exit(101);',
+      '    }',
+      '    return r.e;',
+      '}',
+      '',
+    ] : [];
+    const resVsRuntime = this.usesFsDir ? [
+      '/* v1.13(ADR-024):Result[Vec[str],*] 载体 unwrap/unwrap_err(Ok 载荷 display = debugStr(vec) str 引号 + \\\\ \\" \\n \\t 转义) */',
+      'static ming_vecs ming_res_vs_unwrap(ming_res_vs r, const char* f, int l, int c) {',
+      '    if (!r.ok) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4006[unwrap-failed]: 对 Err(%.*s) 调用 unwrap()\\n", f, l, c, (int)r.e.n, r.e.p);',
+      '        exit(101);',
+      '    }',
+      '    return r.v;',
+      '}',
+      '',
+      'static ming_str ming_res_vs_unwrap_err(ming_res_vs r, const char* f, int l, int c) {',
+      '    if (r.ok) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4006[unwrap-failed]: 对 Ok([", f, l, c);',
+      '        for (long long i = 0; i < r.v.n; i++) {',
+      '            fprintf(stderr, "%s\\"", i ? ", " : "");',
+      '            const ming_str s = r.v.d[i];',
+      '            for (long long j = 0; j < s.n; j++) {',
+      '                unsigned char b = s.p[j];',
+      '                if (b == (unsigned char)\'\\\\\') fprintf(stderr, "\\\\\\\\");',
+      '                else if (b == (unsigned char)\'"\') fprintf(stderr, "\\\\\\"");',
+      '                else if (b == 0x0a) fprintf(stderr, "\\\\n");',
+      '                else if (b == 0x09) fprintf(stderr, "\\\\t");',
+      '                else fprintf(stderr, "%c", b);',
+      '            }',
+      '            fprintf(stderr, "\\"");',
+      '        }',
+      '        fprintf(stderr, "]) 调用 unwrap_err()\\n");',
+      '        exit(101);',
+      '    }',
+      '    return r.e;',
+      '}',
+      '',
+    ] : [];
     // v1.12(ADR-023):fs 真实发射运行时(仅使用 fs 的程序发射;直包 C stdio,零第三方依赖)。
     // 语义对齐 interp(interp.js fs 内建 case 为单一事实):
     //   read_file  = readFileSync(path,'utf8') —— "rb" 二进制位(无 CRLF 翻译,AGENTS §9)、
@@ -2187,6 +2411,427 @@ class CEmit {
     '}',
     '',
     ] : [];
+    // ---- v1.13(ADR-024)载体批运行时(四段按需,usesFsRead 先例;语义单一事实 = interp.js
+    //      fs 内建 case:read_bytes 2529 / read_bytes_range 2562 / write_bytes 2608 /
+    //      append_bytes 2613 / list_dir 2639 / make_dir 2650 / remove_dir 2681 /
+    //      remove_dir_recursive 2685 / copy_file 2673 / rename 2677 / remove_file 2774)----
+    // Err 载荷:Node 形态尽力对齐不承诺逐字(batch 4 诚实登记口径);interp 侧自产消息
+    // (8MB 上限/负参/start 越界/u8 校验)为确定文本,逐字复刻。
+    // Vec[u8] ≡ ming_vec 复用(元素 long long 承载字节值,ADR-024 §2.1)。
+    const fsRuntimeBytesR = this.usesFsBytesR ? [
+      '/* v1.13(ADR-024):read_bytes —— stat → 8MB 预检(interp 确定消息逐字)→ 全量读 → 物化 ming_vec */',
+      'static ming_res_v ming_fs_read_bytes(ming_str path) {',
+      '    char* p = ming_cstr(path);',
+      '    struct stat st;',
+      '    if (stat(p, &st) != 0) {',
+      '        int e = errno;',
+      '        ming_res_v r; r.ok = 0; r.v.n = 0; r.v.cap = 0; r.v.d = 0;',
+      '        r.e = ming_fs_error("stat", path, e);',
+      '        free(p); return r;',
+      '    }',
+      '    if ((long long)st.st_size > 8LL * 1024LL * 1024LL) {',
+      '        /* interp: \'read_bytes:文件超过 8MB 上限(\' + st.size + \' 字节): \' + path(原样路径) */',
+      '        char buf[4096];',
+      '        snprintf(buf, sizeof buf, "read_bytes:文件超过 8MB 上限(%lld 字节): %.*s", (long long)st.st_size, (int)path.n, path.p);',
+      '        ming_res_v r; r.ok = 0; r.v.n = 0; r.v.cap = 0; r.v.d = 0;',
+      '        r.e = ming_str_from_c(buf);',
+      '        free(p); return r;',
+      '    }',
+      '    FILE* fp = fopen(p, "rb");',
+      '    free(p);',
+      '    if (!fp) {',
+      '        int e = errno;',
+      '        ming_res_v r; r.ok = 0; r.v.n = 0; r.v.cap = 0; r.v.d = 0;',
+      '        r.e = ming_fs_error("open", path, e);',
+      '        return r;',
+      '    }',
+      '    /* 全量读(缓冲倍增;8MB 由 stat 预检 —— 对齐 interp statSync→check→readFileSync 顺序) */',
+      '    size_t cap = 65536, n = 0;',
+      '    unsigned char* buf = (unsigned char*)ming_alloc(cap + 1);',
+      '    for (;;) {',
+      '        if (n == cap) {',
+      '            cap *= 2;',
+      '            unsigned char* nb = (unsigned char*)ming_alloc(cap + 1);',
+      '            if (n) memcpy(nb, buf, n);',
+      '            buf = nb;',
+      '        }',
+      '        size_t got = fread(buf + n, 1, cap - n, fp);',
+      '        n += got;',
+      '        if (got == 0) break;',
+      '    }',
+      '    int e = ferror(fp) ? errno : 0;',
+      '    fclose(fp);',
+      '    if (e) {',
+      '        ming_res_v r; r.ok = 0; r.v.n = 0; r.v.cap = 0; r.v.d = 0;',
+      '        r.e = ming_fs_error("read", path, e);',
+      '        free(buf); return r;',
+      '    }',
+      '    /* 物化 ming_vec:元素 long long 承载字节值(Vec[u8] ≡ ming_vec) */',
+      '    ming_vec v; v.n = (long long)n; v.cap = (long long)(n > 4 ? n : 4);',
+      '    v.d = (long long*)ming_alloc((size_t)v.cap * sizeof(long long));',
+      '    for (size_t i = 0; i < n; i++) v.d[i] = (long long)buf[i];',
+      '    free(buf);',
+      '    ming_res_v r; r.ok = 1; r.v = v; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+      '/* v1.13(ADR-024):read_bytes_range —— 边界顺序 = interp ADR-009 §2.1:负参 Err →',
+      '   >8MB Err(确定消息逐字)→ len=0 Ok(空,不触盘)→ open → fstat:start >= size Err →',
+      '   实际量 = min(len, size - start)(短读合法) */',
+      'static ming_res_v ming_fs_read_bytes_range(ming_str path, long long start, long long len) {',
+      '    ming_res_v bad; bad.ok = 0; bad.v.n = 0; bad.v.cap = 0; bad.v.d = 0; bad.e.n = 0; bad.e.p = 0;',
+      '    if (start < 0 || len < 0) {',
+      '        char buf[256];',
+      '        snprintf(buf, sizeof buf, "read_bytes_range: start/len 不能为负: %lld/%lld", start, len);',
+      '        bad.e = ming_str_from_c(buf);',
+      '        return bad;',
+      '    }',
+      '    if (len > 8LL * 1024LL * 1024LL) {',
+      '        char buf[256];',
+      '        snprintf(buf, sizeof buf, "read_bytes_range: 单次读取上限 8MB(len = %lld)", len);',
+      '        bad.e = ming_str_from_c(buf);',
+      '        return bad;',
+      '    }',
+      '    if (len == 0) {',
+      '        ming_res_v r; r.ok = 1; r.v.n = 0; r.v.cap = 4; r.v.d = 0; r.e.n = 0; r.e.p = 0;',
+      '        return r;',
+      '    }',
+      '    char* p = ming_cstr(path);',
+      '    FILE* fp = fopen(p, "rb");',
+      '    free(p);',
+      '    if (!fp) {',
+      '        int e = errno;',
+      '        bad.e = ming_fs_error("open", path, e);',
+      '        return bad;',
+      '    }',
+      '    long long size = -1;',
+      '    struct stat st;',
+      '#ifdef _WIN32',
+      '    if (fstat(_fileno(fp), &st) == 0) size = (long long)st.st_size;',
+      '#else',
+      '    if (fstat(fileno(fp), &st) == 0) size = (long long)st.st_size;',
+      '#endif',
+      '    if (size < 0) {',
+      '        int e = errno; /* fstat 失败按 errno 报(尽力对齐,登记) */',
+      '        fclose(fp);',
+      '        bad.e = ming_fs_error("fstat", path, e);',
+      '        return bad;',
+      '    }',
+      '    if (start >= size) {',
+      '        char buf[256];',
+      '        snprintf(buf, sizeof buf, "read_bytes_range: start 超出文件大小: %lld >= %lld", start, size);',
+      '        fclose(fp);',
+      '        bad.e = ming_str_from_c(buf);',
+      '        return bad;',
+      '    }',
+      '    long long actual = (len < size - start) ? len : (size - start); /* 短读截断(读越文件尾合法) */',
+      '    unsigned char* buf = (unsigned char*)ming_alloc((size_t)(actual > 0 ? actual : 1));',
+      '    long long off = 0;',
+      '#ifdef _WIN32',
+      '    if (_fseeki64(fp, start, SEEK_SET) != 0) {',
+      '#else',
+      '    if (fseeko(fp, (off_t)start, SEEK_SET) != 0) {',
+      '#endif',
+      '        int e = errno;',
+      '        fclose(fp);',
+      '        bad.e = ming_fs_error("seek", path, e);',
+      '        free(buf);',
+      '        return bad;',
+      '    }',
+      '    while (off < actual) {',
+      '        size_t got = fread(buf + off, 1, (size_t)(actual - off), fp);',
+      '        if (got == 0) break; /* 文件收缩竞态:按实读截断(短读合法) */',
+      '        off += (long long)got;',
+      '    }',
+      '    int e = ferror(fp) ? errno : 0;',
+      '    fclose(fp);',
+      '    if (e) {',
+      '        bad.e = ming_fs_error("read", path, e);',
+      '        free(buf);',
+      '        return bad;',
+      '    }',
+      '    ming_vec v; v.n = off; v.cap = off > 4 ? off : 4;',
+      '    v.d = (long long*)ming_alloc((size_t)v.cap * sizeof(long long));',
+      '    for (long long i = 0; i < off; i++) v.d[i] = (long long)buf[i];',
+      '    free(buf);',
+      '    ming_res_v r; r.ok = 1; r.v = v; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+    ] : [];
+    const fsRuntimeBytesW = this.usesFsBytesW ? [
+      '/* v1.13(ADR-024):write_bytes/append_bytes —— 逐元素 u8 校验(interp u8VecToFile 确定消息',
+      '   逐字;检查器静态保证下为防御位)→ 8MB 上限 → 序列化字节缓冲 → "wb"/"ab" 写 */',
+      'static ming_res ming_fs_write_bytes_impl(ming_str path, ming_vec data, int append) {',
+      '    for (long long i = 0; i < data.n; i++) {',
+      '        if (data.d[i] < 0 || data.d[i] > 255) {',
+      '            char buf[128];',
+      '            snprintf(buf, sizeof buf, "write_bytes:元素 #%lld 不在 u8 范围(0-255)", i);',
+      '            ming_res r; r.ok = 0; r.v = 0; r.e = ming_str_from_c(buf);',
+      '            return r;',
+      '        }',
+      '    }',
+      '    if (data.n > 8LL * 1024LL * 1024LL) {',
+      '        ming_res r; r.ok = 0; r.v = 0; r.e = ming_str_from_c("write_bytes:超过 8MB 单文件上限");',
+      '        return r;',
+      '    }',
+      '    char* p = ming_cstr(path);',
+      '    FILE* fp = fopen(p, append ? "ab" : "wb");',
+      '    if (!fp) {',
+      '        int e = errno;',
+      '        ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("open", path, e);',
+      '        free(p); return r;',
+      '    }',
+      '    unsigned char* buf = (unsigned char*)ming_alloc((size_t)(data.n > 0 ? data.n : 1));',
+      '    for (long long i = 0; i < data.n; i++) buf[i] = (unsigned char)data.d[i];',
+      '    int e = 0;',
+      '    size_t off = 0;',
+      '    while (off < (size_t)data.n) {',
+      '        size_t w = fwrite(buf + off, 1, (size_t)data.n - off, fp);',
+      '        if (w == 0) { e = errno ? errno : EIO; break; }',
+      '        off += w;',
+      '    }',
+      '    if (fclose(fp) != 0 && !e) e = errno;',
+      '    free(buf);',
+      '    free(p);',
+      '    if (e) { ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("write", path, e); return r; }',
+      '    ming_res r; r.ok = 1; r.v = 1; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+      'static ming_res ming_fs_write_bytes(ming_str path, ming_vec data) { return ming_fs_write_bytes_impl(path, data, 0); }',
+      '',
+      'static ming_res ming_fs_append_bytes(ming_str path, ming_vec data) { return ming_fs_write_bytes_impl(path, data, 1); }',
+      '',
+    ] : [];
+    const fsRuntimeDir = this.usesFsDir ? [
+      '/* v1.13(ADR-024):list_dir —— readdir 顺序物化 ming_vecs(平台目录序如实登记不承诺;',
+      '   "."/".." 排除对齐 Node readdirSync);元素 ming_str(readdirSync utf8 同为 NUL 兼容字节) */',
+      '#include <dirent.h>',
+      '',
+      'static ming_res_vs ming_fs_list_dir(ming_str path) {',
+      '    char* p = ming_cstr(path);',
+      '    DIR* dp = opendir(p);',
+      '    if (!dp) {',
+      '        int e = errno;',
+      '        ming_res_vs r; r.ok = 0; r.v.n = 0; r.v.cap = 0; r.v.d = 0;',
+      '        r.e = ming_fs_error("readdir", path, e);',
+      '        free(p); return r;',
+      '    }',
+      '    long long n = 0, cap = 8;',
+      '    ming_str* d = (ming_str*)ming_alloc((size_t)cap * sizeof(ming_str));',
+      '    struct dirent* de;',
+      '    int err = 0;',
+      '    for (;;) {',
+      '        errno = 0;',
+      '        de = readdir(dp);',
+      '        if (de == NULL) { if (errno != 0) err = errno; break; }',
+      '        if (de->d_name[0] == \'.\' && (de->d_name[1] == 0 || (de->d_name[1] == \'.\' && de->d_name[2] == 0))) continue;',
+      '        ming_str s = ming_str_from_c(de->d_name);',
+      '        if (n == cap) {',
+      '            long long nc = cap * 2;',
+      '            ming_str* nd = (ming_str*)ming_alloc((size_t)nc * sizeof(ming_str));',
+      '            if (n) memcpy(nd, d, (size_t)n * sizeof(ming_str));',
+      '            d = nd; cap = nc;',
+      '        }',
+      '        d[n++] = s;',
+      '    }',
+      '    closedir(dp);',
+      '    free(p);',
+      '    if (err) {',
+      '        ming_res_vs r; r.ok = 0; r.v.n = 0; r.v.cap = 0; r.v.d = 0;',
+      '        r.e = ming_fs_error("readdir", path, err);',
+      '        return r;',
+      '    }',
+      '    ming_vecs v; v.d = d; v.n = n; v.cap = cap;',
+      '    ming_res_vs r; r.ok = 1; r.v = v; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+    ] : [];
+    const fsRuntimeMut = this.usesFsMut ? [
+      '/* v1.13(ADR-024):make_dir(recursive:含父级,已存在目录容忍)/ remove_file / remove_dir',
+      '   (非递归,非空 → Err)/ remove_dir_recursive(递归 + force:不存在 = Ok)/ copy_file(覆盖',
+      '   已存在目标文件)/ rename(Windows 摘除已存在目标文件对齐 Node MOVEFILE_REPLACE_EXISTING)。',
+      '   Err 形态尽力对齐 Node,不承诺逐字(batch 4 口径) */',
+      '#include <dirent.h>',
+      '#ifndef _WIN32',
+      '#include <unistd.h>',
+      '#endif',
+      '',
+      'static int ming_fs_mkdir_one(const char* dir) {',
+      '#ifdef _WIN32',
+      '    if (_mkdir(dir) == 0) return 0;',
+      '#else',
+      '    if (mkdir(dir, 0777) == 0) return 0;',
+      '#endif',
+      '    if (errno == EEXIST) {',
+      '        struct stat st;',
+      '        if (stat(dir, &st) == 0 && S_ISDIR(st.st_mode)) return 0; /* recursive:已存在目录容忍 */',
+      '        return EEXIST; /* 已存在非目录:对齐 Node recursive EEXIST */',
+      '    }',
+      '    return errno;',
+      '}',
+      '',
+      'static int ming_fs_mkdir_p(const char* path) {',
+      '    char tmp[4096];',
+      '    size_t n = strlen(path);',
+      '    if (n == 0 || n >= sizeof tmp) return ENOENT;',
+      '    memcpy(tmp, path, n + 1);',
+      '    for (size_t i = 1; i < n; i++) {',
+      '        /* v1.13 联调批(独立审查 MINOR-2):分隔符判定 = 0x2F(/);0x5C(反斜杠)仅 win32',
+      '         * 计入(POSIX 上反斜杠是合法文件名字符,Node mkdirSync 同口径;Windows 双分隔符 = Node win32 口径)。 */',
+      '        if (tmp[i] == 0x2F',
+      '#ifdef _WIN32',
+      '            || tmp[i] == 0x5C',
+      '#endif',
+      '        ) {',
+      '            char c = tmp[i];',
+      '            tmp[i] = 0;',
+      '            /* 跳过空段与盘符根段("C:") */',
+      '            if (tmp[0] != 0 && !(tmp[1] == \':\' && tmp[2] == 0)) {',
+      '                int e = ming_fs_mkdir_one(tmp);',
+      '                if (e) return e;',
+      '            }',
+      '            tmp[i] = c;',
+      '        }',
+      '    }',
+      '    return ming_fs_mkdir_one(tmp);',
+      '}',
+      '',
+      'static ming_res ming_fs_make_dir(ming_str path) {',
+      '    char* p = ming_cstr(path);',
+      '    int e = ming_fs_mkdir_p(p);',
+      '    free(p);',
+      '    if (e) { ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("mkdir", path, e); return r; }',
+      '    ming_res r; r.ok = 1; r.v = 1; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+      'static ming_res ming_fs_remove_file(ming_str path) {',
+      '    char* p = ming_cstr(path);',
+      '#ifdef _WIN32',
+      '    int bad = _unlink(p) != 0;',
+      '#else',
+      '    int bad = unlink(p) != 0;',
+      '#endif',
+      '    int e = bad ? errno : 0;',
+      '    free(p);',
+      '    if (e) { ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("unlink", path, e); return r; }',
+      '    ming_res r; r.ok = 1; r.v = 1; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+      'static ming_res ming_fs_remove_dir(ming_str path) {',
+      '    char* p = ming_cstr(path);',
+      '#ifdef _WIN32',
+      '    int bad = _rmdir(p) != 0;',
+      '#else',
+      '    int bad = rmdir(p) != 0;',
+      '#endif',
+      '    int e = bad ? errno : 0;',
+      '    free(p);',
+      '    if (e) { ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("rmdir", path, e); return r; }',
+      '    ming_res r; r.ok = 1; r.v = 1; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+      'static int ming_fs_rm_rf(const char* path) {',
+      '    struct stat st;',
+      '    if (stat(path, &st) != 0) return 0; /* force:true:不存在 = 成功(Ok) */',
+      '    if (S_ISDIR(st.st_mode)) {',
+      '        DIR* dp = opendir(path);',
+      '        if (!dp) return errno;',
+      '        int e = 0;',
+      '        struct dirent* de;',
+      '        while ((de = readdir(dp)) != 0) {',
+      '            if (de->d_name[0] == \'.\' && (de->d_name[1] == 0 || (de->d_name[1] == \'.\' && de->d_name[2] == 0))) continue;',
+      '            char child[4096];',
+      '            if ((size_t)snprintf(child, sizeof child, "%s/%s", path, de->d_name) >= sizeof child) { e = ENAMETOOLONG; break; }',
+      '            int r2 = ming_fs_rm_rf(child);',
+      '            if (r2) { e = r2; break; }',
+      '        }',
+      '        closedir(dp);',
+      '        if (e) return e;',
+      '#ifdef _WIN32',
+      '        if (_rmdir(path) != 0) return errno;',
+      '#else',
+      '        if (rmdir(path) != 0) return errno;',
+      '#endif',
+      '        return 0;',
+      '    }',
+      '#ifdef _WIN32',
+      '    if (_unlink(path) != 0) return errno;',
+      '#else',
+      '    if (unlink(path) != 0) return errno;',
+      '#endif',
+      '    return 0;',
+      '}',
+      '',
+      'static ming_res ming_fs_remove_dir_recursive(ming_str path) {',
+      '    char* p = ming_cstr(path);',
+      '    int e = ming_fs_rm_rf(p);',
+      '    free(p);',
+      '    if (e) { ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("rm", path, e); return r; }',
+      '    ming_res r; r.ok = 1; r.v = 1; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+      'static ming_res ming_fs_copy_file(ming_str src, ming_str dst) {',
+      '    char* sp = ming_cstr(src);',
+      '    FILE* in = fopen(sp, "rb");',
+      '    if (!in) {',
+      '        int e = errno;',
+      '        ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("copy", src, e);',
+      '        free(sp); return r;',
+      '    }',
+      '    char* dp = ming_cstr(dst);',
+      '    FILE* out = fopen(dp, "wb"); /* 覆盖写(对齐 copyFileSync 目标已存在文件语义) */',
+      '    if (!out) {',
+      '        int e = errno;',
+      '        ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("copy", dst, e);',
+      '        fclose(in); free(sp); free(dp); return r;',
+      '    }',
+      '    int e = 0;',
+      '    unsigned char chunk[65536];',
+      '    size_t got;',
+      '    while ((got = fread(chunk, 1, sizeof chunk, in)) > 0) {',
+      '        size_t off = 0;',
+      '        while (off < got) {',
+      '            size_t w = fwrite(chunk + off, 1, got - off, out);',
+      '            if (w == 0) { e = errno ? errno : EIO; break; }',
+      '            off += w;',
+      '        }',
+      '        if (e) break;',
+      '    }',
+      '    if (!e && ferror(in)) e = errno ? errno : EIO;',
+      '    if (fclose(out) != 0 && !e) e = errno;',
+      '    fclose(in);',
+      '    free(sp); free(dp);',
+      '    if (e) { ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("copy", src, e); return r; }',
+      '    ming_res r; r.ok = 1; r.v = 1; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+      'static ming_res ming_fs_rename(ming_str src, ming_str dst) {',
+      '    char* sp = ming_cstr(src);',
+      '    char* dp = ming_cstr(dst);',
+      '#ifdef _WIN32',
+      '    /* Node Windows renameSync = MOVEFILE_REPLACE_EXISTING(覆盖已存在文件);C rename()',
+      '       目标已存在时失败 → 先摘除已存在的目标文件(目标为目录不摘除 → rename 失败,',
+      '       与 Node 一致;摘除+改名非原子,如实登记) */',
+      '    struct stat dstst;',
+      '    if (stat(dp, &dstst) == 0 && !S_ISDIR(dstst.st_mode)) _unlink(dp);',
+      '#endif',
+      '    int bad = rename(sp, dp) != 0;',
+      '    int e = bad ? errno : 0;',
+      '    free(sp); free(dp);',
+      '    if (e) { ming_res r; r.ok = 0; r.v = 0; r.e = ming_fs_error("rename", src, e); return r; }',
+      '    ming_res r; r.ok = 1; r.v = 1; r.e.n = 0; r.e.p = 0;',
+      '    return r;',
+      '}',
+      '',
+    ] : [];
     // v1.12.0 联调批:preamble 三段展开——...fsRuntime(公共:errpath/error)→ ...fsRuntimeRead
     // (usesFsRead 门控)→ ...fsRuntimeRest(usesFs 门控);ming_fs_error 须先于 read/rest 定义。
     // v1.12(ADR-023):授权表(逐函数自声明集;仅实际发射了检查的函数入表)+ 匹配函数 +
@@ -2270,6 +2915,13 @@ class CEmit {
       // 非 rstr 程序 C 产物逐字节不变(既有 ming_res 零改动,零校准锚;usesFsRead = read_file
       // 的 C 实现签名用 ming_res_s,同锁)
       ...((this.usesResS || this.usesFsRead) ? ['typedef struct { long long ok; ming_str v; ming_str e; } ming_res_s;', ''] : []),
+      // v1.13(ADR-024):载体批类型按需发射(usesFsRead 先例)——Vec[str] ming_vecs /
+      // Result 的 Vec 载体变体 ming_res_v(Result[Untrusted[Vec[u8]],*] 擦除 ≡ Vec[u8])/
+      // ming_res_vs(Result[Vec[Untrusted[str]],*] 擦除 ≡ Vec[str])。非载体批 fs 程序与
+      // 全部非 fs 程序产物逐字节不变(v58.11 非 fs 指纹锚 / batch 4 零校准锚不动)。
+      ...((this.usesFsDir) ? ['typedef struct { ming_str* d; long long n; long long cap; } ming_vecs;', ''] : []),
+      ...((this.usesFsBytesR) ? ['typedef struct { long long ok; ming_vec v; ming_str e; } ming_res_v;', ''] : []),
+      ...((this.usesFsDir) ? ['typedef struct { long long ok; ming_vecs v; ming_str e; } ming_res_vs;', ''] : []),
       'static void* ming_alloc(size_t n) {',
       '    void* p = malloc(n ? n : 1);',
       '    if (!p) { fputs("ming: 内存分配失败\\n", stderr); exit(101); }',
@@ -2301,6 +2953,9 @@ class CEmit {
       '',
       ...resSRuntime,
       ...resBURuntime,
+      ...vecsRuntime,
+      ...resVRuntime,
+      ...resVsRuntime,
       '/* v0.43:ffi 字符串桥(ming_str ↔ NUL 结尾 C 串) */',
       'static char* ming_cstr(ming_str s) {',
       '    char* d = (char*)ming_alloc((size_t)s.n + 1);',
@@ -2320,6 +2975,11 @@ class CEmit {
       ...fsRuntime,
       ...fsRuntimeRead,
       ...fsRuntimeRest,
+      // v1.13(ADR-024):载体批四段(按需发射;顺序须在 fsRuntime 之后——ming_fs_error 先定义)
+      ...fsRuntimeBytesR,
+      ...fsRuntimeBytesW,
+      ...fsRuntimeDir,
+      ...fsRuntimeMut,
       ...fsAuthRuntime,
       'static long long ming_f2i_sat(double x) {',
       '    /* as i64:向零截断 + 饱和(NaN → min;与 interp castValue 逐字对齐) */',

@@ -17,8 +17,8 @@
 >
 > 每格只标最短原因;逐形态完整说明(含 cc 拒绝原文与 AOT 回退口径)见表格下方的"逐形态说明"。探针源程序见 `tests/support_matrix/run.mjs` 的 PROBES 表。
 
-**生成时间**:2026-11-20(harness 实测;重新生成:`node tests/support_matrix/run.mjs --write`)  
-**Ming**:v0.92.0 · Node v24.11.0 · win32-x64 · cc 腿:C:/w64devkit/bin/gcc.exe
+**生成时间**:2026-11-30(harness 实测;重新生成:`node tests/support_matrix/run.mjs --write`)  
+**Ming**:v1.13.0 · Node v24.11.0 · win32-x64 · cc 腿:C:/w64devkit/bin/gcc.exe
 
 | # | 语言形态 | tree | VM(--no-wasm) | VM+wasm(默认) | cc(C 后端) | AOT dist(ming build) |
 |---|---------|:----:|:-------------:|:--------------:|:-----------:|:---------------------:|
@@ -40,7 +40,7 @@
 | 16 | 窄型算术 fits 门(i8 溢出) | ☠️ M4002 | ☠️ M4002 | ☠️ M4002 | ⛔ C1 | ☠️ M4002 |
 | 17 | 污点 sink M3049(污进净槽) | ⛔ M3049 | ⛔ M3049 | ⛔ M3049 | ⛔ M3049 | ⛔ M3049 |
 | 18 | Slice 视图逃逸 M3051 | ⛔ M3051 | ⛔ M3051 | ⛔ M3051 | ⛔ M3051 | ⛔ M3051 |
-| 19 | read_bytes_range(最小流式范围读) | ✅ | ✅ | ✅ | ⛔ C1 | ✅ |
+| 19 | read_bytes_range(最小流式范围读) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 20 | 字符串插值 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 21 | 泛型 impl 方法(ToStr) | ✅ | ✅ | ✅ | ⛔ C1 | ↩️ ✅ |
 
@@ -64,11 +64,11 @@
 - **16 窄型算术 fits 门(i8 溢出)** —— v0.85 fits 门:127i8+1i8 运行时 M4002(非静默回绕);cc 拒绝窄型打印
 - **17 污点 sink M3049(污进净槽)** —— Untrusted[str] 直传净 str 槽 → 检查期 M3049;五列同拒(check 先于引擎)
 - **18 Slice 视图逃逸 M3051** —— Slice[u8] 块内线性:跨函数返回视图 → 编译期 M3051;五列同拒
-- **19 read_bytes_range(最小流式范围读)** —— v0.86 S1:范围读 + 短读合法(读 2 字节);AOT 真字节码可用
+- **19 read_bytes_range(最小流式范围读)** —— v0.86 S1:范围读 + 短读合法(读 2 字节);AOT 真字节码可用。v1.13.0(batch 5)校准:消费形态 match-on-Result → unwrap(ADR-024 §1:C 消费 = unwrap/`let _ =`,match-on-Result 登记不做)、写盘设置位 write_bytes+to_bytes → write_file(语料收敛到 ADR 已承诺发射形态——write_file=ADR-023 §2、read_bytes_range=ADR-024 §1,不再依赖 Vec[u8] 构造位/str.to_bytes),probe 主旨(范围读+短读)不变
 - **20 字符串插值** —— 数值段插值;cc 不支持插值串(C1, GUIDE C 面已声明)
 - **21 泛型 impl 方法(ToStr)** —— 泛型 struct + bound trait impl;泛型形态 AOT 具名回退源码后可用
 
 ## 覆盖统计
 
-共 21 形态 × 5 列 = 105 格:✅ 正常 56 · ⛔ 具名拒绝 24 · ☠️ panic 25 · ↩️ AOT 回退源码 6 · – 跳过 0。
+共 21 形态 × 5 列 = 105 格:✅ 正常 57 · ⛔ 具名拒绝 23 · ☠️ panic 25 · ↩️ AOT 回退源码 6 · – 跳过 0。
 

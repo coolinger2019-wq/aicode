@@ -33558,13 +33558,18 @@ secBegin('123');
   //   exit 101);资格面经 opts.fsEffects/sigExt4(仅 cbackend 路径设定,wasm 不传 → fs 永不 wasm eligible
   //   不变)。非 MVP fs 内建维持发射期具名拒绝(cbackend emitFsCall 未知内建分支 call 位与 let 推导
   //   具名兜底位两发射点,消息原文分别锚定)。C 腿运行面测试在 v123.80+(紧接本块新增)。
+  //   v1.13(batch 5,ADR-024)校准:载体批 11 内建(list_dir/make_dir/remove_*/copy_file/rename/
+  //   read_bytes 系列/write_bytes 系列)真实发射——原"非 MVP 门"语料 list_dir/copy_file 换为
+  //   metadata(唯一剩余 fs 内建,Untrusted[Json] 载体批登记;消息 = 架构师钉死模板逐字,
+  //   call 位与 let 推导兜底位同模板)。载体批运行面测试在 v123.97+(紧接 batch 4 运行面块新增)。
   {
     const ccDir123 = path.join(dir123, 'cc');
     fs.mkdirSync(ccDir123, { recursive: true });
     const w123f = (name, arr) => { const f = path.join(ccDir123, name); fs.writeFileSync(f, arr.join('\n'), 'utf8'); return f; };
-    // v1.12.0 batch 4 校准:非 MVP fs 内建具名拒绝消息原文(cbackend emitFsCall call 位 / let 推导兜底位)
-    const gateCall123 = 'C1 不支持该程序形态:fs.list_dir(C 面 fs 发射 MVP = read_file/write_file/append_file/exists/is_dir;list_dir/make_dir/copy_file/rename/remove_*/read_bytes 系列/metadata 登记后续批,ADR-023 §5)';
-    const gateLet123 = 'C1 不支持该程序形态:fs.copy_file(C 面 fs 发射 MVP = read_file/write_file/append_file/exists/is_dir;其余登记后续批,ADR-023 §5)';
+    // v1.13.0 batch 5 校准:唯一剩余 fs 内建 metadata 具名拒绝消息原文(架构师钉死模板;
+    // cbackend emitFsCall call 位 / let 推导兜底位同模板)
+    const gateCall123 = 'C1 不支持该程序形态:fs.metadata(C 面 fs 发射 = ADR-023 §2 五内建 + ADR-024 §1 十一内建;metadata 登记载体泛化批,ADR-024 §4)';
+    const gateLet123 = 'C1 不支持该程序形态:fs.metadata(C 面 fs 发射 = ADR-023 §2 五内建 + ADR-024 §1 十一内建;metadata 登记载体泛化批,ADR-024 §4)';
     const readC123 = (sub, base) => { const p = path.join(ccDir123, sub, base + '.c'); return fs.existsSync(p) ? fs.readFileSync(p, 'utf8') : ''; };
     // v123.40 裸形式(v1.12.0 batch 4 校准:原"--emit-c exit 1 + 具名拒绝"→ 五内建真实发射 exit 0 + 产物三标记)
     const f40 = w123f('cc_bare.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    fs.read_file("d/a.txt");', '}']);
@@ -33573,19 +33578,20 @@ secBegin('123');
     check('v123.40:cc fs 真实发射(裸形式;v1.12.0 batch 4 校准:ADR-023 §2 真实发射取代 ADR-021 batch 2 fail-closed 门)——裸 fs.read_file --emit-c exit 0,产物 .c 含 ming_fs_read_file 运行时 + fs_auth_ 授权表 + ming_fs_authorize 前置强制(原"未来真实 fs 发射+授权表的插入点"兑现)',
       r40.code === 0 && c40.includes('ming_fs_read_file') && c40.includes('fs_auth_') && c40.includes('ming_fs_authorize'),
       `code=${r40.code} err=${JSON.stringify((r40.stderr || '').split('\n')[0])} marks=${[c40.includes('ming_fs_read_file'), c40.includes('fs_auth_'), c40.includes('ming_fs_authorize')].join('/')}`);
-    // v123.41(v1.12.0 batch 4 校准):全限定/use 别名两形式同票真实发射(exit 0 + 三标记);具名门仍在——
-    // 非 MVP fs 内建(list_dir)裸/全限定/别名三形式发射期具名拒绝逐字(call 位消息,ADR-023 §5)
+    // v123.41(v1.13.0 batch 5 校准):全限定/use 别名两形式同票真实发射(exit 0 + 三标记);具名门仍在——
+    // 唯一剩余 fs 内建(metadata)裸/全限定/别名三形式发射期具名拒绝逐字(call 位消息,ADR-024 §4;
+    // 原语料 fs.list_dir 已入载体批真实发射——v123.100/101 运行面)
     const f41a = w123f('cc_qual.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    std.fs.read_file("d/a.txt");', '}']);
     const f41b = w123f('cc_alias.ming', ['use std.fs as f;', '', 'fn main() with io, fs("d/") {', '    f.read_file("d/a.txt");', '}']);
     const r41a = runMing(['cc', f41a, '--emit-c', '--out', path.join(ccDir123, 'out41a')]);
     const r41b = runMing(['cc', f41b, '--emit-c', '--out', path.join(ccDir123, 'out41b')]);
     const c41a = readC123('out41a', 'cc_qual');
     const c41b = readC123('out41b', 'cc_alias');
-    const f41g1 = w123f('cc_gate_bare.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    fs.list_dir("d/");', '}']);
-    const f41g2 = w123f('cc_gate_qual.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    std.fs.list_dir("d/");', '}']);
-    const f41g3 = w123f('cc_gate_alias.ming', ['use std.fs as f;', '', 'fn main() with io, fs("d/") {', '    f.list_dir("d/");', '}']);
+    const f41g1 = w123f('cc_gate_bare.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    fs.metadata("d/");', '}']);
+    const f41g2 = w123f('cc_gate_qual.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    std.fs.metadata("d/");', '}']);
+    const f41g3 = w123f('cc_gate_alias.ming', ['use std.fs as f;', '', 'fn main() with io, fs("d/") {', '    f.metadata("d/");', '}']);
     const r41g = [f41g1, f41g2, f41g3].map((fp) => runMing(['cc', fp, '--emit-c']));
-    check('v123.41:cc fs 全限定/use 别名(v1.12.0 batch 4 校准)——两形式同票真实发射(--emit-c exit 0,产物含 ming_fs_authorize/fs_auth_,B spec A2/A3 形态不变);非 MVP fs 内建具名门仍在:fs.list_dir 裸/全限定/别名三形式 --emit-c exit 1 + 同一具名拒绝逐字(ADR-023 §5 登记批)',
+    check('v123.41:cc fs 全限定/use 别名(v1.13.0 batch 5 校准)——两形式同票真实发射(--emit-c exit 0,产物含 ming_fs_authorize/fs_auth_,B spec A2/A3 形态不变);唯一剩余 fs 内建具名门仍在:fs.metadata 裸/全限定/别名三形式 --emit-c exit 1 + 同一具名拒绝逐字(架构师钉死模板,ADR-024 §4 登记批)',
       r41a.code === 0 && r41b.code === 0 && c41a.includes('ming_fs_authorize') && c41b.includes('ming_fs_authorize')
       && r41g.every((rr) => rr.code === 1) && r41g.every((rr) => (rr.stderr || '').includes(gateCall123)),
       `a=${r41a.code} b=${r41b.code} marks=${[c41a.includes('ming_fs_authorize'), c41b.includes('ming_fs_authorize')].join('/')} gates=${JSON.stringify(r41g.map((rr) => [rr.code, (rr.stderr || '').split('\n')[0].slice(0, 60)]))}`);
@@ -33620,12 +33626,13 @@ secBegin('123');
     const r44 = runMing(['cc', f44, '--emit-c']);
     check('v123.44:遮蔽守卫不误伤——局部同名 fs 的方法调用合法,--emit-c exit 0(零误伤,B spec A6)',
       r44.code === 0, `code=${r44.code} err=${JSON.stringify((r44.stderr || '').slice(0, 80))}`);
-    // v123.45(v1.12.0 batch 4 校准)exit code 与 --json 协议面(B spec A7/A7b 形态保留)——
-    // 触发语料由五内建 read_file(现真实发射 exit 0,见 v123.40)换为非 MVP copy_file(let 推导
-    // 具名兜底位消息);--emit-c --json → {ok:false,error:具名消息} exit 1(既有 fail() 形态;--emit-c 面平台无关)
-    const f45 = w123f('cc_gate_let.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    let _ = std.fs.copy_file("d/a.txt", "d/b.txt");', '}']);
+    // v123.45(v1.13.0 batch 5 校准)exit code 与 --json 协议面(B spec A7/A7b 形态保留)——
+    // 触发语料由五内建 read_file(batch 4 换入的 copy_file,本批已真实发射)换为唯一剩余
+    // metadata(let 推导具名兜底位消息,与 call 位同模板);--emit-c --json → {ok:false,error:具名消息}
+    // exit 1(既有 fail() 形态;--emit-c 面平台无关)
+    const f45 = w123f('cc_gate_let.ming', ['use std.fs;', '', 'fn main() with io, fs("d/") {', '    let _ = std.fs.metadata("d/");', '}']);
     const r45a = runMing(['cc', f45, '--emit-c', '--json']);
-    check('v123.45:cc fs 具名门 exit code 与 --json(v1.12.0 batch 4 校准)——非 MVP copy_file(let 位) --emit-c --json → {ok:false,error:具名消息} exit 1(既有 fail() 形态,B spec A7b;--emit-c 面平台无关)',
+    check('v123.45:cc fs 具名门 exit code 与 --json(v1.13.0 batch 5 校准)——唯一剩余 metadata(let 位) --emit-c --json → {ok:false,error:具名消息} exit 1(既有 fail() 形态,B spec A7b;--emit-c 面平台无关)',
       r45a.code === 1 && (r45a.stdout || '').includes('"ok":false') && (r45a.stdout || '').includes(gateLet123),
       `code=${r45a.code} out=${JSON.stringify((r45a.stdout || '').slice(0, 140))}`);
   }
@@ -34023,6 +34030,505 @@ secBegin('123');
         deny.r.code === 1 && mOf(deny.ds, 'M3055').length === 2 && msgOf(deny.ds, 'M3055').includes('仅授予 net()')
         && vac.r.code === 0 && mOf(vac.ds, 'M3055').length === 0 && vacRun.code === 0 && vacRun.stdout === 'true\n',
         `deny=${deny.r.code}/${JSON.stringify(msgOf(deny.ds, 'M3055'))} vac=${vac.r.code}/${mOf(vac.ds, 'M3055').length} run=${vacRun.code}/${JSON.stringify(vacRun.stdout)}`);
+    }
+
+    // ===================== v1.13.0 batch 5:C 腿 fs 载体批运行面(ADR-024 §3)=====================
+    //   承 batch 4 运行面(同一 cc4Dir/w4/mkFix4/ccRun4/det4/first4 辅助):11 内建全量发射。
+    //   载体面:write_bytes/append_bytes 实参 Vec[u8](ming_vec 复用,VecLit[u8] 无后缀字面量
+    //   自然容纳)/read_bytes(+_range) → Result[Untrusted[Vec[u8]],str](擦除 ≡ Vec[u8],元素读
+    //   i64 拓宽)/list_dir → Result[Vec[Untrusted[str]],str](新 ming_vecs;MVP 消费 = len/
+    //   is_empty/下标读 + unwrap/print 透传)。copy_file/rename 双路径位 = 两次 authorize 前置
+    //   (源、目标,实参源码序——恰一路径越权时 M3054 首行与 interp 逐字;双越权 interp 收集
+    //   两路径单次抛出,C 首条即 panic——差异如实登记,ADR-024 §2.3)。fixture 每腿运行前重置;
+    //   目录序不确定性规避:单条目精确断言 + 多条目仅 len 相等。Err 载荷 Node 形态尽力对齐不
+    //   承诺逐字;interp 自产确定消息(负参/8MB len/start 越界)逐字复刻。
+    {
+      // fixture 重置:每腿运行前调用(write/append/mkdir/rm 有真实文件系统副作用)
+      const mkFix5 = (rel) => {
+        const base = path.join(cc4Dir, rel);
+        fs.rmSync(base, { recursive: true, force: true });
+        fs.mkdirSync(path.join(base, 'd'), { recursive: true });
+        fs.mkdirSync(path.join(base, 'one'), { recursive: true });
+        fs.mkdirSync(path.join(base, 'empty'), { recursive: true });
+        fs.mkdirSync(path.join(base, 'multi'), { recursive: true });
+        fs.mkdirSync(path.join(base, 'nest', 'inner'), { recursive: true });
+        fs.writeFileSync(path.join(base, 'd', 'a.txt'), 'b5-anchor', 'utf8');
+        fs.writeFileSync(path.join(base, 'one', 'only.txt'), 'only-entry', 'utf8');
+        fs.writeFileSync(path.join(base, 'multi', 'a.txt'), 'a', 'utf8');
+        fs.writeFileSync(path.join(base, 'multi', 'b.txt'), 'b', 'utf8');
+        fs.writeFileSync(path.join(base, 'multi', 'c.txt'), 'c', 'utf8');
+        fs.writeFileSync(path.join(base, 'nest', 'inner', 'x.txt'), 'deep', 'utf8');
+        return base;
+      };
+      const m3054Tail = (req, pats) => ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "' + req + '",活跃授权集 [' + pats + ']' + M3054_TAIL;
+
+      // ---- v123.97:bytes 回环——write_bytes(VecLit[u8])→read_bytes→len/元素读→回写→read_file 逐字节 ----
+      {
+        const f = w4('b5_round.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let w = std.fs.write_bytes("d/raw.bin", [77, 105, 110, 103, 33]);',
+          '    print(str(w.unwrap()));',
+          '    let r = std.fs.read_bytes("d/raw.bin");',
+          '    let v = r.unwrap();',
+          '    print(str(v.len()));',
+          '    let b0 = v[0];',
+          '    if b0 == 77 { print("first-m"); }',
+          '    let b4 = v[4];',
+          '    if b4 == 33 { print("last-bang"); }',
+          '    let g = v.get(1);',
+          '    print(str(g.is_some()));',
+          '    if g.unwrap() == 105 { print("mid-i"); }',
+          '    let _ = std.fs.write_bytes("d/copy.bin", v);',
+          '    let t = std.fs.read_file("d/copy.bin");',
+          '    print(t.unwrap());',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix97');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const rawTree = fs.existsSync(path.join(fix, 'd', 'copy.bin')) ? fs.readFileSync(path.join(fix, 'd', 'copy.bin')).toString('latin1') : null;
+        const cr = ccRun4(f, 'b5_round', 'out97', fix, () => mkFix5('fix97'));
+        const rawC = cr.run ? fs.readFileSync(path.join(fix, 'd', 'copy.bin')).toString('latin1') : null;
+        check('v123.97:bytes 回环(ADR-024 §2.1)——write_bytes(VecLit[u8] 无后缀字面量 ≡ ming_vec)→read_bytes→len=5/首尾元素读(get Option 形态)/Untrusted[Vec[u8]] 出向透传回写→read_file 打印:双引擎 stdout 逐字节 + 回写文件字节逐字节("Ming!");载体 ming_fs_write_bytes/ming_fs_read_bytes 发射;无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_write_bytes') && cr.csrc.includes('ming_fs_read_bytes')
+          && t.code === 0 && t.stdout === 'true\n5\nfirst-m\nlast-bang\ntrue\nmid-i\nMing!\n' && rawTree === 'Ming!'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout && rawC === rawTree)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 60))} rawTree=${JSON.stringify(rawTree)} rawC=${JSON.stringify(rawC)} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.98:read_bytes_range——短读/len=0/负参 Err 逐字/8MB len 形态/start 越界/缺文件 Err 形态 ----
+      {
+        const f = w4('b5_range.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let s = std.fs.read_bytes_range("d/a.txt", 2, 100);',
+          '    let sv = s.unwrap();',
+          '    print(str(sv.len()));',
+          '    let b0 = sv[0];',
+          '    if b0 == 45 { print("b2-dash"); }',
+          '    let z = std.fs.read_bytes_range("d/a.txt", 0, 0);',
+          '    print(str(z.unwrap().len()));',
+          '    let sh = std.fs.read_bytes_range("d/a.txt", 3, 100);',
+          '    let shv = sh.unwrap();',
+          '    print(str(shv.len()));',
+          '    let a0 = shv[3];',
+          '    if a0 == 104 { print("b3-h"); }',
+          '    let n1 = std.fs.read_bytes_range("d/a.txt", -1, 10);',
+          '    print(n1.unwrap_err());',
+          '    let n2 = std.fs.read_bytes_range("d/a.txt", 0, -5);',
+          '    print(n2.unwrap_err());',
+          '    let big = std.fs.read_bytes_range("d/a.txt", 0, 8388609);',
+          '    print(str(big.is_err()));',
+          '    print(big.unwrap_err());',
+          '    let miss = std.fs.read_bytes("d/nope.bin");',
+          '    print(str(miss.is_err()));',
+          '    let oob = std.fs.read_bytes_range("d/a.txt", 100, 10);',
+          '    print(str(oob.is_err()));',
+          '    print(oob.unwrap_err());',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix98');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_range', 'out98', fix, () => mkFix5('fix98'));
+        check('v123.98:read_bytes_range(ADR-009 §2.1 边界顺序,C 腿镜像)——range(2,100)→"-anchor" 7 字节 + 首元素 45(短读合法)/len=0 Ok 空/range(3,100)→"anchor" 6 字节 + 第 4 元素 104(短读合法)/负参双 Err 消息逐字("start/len 不能为负: -1/10" 与 "0/-5")/8MB 形态(len = 8388609 → Err 消息逐字,不建大文件)/缺文件 read_bytes Err 形态/start 越界 Err 消息逐字("100 >= 9");双引擎 stdout 逐字节;无 gcc 优雅跳过',
+          cr.emit.code === 0 && t.code === 0
+          && t.stdout === '7\nb2-dash\n0\n6\nb3-h\nread_bytes_range: start/len 不能为负: -1/10\nread_bytes_range: start/len 不能为负: 0/-5\ntrue\nread_bytes_range: 单次读取上限 8MB(len = 8388609)\ntrue\ntrue\nread_bytes_range: start 超出文件大小: 100 >= 9\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 120))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.99:write_bytes + append_bytes 串接(覆盖写 + 追加,经 read_file 通道逐字节) ----
+      {
+        const f = w4('b5_wapp.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let w = std.fs.write_bytes("d/app.bin", [65, 66]);',
+          '    print(str(w.unwrap()));',
+          '    let a = std.fs.append_bytes("d/app.bin", [67, 68]);',
+          '    print(str(a.unwrap()));',
+          '    let t = std.fs.read_file("d/app.bin");',
+          '    print(t.unwrap());',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix99');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_wapp', 'out99', fix, () => mkFix5('fix99'));
+        check('v123.99:write_bytes/append_bytes 串接(ADR-024 §1)——覆盖写 [65,66] + 追加 [67,68] → read_file 通道逐字节 "ABCD"(append "ab" 缺省创建/覆盖 "wb" 截断);双引擎 stdout 逐字节 + 磁盘字节一致;无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_append_bytes')
+          && t.code === 0 && t.stdout === 'true\ntrue\nABCD\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout && fs.readFileSync(path.join(fix, 'd', 'app.bin')).toString('latin1') === 'ABCD')),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 40))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.100:list_dir 单条目精确 + 空目录 len==0 + 缺目录 Err 形态(目录序规避:单条目) ----
+      {
+        const f = w4('b5_list1.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("one/"), fs("empty/") {',
+          '    let one = std.fs.list_dir("one/").unwrap();',
+          '    print(str(one.len()));',
+          '    print(one[0]);',
+          '    print(str(std.fs.list_dir("empty/").unwrap().len()));',
+          '    let miss = std.fs.list_dir("one/nope-dir");',
+          '    print(str(miss.is_err()));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix100');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_list1', 'out100', fix, () => mkFix5('fix100'));
+        check('v123.100:list_dir 单条目 + 空目录(ADR-024 §2.2)——单条目目录 len==1 且 at(0) 精确 "only.txt"(目录序确定性语料)、空目录 len==0、缺目录 Err 形态(is_err);ming_vecs/ming_res_vs 载体发射;Untrusted[str] 元素经下标读→print 透传;双引擎 stdout 逐字节;无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_list_dir') && cr.csrc.includes('ming_vecs') && cr.csrc.includes('ming_res_vs')
+          && t.code === 0 && t.stdout === '1\nonly.txt\n0\ntrue\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 40))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.101:list_dir 多条目 len 相等(目录序不确定性:仅断言计数,不断言元素/顺序) ----
+      {
+        const f = w4('b5_listn.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("multi/") {',
+          '    let l = std.fs.list_dir("multi/").unwrap();',
+          '    print(str(l.len()));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix101');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_listn', 'out101', fix, () => mkFix5('fix101'));
+        check('v123.101:list_dir 多条目(目录序不确定性如实登记:Node readdirSync 与 C readdir 枚举 API 不同,顺序不承诺)——三文件目录 len==3 双引擎相等(仅计数断言);无 gcc 优雅跳过',
+          cr.emit.code === 0 && t.code === 0 && t.stdout === '3\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 20))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.102:make_dir 副作用链(含父级递归 + exists/is_dir 前后翻转 + 已存在目录容忍) ----
+      {
+        const f = w4('b5_mkdir.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("nd/") {',
+          '    print(str(std.fs.exists("nd/sub")));',
+          '    let m = std.fs.make_dir("nd/sub");',
+          '    print(str(m.unwrap()));',
+          '    print(str(std.fs.exists("nd/sub")));',
+          '    print(str(std.fs.is_dir("nd/sub")));',
+          '    let again = std.fs.make_dir("nd/sub");',
+          '    print(str(again.unwrap()));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix102');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_mkdir', 'out102', fix, () => mkFix5('fix102'));
+        check('v123.102:make_dir 副作用链(ADR-024 §1)——exists 前置 false → make_dir("nd/sub")(含父级,Node mkdirSync recursive 语义)→ exists/is_dir 翻转 true → 重复 make_dir 已存在目录容忍 Ok(对齐 recursive 语义);双引擎 stdout 逐字节(false,true,true,true,true);无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_make_dir')
+          && t.code === 0 && t.stdout === 'false\ntrue\ntrue\ntrue\ntrue\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 40))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.103:remove_dir 两态(空目录 Ok / 非空 Err——Err 消息平台形态不承诺,只断言形状) ----
+      {
+        const f = w4('b5_rmdir.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("empty/"), fs("nest/") {',
+          '    let ok = std.fs.remove_dir("empty/");',
+          '    print(str(ok.unwrap()));',
+          '    let busy = std.fs.remove_dir("nest/");',
+          '    print(str(busy.is_err()));',
+          '    print(str(std.fs.exists("empty/")));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix103');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_rmdir', 'out103', fix, () => mkFix5('fix103'));
+        check('v123.103:remove_dir 两态(ADR-024 §1;非递归)——空目录 Ok true + exists 翻转 false、非空目录(nest/inner/x.txt)Err 形态 true(rmdirSync recursive:false 同语义;Err 消息平台形态——win32 EACCES/POSIX ENOTEMPTY,只断言 is_err 不承诺文本);双引擎 stdout 逐字节(true,true,false);无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_remove_dir')
+          && t.code === 0 && t.stdout === 'true\ntrue\nfalse\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 30))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.104:remove_dir_recursive 嵌套树清空 + force 不存在 = Ok ----
+      {
+        const f = w4('b5_rmrf.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("nest/") {',
+          '    let rr = std.fs.remove_dir_recursive("nest/");',
+          '    print(str(rr.unwrap()));',
+          '    print(str(std.fs.exists("nest/")));',
+          '    print(str(std.fs.is_dir("nest/")));',
+          '    let ghost = std.fs.remove_dir_recursive("nest/ghost");',
+          '    print(str(ghost.unwrap()));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix104');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_rmrf', 'out104', fix, () => mkFix5('fix104'));
+        check('v123.104:remove_dir_recursive(ADR-024 §1)——嵌套树(nest/inner/x.txt)整树清空 Ok + exists/is_dir 双翻转 false + force 语义(不存在路径 → Ok,rmSync force:true 同语义);双引擎 stdout 逐字节(true,false,false,true);无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_remove_dir_recursive')
+          && t.code === 0 && t.stdout === 'true\nfalse\nfalse\ntrue\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 30))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.105:remove_file 副作用链(写→删→exists 翻转) ----
+      {
+        const f = w4('b5_rmfile.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let w = std.fs.write_bytes("d/gone.bin", [1, 2, 3]);',
+          '    print(str(w.unwrap()));',
+          '    print(str(std.fs.exists("d/gone.bin")));',
+          '    let rf = std.fs.remove_file("d/gone.bin");',
+          '    print(str(rf.unwrap()));',
+          '    print(str(std.fs.exists("d/gone.bin")));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix105');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_rmfile', 'out105', fix, () => mkFix5('fix105'));
+        check('v123.105:remove_file 副作用链(ADR-024 §1)——write_bytes 创建 → exists true → remove_file Ok → exists false(unlinkSync 同语义);双引擎 stdout 逐字节(true,true,true,false);无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_remove_file')
+          && t.code === 0 && t.stdout === 'true\ntrue\ntrue\nfalse\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 30))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.106:copy_file 授权内(双路径位两 authorize 皆过;磁盘字节一致) ----
+      {
+        const f = w4('b5_copy.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let cp = std.fs.copy_file("d/a.txt", "d/copy.txt");',
+          '    print(str(cp.unwrap()));',
+          '    let t = std.fs.read_file("d/copy.txt");',
+          '    print(t.unwrap());',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix106');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_copy', 'out106', fix, () => mkFix5('fix106'));
+        check('v123.106:copy_file 授权内(ADR-024 §1 双路径位)——fs("d/") 覆盖源与目标两路径位 → Ok true + read_file 通道内容逐字节("b5-anchor");双引擎 stdout 逐字节 + 磁盘字节一致;无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_copy_file')
+          && t.code === 0 && t.stdout === 'true\nb5-anchor\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout && fs.readFileSync(path.join(fix, 'd', 'copy.txt')).toString('latin1') === 'b5-anchor')),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 30))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.107:rename 授权内 + 目标已存在文件覆盖(Node MOVEFILE_REPLACE_EXISTING 语义) ----
+      {
+        const f = w4('b5_rename.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let w = std.fs.write_bytes("d/ren.txt", [82, 1]);',
+          '    print(str(w.unwrap()));',
+          '    let cp = std.fs.copy_file("d/ren.txt", "d/dst.txt");',
+          '    print(str(cp.unwrap()));',
+          '    let rn = std.fs.rename("d/ren.txt", "d/dst.txt");',
+          '    print(str(rn.unwrap()));',
+          '    print(str(std.fs.exists("d/ren.txt")));',
+          '    print(str(std.fs.exists("d/dst.txt")));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix107');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_rename', 'out107', fix, () => mkFix5('fix107'));
+        check('v123.107:rename 授权内 + 目标已存在覆盖(ADR-024 §1;Windows C rename 对已存在目标失败 → C 侧先摘除已存在目标文件对齐 Node MOVEFILE_REPLACE_EXISTING,非原子如实登记)——rename Ok + 源 exists 翻转 false + 目标 exists true;双引擎 stdout 逐字节(true,true,true,false,true);无 gcc 优雅跳过',
+          cr.emit.code === 0 && cr.csrc.includes('ming_fs_rename')
+          && t.code === 0 && t.stdout === 'true\ntrue\ntrue\nfalse\ntrue\n'
+          && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+          `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout.slice(0, 30))} run=${JSON.stringify(cr.run)} terr=${JSON.stringify((t.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.108:copy_file 双路径位越权——源越权/目标越权 M3054 首行逐字 + 双引擎 exit 101 ----
+      {
+        const fSrc = w4('b5_cpsrc.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let r = std.fs.copy_file("e/secret.txt", "d/out.txt");',
+          '    print(str(r.unwrap()));',
+          '    return 0;',
+          '}']);
+        const fDst = w4('b5_cpdst.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let r = std.fs.copy_file("d/a.txt", "e/out.txt");',
+          '    print(str(r.unwrap()));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix108');
+        const tSrc = runMing(['run', fSrc, '--tree'], { cwd: fix });
+        const tDst = runMing(['run', fDst, '--tree'], { cwd: fix });
+        const crSrc = ccRun4(fSrc, 'b5_cpsrc', 'out108a', fix, () => mkFix5('fix108'));
+        const crDst = ccRun4(fDst, 'b5_cpdst', 'out108b', fix, () => mkFix5('fix108'));
+        check('v123.108:copy_file 双路径位越权(ADR-024 §2.3 两次 authorize,源码序)——源越权("e/secret.txt")/目标越权("e/out.txt")各 M3054 双引擎同发(exit 101 + stderr 首行逐字相等,含请求路径/活跃授权集 [fs("d/")]/四形态提示;恰一路径越权时首行逐字——双越权 interp 收集两路径单次抛出 vs C 首条即 panic,差异登记);无 gcc 优雅跳过',
+          tSrc.code === 101 && tDst.code === 101
+          && (tSrc.stderr || '').split('\n')[0].endsWith(m3054Tail('e/secret.txt', 'fs("d/")'))
+          && (tDst.stderr || '').split('\n')[0].endsWith(m3054Tail('e/out.txt', 'fs("d/")'))
+          && (crSrc.run === null || (crSrc.run.code === 101 && crSrc.run.stdout === tSrc.stdout && first4(crSrc.run) === (tSrc.stderr || '').split('\n')[0]))
+          && (crDst.run === null || (crDst.run.code === 101 && crDst.run.stdout === tDst.stdout && first4(crDst.run) === (tDst.stderr || '').split('\n')[0])),
+          `tSrc=${tSrc.code}/${JSON.stringify((tSrc.stderr || '').split('\n')[0])} tDst=${tDst.code}/${JSON.stringify((tDst.stderr || '').split('\n')[0])} runSrc=${JSON.stringify(crSrc.run)} runDst=${JSON.stringify(crDst.run)}`);
+      }
+
+      // ---- v123.109:rename 双路径位越权(同 v123.108 口径) ----
+      {
+        const fSrc = w4('b5_rnsrc.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let r = std.fs.rename("e/secret.txt", "d/out.txt");',
+          '    print(str(r.unwrap()));',
+          '    return 0;',
+          '}']);
+        const fDst = w4('b5_rndst.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let r = std.fs.rename("d/a.txt", "e/out.txt");',
+          '    print(str(r.unwrap()));',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix109');
+        const tSrc = runMing(['run', fSrc, '--tree'], { cwd: fix });
+        const tDst = runMing(['run', fDst, '--tree'], { cwd: fix });
+        const crSrc = ccRun4(fSrc, 'b5_rnsrc', 'out109a', fix, () => mkFix5('fix109'));
+        const crDst = ccRun4(fDst, 'b5_rndst', 'out109b', fix, () => mkFix5('fix109'));
+        check('v123.109:rename 双路径位越权(ADR-024 §2.3,同 copy_file 口径)——源越权/目标越权各 M3054 双引擎同发(exit 101 + stderr 首行逐字相等);无 gcc 优雅跳过',
+          tSrc.code === 101 && tDst.code === 101
+          && (tSrc.stderr || '').split('\n')[0].endsWith(m3054Tail('e/secret.txt', 'fs("d/")'))
+          && (tDst.stderr || '').split('\n')[0].endsWith(m3054Tail('e/out.txt', 'fs("d/")'))
+          && (crSrc.run === null || (crSrc.run.code === 101 && crSrc.run.stdout === tSrc.stdout && first4(crSrc.run) === (tSrc.stderr || '').split('\n')[0]))
+          && (crDst.run === null || (crDst.run.code === 101 && crDst.run.stdout === tDst.stdout && first4(crDst.run) === (tDst.stderr || '').split('\n')[0])),
+          `tSrc=${tSrc.code}/${JSON.stringify((tSrc.stderr || '').split('\n')[0])} tDst=${tDst.code}/${JSON.stringify((tDst.stderr || '').split('\n')[0])} runSrc=${JSON.stringify(crSrc.run)} runDst=${JSON.stringify(crDst.run)}`);
+      }
+
+      // ---- v123.110:Vec[str] 下标越界 M4003 首行双引擎逐字(exit 101,读 flavor 消息同族) ----
+      {
+        const f = w4('b5_vsoob.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("one/") {',
+          '    let ls = std.fs.list_dir("one/").unwrap();',
+          '    let _ = ls[5];',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix110');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_vsoob', 'out110', fix, () => mkFix5('fix110'));
+        const tFirst = (t.stderr || '').split('\n')[0];
+        check('v123.110:Vec[str] 下标越界 M4003(ADR-024 §2.2)——单条目目录 ls[5] 双引擎同发 exit 101 + stderr 首行逐字相等("索引越界:长度 1,访问 5(用 .get(i) 返回 Option)"——与 interp Vec 下标读同族逐字,ming_vecs_get);无 gcc 优雅跳过',
+          t.code === 101 && tFirst.includes('error M4003[index-out-of-bounds]: 索引越界:长度 1,访问 5(用 .get(i) 返回 Option)')
+          && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst)),
+          `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+      }
+
+      // ---- v123.111:按需发射锚(usesFsBytesW/usesFsDir 旗标面)——write_bytes-only/list_dir-only 产物标记 ----
+      {
+        const fW = w4('b5_wonly.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let w = std.fs.write_bytes("d/wo.bin", [1, 2]);',
+          '    print(str(w.unwrap()));',
+          '    return 0;',
+          '}']);
+        const fL = w4('b5_lonly.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("one/") {',
+          '    let l = std.fs.list_dir("one/");',
+          '    print(str(l.unwrap().len()));',
+          '    return 0;',
+          '}']);
+        const crW = ccRun4(fW, 'b5_wonly', 'out111a', mkFix5('fix111a'));
+        const crL = ccRun4(fL, 'b5_lonly', 'out111b', mkFix5('fix111b'));
+        check('v123.111:按需发射锚(ADR-024 §2.5 usesFsRead 先例)——write_bytes-only 程序产物含 ming_fs_write_bytes 且不含 ming_fs_read_bytes/ming_fs_list_dir/ming_fs_make_dir/ming_fs_copy_file(不虚设读取与目录面);list_dir-only 程序产物含 ming_fs_list_dir/ming_vecs/ming_res_vs 且不含 ming_fs_read_bytes(载体类型随用随发);--emit-c 面平台无关',
+          crW.emit.code === 0 && crW.csrc.includes('static ming_res ming_fs_write_bytes')
+          && !crW.csrc.includes('ming_fs_read_bytes') && !crW.csrc.includes('ming_fs_list_dir') && !crW.csrc.includes('ming_fs_make_dir') && !crW.csrc.includes('ming_fs_copy_file')
+          && crL.emit.code === 0 && crL.csrc.includes('static ming_res_vs ming_fs_list_dir') && crL.csrc.includes('ming_vecs') && crL.csrc.includes('ming_res_vs')
+          && !crL.csrc.includes('ming_fs_read_bytes'),
+          `emitW=${crW.emit.code} hasW=${crW.csrc.includes('ming_fs_write_bytes')} leakW=${['ming_fs_read_bytes', 'ming_fs_list_dir', 'ming_fs_make_dir', 'ming_fs_copy_file'].filter((s) => crW.csrc.includes(s))} emitL=${crL.emit.code} hasL=${crL.csrc.includes('ming_fs_list_dir')} leakL=${crL.csrc.includes('ming_fs_read_bytes')}`);
+      }
+
+      // ---- v123.112:Vec[str] mut/for-in 具名拒绝(C 载体批 MVP 只读;登记后续批,不静默) ----
+      {
+        const fFor = w4('b5_vsfor.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("one/") {',
+          '    let ls = std.fs.list_dir("one/").unwrap();',
+          '    for x in ls { print(x); }',
+          '    return 0;',
+          '}']);
+        const fPush = w4('b5_vspush.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("one/") {',
+          '    let mut ls = std.fs.list_dir("one/").unwrap();',
+          '    ls.push(ls[0]);',
+          '    print(str(ls.len()));',
+          '    return 0;',
+          '}']);
+        const rFor = runMing(['cc', fFor, '--emit-c']);
+        const rPush = runMing(['cc', fPush, '--emit-c']);
+        check('v123.112:Vec[str] mut/for-in 具名拒绝(ADR-024 §4 登记批)——for-in over Vec[Untrusted[str]] check 可过但 cc 发射期具名拒绝("C1 不支持该程序形态:for-in Vec[str](C 载体批 MVP 只读消费 = len/is_empty/下标读;for-in 登记后续批,ADR-024 §4)")、mut push 同(两语料均 check exit 0 + cc --emit-c exit 1,消息具名不静默;对照:for-in over Untrusted[Vec[u8]] 由 checker M3026 上游拒绝,不达 C 面);--emit-c 面平台无关',
+          rFor.code === 1 && (rFor.stderr || '').includes('C1 不支持该程序形态:for-in Vec[str](C 载体批 MVP 只读消费 = len/is_empty/下标读;for-in 登记后续批,ADR-024 §4)')
+          && rPush.code === 1 && (rPush.stderr || '').includes('C1 不支持该程序形态:Vec[str].push(C 面 MVP = len/is_empty/下标读;get/mut 操作登记后续批,ADR-024 §4)'),
+          `rFor=${rFor.code}/${JSON.stringify((rFor.stderr || '').split('\n')[0])} rPush=${rPush.code}/${JSON.stringify((rPush.stderr || '').split('\n')[0])}`);
+      }
+
+      // ---- v123.113:unwrap_err-on-Ok 的 M4006 首行(Vec 载荷 display = interp debugStr(vec) "[a, b]") ----
+      {
+        const f = w4('b5_vok.ming', [
+          'use std.fs;',
+          'use std.io;',
+          '',
+          'fn main() -> i64 with io, fs("d/") {',
+          '    let ok = std.fs.read_bytes("d/a.txt");',
+          '    print(ok.unwrap_err());',
+          '    return 0;',
+          '}']);
+        const fix = mkFix5('fix113');
+        const t = runMing(['run', f, '--tree'], { cwd: fix });
+        const cr = ccRun4(f, 'b5_vok', 'out113', fix, () => mkFix5('fix113'));
+        const tFirst = (t.stderr || '').split('\n')[0];
+        check('v123.113:rvec unwrap_err-on-Ok M4006 首行(ADR-024 §2.2)——read_bytes Ok 后 unwrap_err 双引擎同发 exit 101 + stderr 首行逐字相等("对 Ok([98, 53, 45, 97, 110, 99, 104, 111, 114]) 调用 unwrap_err()"——Ok 载荷 display = interp debugStr(vec) 十进制逐段,ming_res_v_unwrap_err);无 gcc 优雅跳过',
+          t.code === 101 && tFirst.includes('error M4006[unwrap-failed]: 对 Ok([98, 53, 45, 97, 110, 99, 104, 111, 114]) 调用 unwrap_err()')
+          && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst)),
+          `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+      }
     }
   }
 
