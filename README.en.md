@@ -77,8 +77,8 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 
 | Item | Value |
 |------|-------|
-| Current version | **v1.13.0** (2026-11-30) |
-| Regression suite | **2054 checks, all green** (§1–§123; full run every time) |
+| Current version | **v1.14.0** (2026-11-30) |
+| Regression suite | **2069 checks, all green** (§1–§123; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 programs — 0 divergences; proof_fuzz 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (v0.96 refresh 2026-11-20; 16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
 | Self-hosted tools | **18** (written in Ming; unified `ming tools` entry) |
@@ -92,6 +92,7 @@ Strictly descending. Full table and per-version details: [README.md](README.md#�
 
 | Version | Date | Theme | Tests |
 |---------|------|-------|-------|
+| v1.14.0 | 2026-11-30 | P1 6.2 batch 6 = C backend net emission MVP = net.http_get (ADR-025: only net.http_get really emitted — returns Result[(i64, Untrusted[str]), str] = (status, body) tuple; new ming_hs/ming_res_hs flat-specialized carriers (no pointers), consumption MVP = let two-element destructure; http:// plaintext over POSIX sockets + winsock2 (#ifdef dispatch) with hand-written HTTP/1.1 GET parsing, win32 build-flag conditional -lws2_32; M3056 C-side pre-connect enforcement via per-fn net_auth tables + ming_net_authorize(url) — first line verbatim with interp, exit 101, bare net = no tables no checks; 8MB response cap / 35s default timeout best-effort aligned, not verbatim; engine capability gaps honestly registered — no redirect following / no proxy / https without TLS = named Err; serve and http_request still named-rejected; zero new M codes) | 2069 |
 | v1.13.0 | 2026-11-30 | P1 6.2 batch 5 = C backend fs emission batch 2 = carrier batch (ADR-024: 11 builtins write_bytes/append_bytes/read_bytes/read_bytes_range/list_dir/make_dir/remove_file/remove_dir/remove_dir_recursive/copy_file/rename really emitted; Vec[u8] ≡ ming_vec reuse + Vec[str] new ming_vecs structure; consumption MVP = len + indexing (M4003 first line verbatim) + unwrap/print passthrough, Vec[str] mut/for-in named rejections; copy_file/rename dual authorize on source/target in arg source order; Err messages best-effort aligned, metadata stays named-rejected — carrier generalization batch; zero new M codes) | 2054 |
 | v1.12.0 | 2026-11-30 | P1 6.2 batch 4 = real C backend fs emission MVP (five builtins read_file/write_file/append_file/exists/is_dir; per-fn auth tables + ming_fs_match mirroring fsPatternMatch + M3054 C-side first-line enforcement; remaining fs builtins stay fail-closed named rejections) + net scheme parameter (ADR-023: second authorization dimension; undeclared scheme = any scheme allowed, zero-breakage) | 2037 |
 | v1.11.0 | 2026-11-29 | P1 6.2 batch 3 = net(host=)/exec(allow=) parameterized effects (ADR-022: named/array forms; M3056[net-host-denied] pre-connect enforcement / M3057[exec-cmd-denied] basename matching; spawn_all penetration; M3055 three-domain extension; fmt tri-domain echo close-out + artifact tri-domain wire) | 2011 |

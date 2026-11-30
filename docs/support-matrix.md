@@ -18,7 +18,7 @@
 > 每格只标最短原因;逐形态完整说明(含 cc 拒绝原文与 AOT 回退口径)见表格下方的"逐形态说明"。探针源程序见 `tests/support_matrix/run.mjs` 的 PROBES 表。
 
 **生成时间**:2026-11-30(harness 实测;重新生成:`node tests/support_matrix/run.mjs --write`)  
-**Ming**:v1.13.0 · Node v24.11.0 · win32-x64 · cc 腿:C:/w64devkit/bin/gcc.exe
+**Ming**:v1.14.0 · Node v24.11.0 · win32-x64 · cc 腿:C:/w64devkit/bin/gcc.exe
 
 | # | 语言形态 | tree | VM(--no-wasm) | VM+wasm(默认) | cc(C 后端) | AOT dist(ming build) |
 |---|---------|:----:|:-------------:|:--------------:|:-----------:|:---------------------:|

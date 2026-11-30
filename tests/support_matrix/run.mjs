@@ -229,7 +229,10 @@ fn main() with io {
       tree: ok('3\n11\n'),
       vmOnly: ok('3\n11\n'),
       vm: ok('3\n11\n'),
-      cc: reject('C1', 'C1 不支持该程序形态:let 形式'),
+      // v1.14(batch 6)校准:let 元组解构的未支持形态具名化(原 batch 泛型 "let 形式"
+      // 已不适用——(i64, str) 二元对经 net.http_get(..).unwrap() 已可发射,其余元组
+      // 形态 = 载体泛化批具名拒绝,ADR-025 §4)
+      cc: reject('C1', 'C1 不支持该程序形态:let 元组解构目标 ?(C 面 = (i64, str) 二元对,经 net.http_get(..).unwrap();通用元组 = 载体泛化批,ADR-025 §4)'),
       aot: aotOk('bytecode', '3\n11\n'),
     },
   },

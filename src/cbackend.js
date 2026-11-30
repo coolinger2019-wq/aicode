@@ -28,13 +28,27 @@
 // rvec(Result[Untrusted[Vec[u8]],str] 擦除 ≡ Vec[u8])/rvecs(Result[Vec[Untrusted[str]],str]
 // 擦除 ≡ Vec[str]);copy_file/rename 调用点前置两次 ming_fs_authorize(源/目标,实参源码序);
 // metadata 维持具名拒绝(Untrusted[Json] 载体批,ADR-024 §4);Vec[str] mut/for-in 具名拒绝。
-// net/proc 维持具名拒绝(独立 ADR)。
+// v1.14(ADR-025,P1 6.2 batch 6):net 发射 MVP = net.http_get(http:// 明文)。载体面:
+// 元组 (i64, Untrusted[str]) = 扁平特化 ming_hs(status/body,无指针零释放面)+ Result 变体
+// ming_res_hs(rhs);消费面 = is_ok/is_err/unwrap/unwrap_err + let (s, b) 二元 PTuple 解构
+// (仅 (i64, str) 对;通用元组 = 载体泛化批)。强制面:net_auth_<idx>[] host 表 +
+// net_scheme_<idx>[] scheme 表(可选)+ ming_net_authorize 连接前 M3056 强制(消息与 interp
+// netGate 逐字,exit 101;urlHostOf/urlSchemeOf 镜像,解析失败 fail-closed);裸 net = 零表
+// 零检查。运行时 ming_net_get:POSIX socket + winsock2(#ifdef 分派;winsock2 先于 windows.h)、
+// HTTP/1.1 GET、35s 收发超时(SO_RCVTIMEO/SO_SNDTIMEO;connect 阻塞容忍——登记)、8MB 上限
+// (超限 → Err;interp 截断——ADR 裁决的差异面)、https → Err 具名(C 腿无 TLS)、无代理/无
+// 重定向跟随(登记)。proc 维持具名拒绝。
+// 【资格面(联调批已收口)】opts.netEffects 旗标 = fsEffects 同款——单一事实在
+// src/wasm.js(isEligibleShape 的 effectOk 白名单);实现 agent 批曾因禁改 wasm.js 仅
+// main 直呼形态可达,联调批已给 wasm.js 补 netEffects 白名单(ADR-025 联调批),
+// helper fn 形态自动解除,cbackend 零改动。wasm 路径不传 → net 永不 eligible 现状不变。
 
 import { Unsupported, analyzeEligibility } from './wasm.js';
 // v1.12(ADR-023):帧授权三值提取单一事实来源(undefined=未声明 fs / null=裸 fs 无界 /
 // string[]=参数化模式集)。interp 不导入 cbackend,无循环导入;b22 spec §6 已定案
 // C 可达形态集上"每函数自声明集 ≡ interp 帧授权"。
-import { fsFrameAuth } from './interp.js';
+// v1.14(ADR-025):netFrameAuth 同构三值(undefined/null/host 集+非枚举 schemes 属性)。
+import { fsFrameAuth, netFrameAuth } from './interp.js';
 
 // ---------- 小工具 ----------
 
@@ -44,7 +58,7 @@ function cstr(text) {
     .replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
 }
 
-const CTYPE = { i64: 'long long', u64: 'unsigned long long', f64: 'double', bool: 'long long', str: 'ming_str', vi64: 'ming_vec', vu8: 'ming_vec', vs: 'ming_vecs', mi64: 'ming_map', oi64: 'ming_opt', ri64: 'ming_res', rstr: 'ming_res_s', rbool: 'ming_res', rvec: 'ming_res_v', rvecs: 'ming_res_vs', pu8: 'unsigned char*', pcu8: 'const unsigned char*' }; // v0.54/C5:bool 局部 + Ptr[mut u8]/Ptr[u8];v1.12(ADR-023):rstr = Result[str,*](ming_res_s)/rbool = Result[bool,*](复用 ming_res 的 long long v 槽);v1.13(ADR-024):vu8 = Vec[u8] ≡ ming_vec 复用(元素 long long 承载字节值)/vs = Vec[str](新 ming_vecs)/rvec = Result[Untrusted[Vec[u8]],*](擦除 ≡ Vec[u8])/rvecs = Result[Vec[Untrusted[str]],*](擦除 ≡ Vec[str])
+const CTYPE = { i64: 'long long', u64: 'unsigned long long', f64: 'double', bool: 'long long', str: 'ming_str', vi64: 'ming_vec', vu8: 'ming_vec', vs: 'ming_vecs', mi64: 'ming_map', oi64: 'ming_opt', ri64: 'ming_res', rstr: 'ming_res_s', rbool: 'ming_res', rvec: 'ming_res_v', rvecs: 'ming_res_vs', hs: 'ming_hs', rhs: 'ming_res_hs', pu8: 'unsigned char*', pcu8: 'const unsigned char*' }; // v0.54/C5:bool 局部 + Ptr[mut u8]/Ptr[u8];v1.12(ADR-023):rstr = Result[str,*](ming_res_s)/rbool = Result[bool,*](复用 ming_res 的 long long v 槽);v1.13(ADR-024):vu8 = Vec[u8] ≡ ming_vec 复用(元素 long long 承载字节值)/vs = Vec[str](新 ming_vecs)/rvec = Result[Untrusted[Vec[u8]],*](擦除 ≡ Vec[u8])/rvecs = Result[Vec[Untrusted[str]],*](擦除 ≡ Vec[str]);v1.14(ADR-025):hs = 元组 (i64, Untrusted[str]) 扁平特化(ming_hs,status+body,无指针零释放面)/rhs = Result[(i64, Untrusted[str]),str](ming_res_hs)
 const CSUF = { i64: 'LL', u64: 'ULL', f64: '' };
 const FMT = { i64: '%lld', u64: '%llu' };
 
@@ -84,6 +98,14 @@ const FS_SIGS = {
   rename: { arity: 2, ret: 'rbool', paths: 2 },
 };
 
+// v1.14(ADR-025):C 面 net 发射 = net.http_get 单内建 MVP(与 C 运行时 ming_net_get 一一
+// 对应)。ret = rhs(Result[(i64, Untrusted[str]),str]——(status, body) 元组,Untrusted
+// 运行时擦除 ≡ str)。http_request/http_request_opts(需 Json/Map 载体 = 载体泛化批)与
+// serve(C 面服务端 = 独立裁决)不在本批,emitNetCall/let 兜底具名拒绝(ADR-025 §4)。
+const NET_SIGS = {
+  http_get: { arity: 1, ret: 'rhs' },
+};
+
 // 诊断首行(= formatDiag 非TTY 第一行;panic 无 hint,调用栈节 C1 不复刻)
 function diagHead(span, code, name, msg) {
   const f = span?.file ?? '<unknown>';
@@ -106,6 +128,14 @@ function mingTyNum(t) {
     if (ok?.k === 'int' && ok.bits === 64 && ok.signed) return 'ri64';
     if (ok?.k === 'str') return 'rstr';
     if (ok?.k === 'bool') return 'rbool';
+    // v1.14(ADR-025):ok 载荷 = 二元元组 (i64, str)(Untrusted 穿透)→ rhs
+    // (net.http_get 的 Result[(i64, Untrusted[str]), str];通用元组表示 = 载体泛化批,
+    // 三元/嵌套/含容器元组维持 null → 既有具名拒绝)
+    if (ok?.k === 'tuple' && ok.ts?.length === 2) {
+      const t0 = ok.ts[0];
+      const t1 = ok.ts[1]?.k === 'untrusted' ? ok.ts[1].el : ok.ts[1];
+      if (t0?.k === 'int' && t0.bits === 64 && t0.signed && t1?.k === 'str') return 'rhs';
+    }
   }
   // v0.54/C5:Ptr[mut u8] → unsigned char*;Ptr[u8] → const unsigned char*
   if (t.k === 'ptr' && t.el?.k === 'int' && t.el.bits === 8 && t.el.signed === false) return t.mut ? 'pu8' : 'pcu8';
@@ -217,6 +247,9 @@ class CEmit {
     this.usesFsMut = false;    // make_dir/remove_*/copy_file/rename 已发射(mkdir_p/rm_rf + 六 ming_fs_*)
     this.usesResS = false;    // rstr 载体(Result[str,*])已出现(ming_res_s 运行时按需)
     this.usesResBU = false;   // rbool unwrap_err 已出现(专用助手,M4006 Ok 载荷按 bool 口径;审查 B1)
+    // v1.14(ADR-025):net 面按需发射旗标(batch 4/5 先例)——非 net 程序 C 产物逐字节不变
+    this.usesNet = false;     // net.http_get 已发射(ming_net_get/ming_hs/ming_res_hs 运行时同锁)
+    this.netAuthTables = new Map(); // net 授权 {hosts, schemes|null} → {idx}(仅参数化集;联合定键同集共享)
     this.fsAuthTables = new Map(); // 授权模式集 key('\u0000' join) → {idx, pats}(仅实际发射了检查的函数)
     this.tmpSeq = 0;
   }
@@ -286,9 +319,11 @@ class CEmit {
       }
       case 'Call': {
         // v1.12(ADR-023):fs 内建返回载体推断(五内建;未知 fs 内建 → null,let 推导
-        // 失败路径在 emitStmt 具名兜底)。net/proc 调用保持 null(发射期具名拒绝不变)。
+        // 失败路径在 emitStmt 具名兜底)。
+        // v1.14(ADR-025):net.http_get → rhs(其余 net 内建 → null,let 兜底具名)。
         const fsFn = this.fsNameOf(e.callee, ctx);
         if (fsFn && fsFn.mod === 'fs') return FS_SIGS[fsFn.name]?.ret ?? null;
+        if (fsFn && fsFn.mod === 'net') return NET_SIGS[fsFn.name]?.ret ?? null;
         const mn = this.mathNameOf(e.callee, ctx);
         if (mn) return 'f64';
         // v0.54/C5:std.mem.alloc → Ptr[mut u8];free → unit(值位置无类型)
@@ -370,6 +405,14 @@ class CEmit {
           if (bt === 'rstr' || bt === 'rbool') {
             if (m === 'is_ok' || m === 'is_err') return 'bool';
             if (m === 'unwrap' || m === 'unwrap_or') return bt === 'rstr' ? 'str' : 'bool';
+            if (m === 'unwrap_err') return 'str';
+            return null;
+          }
+          // v1.14(ADR-025):Result[(i64, Untrusted[str]),*](rhs)方法面——unwrap 载荷
+          // = hs 元组载体;unwrap_err → str(Err 载荷)
+          if (bt === 'rhs') {
+            if (m === 'is_ok' || m === 'is_err') return 'bool';
+            if (m === 'unwrap') return 'hs';
             if (m === 'unwrap_err') return 'str';
             return null;
           }
@@ -695,6 +738,8 @@ class CEmit {
       const lt = this.inferTy(e.l, ctx);
       const rt = this.inferTy(e.r, ctx);
       if (!lt || !rt || lt !== rt) throw new Unsupported('比较两侧类型');
+      // v1.14 联调批(独立审查 M-1):hs/rhs 载体上的 ==/!= 曾落到裸 struct 比较(gcc 硬错 'invalid operands')——checker/tree/VM 对元组相等合法,本批载体仅经 net.http_get 产生,字段比较登记载体泛化批;具名拒绝(batch 5 vs.get 先例,未支持形态不泛型)。基于 lt(与 emitArgTmp 同源)判定。
+      if ((lt === 'hs' || lt === 'rhs') && (op === '==' || op === '!=')) throw new Unsupported('元组相等/不等(C 面载体仅经 net.http_get 产生;字段比较登记载体泛化批,ADR-025)');
       let text;
       if (lt === 'str') {
         // str 比较:字节序(UTF-8 保序;与 JS 的 UTF-16 序仅在非 BMP 与 U+E000..U+FFFF 交叉处可能不同)
@@ -981,15 +1026,19 @@ class CEmit {
     // b22(batch 2 之二):fs/net/proc 模块调用识别门。v1.12(ADR-023):fs 分支在此
     // **替换为真实发射**(原 fail-closed 具名拒绝移入 emitFsCall 的未知内建分支)——
     // 五内建 → ming_fs_* 运行时 + 授权表 + ming_fs_authorize(M3054 前置强制)。
-    // net/proc 维持 fail-closed 具名拒绝(C 面无 net 发射,ADR-023 §1 裁决:独立 ADR)。
+    // v1.14(ADR-025):net.http_get 同款真实发射(emitNetCall);其余 net 内建与 proc
+    // 维持 fail-closed 具名拒绝(C 面无发射)。
     const fsFn = this.fsNameOf(e.callee, ctx);
     if (fsFn) {
       // v1.12:fs 五内建真实发射(授权内/越权见 emitFsCall;语义对齐 interp fsGate
       // 同位——实参求值后、内建执行前)
       if (fsFn.mod === 'fs') return this.emitFsCall(fsFn.name, e, ctx, ty);
-      // b22/v1.11:net/proc 调用同门同口径——C 面无 net/proc 发射,fail-closed(cc
-      // 产物不存在可执行 net/proc 的路径,授权绕过面不存在)。
-      throw new Unsupported(fsFn.mod + '.' + fsFn.name + '(C 面无 net/proc 发射;fail-closed,ADR-022 batch 3)');
+      // v1.14(ADR-025):net.http_get 真实发射(连接前 M3056 强制见 emitNetCall;
+      // 语义对齐 interp netGate 同位)。未知 net 内建在 emitNetCall 具名拒绝。
+      if (fsFn.mod === 'net') return this.emitNetCall(fsFn.name, e, ctx, ty);
+      // b22/v1.11:proc 调用同门同口径——C 面无 proc 发射,fail-closed(cc
+      // 产物不存在可执行 proc 的路径,授权绕过面不存在)。
+      throw new Unsupported(fsFn.mod + '.' + fsFn.name + '(C 面无 proc 发射;fail-closed,ADR-022 batch 3)');
     }
     // 方法调用:str / Vec[i64] 的 C2 方法面(纯方法允许任意 base 表达式;变异方法须局部)
     if (e.callee.nt === 'Field') {
@@ -1003,7 +1052,7 @@ class CEmit {
         baseIsIdent = true;
       } else {
         bt = this.inferTy(e.callee.base, ctx);
-        if (bt === 'str' || bt === 'vi64' || bt === 'mi64' || bt === 'oi64' || bt === 'ri64' || bt === 'pu8' || bt === 'pcu8' || bt === 'rstr' || bt === 'rbool' || bt === 'vu8' || bt === 'vs' || bt === 'rvec' || bt === 'rvecs') {
+        if (bt === 'str' || bt === 'vi64' || bt === 'mi64' || bt === 'oi64' || bt === 'ri64' || bt === 'pu8' || bt === 'pcu8' || bt === 'rstr' || bt === 'rbool' || bt === 'vu8' || bt === 'vs' || bt === 'rvec' || bt === 'rvecs' || bt === 'hs' || bt === 'rhs') {
           // 非 Ident base:求值一次入临时(方法体可能引用 baseText 两次,如 unwrap_or)。
           // v1.12.0 联调批(ADR-023):补 rstr/rbool——一点式方法链 `fs.read_file(..).unwrap()`
           // 的 base 是 Call,白名单缺 Result 载体时 baseText 留 null → 发射 ming_res_s_unwrap(null,..)
@@ -1201,6 +1250,18 @@ class CEmit {
         }
         throw new Unsupported('Result.' + m + '(Vec 载体 C 面:unwrap/unwrap_err/is_ok/is_err;unwrap_or 登记后续批,ADR-024 §4)');
       }
+      // v1.14(ADR-025):Result[(i64, Untrusted[str]),*](rhs)方法面——unwrap → hs 扁平
+      // 元组载体(ming_res_hs_unwrap);unwrap_err → str(M4006 Ok 载荷 display = interp
+      // debugStr(tuple) "(status, \"body\")" 形态,逐段 fprintf 同一行);is_ok/is_err 原位。
+      // match-on-Result 登记载体泛化批(ADR-025 §4)。
+      if (bt === 'rhs') {
+        const SPm = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
+        if (m === 'is_ok' && e.args.length === 0) return { call: `(${baseText}.ok)`, retTy: 'bool' };
+        if (m === 'is_err' && e.args.length === 0) return { call: `(!${baseText}.ok)`, retTy: 'bool' };
+        if (m === 'unwrap' && e.args.length === 0) return { call: `ming_res_hs_unwrap(${baseText}, ${SPm})`, retTy: 'hs' };
+        if (m === 'unwrap_err' && e.args.length === 0) return { call: `ming_res_hs_unwrap_err(${baseText}, ${SPm})`, retTy: 'str' };
+        throw new Unsupported('Result.' + m + '(元组载体 C 面:unwrap/unwrap_err/is_ok/is_err;match-on-Result 登记载体泛化批,ADR-025 §4)');
+      }
       // v1.13(ADR-024):Vec[u8](ming_vec 复用)消费面 = len/is_empty/get/下标读——
       // 污源 Untrusted[Vec[u8]] 的 checker 方法面(UNTRUSTED_METHODS.vec)同口径;
       // mut(push/set)具名拒绝(登记后续批)。下标读在 emitExpr Index(vu8 ≡ vi64 同发射)。
@@ -1256,6 +1317,9 @@ class CEmit {
       }
       if (e.callee.name === 'Ok') {
         if (e.args?.length !== 1) throw new Unsupported('Ok 参数数');
+        // v1.14(ADR-025):rhs 载荷 = 元组字面量(容器/元组字面量构造不在 C MVP 消费面;
+        // rhs 值只经 net.http_get 运行时产生)——具名拒绝不落泛型
+        if (ty === 'rhs') throw new Unsupported('Ok(元组载荷)(C 面元组载体值仅经 net.http_get 运行时产生;字面量构造登记载体泛化批,ADR-025 §4)');
         // v1.12(ADR-023):ok 载荷按目标 ty(rstr/rbool;缺省 = 既有 ri64 形态零变化)
         if (ty === 'rstr') {
           this.usesResS = true;
@@ -1264,6 +1328,13 @@ class CEmit {
         return { call: `ming_res_ok(${this.emitArgTmp(e.args[0], ty === 'rbool' ? 'bool' : 'i64', ctx)})`, retTy: ty === 'rbool' ? 'rbool' : 'ri64' };
       }
       if (e.args?.length !== 1) throw new Unsupported('Err 参数数');
+      if (ty === 'rhs') {
+        // v1.14(ADR-025):Err("x") 以 rhs 为目标载体(如 mut rhs 变量重赋值 Err;
+        // 注解解析面不含元组 Result → let 标注形态不可达,赋值位可达)——usesNet 同置
+        // (ming_res_hs typedef/助手与 ming_net_get 同锁)
+        this.usesNet = true;
+        return { call: `ming_res_hs_err(${this.emitArgTmp(e.args[0], 'str', ctx)})`, retTy: 'rhs' };
+      }
       if (ty === 'rstr') {
         this.usesResS = true;
         return { call: `ming_res_s_err(${this.emitArgTmp(e.args[0], 'str', ctx)})`, retTy: 'rstr' };
@@ -1381,10 +1452,53 @@ class CEmit {
     return entry.idx;
   }
 
+  // v1.14(ADR-025):net.http_get 真实发射。语义位 = interp netGate 同位(实参求值后、
+  // 连接前强制);授权 = 所在函数自身声明集(netFrameAuth;与 fs stampFsAuth 同构,b22
+  // spec §6 同款"C 可达形态上函数级 ≡ interp 帧授权");裸 net(null)/未声明(undefined)
+  // 零检查零表;参数化 host 集 → net_auth_<idx>[] + (声明 scheme 键时)net_scheme_<idx>[],
+  // ming_net_authorize 连接前 M3056 强制(消息与 interp netGate 逐字,exit 101)。
+  // 求值序(#90 纪律):url 实参物化 → authorize → ming_net_get——interp 在实参求值后才进
+  // netGate,物化语句先于 authorize 与调用文本同序。
+  // 【资格面(联调批已收口)】wasm.js effectOk 已消费 netEffects(联调批)——带 net
+  // 效果的 helper fn 可 eligible 进入发射;wasm 路径不传旗标 → 永不 eligible 不变。
+  emitNetCall(name, e, ctx, ty) {
+    const sig = NET_SIGS[name];
+    if (!sig) throw new Unsupported('net.' + name + '(C 面 net 发射 = ADR-025 §1 仅 http_get;http_request/http_request_opts 需 Json/Map 载体 = 载体泛化批,serve = 独立裁决,ADR-025 §4)');
+    if ((e.args?.length ?? 0) !== sig.arity) throw new Unsupported('net.' + name + ' 参数数');
+    this.usesNet = true;
+    const url = this.emitArgTmp(e.args[0], 'str', ctx); // #90:实参先物化(interp 同序)
+    // 授权检查(仅参数化集;interp netGate 同位——实参求值后、连接前)。
+    // scheme 维 = host 授权数组上的非枚举 schemes 属性(netSchemesOf 同判:非空数组 =
+    // 活跃;未声明 scheme 键 = 任意 scheme 放行,零破坏锚口径)。
+    if (ctx.netAuth !== null && ctx.netAuth !== undefined) {
+      const idx = this.netAuthIndexOf(ctx.netAuth);
+      const SP = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
+      const sch = Array.isArray(ctx.netAuth?.schemes) && ctx.netAuth.schemes.length > 0 ? ctx.netAuth.schemes : null;
+      ctx.line(`ming_net_authorize(net_auth_${idx}, net_auth_${idx}_n, ${sch ? `net_scheme_${idx}` : '0'}, ${sch ? `net_scheme_${idx}_n` : '0'}, ${url}, ${SP}, "${cstr(ctx.fsFnName)}");`);
+    }
+    return { call: `ming_net_get(${url})`, retTy: sig.ret };
+  }
+
+  // v1.14:net 授权集(host 集 + 可选 scheme 集)→ 静态表下标(联合定键,同集共享一表;
+  // 发射期收集,顶层统一发射)
+  netAuthIndexOf(auth) {
+    const hosts = Array.isArray(auth) ? auth.slice() : [];
+    const sch = Array.isArray(auth?.schemes) && auth.schemes.length > 0 ? auth.schemes.slice() : null;
+    const key = hosts.join('\u0000') + '\u0001' + (sch ? '\u0002' + sch.join('\u0000') : '');
+    let entry = this.netAuthTables.get(key);
+    if (entry === undefined) {
+      entry = { idx: this.netAuthTables.size, hosts, schemes: sch };
+      this.netAuthTables.set(key, entry);
+    }
+    return entry.idx;
+  }
+
   // v1.12:所在函数 fs 授权三值盖章(undefined=未声明 / null=裸 fs 无界 / string[]=参数化)
+  // v1.14(ADR-025):net 授权三值同构盖章(netFrameAuth,undefined/null/host 集+scheme 维)
   stampFsAuth(ctx, entry, fnName) {
     ctx.fsFnName = fnName;
     ctx.fsAuth = fsFrameAuth(entry);
+    ctx.netAuth = netFrameAuth(entry);
   }
 
   // v1.2.1(#85,plan §5.1):&&/|| 的 RHS 必须惰性求值。
@@ -1428,6 +1542,8 @@ class CEmit {
         const lt = this.inferTy(e.l, ctx);
         const rt = this.inferTy(e.r, ctx);
         if (!lt || !rt || lt !== rt) throw new Unsupported('条件两侧类型');
+        // v1.14 联调批(独立审查 M-1,emitCond 位):hs/rhs 载体的 ==/!= 具名拒绝(同 emitExpr 位)。
+        if ((lt === 'hs' || lt === 'rhs') && (e.op === '==' || e.op === '!=')) throw new Unsupported('元组相等/不等(C 面载体仅经 net.http_get 产生;字段比较登记载体泛化批,ADR-025)');
         if (lt === 'bool') {
           // v1.2.5(#93):bool 比较两侧按源码序物化(与 emitBin 数值面同门)
           const l = this.emitArgTmp(e.l, 'bool', ctx);
@@ -1464,6 +1580,28 @@ class CEmit {
   emitStmt(s, ctx) {
     switch (s.nt) {
       case 'Let': {
+        // v1.14(ADR-025):二元 PTuple 解构(let (s, b) = <hs 表达式>)——net.http_get
+        // (status, body) 元组的最小消费面;仅 (i64, str) 二元对(PIdent/PWild 元素),
+        // 其余元组形态维持具名拒绝(通用元组表示 = 载体泛化批,ADR-025 §4)。
+        if (s.init && s.pat.nt === 'PTuple') {
+          if (s.pat.pats.length !== 2) throw new Unsupported('let 元组解构(C 面 = (i64, str) 二元对消费面,经 net.http_get;通用元组 = 载体泛化批,ADR-025 §4)');
+          if (s.type) throw new Unsupported('let 元组解构标注(C 面元组注解不解析;用 let (s, b) = net.http_get(..).unwrap() 推导形态,ADR-025)');
+          const tyH = this.inferTy(s.init, ctx);
+          if (tyH !== 'hs') throw new Unsupported('let 元组解构目标 ' + (tyH ?? '?') + '(C 面 = (i64, str) 二元对,经 net.http_get(..).unwrap();通用元组 = 载体泛化批,ADR-025 §4)');
+          for (const pp of s.pat.pats) {
+            if (pp.nt !== 'PIdent' && pp.nt !== 'PWild') throw new Unsupported('let 元组解构模式 ' + pp.nt);
+          }
+          this.usesNet = true; // hs 载体出现(ming_hs typedef 同锁;与 rhs 载体一致性防御)
+          const hv = this.emitExpr(s.init, 'hs', ctx);
+          const ht = this.newTmp(ctx, 'hs', hv); // 求值一次;扁平结构(无指针),字段拷贝即值语义
+          const p0 = s.pat.pats[0];
+          const p1 = s.pat.pats[1];
+          const c0 = ctx.declare(p0.nt === 'PWild' ? '_' : p0.name, 'i64');
+          const c1 = ctx.declare(p1.nt === 'PWild' ? '_' : p1.name, 'str');
+          ctx.line(`long long ${c0} = ${ht}.status;`);
+          ctx.line(`ming_str ${c1} = ${ht}.body;`);
+          return;
+        }
         if (!s.init || s.pat.nt !== 'PIdent') throw new Unsupported('let 形式');
         let ty;
         if (s.type) {
@@ -1485,13 +1623,18 @@ class CEmit {
             // v1.13(ADR-024):fs/net/proc 内建在 let 推导位具名兜底——载体批 16 内建经
             // FS_SIGS 推导成功不再至此;唯一剩余 metadata 消息与 emitFsCall 未知内建分支
             // 同模板(架构师钉死,支持矩阵期望一致)。
+            // v1.14(ADR-025):net.http_get 经 NET_SIGS 推导成功不再至此;其余 net 内建
+            // 具名(与 emitNetCall 未知内建分支同模板)。
             const fsProbe = s.init?.nt === 'Call' ? this.fsNameOf(s.init.callee, ctx) : null;
             if (fsProbe?.mod === 'fs') throw new Unsupported('fs.' + fsProbe.name + '(C 面 fs 发射 = ADR-023 §2 五内建 + ADR-024 §1 十一内建;metadata 登记载体泛化批,ADR-024 §4)');
-            if (fsProbe) throw new Unsupported(fsProbe.mod + '.' + fsProbe.name + '(C 面无 net/proc 发射;fail-closed,ADR-022 batch 3)');
+            if (fsProbe?.mod === 'net') throw new Unsupported('net.' + fsProbe.name + '(C 面 net 发射 = ADR-025 §1 仅 http_get;http_request/http_request_opts 需 Json/Map 载体 = 载体泛化批,serve = 独立裁决,ADR-025 §4)');
+            if (fsProbe) throw new Unsupported(fsProbe.mod + '.' + fsProbe.name + '(C 面无 proc 发射;fail-closed,ADR-022 batch 3)');
             throw new Unsupported('let 推导 ' + ty);
           }
         }
         if (ty === 'rstr') this.usesResS = true; // v1.12:ming_res_s 运行时按需
+        // v1.14(ADR-025):rhs/hs 载体出现(ming_hs/ming_res_hs 运行时同锁)
+        if (ty === 'rhs' || ty === 'hs') this.usesNet = true;
         const v = this.emitExpr(s.init, ty, ctx);
         const name = ctx.declare(s.pat.name, ty);
         // 值语义:Vec/Map 绑定即深拷贝(str 缓冲不可变,头部拷贝即可)
@@ -1985,7 +2128,11 @@ class CEmit {
     // v1.12(ADR-023):fs 真实发射启用——fsEffects/sigExt4 由本方法设定(cbackend run 内
     // 设定;cc 是 emitC 的唯一调用方;opts.fsEffects === false 可显式关闭,golden 对照用);
     // wasm 路径的 analyze 调用点不传 → fs 函数永不 wasm eligible 现状保持
-    this.eligible = analyzeEligibility(this.check, this.compiled, { numericOnly: true, sigExt: true, sigExt2: true, sigExt3: true, sigExt4: this.opts.fsEffects !== false, ffi: true, unsafe: !!this.opts.unsafe, asm: !!this.opts.asm, fsEffects: this.opts.fsEffects !== false });
+    // v1.14(ADR-025):netEffects 意向旗标随 opts 传入。【RED FLAG 登记】wasm.js 的
+    // effectOk/numOk 白名单本批禁改未消费该旗标 → 带 net 效果的函数不 eligible(与 net
+    // 进 wasm 的禁令同口径),net.http_get 仅 main 直呼形态可达 cc 发射(main 恒发射);
+    // 联调批给 wasm.js 补 netEffects 后此意向旗标即生效,cbackend 零改动。
+    this.eligible = analyzeEligibility(this.check, this.compiled, { numericOnly: true, sigExt: true, sigExt2: true, sigExt3: true, sigExt4: this.opts.fsEffects !== false, ffi: true, unsafe: !!this.opts.unsafe, asm: !!this.opts.asm, fsEffects: this.opts.fsEffects !== false, netEffects: this.opts.netEffects !== false });
     const fns = this.compiled.functions;
 
     // main(entry 模块的 main;无参)
@@ -2889,6 +3036,426 @@ class CEmit {
       ...fsAuthTableLines,
       ...(fsAuthTableLines.length ? [''] : []),
     ] : [];
+    // v1.14(ADR-025):net 授权表(host 集 + 可选 scheme 集;仅参数化 net 函数入表)。
+    // 裸 net(null)/未声明(undefined)零检查零表;表形态与 fs 同款(同集共享一表,调用点
+    // 引用计数变量,零重复字面量)。
+    const netAuthTableLines = [];
+    for (const { idx, hosts, schemes } of this.netAuthTables.values()) {
+      const hitems = hosts.length ? hosts.map((p) => `"${cstr(p)}"`).join(', ') : '0';
+      netAuthTableLines.push(`static const char* net_auth_${idx}[] = { ${hitems} };`);
+      netAuthTableLines.push(`static const long long net_auth_${idx}_n = ${hosts.length};`);
+      if (schemes) {
+        const sitems = schemes.map((p) => `"${cstr(p)}"`).join(', ');
+        netAuthTableLines.push(`static const char* net_scheme_${idx}[] = { ${sitems} };`);
+        netAuthTableLines.push(`static const long long net_scheme_${idx}_n = ${schemes.length};`);
+      }
+    }
+    const netAuthRuntime = this.netAuthTables.size ? [
+      '/* v1.14(ADR-025):net 授权表 + M3056 强制(参数化 net 函数;裸 net 零检查零表) */',
+      '/* URL host 提取严格复刻 interp urlHostOf("://之后至首个 \'/\'、\'?\' 或 \':\';',
+      '   端口号随 \':\' 截断,host 授权不看端口;无 "://" 或 host 为空 = fail-closed): */',
+      'static long long ming_net_url_host(ming_str url, ming_str* out) {',
+      '    long long i = -1;',
+      '    for (long long j = 0; j + 2 < url.n; j++) {',
+      '        if (url.p[j] == \':\' && url.p[j + 1] == \'/\' && url.p[j + 2] == \'/\') { i = j; break; }',
+      '    }',
+      '    if (i < 0) return 0;',
+      '    long long start = i + 3;',
+      '    long long end = url.n;',
+      '    for (long long j = start; j < url.n; j++) {',
+      '        unsigned char c = url.p[j];',
+      '        if (c == \'/\' || c == \'?\' || c == \':\') { end = j; break; }',
+      '    }',
+      '    if (end <= start) return 0;',
+      '    out->p = url.p + start;',
+      '    out->n = end - start;',
+      '    return 1;',
+      '}',
+      '',
+      '/* URL scheme 提取(urlSchemeOf 镜像):"://"之前全段(host 提取成功后恒可提取) */',
+      'static ming_str ming_net_url_scheme(ming_str url) {',
+      '    ming_str s; s.p = url.p; s.n = 0;',
+      '    for (long long j = 0; j + 2 < url.n; j++) {',
+      '        if (url.p[j] == \':\' && url.p[j + 1] == \'/\' && url.p[j + 2] == \'/\') { s.n = j; break; }',
+      '    }',
+      '    return s;',
+      '}',
+      '',
+      '/* M3056 强制:消息首行与 interp netGate 逐字(interp.js 单一事实;C 侧只复刻首行,',
+      '   AGENTS §9 首行纪律;exit 101 与 M3054 同族)。门在连接前——本函数不发起任何网络',
+      '   请求;host 匹配 = 授权集内精确相等(MVP 不做通配/子域);scheme 检查仅当声明',
+      '   scheme 键(schemes != 0),未声明 = 任意 scheme 放行(零破坏锚口径)。 */',
+      'static void ming_net_authorize(const char** hosts, long long nhosts, const char** schemes, long long nschemes,',
+      '                               ming_str url, const char* f, int l, int c, const char* fn) {',
+      '    ming_str h;',
+      '    if (!ming_net_url_host(url, &h)) {',
+      '        fprintf(stderr, "%s:%d:%d: error M3056[net-host-denied]: net host 解析失败: 函数 %s 请求 URL \\"%.*s\\"(fail-closed),活跃授权集 [",',
+      '                f, l, c, fn, (int)url.n, url.p);',
+      '        for (long long i = 0; i < nhosts; i++) { fprintf(stderr, "%snet(host = \\"%s\\")", i ? ", " : "", hosts[i]); }',
+      '        fprintf(stderr, "];提示:URL 须形如 scheme://host/...,在 with net(host = \\"...\\") 声明中加入该 host\\n");',
+      '        exit(101);',
+      '    }',
+      '    long long hit = 0;',
+      '    for (long long i = 0; i < nhosts; i++) {',
+      '        if ((long long)strlen(hosts[i]) == h.n && memcmp(hosts[i], h.p, (size_t)h.n) == 0) { hit = 1; break; }',
+      '    }',
+      '    if (!hit) {',
+      '        fprintf(stderr, "%s:%d:%d: error M3056[net-host-denied]: net host 未授权: 函数 %s 请求 host \\"%.*s\\"(URL \\"%.*s\\"),活跃授权集 [",',
+      '                f, l, c, fn, (int)h.n, h.p, (int)url.n, url.p);',
+      '        for (long long i = 0; i < nhosts; i++) { fprintf(stderr, "%snet(host = \\"%s\\")", i ? ", " : "", hosts[i]); }',
+      '        fprintf(stderr, "]");',
+      '        if (nschemes > 0) {',
+      '            ming_str s = ming_net_url_scheme(url);',
+      '            fprintf(stderr, ",请求 scheme \\"%.*s\\",活跃 scheme 授权集 [", (int)s.n, s.p);',
+      '            for (long long i = 0; i < nschemes; i++) { fprintf(stderr, "%snet(scheme = \\"%s\\")", i ? ", " : "", schemes[i]); }',
+      '            fprintf(stderr, "]");',
+      '        }',
+      '        fprintf(stderr, ";提示:在 with net(host = \\"...\\") 声明中加入该 host\\n");',
+      '        exit(101);',
+      '    }',
+      '    if (nschemes > 0) {',
+      '        ming_str s = ming_net_url_scheme(url);',
+      '        long long shok = 0;',
+      '        for (long long i = 0; i < nschemes; i++) {',
+      '            if ((long long)strlen(schemes[i]) == s.n && memcmp(schemes[i], s.p, (size_t)s.n) == 0) { shok = 1; break; }',
+      '        }',
+      '        if (!shok) {',
+      '            fprintf(stderr, "%s:%d:%d: error M3056[net-host-denied]: net scheme 未授权: 函数 %s 请求 URL \\"%.*s\\",活跃授权集 [",',
+      '                    f, l, c, fn, (int)url.n, url.p);',
+      '            for (long long i = 0; i < nhosts; i++) { fprintf(stderr, "%snet(host = \\"%s\\")", i ? ", " : "", hosts[i]); }',
+      '            fprintf(stderr, "],请求 scheme \\"%.*s\\",活跃 scheme 授权集 [", (int)s.n, s.p);',
+      '            for (long long i = 0; i < nschemes; i++) { fprintf(stderr, "%snet(scheme = \\"%s\\")", i ? ", " : "", schemes[i]); }',
+      '            fprintf(stderr, "];提示:在 with net(scheme = \\"...\\") 声明中加入该 scheme(不声明 scheme 键 = 任意 scheme 授权)\\n");',
+      '            exit(101);',
+      '        }',
+      '    }',
+      '}',
+      '',
+      ...netAuthTableLines,
+      ...(netAuthTableLines.length ? [''] : []),
+    ] : [];
+    // v1.14(ADR-025):net 真实发射运行时(仅使用 net 的程序发射;http:// 明文 HTTP/1.1 GET)。
+    // 语义对齐 interp httpOpts(单内建 http_get):8MB 上限(超限 → Err,ADR-025 §2.3 裁决;
+    // interp fetch 截断——引擎能力差如实登记)、35s 收发超时(消息"请求超时(35s): <url>"与
+    // interp 逐字;SO_RCVTIMEO/SO_SNDTIMEO,connect 阻塞容忍——登记)、https → Err 具名
+    // (C 腿无 TLS)、无代理(interp 经 Node fetch 吃环境代理变量——差异登记)、无重定向跟随
+    // (3xx body 原样 Ok;树/VM fetch 自动跟随——差异登记)。winsock2/ws2tcpip 已在 preamble
+    // (windows.h 之前)条件发射;此处仅 POSIX 侧头文件。
+    const netRuntime = this.usesNet ? [
+      '/* ---- v1.14(ADR-025):net 真实发射运行时(仅使用 net 的程序发射)---- */',
+      '#include <errno.h>',
+      '#ifndef _WIN32',
+      '#include <sys/socket.h>',
+      '#include <sys/time.h>',
+      '#include <netdb.h>',
+      '#include <netinet/in.h>',
+      '#include <unistd.h>',
+      '#endif',
+      '',
+      '#ifdef _WIN32',
+      'static int ming_net_wsa_ready = 0;',
+      'static int ming_net_wsa(void) {',
+      '    WSADATA d;',
+      '    if (ming_net_wsa_ready) return 0;',
+      '    if (WSAStartup(MAKEWORD(2, 2), &d) != 0) return -1;',
+      '    ming_net_wsa_ready = 1;',
+      '    return 0;',
+      '}',
+      '#endif',
+      '',
+      'static void ming_net_close(int fd) {',
+      '#ifdef _WIN32',
+      '    closesocket(fd);',
+      '#else',
+      '    close(fd);',
+      '#endif',
+      '}',
+      '',
+      '/* Result[(i64, Untrusted[str]),*] 载体助手(M4006 消息与 interp 同族:Err 载荷原样;',
+      '   unwrap_err 的 Ok 载荷 display = debugStr(tuple) "(status, \\"body\\")" 形态,',
+      '   str 段 \\\\ \\" \\n \\t 转义同 ming_res_vs_unwrap_err) */',
+      'static ming_res_hs ming_res_hs_ok(long long status, ming_str body) { ming_res_hs r; r.ok = 1; r.status = status; r.body = body; r.e.n = 0; r.e.p = 0; return r; }',
+      'static ming_res_hs ming_res_hs_err(ming_str e) { ming_res_hs r; r.ok = 0; r.status = 0; r.body.n = 0; r.body.p = 0; r.e = e; return r; }',
+      '',
+      'static ming_hs ming_res_hs_unwrap(ming_res_hs r, const char* f, int l, int c) {',
+      '    if (!r.ok) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4006[unwrap-failed]: 对 Err(%.*s) 调用 unwrap()\\n", f, l, c, (int)r.e.n, r.e.p);',
+      '        exit(101);',
+      '    }',
+      '    ming_hs h; h.status = r.status; h.body = r.body;',
+      '    return h;',
+      '}',
+      '',
+      'static ming_str ming_res_hs_unwrap_err(ming_res_hs r, const char* f, int l, int c) {',
+      '    if (r.ok) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4006[unwrap-failed]: 对 Ok((%lld, \\"", f, l, c, r.status);',
+      '        for (long long j = 0; j < r.body.n; j++) {',
+      '            unsigned char b = r.body.p[j];',
+      '            if (b == (unsigned char)\'\\\\\') fprintf(stderr, "\\\\\\\\");',
+      '            else if (b == (unsigned char)\'"\') fprintf(stderr, "\\\\\\"");',
+      '            else if (b == 0x0a) fprintf(stderr, "\\\\n");',
+      '            else if (b == 0x09) fprintf(stderr, "\\\\t");',
+      '            else fprintf(stderr, "%c", b);',
+      '        }',
+      '        fprintf(stderr, "\\")) 调用 unwrap_err()\\n");',
+      '        exit(101);',
+      '    }',
+      '    return r.e;',
+      '}',
+      '',
+      '/* net.http_get:http:// 明文 GET(连接失败/解析失败/畸形响应 → Err 具名,不 panic;',
+      '   求值序 = authorize(调用点前置)→ 本函数;响应解析 = 状态行取 code(< 100 → Err)',
+      '   → "\\r\\n\\r\\n" 切 body;Connection: close 读至 EOF) */',
+      'static ming_res_hs ming_net_get(ming_str url) {',
+      '    char* u = ming_cstr(url);',
+      '    /* v1.14 联调批(独立审查 M-3):URL 含 CR/LF/NUL → Err 具名——CR/LF 曾被原样内插进请求行/头(header 注入面;tree/VM 的 Node fetch 剥除后继续 = 两引擎分歧),NUL 曾经 ming_cstr 截断 host;拒绝方向对齐 interp 的 fail 侧且零注入面;authorize 已用全串,本检查在其后、socket 前。 */',
+      '    for (size_t ci = 0; ci < url.n; ci++) {',
+      '        unsigned char cc2 = (unsigned char)url.p[ci];',
+      '        if (cc2 == 0x0D || cc2 == 0x0A || cc2 == 0) {',
+      '            char ebuf[4096];',
+      '            snprintf(ebuf, sizeof ebuf, "net.http_get: URL 含控制字符(CR/LF/NUL;C 腿拒绝,tree/VM 剥除或 Err,登记分歧,ADR-025)");',
+      '            return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '        }',
+      '    }',
+      '    char* sep = strstr(u, "://");',
+      '    size_t schen = sep ? (size_t)(sep - u) : 0;',
+      '    if (schen == 5 && memcmp(u, "https", 5) == 0) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: C 腿无 TLS;https 用 tree/VM 引擎或改 http 明文: %.*s", (int)url.n, url.p);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    if (sep && !(schen == 4 && memcmp(u, "http", 4) == 0)) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: C 腿仅支持 http:// 明文(MVP): %.*s", (int)schen, u);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    /* host 提取(urlHostOf 镜像):解析失败 → Err(fail-closed;参数化集已在调用点',
+      '       ming_net_authorize 前置位 M3056 具名 panic,本 Err 仅裸 net 可达) */',
+      '    if (!sep) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: URL 解析失败(fail-closed): %.*s", (int)url.n, url.p);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    char* host = sep + 3;',
+      '    size_t hlen = strcspn(host, "/?:");',
+      '    if (hlen == 0) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: URL 解析失败(fail-closed): %.*s", (int)url.n, url.p);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    char term = host[hlen];',
+      '    long long port = 80;',
+      '    int hasport = 0;',
+      '    char* tailsrc = host + hlen; /* path/query 尾段起点(host NUL 化前快照) */',
+      '    if (term == \':\') {',
+      '        char* ps = host + hlen + 1;',
+      '        long long pv = 0;',
+      '        int dn = 0;',
+      '        int bad = 0;',
+      '        /* v1.14 联调批(独立审查 n-4):dn <= 5 提前停——防超长端口串的 long long 溢出 UB;6 位起必 > 65535 = bad。 */',
+      '        while (dn <= 5 && *ps >= \'0\' && *ps <= \'9\') { pv = pv * 10 + (long long)(*ps - \'0\'); dn++; ps++; }',
+      '        if (dn > 5) bad = 1;',
+      '        if (!(*ps == 0 || *ps == \'/\' || *ps == \'?\')) bad = 1; /* 端口段非数字残尾 */',
+      '        if (dn > 0 && pv > 65535) bad = 1;',
+      '        if (bad) {',
+      '            char ebuf[4096];',
+      '            snprintf(ebuf, sizeof ebuf, "net.http_get: URL 端口解析失败: %.*s", (int)url.n, url.p);',
+      '            free(u);',
+      '            return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '        }',
+      '        if (dn > 0) { port = pv; hasport = 1; } /* dn == 0 = 空端口段(默认 80,Node 同口径) */',
+      '        tailsrc = ps;',
+      '    }',
+      '    char* tail = (char*)ming_alloc(strlen(tailsrc) + 1); /* path/query 段快照 */',
+      '    memcpy(tail, tailsrc, strlen(tailsrc) + 1);',
+      '    host[hlen] = 0; /* host 串 NUL 终结(尾段已快照) */',
+      "    int pslash = (tail[0] == '/') ? 1 : 0; /* 请求行目标已以 '/' 开头 */",
+      '    char* path = pslash ? tail + 1 : tail;',
+      '    char hosthdr[1024];',
+      '    if (hasport) snprintf(hosthdr, sizeof hosthdr, "%s:%lld", host, port);',
+      '    else snprintf(hosthdr, sizeof hosthdr, "%s", host);',
+      '#ifdef _WIN32',
+      '    if (ming_net_wsa() != 0) {',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c("net.http_get: winsock 初始化失败"));',
+      '    }',
+      '#endif',
+      '    char portstr[16];',
+      '    snprintf(portstr, sizeof portstr, "%lld", port);',
+      '    struct addrinfo hints;',
+      '    struct addrinfo* ai = 0;',
+      '    memset(&hints, 0, sizeof hints);',
+      '    hints.ai_family = AF_UNSPEC;',
+      '    hints.ai_socktype = SOCK_STREAM;',
+      '    if (getaddrinfo(host, portstr, &hints, &ai) != 0 || !ai) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: 地址解析失败: %.*s", (int)url.n, url.p);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    int fd = -1;',
+      '    for (struct addrinfo* p = ai; p; p = p->ai_next) {',
+      '        int cfd = (int)socket(p->ai_family, p->ai_socktype, p->ai_protocol);',
+      '        if (cfd < 0) continue;',
+      '        if (connect(cfd, p->ai_addr, (int)p->ai_addrlen) == 0) { fd = cfd; break; }',
+      '        ming_net_close(cfd);',
+      '    }',
+      '    freeaddrinfo(ai);',
+      '    if (fd < 0) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: 连接失败: %.*s", (int)url.n, url.p);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    /* 35s 收发超时(connect 阻塞容忍——超时仅覆盖数据面,ADR-025 §2.3 登记) */',
+      '#ifdef _WIN32',
+      '    { DWORD tmo = 35000;',
+      '        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tmo, sizeof tmo);',
+      '        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tmo, sizeof tmo);',
+      '    }',
+      '#else',
+      '    { struct timeval tv; tv.tv_sec = 35; tv.tv_usec = 0;',
+      '        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, (const char*)&tv, sizeof tv);',
+      '        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, (const char*)&tv, sizeof tv);',
+      '    }',
+      '#endif',
+      '    /* HTTP/1.1 请求(path = URL host 段之后;目标恒以 "/" 开头——tail 以 \'/\' 起',
+      '       时 path 取其后,以 \'?\' 起时目标 = "/" + "?query",空 tail = "/"(根)) */',
+      '    size_t reqlen = strlen(path) + strlen(hosthdr) + 64;',
+      '    char* req = (char*)ming_alloc(reqlen + 1);',
+      '    snprintf(req, reqlen + 1, "GET /%s HTTP/1.1\\r\\nHost: %s\\r\\nConnection: close\\r\\n\\r\\n", path, hosthdr);',
+      '    free(tail);',
+      '    size_t tosend = strlen(req);',
+      '    size_t sent = 0;',
+      '    while (sent < tosend) {',
+      '        size_t chunk = tosend - sent;',
+      '        if (chunk > 65536) chunk = 65536;',
+      '        int w = send(fd, req + sent, (int)chunk, 0);',
+      '        if (w <= 0) {',
+      '            int terr = 0;',
+      '#ifdef _WIN32',
+      '            terr = (WSAGetLastError() == WSAETIMEDOUT) ? 1 : 0;',
+      '#else',
+      '            terr = (errno == EAGAIN || errno == EWOULDBLOCK) ? 1 : 0;',
+      '#endif',
+      '            ming_net_close(fd);',
+      '            free(req);',
+      '            char ebuf[4096];',
+      '            /* v1.14 联调批(独立审查 B-1):三元共享格式串曾让非超时支 %s 吃到 (int)url.n 当 char* 解引用 = UB/SIGSEGV;拆两支,格式/实参逐位配对。 */',
+      '            if (terr) snprintf(ebuf, sizeof ebuf, "请求超时(35s): %.*s", (int)url.n, url.p);',
+      '            else snprintf(ebuf, sizeof ebuf, "net.http_get: 请求发送失败: %.*s", (int)url.n, url.p);',
+      '            free(u);',
+      '            return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '        }',
+      '        sent += (size_t)w;',
+      '    }',
+      '    free(req);',
+      '    /* 响应读至 EOF(Connection: close);8MB 上限(> 8MB → Err,ADR-025 §2.3 裁决;',
+      '       interp 截断——差异登记) */',
+      '    const long long NETCAP = 8LL * 1024LL * 1024LL;',
+      '    size_t cap = 65536, n = 0;',
+      '    unsigned char* buf = (unsigned char*)ming_alloc(cap + 1);',
+      '    int rerr = 0; /* 0=ok 1=超时 2=错误 */',
+      '    for (;;) {',
+      '        if (n == cap) {',
+      '            size_t nc;',
+      '            if ((long long)n >= NETCAP) nc = (size_t)NETCAP + 1; /* 8MB 满:再留 1 字节余量判超出 */',
+      '            else { nc = cap * 2; if (nc > (size_t)NETCAP) nc = (size_t)NETCAP; }',
+      '            unsigned char* nb = (unsigned char*)ming_alloc(nc + 1);',
+      '            if (n) memcpy(nb, buf, n);',
+      '            buf = nb;',
+      '            cap = nc;',
+      '        }',
+      '        int r = recv(fd, (char*)buf + n, (int)(cap - n), 0);',
+      '        if (r == 0) break; /* EOF */',
+      '        if (r < 0) {',
+      '            int terr = 0;',
+      '#ifdef _WIN32',
+      '            terr = (WSAGetLastError() == WSAETIMEDOUT) ? 1 : 0;',
+      '#else',
+      '            terr = (errno == EAGAIN || errno == EWOULDBLOCK) ? 1 : 0;',
+      '#endif',
+      '            rerr = terr ? 1 : 2;',
+      '            break;',
+      '        }',
+      '        n += (size_t)r;',
+      '        if ((long long)n > NETCAP) break; /* 超 8MB:停止读取(Err) */',
+      '    }',
+      '    ming_net_close(fd);',
+      '    if (rerr == 1) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "请求超时(35s): %.*s", (int)url.n, url.p); /* 与 interp httpOpts 超时消息逐字 */',
+      '        free(buf);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    if (rerr == 2) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: 接收失败: %.*s", (int)url.n, url.p);',
+      '        free(buf);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    if ((long long)n > NETCAP) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: 响应超过 8MB 上限(%lld 字节)", (long long)n);',
+      '        free(buf);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    buf[n] = 0;',
+      '    if (n < 12 || memcmp(buf, "HTTP/", 5) != 0) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: HTTP 响应解析失败(状态行): %.*s", (int)url.n, url.p);',
+      '        free(buf);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    char* sp = (char*)memchr(buf, \' \', (size_t)n);',
+      '    if (!sp) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: HTTP 响应解析失败(状态行): %.*s", (int)url.n, url.p);',
+      '        free(buf);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    long long code = 0;',
+      '    int dg = 0;',
+      '    char* q = sp + 1;',
+      '    while (*q >= \'0\' && *q <= \'9\' && dg < 3) { code = code * 10 + (long long)(*q - \'0\'); dg++; q++; }',
+      '    if (dg != 3 || code < 100) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: HTTP 响应解析失败(状态码): %.*s", (int)url.n, url.p);',
+      '        free(buf);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    long long sep4 = -1;',
+      '    for (long long i = 0; i + 3 < (long long)n; i++) {',
+      '        if (buf[i] == 0x0d && buf[i + 1] == 0x0a && buf[i + 2] == 0x0d && buf[i + 3] == 0x0a) { sep4 = i; break; }',
+      '    }',
+      '    if (sep4 < 0) {',
+      '        char ebuf[4096];',
+      '        snprintf(ebuf, sizeof ebuf, "net.http_get: HTTP 响应解析失败(缺头部结束): %.*s", (int)url.n, url.p);',
+      '        free(buf);',
+      '        free(u);',
+      '        return ming_res_hs_err(ming_str_from_c(ebuf));',
+      '    }',
+      '    long long bodylen = (long long)n - (sep4 + 4);',
+      '    unsigned char* bp = (unsigned char*)ming_alloc((size_t)bodylen + 1);',
+      '    if (bodylen > 0) memcpy(bp, buf + sep4 + 4, (size_t)bodylen);',
+      '    bp[bodylen] = 0;',
+      '    free(buf);',
+      '    free(u);',
+      '    ming_str bs; bs.p = bp; bs.n = bodylen;',
+      '    return ming_res_hs_ok(code, bs);',
+      '}',
+      '',
+    ] : [];
     const parts = [
       '/* 由 ming cc 生成(Ming C 后端 C2)— 请勿手改 */',
       '#include <stdio.h>',
@@ -2899,6 +3466,9 @@ class CEmit {
       '#ifdef _WIN32',
       '#include <io.h>',
       '#include <fcntl.h>',
+      // v1.14(ADR-025):net 程序 winsock2 须先于 windows.h(否则 windows.h 先拉入
+      // winsock.h,再含 winsock2 触发 #warning/工具链差异);非 net 程序 preamble 逐字节不变。
+      ...(this.usesNet ? ['#include <winsock2.h>', '#include <ws2tcpip.h>'] : []),
       '#include <windows.h>',
       '#else',
       '#include <dlfcn.h>',
@@ -2922,6 +3492,10 @@ class CEmit {
       ...((this.usesFsDir) ? ['typedef struct { ming_str* d; long long n; long long cap; } ming_vecs;', ''] : []),
       ...((this.usesFsBytesR) ? ['typedef struct { long long ok; ming_vec v; ming_str e; } ming_res_v;', ''] : []),
       ...((this.usesFsDir) ? ['typedef struct { long long ok; ming_vecs v; ming_str e; } ming_res_vs;', ''] : []),
+      // v1.14(ADR-025):net 元组载体(按需,usesNet = net.http_get/Err-rhs/hs let 出现)——
+      // ming_hs = (i64, Untrusted[str]) 扁平特化(status+body,无指针零释放面,字段拷贝即
+      // 值语义)/ming_res_hs = Result 变体。非 net 程序产物逐字节不变(零校准锚)。
+      ...((this.usesNet) ? ['typedef struct { long long status; ming_str body; } ming_hs;', 'typedef struct { long long ok; long long status; ming_str body; ming_str e; } ming_res_hs;', ''] : []),
       'static void* ming_alloc(size_t n) {',
       '    void* p = malloc(n ? n : 1);',
       '    if (!p) { fputs("ming: 内存分配失败\\n", stderr); exit(101); }',
@@ -2981,6 +3555,10 @@ class CEmit {
       ...fsRuntimeDir,
       ...fsRuntimeMut,
       ...fsAuthRuntime,
+      // v1.14(ADR-025):net 授权表/强制与运行时(按需;ming_net_get 依赖的 ming_cstr/
+      // ming_str_from_c/ming_alloc 已先定义;winsock2/ws2tcpip 已在 preamble windows.h 之前)
+      ...netAuthRuntime,
+      ...netRuntime,
       'static long long ming_f2i_sat(double x) {',
       '    /* as i64:向零截断 + 饱和(NaN → min;与 interp castValue 逐字对齐) */',
       '    if (x != x) return LLONG_MIN;',

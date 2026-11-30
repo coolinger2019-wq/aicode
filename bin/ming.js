@@ -16,7 +16,7 @@ async function lazySpawnSync() {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const VERSION = '1.13.0';
+export const VERSION = '1.14.0';
 
 // v0.57 tools AOT(usage-audit §4 行动1)配套:Node 编译缓存 + 全惰性模块加载。
 // 实测(同窗口 A/B):全图 ESM 解析+编译 ≈ 28ms,占 ming tools 命中路径开销的大头;
@@ -1806,7 +1806,10 @@ async function cmdCC(file, flags, opts, programArgs) {
   // v1.12.0(联调批,CI 红转真因):补 '-lm'——ming_float_str 调 floor(libm;v0.41 起),
   // Linux gcc 不自动链 libm,float-printing 程序 ming cc 曾链接失败(-O2 死码消除掩盖
   // 非 float 程序);mingw-w64 libm.a 为 stub 加旗标无害,macos clang 同接受。
-  const build = spawnSync(ccPath, ['-O2', ...(flags.has('static') ? ['-static'] : []), cFile, '-o', exeFile, '-lm'], { encoding: 'utf8', timeout: 120000 });
+  // v1.14.0(ADR-025 联调批,RED FLAG-2 收口):win32 条件追加 '-lws2_32'——net 程序的
+  // ming_net_get 用 winsock2(WSAStartup/socket);仅 net 程序有未解析符号,旗标对非 net
+  // 程序无害(linker 只拉被引用的导入库);POSIX 无此旗标。
+  const build = spawnSync(ccPath, ['-O2', ...(flags.has('static') ? ['-static'] : []), cFile, '-o', exeFile, '-lm', ...(process.platform === 'win32' ? ['-lws2_32'] : [])], { encoding: 'utf8', timeout: 120000 });
   if (build.status !== 0) {
     process.stderr.write((build.stderr || build.stdout || 'C 编译失败') + '\n');
     return 1;

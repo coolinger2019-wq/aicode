@@ -33607,7 +33607,8 @@ secBegin('123');
     if (det123 && r42.code === 0) {
       const cbase = path.join(ccDir123, 'out1', 'cc_decl');
       // v1.12.0:补 '-lm'(ming_float_str→floor,libm;Linux gcc 不自动链——CI 红转真因修复)
-      const rc = spawnSync(det123, [cbase + '.c', '-o', cbase + '.exe', '-lm'], { encoding: 'utf8', timeout: 60000 });
+      // v1.14.0(ADR-025):win32 追加 '-lws2_32'(winsock2;该点编译非 net 程序,旗标无害)
+      const rc = spawnSync(det123, [cbase + '.c', '-o', cbase + '.exe', '-lm', ...(process.platform === 'win32' ? ['-lws2_32'] : [])], { encoding: 'utf8', timeout: 60000 });
       if (rc.status === 0) { const re = spawnSync(cbase + '.exe', [], { encoding: 'utf8', timeout: 30000, cwd: ccDir123 }); run42 = (re.stdout || '').trim(); }
     }
     check('v123.42:decl-only 参数化声明——声明是元数据不产 C 代码:--emit-c exit 0、两次产物逐字节(自洽零校准锚,B spec A4)、gcc 可用则运行 42',
@@ -33680,7 +33681,8 @@ secBegin('123');
       if (!det4 || emit.code !== 0 || !csrc) return { emit, csrc, run: null };
       const exe = path.join(outDir, base + '.exe');
       // v1.12.0:补 '-lm'(ming_float_str→floor,libm;Linux gcc 不自动链——CI 红转真因修复)
-      const rc = spawnSync(det4, [path.join(outDir, base + '.c'), '-o', exe, '-lm'], { encoding: 'utf8', timeout: 60000 });
+      // v1.14.0(ADR-025):win32 追加 '-lws2_32'(net 程序 ming_net_get 用 winsock2;非 net 程序旗标无害)
+      const rc = spawnSync(det4, [path.join(outDir, base + '.c'), '-o', exe, '-lm', ...(process.platform === 'win32' ? ['-lws2_32'] : [])], { encoding: 'utf8', timeout: 60000 });
       if (rc.status !== 0) return { emit, csrc, run: { code: 'gcc-fail', stdout: '', stderr: (rc.stderr || '').split('\n')[0] } };
       if (reset) reset();
       const re = spawnSync(exe, [], { encoding: 'utf8', timeout: 30000, cwd: fix });
@@ -34529,6 +34531,363 @@ secBegin('123');
           && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst)),
           `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
       }
+
+      // ===================== v1.14.0 batch 6:C 腿 net 发射运行面(ADR-025 §3)=====================
+      //   承 v123.80–113 运行面辅助(同一 cc4Dir/w4/ccRun4/det4/first4);本块测 net.http_get
+      //   C 腿真实发射:本地回环 node:http echo 服务(listen(0) 动态端口,零外网/零固定端口——
+      //   OS 分配空闲端口,不与既有端口段冲突)。响应显式 Content-Length(node:http 缺
+      //   Content-Length 时走 chunked 编码,fetch 透明解、C 腿 MVP 不解 chunked——引擎能力差
+      //   如实登记);服务无状态 = 每腿天然同一状态。M3056 越权语料一律 :1 保留端口(门在
+      //   连接前——即使判定翻转也不产生真实流量);双引擎对照 = tree 参考实现 ≡ C 编译运行;
+      //   Err 载荷不承诺逐字(平台形态,家族口径),M3056 门禁消息承诺逐字(interp netGate
+      //   单一事实;C 侧只复刻首行,AGENTS §9 首行纪律)。
+      //   【实测教训】回环服务必须跑在 worker 线程(独立事件循环):主线程 spawnSync 阻塞
+      //   等待 ming 子进程时,同进程主线程的 server 事件循环被冻结 → 子进程连接永悬挂
+      //   (fetch 35s abort);worker 线程不受主线程阻塞影响(§66 先例 = 独立进程,worker
+      //   同效且免进程清理/taskkill 兜底)。
+      {
+        const { Worker: netWorker6 } = await import('node:worker_threads');
+        const netSrvCode6 = [
+          "const http = require('node:http');",
+          "const { parentPort } = require('node:worker_threads');",
+          'const srv = http.createServer((req, res) => {',
+          "  const u = req.url || '/';",
+          "  const isStatus = u.startsWith('/status/');",
+          "  const code = isStatus ? Number(u.slice('/status/'.length)) : (u === '/ok' ? 200 : 404);",
+          "  const body = isStatus ? 's' + u.slice('/status/'.length) + '-body' : (u === '/ok' ? 'b6-body' : 'nope');",
+          "  res.writeHead(Number.isFinite(code) && code >= 100 ? code : 500, { 'Content-Type': 'text/plain', 'Content-Length': String(Buffer.byteLength(body)) });",
+          '  res.end(body);',
+          '});',
+          "srv.listen(0, '127.0.0.1', () => parentPort.postMessage({ up: srv.address().port }));",
+        ].join('\n');
+        const netW6 = new netWorker6(netSrvCode6, { eval: true });
+        const nport6 = await new Promise((res6, rej6) => {
+          netW6.on('message', (m6) => { if (m6 && m6.up) res6(m6.up); });
+          netW6.on('error', rej6);
+        });
+        const nb6 = (p) => 'http://127.0.0.1:' + nport6 + p;
+        const m3056Tail6v = ';提示:在 with net(host = "...") 声明中加入该 host';
+
+        // ---- v123.114:GET 命中 200——(status, body) 元组双引擎 stdout 逐字节 ----
+        {
+          const f = w4('b6_get.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+            '    let r = std.net.http_get("' + nb6('/ok') + '");',
+            '    let (s, b) = r.unwrap();',
+            '    print(str(s));',
+            '    print(b);',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_get', 'out114', cc4Dir);
+          check('v123.114:net.http_get GET 命中(ADR-025 §2)——回环 200 元组 (status, body) 双引擎 stdout 逐字节(200/b6-body;let (s, b) 解构消费 + print 污载荷透传,v0.77 出向透传先例);产物含 ming_net_get 与 net_auth_ 授权表;无 gcc 优雅跳过',
+            cr.emit.code === 0 && cr.csrc.includes('ming_net_get') && cr.csrc.includes('static const char* net_auth_')
+            && t.code === 0 && t.stdout === '200\nb6-body\n'
+            && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+            `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout)} run=${JSON.stringify(cr.run)}`);
+        }
+
+        // ---- v123.115:非 200 状态码——Ok(status, body) 双引擎一致(404 与 500) ----
+        {
+          const f = w4('b6_n200.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+            '    let r4 = std.net.http_get("' + nb6('/status/404') + '");',
+            '    let (s4, b4) = r4.unwrap();',
+            '    let r5 = std.net.http_get("' + nb6('/status/500') + '");',
+            '    let (s5, b5) = r5.unwrap();',
+            '    print(str(s4));',
+            '    print(b4);',
+            '    print(str(s5));',
+            '    print(b5);',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_n200', 'out115', cc4Dir);
+          check('v123.115:非 200 状态码(ADR-025 §2.3)——404/500 回环响应 Ok((status, body)) 双引擎 stdout 逐字节(404/s404-body/500/s500-body;状态码原样进 Ok 元组,3xx 也同形——无重定向跟随,引擎能力差登记);无 gcc 优雅跳过',
+            cr.emit.code === 0 && t.code === 0 && t.stdout === '404\ns404-body\n500\ns500-body\n'
+            && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+            `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout)} run=${JSON.stringify(cr.run)}`);
+        }
+
+        // ---- v123.116:连接拒绝——Err 双引擎形态(保留端口 1;Err 载荷不承诺逐字) ----
+        {
+          const f = w4('b6_refused.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+            '    let r = std.net.http_get("http://127.0.0.1:1/x");',
+            '    print(str(r.is_err()));',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_refused', 'out116', cc4Dir);
+          check('v123.116:连接拒绝(ADR-025 §2.3)——保留端口 1 无监听,双引擎 is_err true exit 0(Err 形态一致;Err 载荷平台形态不承诺逐字——C "连接失败" vs Node "fetch failed",登记);无 gcc 优雅跳过',
+            t.code === 0 && t.stdout === 'true\n'
+            && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+            `t=${t.code}/${JSON.stringify(t.stdout)} run=${JSON.stringify(cr.run)}`);
+        }
+
+        // ---- v123.117:越权 M3056 host 拒绝——首行逐字 + exit 101 双引擎(无 scheme 声明形态) ----
+        {
+          const f = w4('b6_deny.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+            '    let r = std.net.http_get("http://evil.example:1/x");',
+            '    print(str(r.is_err()));',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_deny', 'out117', cc4Dir);
+          const tFirst = (t.stderr || '').split('\n')[0];
+          const tail = ': error M3056[net-host-denied]: net host 未授权: 函数 main 请求 host "evil.example"(URL "http://evil.example:1/x"),活跃授权集 [net(host = "127.0.0.1")]' + m3056Tail6v;
+          check('v123.117:越权 M3056 host 拒绝(ADR-025 §2.2)——evil.example ∉ 授权集,门在连接前 panic(实测不发起真实请求,:1 保留端口兜底),C 腿 stderr 首行与 tree 腿逐字相等 + 双引擎 exit 101;无 gcc 优雅跳过',
+            t.code === 101 && tFirst.endsWith(tail)
+            && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst)),
+            `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+        }
+
+        // ---- v123.118:scheme 活跃时 host 拒绝消息追加 scheme 信息段——首行逐字 + exit 101 ----
+        {
+          const f = w4('b6_denyseg.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "api.example.com", scheme = "https") {',
+            '    let r = std.net.http_get("http://evil.example:1/x");',
+            '    print(str(r.is_err()));',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_denyseg', 'out118', cc4Dir);
+          const tFirst = (t.stderr || '').split('\n')[0];
+          const tail = ': error M3056[net-host-denied]: net host 未授权: 函数 main 请求 host "evil.example"(URL "http://evil.example:1/x"),活跃授权集 [net(host = "api.example.com")],请求 scheme "http",活跃 scheme 授权集 [net(scheme = "https")]' + m3056Tail6v;
+          check('v123.118:越权 M3056 host 拒绝 + scheme 信息段(ADR-025 §2.2;interp netGate 三消息形态之二)——scheme 活跃帧内 host 拒绝消息含 ",请求 scheme \\"http\\",活跃 scheme 授权集 [net(scheme = \\"https\\")]" 段,C 腿首行逐字 + exit 101 双引擎;无 gcc 优雅跳过',
+            t.code === 101 && tFirst.endsWith(tail)
+            && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst)),
+            `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+        }
+
+        // ---- v123.119:scheme 越权 M3056——首行逐字 + exit 101 双引擎 + scheme 表发射 ----
+        {
+          const f = w4('b6_schemedeny.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1", scheme = "https") {',
+            '    let r = std.net.http_get("http://127.0.0.1:1/x");',
+            '    print(str(r.is_err()));',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_schemedeny', 'out119', cc4Dir);
+          const tFirst = (t.stderr || '').split('\n')[0];
+          const tail = ': error M3056[net-host-denied]: net scheme 未授权: 函数 main 请求 URL "http://127.0.0.1:1/x",活跃授权集 [net(host = "127.0.0.1")],请求 scheme "http",活跃 scheme 授权集 [net(scheme = "https")];提示:在 with net(scheme = "...") 声明中加入该 scheme(不声明 scheme 键 = 任意 scheme 授权)';
+          check('v123.119:越权 M3056 scheme 拒绝(ADR-025 §2.2;interp netGate 三消息形态之三)——http ∉ ["https"],host 门通过后 scheme 门连接前 panic,C 腿首行逐字 + exit 101 双引擎;产物含 net_scheme_ 表(声明 scheme 键 → 表可选发射);无 gcc 优雅跳过',
+            t.code === 101 && tFirst.endsWith(tail) && cr.csrc.includes('static const char* net_scheme_')
+            && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst)),
+            `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)} scheme=${cr.csrc.includes('static const char* net_scheme_')}`);
+        }
+
+        // ---- v123.120:URL 解析失败 fail-closed——M3056 首行逐字 + exit 101 双引擎 ----
+        {
+          const f = w4('b6_parsefail.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "api.example.com") {',
+            '    let r = std.net.http_get("http:///x");',
+            '    print(str(r.is_err()));',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_parsefail', 'out120', cc4Dir);
+          const tFirst = (t.stderr || '').split('\n')[0];
+          const tail = ': error M3056[net-host-denied]: net host 解析失败: 函数 main 请求 URL "http:///x"(fail-closed),活跃授权集 [net(host = "api.example.com")];提示:URL 须形如 scheme://host/...,在 with net(host = "...") 声明中加入该 host';
+          check('v123.120:URL 解析失败 fail-closed(ADR-025 §2.2)——"http:///x" host 段空,门在连接前 M3056 fail-closed panic(urlHostOf 切片镜像,C 侧同码),C 腿首行逐字 + exit 101 双引擎;无 gcc 优雅跳过',
+            t.code === 101 && tFirst.endsWith(tail)
+            && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst)),
+            `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+        }
+
+        // ---- v123.121:https → Err 具名(弱断言:双引擎都 Err + exit 0;Err 载荷不逐字) ----
+        {
+          const f = w4('b6_https.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+            '    let r = std.net.http_get("https://127.0.0.1:' + nport6 + '/x");',
+            '    print(str(r.is_err()));',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_https', 'out121', cc4Dir);
+          check('v123.121:https → Err(ADR-025 §2.3)——https://127.0.0.1:<回环 http 端口> 双引擎都 Err + exit 0(tree/VM:Node 拒绝 TLS 到明文端口 → fetch Err;C 腿:scheme 判定先于 socket → "C 腿无 TLS" 具名 Err);Err 载荷内容不逐字(引擎能力差,如实登记);无 gcc 优雅跳过',
+            t.code === 0 && t.stdout === 'true\n'
+            && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+            `t=${t.code}/${JSON.stringify(t.stdout)} run=${JSON.stringify(cr.run)} tErr=${JSON.stringify((t.stderr || '').split('\n')[0])} cErr=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+        }
+
+        // ---- v123.122:let _ 丢弃 + 一点式链 net.http_get(..).unwrap() + PTuple 消费 ----
+        {
+          const f = w4('b6_chain.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+            '    let _ = std.net.http_get("' + nb6('/ok') + '");',
+            '    let (s, b) = std.net.http_get("' + nb6('/ok') + '").unwrap();',
+            '    print(str(s));',
+            '    print(b);',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_chain', 'out122', cc4Dir);
+          check('v123.122:消费面三形态(ADR-025 §2)——let _ 丢弃 Result(rh 载体绑定即弃)/一点式链 net.http_get(..).unwrap()(base = Call,载体物化白名单含 rhs)/let (s, b) 解构,双引擎 stdout 逐字节(200/b6-body ×2);无 gcc 优雅跳过',
+            cr.emit.code === 0 && t.code === 0 && t.stdout === '200\nb6-body\n'
+            && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+            `emit=${cr.emit.code} t=${t.code}/${JSON.stringify(t.stdout)} run=${JSON.stringify(cr.run)}`);
+        }
+
+        // ---- v123.123:rhs unwrap_err-on-Ok 的 M4006 首行(Ok 载荷 display = debugStr(tuple)) ----
+        {
+          const f = w4('b6_uerr.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+            '    let r = std.net.http_get("' + nb6('/ok') + '");',
+            '    print(r.unwrap_err());',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_uerr', 'out123', cc4Dir);
+          const tFirst = (t.stderr || '').split('\n')[0];
+          check('v123.123:rhs unwrap_err-on-Ok M4006 首行(ADR-025 §2)——http_get Ok 后 unwrap_err 双引擎同发 exit 101 + stderr 首行逐字相等(\'对 Ok((200, "b6-body")) 调用 unwrap_err()\'——Ok 元组载荷 display = interp debugStr(tuple) 形态,str 段转义同族,ming_res_hs_unwrap_err);无 gcc 优雅跳过',
+            t.code === 101 && tFirst.includes('error M4006[unwrap-failed]: 对 Ok((200, "b6-body")) 调用 unwrap_err()')
+            && (cr.run === null || (cr.run.code === 101 && first4(cr.run) === tFirst)),
+            `t=${t.code}/${JSON.stringify(tFirst)} run=${JSON.stringify(cr.run)} cFirst=${JSON.stringify(cr.run ? first4(cr.run) : null)}`);
+        }
+
+        // ---- v123.124:裸 net 零校准锚——零表零检查 + 双引擎运行一致 ----
+        {
+          const f = w4('b6_bare.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net {',
+            '    let r = std.net.http_get("' + nb6('/ok') + '");',
+            '    let (s, b) = r.unwrap();',
+            '    print(str(s));',
+            '    print(b);',
+            '    return 0;',
+            '}']);
+          const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+          const cr = ccRun4(f, 'b6_bare', 'out124', cc4Dir);
+          check('v123.124:裸 net 零校准锚(ADR-025 §2.2)——裸 with net(无参 = 无界授权)程序 --emit-c exit 0,产物含 ming_net_get 但不含 ming_net_authorize 函数与 net_auth_ 授权表(零检查零表,fs v123.82 同构);C 腿编译运行 exit 0 stdout 与 tree 逐字节;无 gcc 优雅跳过',
+            cr.emit.code === 0 && cr.csrc.includes('ming_net_get')
+            && !cr.csrc.includes('static void ming_net_authorize') && !cr.csrc.includes('static const char* net_auth_')
+            && t.code === 0 && t.stdout === '200\nb6-body\n'
+            && (cr.run === null || (cr.run.code === 0 && cr.run.stdout === t.stdout)),
+            `emit=${cr.emit.code} hasAuth=${cr.csrc.includes('static void ming_net_authorize') || cr.csrc.includes('static const char* net_auth_')} t=${t.code}/${JSON.stringify(t.stdout)} run=${JSON.stringify(cr.run)}`);
+        }
+
+        // ---- v123.125:http_request 具名拒绝——C 面 net 发射仅 http_get(不静默) ----
+        {
+          const f = w4('b6_hreq.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net {',
+            '    let r = std.net.http_request("GET", "http://127.0.0.1:1/x", [:]);',
+            '    print(str(r.is_err()));',
+            '    return 0;',
+            '}']);
+          const r = runMing(['cc', f, '--emit-c']);
+          check('v123.125:http_request 具名拒绝(ADR-025 §1/§4 登记批)——C 面 net 发射 MVP 仅 http_get,http_request(需 Map 载体 = 载体泛化批)check 可过但 cc 发射期具名拒绝("C1 不支持该程序形态:net.http_request(C 面 net 发射 = ADR-025 §1 仅 http_get;...)"),exit 1 不静默;--emit-c 面平台无关',
+            r.code === 1 && (r.stderr || '').includes('C1 不支持该程序形态:net.http_request(C 面 net 发射 = ADR-025 §1 仅 http_get'),
+            `r=${r.code}/${JSON.stringify((r.stderr || '').split('\n')[0])}`);
+        }
+
+        // ---- v123.126:发射标记面——载体/授权表/按需旗标/winsock2 先于 windows.h(平台无关 emit 面) ----
+        {
+          const fHost = w4('b6_mark_host.ming', [
+            'use std.net;',
+            'use std.io;',
+            '',
+            'fn main() -> i64 with io, net(host = "127.0.0.1") {',
+            '    let r = std.net.http_get("' + nb6('/ok') + '");',
+            '    let _ = r;',
+            '    return 0;',
+            '}']);
+          const fPlain = w4('b6_mark_plain.ming', [
+            'fn main() -> i64 with io {',
+            '    print("plain");',
+            '    return 0;',
+            '}']);
+          const crHost = ccRun4(fHost, 'b6_mark_host', 'out126a', cc4Dir);
+          const rPlain = runMing(['cc', fPlain, '--emit-c', '--out', path.join(cc4Dir, 'out126b')]);
+          const cPlain = fs.existsSync(path.join(cc4Dir, 'out126b', 'b6_mark_plain.c')) ? fs.readFileSync(path.join(cc4Dir, 'out126b', 'b6_mark_plain.c'), 'utf8') : '';
+          const wIdx = crHost.csrc.indexOf('winsock2.h');
+          const wIdx2 = crHost.csrc.indexOf('windows.h');
+          check('v123.126:发射标记面(ADR-025 §2.6)——host-only net 程序产物含 ming_net_get/ming_hs/ming_res_hs typedef/ming_net_authorize/net_auth_0 且不含 net_scheme_ 表(host-only 零 scheme 表);winsock2.h 先于 windows.h(规避 winsock.h 先入重定义);plain io 程序产物不含 winsock2 与 ming_net_get(非 net 程序按需旗标,逐字节不变锚);--emit-c 面平台无关',
+            crHost.emit.code === 0 && crHost.csrc.includes('typedef struct { long long status; ming_str body; } ming_hs;')
+            && crHost.csrc.includes('typedef struct { long long ok; long long status; ming_str body; ming_str e; } ming_res_hs;')
+            && crHost.csrc.includes('static void ming_net_authorize') && crHost.csrc.includes('static const char* net_auth_0')
+            && !crHost.csrc.includes('static const char* net_scheme_')
+            && wIdx >= 0 && wIdx < wIdx2
+            && rPlain.code === 0 && !cPlain.includes('winsock2') && !cPlain.includes('ming_net_get'),
+            `emitHost=${crHost.emit.code} hasTypedef=${crHost.csrc.includes('ming_hs;')} hasScheme=${crHost.csrc.includes('static const char* net_scheme_')} wOrder=${wIdx}/${wIdx2} emitPlain=${rPlain.code} leakPlain=${cPlain.includes('winsock2') || cPlain.includes('ming_net_get')}`);
+        }
+
+        netW6.terminate();
+      }
+
+    // ---- v123.127–128:联调批(独立审查 M-1/M-3)修复回归 ----
+    // M-1 = hs/rhs 载体上的 ==/!= 曾落到裸 struct 比较(gcc 硬错 invalid operands;emitCond
+    //      与 emitExpr 双位具名化)。M-3 = URL 含 CR/LF/NUL 曾原样内插进请求行/头(注入面;
+      //      tree/VM 的 Node fetch 剥除)——ming_net_get 入口具名 Err;tree Ok 与 C Err 的
+      //      输出差 = 登记的引擎能力分歧(安全方向),断言按两腿各自形态锚定。
+    {
+      const f = w4('b6_heq.ming', [
+        'use std.net;',
+        '',
+        'fn main() -> i64 with io, net {',
+        '    let t = net.http_get("http://127.0.0.1:1/x");',
+        '    let u = t;',
+        '    if t == u { print(1); } else { print(0); }',
+        '    return 0;',
+        '}']);
+      const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+      const cr = ccRun4(f, 'b6_heq', 'out127', cc4Dir, null);
+      check('v123.127:hs 元组 ==/!= 具名拒绝(独立审查 M-1 回归)——tree 合法(结构相等,输出 1);cc 发射期具名拒绝 "元组相等/不等(C 面载体仅经 net.http_get 产生;字段比较登记载体泛化批,ADR-025)" exit 1 不产 C(emitCond/emitExpr 双位同拒);无 gcc 优雅跳过',
+        t.code === 0 && t.stdout === '1\n' && cr.emit.code === 1 && (cr.emit.stderr || '').includes('元组相等/不等') && (cr.emit.stderr || '').includes('ADR-025'),
+        `t=${t.code}/${JSON.stringify(t.stdout)} emit=${cr.emit.code}/${JSON.stringify((cr.emit.stderr || '').split('\n')[0].slice(0, 120))}`);
+    }
+    {
+      const f = w4('b6_ctl.ming', [
+        'use std.net;',
+        '',
+        'fn main() -> i64 with io, net {',
+        '    let r = net.http_get("http://127.0.0.1:1/a\\rb");',
+        '    if r.is_err() { print("named-err"); } else { let (s, b) = r.unwrap(); print(s); }',
+        '    return 0;',
+        '}']);
+      const t = runMing(['run', f, '--tree'], { cwd: cc4Dir });
+      const cr = ccRun4(f, 'b6_ctl', 'out128', cc4Dir, null);
+      check('v123.128:URL 控制字符分歧锚(独立审查 M-3 回归)——tree(剥除 CR 后请求 :1 端口,连接拒绝 → Err 形态,输出不确定但 exit 0)与 cc(入口具名 Err "URL 含控制字符" → 输出 named-err)双引擎各自形态 + 双 exit 0;C 腿产物请求行零 CR/LF 注入(具名 Err 在 socket 前);无 gcc 优雅跳过',
+        t.code === 0 && cr.run !== null && cr.run.code === 0 && cr.run.stdout === 'named-err\n' && (cr.run.stderr || '') === '',
+        `t=${t.code}/${JSON.stringify(t.stdout)} run=${JSON.stringify(cr.run)}`);
+    }
     }
   }
 

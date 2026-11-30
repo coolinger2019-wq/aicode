@@ -443,6 +443,10 @@ export class WasmCompiler {
     // "fs 真实发射已实现"设定;wasm 路径不传该旗标 → fs 函数永不 wasm eligible 现状不变,
     // VM 回落维持 interp callStd 单点 M3054 强制)
     this.fsEffectsAllowed = !!opts.fsEffects;
+    // v1.14(ADR-025):opts.netEffects 额外允许 net(仅 C 后端 net 发射启用;wasm
+    // 路径不传该旗标 → net 函数永不 wasm eligible 现状不变,VM 回落维持 interp
+    // callStd 单点 M3056 强制;fsEffects 先例同构)
+    this.netEffectsAllowed = !!opts.netEffects;
     // 资格分析(形状)
     for (let i = 0; i < fns.length; i++) {
       const f = fns[i];
@@ -552,7 +556,8 @@ export class WasmCompiler {
       const effectOk = (e) => (e === 'ffi' && this.ffiEffectsAllowed)
         || (e === 'unsafe' && this.unsafeEffectsAllowed)
         || (e === 'asm' && this.asmEffectsAllowed)
-        || (e === 'fs' && this.fsEffectsAllowed);
+        || (e === 'fs' && this.fsEffectsAllowed)
+        || (e === 'net' && this.netEffectsAllowed);
       if (![...sig.effects].every(effectOk)) return false;
     }
     return true;

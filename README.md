@@ -95,6 +95,7 @@ Windows 下也可以用 `bin\ming.cmd`。
 
 | 版本 | 日期 | 主题 | 测试 |
 |------|------|------|------|
+| v1.14.0 | 2026-11-30 | P1 6.2 batch 6 = C 后端 net 发射 MVP = net.http_get(ADR-025:仅 net.http_get 真实发射——返回 Result[(i64, Untrusted[str]), str] = (status, body) 元组;载体 ming_hs/ming_res_hs 扁平特化(无指针),消费 MVP = let 二元解构;http:// 明文 = POSIX socket + winsock2(#ifdef 分派)+ HTTP/1.1 GET 手写解析,win32 编译旗标条件追加 -lws2_32;M3056 C 面前置强制——net_auth 授权表 + ming_net_authorize(url) 连接前强制,消息与 interp 逐字、exit 101,裸 net = 零表零检查;8MB 响应上限/35s 默认超时尽力对齐不承诺逐字;引擎能力差如实登记——无重定向跟随/无代理/https 无 TLS = Err 具名;serve 与 http_request 仍具名拒绝;零新增 M 码) | 2069 |
 | v1.13.0 | 2026-11-30 | P1 6.2 batch 5 = C 后端 fs 发射第二批 = 载体批(ADR-024:11 内建 write_bytes/append_bytes/read_bytes/read_bytes_range/list_dir/make_dir/remove_file/remove_dir/remove_dir_recursive/copy_file/rename 真实发射;载体面 Vec[u8] ≡ ming_vec 复用 + Vec[str] 新 ming_vecs 结构;消费面 len+下标读(M4003 首行逐字)+unwrap/print 透传,Vec[str] mut·for-in 具名拒绝;copy_file/rename 双 authorize 源/目标两路径位,越权 M3054 首行逐字;Err 尽力对齐不承诺逐字;metadata 仍具名拒绝——载体泛化批;match-on-Result 仍不做;零新增 M 码) | 2054 |
 | v1.12.0 | 2026-11-30 | P1 6.2 batch 4 = C 后端 fs 真实发射 MVP(五内建 read_file/write_file/append_file/exists/is_dir 直包 C stdio:ming_fs_* 运行时 + 逐函数授权表 + ming_fs_match 复刻 interp 模式匹配 + ming_fs_authorize 前置 M3054 强制——stderr 首行与 interp 逐字、exit 101;非五内建 fs 内建与 net/proc 仍具名拒绝 fail-closed;ADR-023)+ net scheme 参数(`with net(host = "h", scheme = "https")`;scheme 键仅 net 接受 M2008;未声明 scheme 键 = 任意 scheme 授权向后兼容零破坏;M3055 扩 net-scheme 域;M3056 连接前强制 scheme 精确相等;C 后端不发射 net,scheme 仅 interp 面生效) | 2037 |
 | v1.11.0 | 2026-11-29 | P1 6.2 batch 3 = net(host=)/exec(allow=) 参数化(ADR-022:命名/数组两新形态;M3056[net-host-denied] 连接前强制/M3057[exec-cmd-denied] 基名匹配;spawn_all 穿透;M3055 三域扩展;fmt 三域回显收口 + 产物三域 wire;net 程序恒源码回退如实登记) | 2011 |
@@ -295,8 +296,8 @@ ADR 索引:ADR-001 serve · ADR-002 污点 · ADR-004 Untrusted[Json] · ADR-005
 
 | 项 | 值 |
 |----|----|
-| 当前版本 | **v1.13.0**(2026-11-30) |
-| 回归测试 | **2054 项全绿**(§1–§123;每次全量运行) |
+| 当前版本 | **v1.14.0**(2026-11-30) |
+| 回归测试 | **2069 项全绿**(§1–§123;每次全量运行) |
 | 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
 | 覆盖率 | **95.1% 行 / 90.9% 函数**(v0.96 复测 2026-11-20;16 文件含 opt.js 99.3%/100%;vm.js 函数 76.6%) |
 | 自举工具 | **18 个**(Ming 自写;`ming tools` 统一入口) |
