@@ -235,3 +235,50 @@ implementer ──▶ reviewer(独立上下文) ──▶ [有问题] fixer ─�
 - xlsx:CJK 列宽按码点估算偏窄;>15 位纯数字会退化为数值丢精度
 - `tests/run.mjs` 未覆盖 `browser_auto*`(离线可测的子集可以补,但需要 mock 服务器分节)
 - 批量脚本的 `fetched_at` 是汇总时刻,RESUME 跳过的行会被盖本轮时间(已注释登记)
+---
+
+## 9. v1.15.1 收口结果(2026-12-05)
+
+### 9.1 五项任务
+
+| 任务 | 内容 | 审查 | 结果 |
+|---|---|---|---|
+| T9 | xlsx 长数字保真(>15 位退 inlineStr)+ CJK 显示宽度 | 1 轮 APPROVE | OK |
+| T11 | ADR-026 驱动模块化决策 | 2 轮(第 1 轮 3 MAJOR)→ APPROVE | OK |
+| T12 | 按 ADR-026 拆分驱动(入口 + 6 模块) | 1 轮 APPROVE | OK |
+| T10 | §124 回归分节(mock 服务器 + 离线子集) | reviewer 失败,lead 自验 + 自修 | OK(无独立审查) |
+| T13 | 文档收口(删反向结论 + 补实现布局 + ADR 6 MINOR) | reviewer 失败,lead 自验 | OK(无独立审查) |
+
+### 9.2 等价性证据(驱动拆分,全部实跑)
+
+| 判据 | 结果 |
+|---|---|
+| 单页 canon | true(2614 chars / 2678 B) |
+| 批量 4 目标逐份 | true / true / true / true(1538 / 1538 / 1765 / 2042) |
+| CSV canon | true(299 / 333) |
+| 错误路径 stdout+stderr | 与拆分前逐字节相同(550 B / 271 B) |
+| 缺 / 空 script 参数 | 首行逐字相同(77 B / 75 B) |
+| node --check | 7/7 |
+| 跨 CWD 绝对入口 | exit 0 |
+| 反例控制 | canon det_1.json neg.json → false, first diff @1640(证明判据不空转) |
+
+### 9.3 全量回归首跑的 3 个失败(已修)
+
+| 失败 | 根因 | 处置 |
+|---|---|---|
+| fmt:browser_auto.ming 运行结果不变 | §5 对 examples 全量断言 run 输出一致,但浏览器示例输出含随机端口 / UA / 耗时 | §5 对该类示例只保留 fmt 解析 / 幂等 / 可编译三项;行为正确性由 §124 覆盖(口径诚实修正,非放宽) |
+| v78.6 合法面 40 文件 | 新增 4 个 .ming(examples 2 + tools 2)→ 44 | 断言与注释同步为 44 |
+| v124.2 字段逐字 | 测试语料 bug:join(CRLF) 让字段内换行也被写成 CRLF,与注释「LF 字段内换行」和期望 line1+LF+line2 矛盾 | 改语料为显式字节串(记录分隔 CRLF、字段内裸 LF);csv2json 未改 |
+
+### 9.4 发版
+
+- 版本:v1.15.1(六处同步:package.json / bin/ming.js / GUIDE 头部 / GUIDE 修订记录 / README 三语版 / AGENTS §1)
+- 提交:42c91e6,20 文件,+2465 / -1510
+- 标签:v1.15.1(已推送,远端与本地同一 commit 42c91e6)
+- 门禁:2084 通过 / 0 失败(1432.1s)· --groups 4 组 / 124 节 · docs_check 18/18 · node --check 7/7 · 单页 19 步 · 批量 4/4
+
+### 9.5 流程偏离(如实登记)
+
+1. Wave F 的两个 reviewer 返回 null(agent 失败),T10 / T13 由 lead 自验并自行修复三处回归失败 —— 这两项没有独立审查,登记为流程缺口。其余 3 项均有独立 code-reviewer 结论。
+2. T9-B3 的「4 字符 CJK 列宽 2 倍」验收项不可达:clamp(8,60,dw*1.1+2) 带常数项,比值恒为 1.35 而非 2。这是 lead 写验收标准时的算术错误;实现保留现公式(行为正确),口径登记。
+3. docs/plan.md 登记方式:AGENTS §7 要求每次发版同步 docs/plan.md,但那是语言计划;浏览器工具链不是语言面。处理为在「当前状态」表加一行指向本文件与 ADR-026,不改语言路线。
