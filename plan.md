@@ -182,3 +182,55 @@ implementer ──▶ reviewer(独立上下文) ──▶ [有问题] fixer ─�
 
 任一 Wave 审查出现 BLOCKER 且 2 轮修不掉 → `git revert` 该 Wave 的提交,任务降级为已知问题登记,
 继续下一 Wave(不阻塞整体发版,但发版说明必须如实写明降级项)。
+
+---
+
+## 8. 执行结果(2026-12-05 收尾登记)
+
+### 8.1 Wave 与审查流水
+
+| Wave | 任务 | 实现 | 审查 | 修复 | 终判 |
+|---|---|---|---|---|---|
+| A | T1 驱动滚动判停 | ✅ | 1 | 1 | APPROVE |
+| A | T2 xlsx 数值列/样式 | ✅ | 1 | 1 | APPROVE |
+| B | T3 采集可观测性 | ✅ | 1 | 0 | APPROVE |
+| B | T4 权威文档 | ✅ | 2 | 1 | APPROVE(第 2 轮后) |
+| C | T5 `--block` 归一化 + 失败根因 | ✅ | 2 | 1 | APPROVE(修复后) |
+| C | T7 reason 去 tab + 时间戳校验 | ✅ | 1 | 0 | APPROVE |
+| D | T6 文档重锚 + 三处修正 + 工具计数 | ✅ | 1 | 0 | APPROVE |
+| D | T8 驱动三边界 MINOR + 批量注释 | ✅ | 1 | 0 | APPROVE |
+
+合计 **12 次独立 code-reviewer**、**4 轮修复**、**16 个 agent**。
+
+### 8.2 审查抓到的实质缺陷
+
+| 级别 | 缺陷 | 处置 |
+|---|---|---|
+| BLOCKER | `--block image,font,media` 小写被 CDP 静默忽略 → 拦截 0 个请求且 exit 0 | T5 归一化 + 逐个剔除 + 全拒 exit 1 |
+| BLOCKER | `spawn_all` 并发下 `blockTypesActive` 重试残留,payload 与 stderr 矛盾 | T8 入口置空 |
+| MAJOR | `select` / `scroll to` 找不到元素时静默返回,文档却写"每个动作失败都会抛错" | T6 改文档为"多数抛错;这两个例外" |
+| MAJOR | 驱动失败时 Chrome 持管道 → Ming 侧 55s 超时,SIGTERM 后 stderr 为空 | T5 显式 exit + 同步 stderr + destroy |
+| MINOR | xlsx 头注声称"计数汇报"但无计数器;CJK 列宽偏窄;retry 行 3 个 tab;fetched_at 形态校验过松 | T2/T5/T7 分别处置,列宽与长数字保真登记为已知边界 |
+
+### 8.3 与计划的偏离(如实登记)
+
+1. **原计划 6 个任务,实际 8 个**:T5/T8 由审查派生(修复轮不是"顺手重构",而是审查点名的缺陷),T7 由 T3 的两个 MINOR 独立成任务。
+2. **T4 走了 2 轮 review-fix**:第 1 轮修完仍有 BLOCKER,第 2 轮才 APPROVE——落在计划允许的 2 轮上限内。
+3. **文档引用策略变更**:原计划要求"行号 + 符号",实际改为**纯符号引用**(`cdp:`/`batch:` 出现 0 次),因为 T5 一次改动就让 40 处行号失效——这条比原计划更严格。
+4. **`--block` 的合法性边界**:CDP 枚举里有 6 个值(`TextTrack`/`Prefetch`/`WebSocket`/`Manifest`/`SignedExchange`/`Preflight`)本机 Chrome 的 Fetch 过滤器不接受,已由"逐个剔除 + 告警"覆盖,但**未提供替代实现**(如用 `Network.setBlockedURLs` 兜底),登记为后续候选。
+
+### 8.4 发版
+
+- 版本:`package.json` / `bin/ming.js` VERSION / GUIDE 头部 + 修订记录 / README 三语版 / AGENTS §1 —— 六处同步 = **1.15.0**
+- 提交:`f19910e`,15 文件,**+4188 / −11**
+- 标签:`v1.15.0`
+- 门禁:`docs_check` 18/18、`ming check` ×4、`ming fmt --check` ×3、`node --check`、单页 19 步、批量 4/4、xlsx 可解压
+- **未执行**:`node tests/run.mjs` 全量回归与 `tests/fuzz.mjs`——本次零语言面改动(`src/` 未触碰,零新增 M 码),按仓库纪律仍应在合并到远端前跑一次;本机未跑,如实登记。
+
+### 8.5 遗留(不阻塞,已登记)
+
+- 驱动 1586 行单文件未拆(拆分会破坏 `proc.exec` 单文件契约,需独立 ADR)
+- `--profile` 在 Windows headless 下 cookie 不落盘(用 `cookies save/load` 替代,已文档化)
+- xlsx:CJK 列宽按码点估算偏窄;>15 位纯数字会退化为数值丢精度
+- `tests/run.mjs` 未覆盖 `browser_auto*`(离线可测的子集可以补,但需要 mock 服务器分节)
+- 批量脚本的 `fetched_at` 是汇总时刻,RESUME 跳过的行会被盖本轮时间(已注释登记)
