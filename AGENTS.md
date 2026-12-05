@@ -7,7 +7,7 @@
 
 ## 1. 项目是什么
 
-Ming 是一门为 **AI 与人类协作** 设计的编程语言（当前 v1.14.0，1.0 已正式发布），目标是让生成式 AI 更难写出错的代码、更容易被验证。核心立场：
+Ming 是一门为 **AI 与人类协作** 设计的编程语言（当前 v1.15.0，1.0 已正式发布），目标是让生成式 AI 更难写出错的代码、更容易被验证。核心立场：
 
 - **显式**：无隐式转换、无 null、无真值化、无操作符重载、`mut` 显式声明
 - **效果系统**：副作用必须声明并逐层传播（`with io, fs, ffi`），门禁即安全边界
@@ -34,7 +34,7 @@ tests/fuzz.mjs       多后端差分模糊器（树 / VM+wasm / VM-only / C 腿�
 tests/proof_fuzz.mjs 静态证明模糊器（边界证明 1/2 + summaries + v0.57 loops 模式；反例独立求值器）
 tests/bench.mjs      性能基准（tree vs vm(wasm) vs cc；v0.57 基线对比 --write-baseline）
 tests/coverage.mjs   覆盖率观测（NODE_V8_COVERAGE；信息性不设门槛；基线见 docs/coverage-baseline.md）
-tools/               自举工具（18 个，Ming 自写）：mingkit 文件补丁（read/write/replace 恰好 1 处/insert/del/count）·
+tools/               自举工具（20 个，Ming 自写）：mingkit 文件补丁（read/write/replace 恰好 1 处/insert/del/count）·
                      edit 行级编辑（按行号，与 mingkit 按模式互补）· engdiff 三引擎差分 · diaghot 诊断热力图（目录展开 + --top）·
                      wc 行词字节（多文件 + total）· tree 目录树（深度可选）· find_files 按名查找 · json_query JSON 点路径（a.b.0.c）·
                      todo_scan 待办扫描 · log_analyzer 日志计数 · batch_rename 批量改名（幂等）· file_organizer 按扩展名归档 · xnsni URL→xn-- 十六进制 SNI 改写助手 · xnopen 改写+自动探测+Chrome 启动（CCS 2026 §4.3；探测对比原/改写响应码；Chrome 无法改 Host 头的硬限制如实内置）· certverify 证书自洽校验（§10 冻结判据的 Ming 第二实现，仅自洽 MVP；对照 SMT 重算登记候选）· treehash 目录确定性指纹（逐文件行 + TREEHASH = sha256 拼接串；内容级 sha256 受污点契约所限——指纹 = 路径+字节长度，如实标注）· semver 语义化版本比较/bump/check（strict 数值段，不支持 prerelease）· moltbook moltbook 应用集成客户端（agent 注册/登录/查看/答复/查询八子命令；--base-url/--creds；api_key 永不打印；污点链经 sanitize_cli_path + body 出向透传，ADR-016）。

@@ -1,0 +1,692 @@
+// ============================================================================
+// browser_auto_batch.ming —— 批量采集 · 分批并发 · 翻页 · 滚动流 · 增量续采
+//
+// 能力 / Capabilities:
+//   1. 批量采集      目标列表 → 每目标一份动作脚本 → 结果汇总 CSV;失败不中断
+//   2. 分批并发      spawn_all 按 chunk 调用;chunk 可按可用内存自适应
+//   3. 翻页采集      paginate:按钮可见就点、等新一页接口,按钮消失即停
+//   4. 无限滚动      scrollLoad:滚到底 + 等接口;连续 N 轮接口计数不增即停
+//   5. 增量续采      跳过 CSV 里 ok=1 的目标,只补失败项
+//   6. 失败队列      ok=0 的目标导出成 retry.txt(每行 "<目标>\t<原因>"),
+//                    RETRY_ONLY 时只跑第一列(目标),原因不参与调度
+//   7. 登录态        cookies save / load
+//   8. 接口直取      listen + waitApi:直接拿 XHR 的 JSON
+//
+// 架构 / Architecture:
+//   Ming   = 编排:演示页、计划生成、分批调度、CSV 聚合、增量/重试判定、退出码
+//   驱动   = 浏览器:CDP、DOM、截图、内置静态服务器(/api/items 分页接口)
+//
+//   Ming has no async/await: concurrency lives at the process boundary.
+//
+// 运行 / Run:
+//   node bin/ming.js run examples/browser_auto_batch.ming
+//   # 只跑失败队列:
+//   #   把 RETRY_ONLY 改成 true 再运行
+//   # 转 JSON / Excel:
+//   node bin/ming.js tools csv2json .ming-browser/collect.csv .ming-browser/collect.json
+//   node bin/ming.js tools csv2xlsx  .ming-browser/collect.csv .ming-browser/collect.xlsx
+// ============================================================================
+use std.fs;
+
+use std.json;
+
+use std.proc;
+
+use std.sync;
+
+// ============================================================================
+// 配置 / Configuration
+// ============================================================================
+// spawn_all 分批并发
+const PARALLEL: bool = true;
+
+// 按可用内存自动定 chunk
+const AUTO_CHUNK: bool = true;
+
+// AUTO_CHUNK=false 时用它
+const CHUNK: i64 = 2;
+
+// 自适应上限(别把机器跑满)
+const CHUNK_MAX: i64 = 4;
+
+// 跳过 CSV 里已 ok=1 的目标
+const RESUME: bool = true;
+
+// true = 只跑 retry.txt 里的失败目标
+const RETRY_ONLY: bool = false;
+
+// 目标:前缀决定脚本形态 / the prefix picks the script shape
+//   普通        → 点击 + 等接口
+//   paged:      → 翻页到按钮消失
+//   scroll:     → 无限滚动到底
+const ALL_TARGETS: Vec[str] = ["/api.html?n=1", "/api.html?n=2", "paged:/list.html", "scroll:/scroll.html"];
+
+const HEADLESS: str = "true";
+
+const BROWSER: str = "chrome";
+
+const TIMEOUT: str = "30000";
+
+const RETRIES: str = "2";
+
+// 无限滚动最多滚几轮(兜底)
+const SCROLL_MAX: i64 = 10;
+
+// 每轮等接口的静默窗口(ms)
+const SCROLL_IDLE: i64 = 3000;
+
+// 连续几轮接口计数不增即判停(显式传给驱动,不依赖驱动默认值)
+const SCROLL_IDLE_ROUNDS: i64 = 2;
+
+const OUT_DIR: str = ".ming-browser";
+
+const DRIVER: str = "examples/browser_auto_cdp.mjs";
+
+const PAGE: str = ".ming-browser/api.html";
+
+const LIST_PAGE: str = ".ming-browser/list.html";
+
+const SCROLL_PAGE: str = ".ming-browser/scroll.html";
+
+const PLAN_DIR: str = ".ming-browser/plans";
+
+const OUT_SUB: str = ".ming-browser/out";
+
+const SHOT_DIR: str = ".ming-browser/shots";
+
+const COOKIE_DIR: str = ".ming-browser/cookies";
+
+const CSV: str = ".ming-browser/collect.csv";
+
+const CSV_RETRY: str = ".ming-browser/collect.retry.csv";
+
+const RETRY_FILE: str = ".ming-browser/retry.txt";
+
+// ---- 演示页 A:单页,点一下拉一次接口 ----------------------------------------
+const DEMO_HTML: str = "<!doctype html>\n<html lang='zh'>\n<head>\n<meta charset='utf-8'>\n<title>采集演示</title>\n<style>\nbody { font-family: sans-serif; padding: 24px; }\n#list li { padding: 4px 0; }\n</style>\n</head>\n<body>\n<h1 id='title'>采集演示</h1>\n<button id='go'>拉接口</button>\n<ul id='list'></ul>\n<script>\nvar n = new URLSearchParams(location.search).get('n') || '1';\ndocument.title = '采集演示 #' + n;\ndocument.getElementById('title').textContent = '采集演示 #' + n;\ndocument.cookie = 'sid=abc123; path=/; max-age=86400';\ndocument.getElementById('go').addEventListener('click', function () {\n  fetch('data.json').then(function (r) { return r.json(); }).then(function (j) {\n    var ul = document.getElementById('list');\n    j.items.forEach(function (it, i) {\n      var li = document.createElement('li');\n      li.textContent = n + '-' + i + ': ' + it.name + ' / ' + it.price;\n      ul.appendChild(li);\n    });\n  });\n});\n</script>\n</body>\n</html>\n";
+
+// ---- 演示页 B:翻页,最后一页把「下一页」按钮摘掉 ---------------------------
+const LIST_HTML: str = "<!doctype html>\n<html lang='zh'>\n<head>\n<meta charset='utf-8'>\n<title>分页演示</title>\n<style>\nbody { font-family: sans-serif; padding: 24px; }\n#list li { padding: 4px 0; }\n</style>\n</head>\n<body>\n<h1>分页演示</h1>\n<div id='page-no'>第 0 页</div>\n<ul id='list'></ul>\n<button id='next'>下一页</button>\n<script>\nvar cur = 0;\nfunction load(p) {\n  fetch('/api/items?page=' + p).then(function (r) { return r.json(); }).then(function (j) {\n    cur = p;\n    document.getElementById('page-no').textContent = '第 ' + p + ' 页';\n    var ul = document.getElementById('list');\n    j.items.forEach(function (it) {\n      var li = document.createElement('li');\n      li.textContent = it.id + ':' + it.name;\n      ul.appendChild(li);\n    });\n    if (!j.hasNext) {\n      var b = document.getElementById('next');\n      if (b) { b.remove(); }\n    }\n  });\n}\ndocument.getElementById('next').addEventListener('click', function () { load(cur + 1); });\nload(1);\n</script>\n</body>\n</html>\n";
+
+// ---- 演示页 C:无限滚动,滚到底就自动加载下一页,共 6 页 ---------------------
+const SCROLL_HTML: str = "<!doctype html>\n<html lang='zh'>\n<head>\n<meta charset='utf-8'>\n<title>滚动流演示</title>\n<style>\nbody { font-family: sans-serif; padding: 24px; }\n#list { min-height: 160vh; }\n#list li { padding: 24px 0; border-bottom: 1px solid #eee; }\n#sentinel { padding: 40px 0; color: #888; }\n</style>\n</head>\n<body>\n<h1>滚动流演示</h1>\n<ul id='list'></ul>\n<div id='sentinel'>滚动到底自动加载…</div>\n<script>\nvar cur = 0;\nvar busy = false;\nvar MAX = 6;\nfunction loadNext() {\n  if (busy || cur >= MAX) { return; }\n  busy = true;\n  fetch('/api/items?page=' + (cur + 1) + '&max=' + MAX).then(function (r) { return r.json(); }).then(function (j) {\n    cur = j.page;\n    var ul = document.getElementById('list');\n    j.items.forEach(function (it) {\n      var li = document.createElement('li');\n      li.textContent = it.id + ':' + it.name + '(第' + j.page + '页)';\n      ul.appendChild(li);\n    });\n    busy = false;\n    document.getElementById('sentinel').textContent = cur >= MAX ? '到底了' : '滚动到底自动加载…';\n  });\n}\nwindow.addEventListener('scroll', function () {\n  if (window.innerHeight + window.scrollY >= document.body.scrollHeight - 200) {\n    loadNext();\n  }\n});\nloadNext();\n</script>\n</body>\n</html>\n";
+
+const DEMO_DATA: str = "{\"items\":[{\"name\":\"Alpha\",\"price\":12},{\"name\":\"Beta\",\"price\":34},{\"name\":\"Gamma\",\"price\":56}]}\n";
+
+// ============================================================================
+// 工具函数 / helpers
+// ============================================================================
+fn quote(s: Untrusted[str]) -> Untrusted[str] {
+    let esc = s.replace("\"", "\"\"");
+    return "\"" + esc + "\"";
+}
+
+fn out_of(plan_path: str) -> str {
+    return plan_path.replace("plans/", "out/").replace(".txt", ".json");
+}
+
+fn shot_of(plan_path: str) -> str {
+    return plan_path.replace("plans/", "shots/").replace(".txt", ".png");
+}
+
+fn cookie_of(plan_path: str) -> str {
+    return plan_path.replace("plans/", "cookies/").replace(".txt", ".json");
+}
+
+/// 失败原因落盘位置(与 out 结果同目录,一目标一份)
+fn err_of(plan_path: str) -> str {
+    return plan_path.replace("plans/", "out/").replace(".txt", ".err");
+}
+
+/// 驱动 stderr → 单行 CSV 安全原因:首行、去双引号/换行/制表符、截断到 120 字符
+/// 制表符必须换成空格:retry.txt 用 "\t" 分隔两字段,原因里再带 tab 就会多出列
+fn clean_reason(e: Untrusted[str]) -> Untrusted[str] {
+    let parts = e.trim().split("\n");
+    let mut first: Untrusted[str] = std.unstr.mark("");
+    if parts.len() > 0 {
+        first = parts[0].trim();
+    }
+    let flat = first.replace("\"", "").replace("\t", " ").replace("\r", " ");
+    if flat.char_len() > 120 {
+        return flat.slice_chars(0, 120);
+    }
+    return flat;
+}
+
+/// stderr 为空时的兜底:驱动失败时把原因写进 stdout 结果 JSON 的 error 字段
+fn reason_from_stdout(o: Untrusted[str]) -> Untrusted[str] {
+    let t = o.trim();
+    if t.char_len() == 0 {
+        return std.unstr.mark("");
+    }
+    let mut out: Untrusted[str] = std.unstr.mark("");
+    let mut parsed: bool = false;
+    match std.json.parse(t) {
+        Ok(doc) => {
+            parsed = true;
+            match doc.get("error") {
+                Some(v) => {
+                    match v.as_str() {
+                        Some(s) => {
+                            out = clean_reason(s);
+                        },
+                        None => {
+                        },
+                    }
+                },
+                None => {
+                },
+            }
+        },
+        Err(_) => {
+        },
+    }
+    if out.char_len() > 0 {
+        return out;
+    }
+    if parsed {
+
+        // JSON 能解析但没有 error 字段:交给调用方用退出码兜底
+        return std.unstr.mark("");
+    }
+    return clean_reason(t);
+}
+
+/// 时间戳结构校验:长度 19 且位置 4/7 = "-"、10 = 空格、13/16 = ":"
+/// 污值不能用 ==,逐位判定一律走 starts_with(净 bool)
+fn stamp_shape_ok(s: Untrusted[str]) -> bool {
+    let cs: Vec[Untrusted[str]] = s.chars();
+    if cs.len() != 19 {
+        return false;
+    }
+    if !cs.get(4).unwrap().starts_with("-") {
+        return false;
+    }
+    if !cs.get(7).unwrap().starts_with("-") {
+        return false;
+    }
+    if !cs.get(10).unwrap().starts_with(" ") {
+        return false;
+    }
+    if !cs.get(13).unwrap().starts_with(":") {
+        return false;
+    }
+    if !cs.get(16).unwrap().starts_with(":") {
+        return false;
+    }
+    return true;
+}
+
+/// 本地时间 "YYYY-MM-DD HH:MM:SS"(Ming 侧取当前时间;并发下同秒重复允许)
+fn now_stamp() -> Untrusted[str] with io, exec(allow = ["node"]) {
+    let js: str = "const d=new Date();const p=n=>String(n).padStart(2,'0');process.stdout.write(d.getFullYear()+'-'+p(d.getMonth()+1)+'-'+p(d.getDate())+' '+p(d.getHours())+':'+p(d.getMinutes())+':'+p(d.getSeconds()))";
+    let args: Vec[str] = ["-e", js];
+    let mut shape_bad: bool = false;
+    match std.proc.exec("node", args) {
+        Ok(t) => {
+            let (code, out, _e) = t;
+            if code == 0 {
+                let s: Untrusted[str] = out.trim();
+
+                // 长度 + 结构双校验:形态不对宁可显式回落,不把脏值写进 CSV
+                if stamp_shape_ok(s) {
+                    return s;
+                }
+                eprint("[warn] 时间戳形态非法(期望 YYYY-MM-DD HH:MM:SS):" + s + ";回落 1970-01-01 00:00:00");
+                shape_bad = true;
+            }
+        },
+        Err(_) => {
+        },
+    }
+    if !shape_bad {
+        eprint("[warn] 取本地时间失败,回落占位时间戳");
+    }
+    return std.unstr.mark("1970-01-01 00:00:00");
+}
+
+/// 生成单个目标的动作脚本 / build one target's action script
+fn build_plan(target: str, plan_path: str) -> Vec[str] {
+    let mut out: Vec[str] = [];
+
+    if target.starts_with("paged:") {
+
+        // 翻页:先拿第 1 页,再交给 paginate 翻到按钮消失
+        out.push("listen /api/items");
+        out.push("goto {{BASE}}" + target.replace("paged:", ""));
+        out.push("waitApi /api/items 8000");
+        out.push("paginate #next /api/items 8");
+        out.push("extract #list text");
+    }
+    if target.starts_with("scroll:") {
+
+        // 无限滚动:页面自己滚到底就加载,我们只要滚 + 等 + 判断
+        out.push("listen /api/items");
+        out.push("goto {{BASE}}" + target.replace("scroll:", ""));
+        out.push("scrollLoad /api/items " + str(SCROLL_MAX) + " " + str(SCROLL_IDLE));
+        out.push("extract #list text");
+    }
+    if !target.starts_with("paged:") && !target.starts_with("scroll:") {
+
+        // 单页:点一下 → 等接口 → 提取 → 截图
+        out.push("listen data.json");
+        out.push("goto {{BASE}}" + target);
+        out.push("click #go");
+        out.push("waitApi data.json 8000");
+        out.push("extract #list text");
+        out.push("screenshot " + shot_of(plan_path) + " viewport");
+    }
+
+    out.push("cookies save " + cookie_of(plan_path));
+    return out;
+}
+
+/// 从既有 CSV 里读出已成功的目标下标 / indices already marked ok=1
+fn load_done(csv_path: str) -> Vec[i64] with fs(".ming-browser/") {
+    let mut done: Vec[i64] = [];
+    match std.fs.read_file(csv_path) {
+        Ok(raw) => {
+            for line in raw.split("\n") {
+                let parts = line.split(",");
+                if parts.len() >= 2 {
+                    if parts[1].trim().starts_with("1") {
+                        match parts[0].trim().parse_i64() {
+                            Ok(v) => done.push(v),
+                            Err(_) => {
+                            },
+                        }
+                    }
+                }
+            }
+        },
+        Err(_) => {
+        },
+    }
+    return done;
+}
+
+/// 读失败队列 / read the retry queue
+/// 行格式 "<目标>\t<原因>";无制表符的旧格式整行当目标(兼容老 retry.txt)
+fn load_targets(path: str) -> Vec[str] with fs(".ming-browser/") {
+    let mut out: Vec[str] = [];
+    match std.fs.read_file(path) {
+        Ok(raw) => {
+            for line in raw.split("\n") {
+                let t = line.trim();
+                if t.char_len() > 0 {
+                    let cols = t.split("\t");
+                    let mut first: Untrusted[str] = t;
+                    if cols.len() > 1 {
+                        first = cols[0].trim();
+                    }
+                    match std.unstr.sanitize_cli_path(first) {
+                        Ok(p) => out.push(p),
+                        Err(_) => {
+                        },
+                    }
+                }
+            }
+        },
+        Err(_) => {
+        },
+    }
+    return out;
+}
+
+/// 按可用内存推 chunk:每个 Chrome 留 2GB,夹在 [1, CHUNK_MAX]
+fn detect_chunk() -> i64 with exec(allow = ["node"]) {
+    let args: Vec[str] = ["-e", "process.stdout.write(String(Math.floor(require('os').freemem()/1073741824)))"];
+    match std.proc.exec("node", args) {
+        Ok(t) => {
+            let (code, out, _e) = t;
+            if code == 0 {
+                match out.trim().parse_i64() {
+                    Ok(gb) => {
+                        let mut n: i64 = gb / 2;
+                        if n < 1 {
+                            n = 1;
+                        }
+                        if n > CHUNK_MAX {
+                            n = CHUNK_MAX;
+                        }
+                        return n;
+                    },
+                    Err(_) => {
+                    },
+                }
+            }
+        },
+        Err(_) => {
+        },
+    }
+    return 1;
+}
+
+// ============================================================================
+// 单个目标的执行体 / one worker
+// ============================================================================
+fn collect_one(plan_path: str) -> i64 with io, fs(".ming-browser/"), exec(allow = ["node"]) {
+    let out_path: str = out_of(plan_path);
+    let err_path: str = err_of(plan_path);
+
+    // 先删上一轮结果,否则失败的跑次会被旧文件误读成成功
+    match std.fs.remove_file(out_path) {
+        Ok(_) => {
+        },
+        Err(_) => {
+        },
+    }
+
+    // 上一轮的原因也清掉:成功行 error 必须为空
+    match std.fs.remove_file(err_path) {
+        Ok(_) => {
+        },
+        Err(_) => {
+        },
+    }
+
+    let args: Vec[str] = [DRIVER, "--script", plan_path, "--out", out_path, "--serve", OUT_DIR, "--headless", HEADLESS, "--browser", BROWSER, "--timeout", TIMEOUT, "--retries", RETRIES, "--scroll-idle-rounds", str(SCROLL_IDLE_ROUNDS)];
+
+    match std.proc.exec("node", args) {
+        Ok(t) => {
+            let (code, o, e) = t;
+            if code == 0 {
+                return 0;
+            }
+
+            // 原因优先级:驱动 stderr 首行 → stdout 结果 JSON 的 error → 退出码
+            let mut reason: Untrusted[str] = clean_reason(e);
+            if reason.char_len() == 0 {
+                reason = reason_from_stdout(o);
+            }
+            if reason.char_len() == 0 {
+                reason = std.unstr.mark("驱动被终止,无输出(exit=" + str(code) + ")");
+            }
+            match std.fs.write_file(err_path, reason + "\n") {
+                Ok(_) => {
+                },
+                Err(we) => eprint("  [写失败原因失败] " + we),
+            }
+            eprint("  [失败] " + plan_path);
+            if e.trim().char_len() > 0 {
+                eprint("  " + e.trim());} else {
+
+                eprint("  " + reason);
+            }
+            return 1;
+        },
+        Err(e) => {
+            let reason: Untrusted[str] = clean_reason(std.unstr.mark(e));
+            match std.fs.write_file(err_path, reason + "\n") {
+                Ok(_) => {
+                },
+                Err(we) => eprint("  [写失败原因失败] " + we),
+            }
+            eprint("  [启动失败] " + plan_path + ": " + e);
+            return 1;
+        },
+    }
+}
+
+// ============================================================================
+// 主流程 / main
+// ============================================================================
+fn main() -> i64 with io, fs(".ming-browser"), fs(".ming-browser/"), exec(allow = ["node"]), sync {
+    print("=== 批量采集 / batch collection ===");
+
+    // ---- 0) 目录 ----
+    let dirs: Vec[str] = [OUT_DIR, PLAN_DIR, OUT_SUB, SHOT_DIR, COOKIE_DIR];
+    for d in dirs {
+        if !std.fs.exists(d) {
+            match std.fs.make_dir(d) {
+                Ok(_) => {
+                },
+                Err(e) => eprint("[0] 建目录失败: " + e),
+            }
+        }
+    }
+
+    // ---- 1) 演示资源 ----
+    match std.fs.write_file(PAGE, DEMO_HTML) {
+        Ok(_) => {
+        },
+        Err(e) => eprint("[1] 写演示页 A 失败: " + e),
+    }
+    match std.fs.write_file(LIST_PAGE, LIST_HTML) {
+        Ok(_) => {
+        },
+        Err(e) => eprint("[1] 写演示页 B 失败: " + e),
+    }
+    match std.fs.write_file(SCROLL_PAGE, SCROLL_HTML) {
+        Ok(_) => {
+        },
+        Err(e) => eprint("[1] 写演示页 C 失败: " + e),
+    }
+    match std.fs.write_file(".ming-browser/data.json", DEMO_DATA) {
+        Ok(_) => {
+        },
+        Err(e) => eprint("[1] 写接口数据失败: " + e),
+    }
+    print("[1] 演示资源就绪 / demo assets ready");
+
+    // ---- 2) 决定目标集与 CSV:重试模式只跑 retry.txt ----
+    let mut targets: Vec[str] = ALL_TARGETS;
+    let mut csv_path: str = CSV;
+    if RETRY_ONLY {
+        let rt: Vec[str] = load_targets(RETRY_FILE);
+        if rt.len() > 0 {
+            targets = rt;
+            csv_path = CSV_RETRY;
+            print("[2] 重试模式 / retry-only: " + str(rt.len()) + " 个失败目标 → " + RETRY_FILE);} else {
+
+            print("[2] 重试模式但队列为空,回落到全量 / empty retry queue, full run");
+        }
+    }
+    if !RETRY_ONLY {
+        print("[2] 全量模式 / full mode: " + str(targets.len()) + " 个目标");
+    }
+
+    // ---- 3) 增量:上一轮已经成功的目标 ----
+    let done: Vec[i64] = load_done(csv_path);
+    if RESUME && done.len() > 0 {
+        print("[3] 增量续采 / resume: 已有 " + str(done.len()) + " 个成功目标");
+    }
+
+    // ---- 4) 生成计划 + 挑出要跑的 ----
+    let mut plan_paths: Vec[str] = [];
+    let mut todo: Vec[str] = [];
+    let mut skipped: i64 = 0;
+    let mut i: i64 = 0;
+    while i < targets.len() {
+        let p: str = PLAN_DIR + "/p" + str(i) + ".txt";
+        let lines: Vec[str] = build_plan(targets[i], p);
+        match std.fs.write_file(p, lines.join("\n")) {
+            Ok(_) => {
+                plan_paths.push(p);
+                let mut skip_this: bool = false;
+                if RESUME && done.contains(i) {
+                    skip_this = true;
+                }
+                if skip_this {
+                    skipped += 1;} else {
+
+                    todo.push(p);
+                }
+            },
+            Err(e) => eprint("[4] 写计划失败: " + e),
+        }
+        i += 1;
+    }
+    let ran: i64 = todo.len();
+    print("[4] 计划 " + str(plan_paths.len()) + " 个;本次执行 " + str(ran) + ",跳过 " + str(skipped));
+
+    // ---- 5) 决定并发度 ----
+    let mut chunk: i64 = CHUNK;
+    if AUTO_CHUNK {
+        chunk = detect_chunk();
+        print("[5] 自适应并发 / adaptive chunk = " + str(chunk) + "(按可用内存推算)");
+    }
+    if !AUTO_CHUNK {
+        print("[5] 固定并发 / fixed chunk = " + str(chunk));
+    }
+
+    // ---- 6) 分批并发执行 ----
+    let mut ok_count: i64 = 0;
+    if PARALLEL && ran > 0 {
+        let mut start: i64 = 0;
+        while start < todo.len() {
+            let mut end: i64 = start + chunk;
+            if end > todo.len() {
+                end = todo.len();
+            }
+            let mut batch: Vec[str] = [];
+            let mut k: i64 = start;
+            while k < end {
+                batch.push(todo[k]);
+                k += 1;
+            }
+            print("  批次 / batch " + str(start) + ".." + str(end - 1) + "(" + str(batch.len()) + " 个)");
+
+            let results: Vec[Result[i64, str]] = std.sync.spawn_all(collect_one, batch);
+            for r in results {
+                match r {
+                    Ok(0) => {
+                        ok_count += 1;
+                    },
+                    Ok(_) => {
+                    },
+                    Err(e) => eprint("  [任务异常] " + e),
+                }
+            }
+            start = end;
+        }
+    }
+    if !PARALLEL || ran == 0 {
+        if ran > 0 {
+            print("[6] 顺序执行 / serial");
+        }
+        for p in todo {
+            if collect_one(p) == 0 {
+                ok_count += 1;
+            }
+        }
+    }
+
+    // ---- 7) 汇总 CSV + 收集失败队列 ----
+    // 列序:url 之后追加 fetched_at(本地时间)、error(失败原因,成功为空串)
+    // 语义边界:fetched_at 是「本轮汇总时刻」,不是该行的采集时刻——RESUME 跳过的行
+    // 也会被盖上本轮时间戳,所以这一列不能当时间序列(增量/趋势)用,只能标记批次
+    // 1970-01-01 00:00:00 是时间戳取值失败时的哨兵值(stderr 有 [warn]),不要当成真实采集时间
+    let header: str = "idx,ok,steps,errors,textLen,apiCount,pages,pageItems,scrollRounds,scrollItems,title,url,fetched_at,error\n";
+    match std.fs.write_file(csv_path, header) {
+        Ok(_) => {
+        },
+        Err(e) => eprint("[7] 建 CSV 失败: " + e),
+    }
+
+    let mut retry_text: Untrusted[str] = std.unstr.mark("");
+    let mut rows: i64 = 0;
+    let mut total_ok: i64 = 0;
+    let mut j: i64 = 0;
+    while j < plan_paths.len() {
+        let out_path: str = out_of(plan_paths[j]);
+        let err_path: str = err_of(plan_paths[j]);
+        let stamp: Untrusted[str] = now_stamp();
+
+        // 失败原因 = 驱动 stderr 首行(已去引号/换行,≤120 字符)
+        let mut err_cell: Untrusted[str] = std.unstr.mark("");
+        match std.fs.read_file(err_path) {
+            Ok(raw) => {
+                err_cell = clean_reason(raw);
+            },
+            Err(_) => {
+            },
+        }
+        let mut wrote: bool = false;
+        match std.fs.read_file(out_path) {
+            Ok(raw) => {
+                match std.json.parse(raw.trim()) {
+                    Ok(doc) => {
+                        let sum = doc.get("summary").unwrap();
+                        let ok = sum.get("ok").unwrap().as_bool().unwrap_or(false);
+                        let steps = sum.get("steps").unwrap().as_num().unwrap_or(0.0) as i64;
+                        let errors = sum.get("errors").unwrap().as_num().unwrap_or(0.0) as i64;
+                        let text_len = sum.get("textLen").unwrap().as_num().unwrap_or(0.0) as i64;
+                        let api_count = sum.get("apiCount").unwrap().as_num().unwrap_or(0.0) as i64;
+                        let pages = sum.get("pages").unwrap().as_num().unwrap_or(0.0) as i64;
+                        let page_items = sum.get("pageItems").unwrap().as_num().unwrap_or(0.0) as i64;
+                        let s_rounds = sum.get("scrollRounds").unwrap().as_num().unwrap_or(0.0) as i64;
+                        let s_items = sum.get("scrollItems").unwrap().as_num().unwrap_or(0.0) as i64;
+                        let title = match sum.get("title").unwrap().as_str() { Some(t) => t, None => std.unstr.mark("") };
+                        let url = match sum.get("url").unwrap().as_str() { Some(u) => u, None => std.unstr.mark("") };
+
+                        let mut ok_i: i64 = 0;
+                        if ok {
+                            ok_i = 1;
+                            total_ok += 1;
+                        }
+
+                        // 成功行 error 必须为空串(哪怕上一轮的原因文件还留着)
+                        if ok_i == 1 {
+                            err_cell = std.unstr.mark("");
+                        }
+                        if !ok {
+                            retry_text = retry_text + targets[j] + "\t" + err_cell + "\n";
+                        }
+                        let row: Untrusted[str] = str(j) + "," + str(ok_i) + "," + str(steps) + "," + str(errors) + "," + str(text_len) + "," + str(api_count) + "," + str(pages) + "," + str(page_items) + "," + str(s_rounds) + "," + str(s_items) + "," + quote(title) + "," + quote(url) + "," + stamp + "," + quote(err_cell) + "\n";
+                        if std.fs.append_file(csv_path, row).is_ok() {
+                            rows += 1;
+                            wrote = true;
+                        }
+                    },
+                    Err(e) => eprint("[7] 结果 JSON 解析失败: " + e),
+                }
+            },
+            Err(_) => {
+            },
+        }
+        if !wrote {
+
+            // 没有结果文件(本轮跳过但历史上也没成功):补 0 行保持行数对齐
+            retry_text = retry_text + targets[j] + "\t" + err_cell + "\n";
+            let zero_row: Untrusted[str] = str(j) + ",0,0,0,0,0,0,0,0,0,\"\",\"\"," + stamp + "," + quote(err_cell) + "\n";
+            match std.fs.append_file(csv_path, zero_row) {
+                Ok(_) => {
+                    rows += 1;
+                },
+                Err(we) => eprint("[7] 补空行失败: " + we),
+            }
+        }
+        j += 1;
+    }
+
+    // ---- 8) 导出失败队列 ----
+    // 每行 "<目标>\t<原因>";RETRY_ONLY 只取第一列当目标,原因不参与调度
+    match std.fs.write_file(RETRY_FILE, retry_text) {
+        Ok(_) => {
+        },
+        Err(e) => eprint("[8] 写失败队列失败: " + e),
+    }
+    let retry_n: i64 = load_targets(RETRY_FILE).len();
+
+    // ---- 9) 汇报 ----
+    print("");
+    print("=== 汇总 / summary ===");
+    print("  目标数 / targets   : " + str(targets.len()));
+    print("  本次执行 / ran     : " + str(ran));
+    print("  本次成功 / ok      : " + str(ok_count));
+    print("  跳过(已成功)/ skip : " + str(skipped));
+    print("  CSV 累计成功 / ok  : " + str(total_ok) + " / " + str(rows));
+    print("  失败队列 / retry   : " + str(retry_n) + " 个 → " + RETRY_FILE);
+    print("  CSV 路径           : " + csv_path);
+
+    if rows == targets.len() && std.fs.exists(csv_path) {
+        print("");
+        print("PASS —— 批量采集完成;失败项已进队列,未中断整体流程");
+        return 0;
+    }
+
+    eprint("");
+    eprint("FAIL —— CSV 行数与目标数不一致");
+    return 1;
+}

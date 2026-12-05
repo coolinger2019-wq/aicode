@@ -1,0 +1,184 @@
+# plan.md — 无头浏览器工具链:v1.15 迭代计划(架构评估 + 执行编排)
+
+> 角色:software-architect · 日期:2026-12-05 · 基线:v1.14.0
+> 目标产出:`examples/browser_auto*` + `tools/csv2*` 的功能补全、独立审查、发版
+> 执行方式:每轮 2 个 subagent 并行(按文件所有权判定),完成后派独立 code-reviewer,修复后提交
+
+---
+
+## 1. 现状盘点 / As-is inventory
+
+| 文件 | 行数 | 角色 | 状态 |
+|---|---:|---|---|
+| `examples/browser_auto_cdp.mjs` | 1492 | CDP 驱动(浏览器层) | 可用,25 个动作 |
+| `examples/browser_auto.ming` | 305 | 单页编排(教学/最小) | 可用,19 步 PASS |
+| `examples/browser_auto_batch.ming` | 509 | 批量编排(生产向) | 可用,4 目标 PASS |
+| `tools/csv2json.ming` | 235 | CSV → JSON / SpreadsheetML | 可用,自举 #19 |
+| `tools/csv2xlsx.ming` | 387 | CSV → 真 .xlsx | 可用,自举 #20 |
+
+已验证能力:goto / waitFor / waitGone / click / fill / type / press / hover / select / scroll /
+extract / screenshot / pdf / eval / expectText / dialog / frame / listen / waitApi / dumpApi /
+paginate / scrollLoad / cookies save+load / `--profile` / `--out` / `--serve` / 重试+退避 / 分批 spawn_all。
+
+---
+
+## 2. 可行性评估 / Feasibility assessment
+
+### 2.1 架构定位(不可变约束)
+
+```
+Ming(编排)  ── proc.exec ──▶  CDP 驱动(Node)  ──WebSocket──▶  Chrome
+```
+
+三条硬约束决定了架构形状,任何"简化"尝试都会失败:
+
+1. **Ming 无 `async/await`** → 异步边界只能在进程边界。并发靠 `std.sync.spawn_all`,
+   单进程内的 Promise 并发对 Ming 不可见。**结论:架构正确,不改造。**
+2. **Ming 无 WebSocket / DOM** → CDP 必须外置。**结论:驱动用 Node 属必然,非偏好。**
+3. **污点代数禁止「文件内容 → 干净字节」** → `.xlsx`(WASM/二进制容器)必须按单元格
+   走 `转义 → 规整 → sanitize_cli_path`,无法整块搬运。
+   **结论:xlsx 只能做"值级别"转换,不能做"字节级别"透传。这是设计边界,登记不修。**
+
+### 2.2 逐项可行性
+
+| 能力项 | 判定 | 依据 / 限制 |
+|---|---|---|
+| 翻页(`paginate`) | ✅ 已交付 | 靠"按钮消失"判停;依赖选择器稳定 |
+| 无限滚动(`scrollLoad`) | ⚠️ 受限 | 靠"高度增长 + 新接口"判停;**虚拟滚动页(高度不变)会误停** |
+| 并发(`spawn_all`) | ✅ 已交付 | 每任务一个 Chrome;chunk 已自适应 |
+| 登录态 | ⚠️ 部分 | `cookies save/load` 确定性可用;`--profile` 在 Windows headless 下 cookie 不落盘(实测) |
+| 接口直取(`waitApi`) | ✅ 已交付 | 消费语义已修(不重复拿第一页) |
+| 失败隔离 | ✅ 已交付 | 失败进 `retry.txt`,行数守恒 |
+| CSV → xlsx | ⚠️ 受限 | 全字符串(无数字类型)、无样式、无列宽;受 2.1-③ 约束 |
+| 可观测性 | ⚠️ 缺 | 无 `fetched_at`、失败原因是裸串、`retry.txt` 不带原因 |
+
+### 2.3 风险登记 / Risk register
+
+| # | 风险 | 影响 | 处置 |
+|---|---|---|---|
+| R1 | 虚拟滚动页判停误判 | 采集中断,静默少数据 | T1:改为「接口计数」为主信号 |
+| R2 | 失败不可归因 | 无法分流重试 | T3:CSV 加 `error` 列,`retry.txt` 带原因 |
+| R3 | xlsx 数字当文本 | Excel 无法聚合 | T2:`is_number` 判定 + 数值单元格 |
+| R4 | 无时间戳 | 无法做"补最近 N 天" | T3:`fetched_at` |
+| R5 | 驱动 1492 行单文件 | 维护成本 | 本迭代不拆(拆分会破坏 `proc.exec` 单文件契约),登记 |
+| R6 | 并发下端口/磁盘竞争 | 偶发 EADDRINUSE | 已用 `--serve-port 0` 规避;T1 补断言 |
+
+---
+
+## 3. 迭代目标 / Goals (v1.15.0)
+
+**G1** 无限滚动不再依赖高度增长,虚拟滚动页也能正确判停。
+**G2** xlsx 能产出可聚合的数值列 + 基本样式(表头加粗/列宽)。
+**G3** 采集结果可归因:每行带 `fetched_at` 与失败原因;`retry.txt` 带原因。
+**G4** 有一份能力与边界的权威文档,后续改动以此为据。
+
+非目标(本迭代不做,登记):驱动拆模块、`--profile` cookie 落盘修复、xlsx 多表/公式、虚拟滚动 DOM 模拟。
+
+---
+
+## 4. 任务分解 / Work breakdown
+
+每个任务含:**范围(文件所有权)**、**验收标准**、**不可触碰面**。
+
+### T1 — 驱动:滚动判停改为主看接口计数
+- **文件所有权**:`examples/browser_auto_cdp.mjs`(独占)
+- **改动**:
+  1. `infiniteScroll` 的停止条件改为「连续 N 轮接口计数不增」优先;高度只作辅证;
+  2. 新增 `--scroll-idle-rounds`(默认 2),连续空轮才停;
+  3. `--serve` 启动失败时输出明确错误码(不静默);
+  4. 保持既有 25 个动作签名不变(向后兼容锚)。
+- **验收**:
+  - `node --check` 通过;
+  - 现有 `examples/browser_auto.ming` 与 `browser_auto_batch.ming` 均 PASS;
+  - 滚动演示从 `scrollItems=18` 不回退;
+  - 新增一轮"无新数据即停"的日志证据。
+
+### T2 — xlsx:数值列 + 表头加粗 + 列宽
+- **文件所有权**:`tools/csv2xlsx.ming`(独占)
+- **改动**:
+  1. 单元格值能解析为整数/小数(且无前导零、非空)→ 写 `<c><v>..</v></c>`(数值型);
+  2. 新增 `xl/styles.xml`(fonts/fills/borders/cellXfs),表头走 bold 样式;
+  3. 新增 `xl/worksheets/sheet1.xml` 的 `<cols>`(按内容长度估宽);
+  4. `[Content_Types].xml` / `xl/_rels/workbook.xml.rels` 同步加 styles 关系。
+- **验收**:
+  - ZIP 可被 `System.IO.Compression.ZipFile` 打开,5+1 个条目齐全;
+  - `sheet1.xml` 与 `styles.xml` 均 XML 合法;
+  - 数字列在 XML 中**没有** `t="inlineStr"`,而是 `<v>`;
+  - 文本列仍为 `inlineStr`,中文/引号/换行不损坏。
+
+### T3 — 编排:可观测性(`fetched_at` + 失败原因)
+- **文件所有权**:`examples/browser_auto_batch.ming`(独占)
+- **改动**:
+  1. CSV 增加 `fetched_at`(本地时间 `YYYY-MM-DD HH:MM:SS`)与 `error`(失败原因,取驱动 stderr 首行,截断 120 字符);
+  2. `retry.txt` 每行 `<目标>\t<原因>`,`RETRY_ONLY` 读取时只取第一列(向后兼容旧文件);
+  3. 并发下同一秒的时间戳可重复,不做唯一性假设。
+- **验收**:
+  - 正常跑:CSV 每行有 `fetched_at`,`error` 为空;
+  - 制造失败:对应行 `error` 非空,`retry.txt` 该行带原因;
+  - `RETRY_ONLY` 读带原因的 retry.txt 仍只跑目标、不把原因当 URL;
+  - `ming check` / `ming fmt --check` 通过。
+
+### T4 — 文档:能力与边界权威说明
+- **文件所有权**:`docs/browser-automation.md`(新建,独占)+ `GUIDE.md` 单条链接
+- **改动**:写清架构三条约束、25 个动作表、4 个编排脚本形态、已知边界(虚拟滚动/平台 cookie/污点限制)、
+  故障排查表。
+- **验收**:文档内所有命令可复制执行;边界与代码注释一致(不出现"支持但实际不支持")。
+
+---
+
+## 5. 执行编排 / Orchestration
+
+### 5.1 并行判定(架构决策)
+
+**判定标准 = 文件所有权是否相交。**
+
+| 轮次 | 任务 | 文件 | 可并行? |
+|---|---|---|---|
+| Wave A | T1 / T2 | 驱动.mjs / csv2xlsx.ming | ✅ 不相交 |
+| Wave B | T3 / T4 | batch.ming / docs.md | ✅ 不相交 |
+
+另有两条**禁止并行**的理由(即使文件不相交):
+- 两个 agent 同时跑浏览器会抢占端口与 GPU(已在驱动用随机端口缓解,但审查阶段需要稳定输出);
+- 同一时刻只允许一个 agent 执行 `ming fmt --write`,否则互相覆盖。
+
+### 5.2 单任务流水线
+
+```
+implementer ──▶ reviewer(独立上下文) ──▶ [有问题] fixer ──▶ reviewer 复核
+                     │
+                     └─[无问题]──▶ 记账 → 下一任务
+```
+
+- **implementer**:只改自己名下的文件;完成后必须给出「改动点 + 自验命令 + 输出摘要」。
+- **reviewer**:独立上下文,只看 diff 与验收标准;**必须逐条答复**:
+  `T<n>-A1..A4: PASS/FAIL + 证据`、`BLOCKER/MAJOR/MINOR` 清单、`结论:APPROVE / REQUEST_CHANGES`。
+- **fixer**:仅修 reviewer 指出的项;不得顺手重构(防止审查漂移)。
+- **上限**:同一任务最多 2 轮 review-fix,超限则登记为已知问题并继续(避免无限循环)。
+
+### 5.3 提交与发版
+
+- 每个 Wave 结束、审查通过后提交一次(原子提交,消息含任务号与验收证据)。
+- 全部完成后:v1.15.0 发版
+  - `package.json` / `bin/ming.js` VERSION / GUIDE 修订记录 三处同步;
+  - README 路线图 + 本 plan 状态更新;
+  - 提交信息 `Ming v1.15.0 — 无头浏览器工具链:滚动判停改接口计数 + xlsx 数值列与样式 + 采集可观测性 + 权威文档`。
+
+---
+
+## 6. 验收总表 / Definition of Done
+
+| 项 | 判据 |
+|---|---|
+| 代码 | `ming check` × 4 = 0;`ming fmt --check` × 3 = 0;`node --check` 驱动 = 0 |
+| 行为 | 单页 19 步 PASS;批量 4 目标 PASS;滚动 `scrollItems ≥ 18` |
+| 产物 | xlsx 可解压、XML 合法、数字列是 `<v>` |
+| 文档 | `docs/browser-automation.md` 存在,GUIDE 有链接 |
+| 审查 | 每个任务的 reviewer 结论为 APPROVE,或 FAIL 项已登记 |
+| 版本 | 三处版本号一致 = 1.15.0 |
+
+---
+
+## 7. 回滚 / Rollback
+
+任一 Wave 审查出现 BLOCKER 且 2 轮修不掉 → `git revert` 该 Wave 的提交,任务降级为已知问题登记,
+继续下一 Wave(不阻塞整体发版,但发版说明必须如实写明降级项)。

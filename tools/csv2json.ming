@@ -1,0 +1,240 @@
+// tools/csv2json.ming —— CSV 转 JSON / Excel(SpreadsheetML)
+//
+// 为什么用 Ming 写:批量采集(见 examples/browser_auto_batch.ming)产出 CSV,
+// 下一步总要转成程序好读(JSON)或人好看(Excel)。这条链路不该引入 Python/Node 依赖。
+//
+// 出口格式 / Output formats(按输出文件后缀自动选择):
+//   .json  —— JSON 数组,表头行作为字段名
+//   .xml   —— Excel 2003 SpreadsheetML(纯文本,Excel/WPS 直接双击打开)
+//
+// 口径 / Semantics:
+//   - RFC 4180:双引号包裹字段、内部引号写作 ""、字段内可含逗号与换行
+//   - CRLF / LF 都接受;CR 一律当分隔符吃掉
+//   - 表头行不写进 JSON 数组,而是作为每个对象的键
+//   - 列数不齐的行按缺失补空串(不丢行,不静默截断)
+//
+// 用法 / Usage:
+//   node bin/ming.js run tools/csv2json.ming -- <in.csv> [out.json|out.xml]
+//   node bin/ming.js tools csv2json <in.csv> [out.json|out.xml]
+//
+// 纪律 / Discipline:错误走 stderr、失败退出 1(与 tools/ 其余工具一致)
+use std.fs;
+
+// ============================================================================
+// CSV 解析 / parse RFC 4180
+// ============================================================================
+/// 把整份 CSV 切成「行 → 字段」两层。全程在污点上做(文件内容不可信)。
+/// Splits the whole CSV into rows of fields, staying on the tainted side.
+fn parse_csv(text: Untrusted[str]) -> Vec[Vec[Untrusted[str]]] {
+    let cs: Vec[Untrusted[str]] = text.chars();
+    let n: i64 = cs.len();
+
+    let mut rows: Vec[Vec[Untrusted[str]]] = [];
+    let mut row: Vec[Untrusted[str]] = [];
+    let mut field: Untrusted[str] = std.unstr.mark("");
+    let mut in_quotes: bool = false;
+    let mut i: i64 = 0;
+
+    while i < n {
+        let ch: Untrusted[str] = cs.get(i).unwrap();
+
+        if in_quotes {
+            if ch.starts_with("\"") {
+
+                // "" 是一个转义引号,单个 " 是结束引号
+                // A doubled quote is an escaped quote; a lone one closes the field.
+                let mut doubled: bool = false;
+                if i + 1 < n {
+                    if cs.get(i + 1).unwrap().starts_with("\"") {
+                        doubled = true;
+                    }
+                }
+                if doubled {
+                    field = field + "\"";
+                    i += 2;} else {
+
+                    in_quotes = false;
+                    i += 1;
+                }} else {
+
+                field = field + ch;
+                i += 1;
+            }} else {
+
+            if ch.starts_with("\"") {
+                in_quotes = true;
+                i += 1;} else if ch.starts_with(",") {
+
+                row.push(field);
+                field = std.unstr.mark("");
+                i += 1;} else if ch.starts_with("\n") {
+
+                row.push(field);
+                rows.push(row);
+                row = [];
+                field = std.unstr.mark("");
+                i += 1;} else if ch.starts_with("\r") {
+
+                i += 1;} else {
+
+                field = field + ch;
+                i += 1;
+            }
+        }
+    }
+
+    // 末行没有换行时也要收 / keep the trailing row when the file has no final newline
+    if field.char_len() > 0 || row.len() > 0 {
+        row.push(field);
+        rows.push(row);
+    }
+    return rows;
+}
+
+// ============================================================================
+// 转义 / escaping
+// ============================================================================
+/// JSON 字符串转义(顺序要紧:反斜杠必须最先处理)
+fn json_escape(v: Untrusted[str]) -> Untrusted[str] {
+    let a: Untrusted[str] = v.replace("\\", "\\\\");
+    let b: Untrusted[str] = a.replace("\"", "\\\"");
+    let c: Untrusted[str] = b.replace("\n", "\\n");
+    let d: Untrusted[str] = c.replace("\r", "\\r");
+    let e: Untrusted[str] = d.replace("\t", "\\t");
+    return e;
+}
+
+/// XML 文本转义(& 必须最先处理)
+fn xml_escape(v: Untrusted[str]) -> Untrusted[str] {
+    let a: Untrusted[str] = v.replace("&", "&amp;");
+    let b: Untrusted[str] = a.replace("<", "&lt;");
+    let c: Untrusted[str] = b.replace(">", "&gt;");
+    let d: Untrusted[str] = c.replace("\"", "&quot;");
+    return d;
+}
+
+/// 取第 c 列;列数不齐时补空串 / pad missing columns with an empty string
+fn cell_at(row: Vec[Untrusted[str]], c: i64) -> Untrusted[str] {
+    match row.get(c) {
+        Some(v) => {
+            return v;
+        },
+        None => {
+            return std.unstr.mark("");
+        },
+    }
+}
+
+// ============================================================================
+// 输出 / emit
+// ============================================================================
+fn to_json(rows: Vec[Vec[Untrusted[str]]]) -> Untrusted[str] {
+    let mut out: Untrusted[str] = std.unstr.mark("[");
+    let width: i64 = rows.get(0).unwrap().len();
+
+    let mut r: i64 = 1;
+    while r < rows.len() {
+        let row: Vec[Untrusted[str]] = rows.get(r).unwrap();
+        if r > 1 {
+            out = out + ",";
+        }
+        out = out + "\n  {";
+        let mut c: i64 = 0;
+        while c < width {
+            if c > 0 {
+                out = out + ",";
+            }
+            let key: Untrusted[str] = cell_at(rows.get(0).unwrap(), c);
+            let val: Untrusted[str] = cell_at(row, c);
+            out = out + "\"" + json_escape(key) + "\":\"" + json_escape(val) + "\"";
+            c += 1;
+        }
+        out = out + "}";
+        r += 1;
+    }
+
+    out = out + "\n]\n";
+    return out;
+}
+
+fn to_xml(rows: Vec[Vec[Untrusted[str]]]) -> Untrusted[str] {
+    let mut out: Untrusted[str] = std.unstr.mark("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n");
+    out = out + "<?mso-application progid=\"Excel.Sheet\"?>\n";
+    out = out + "<Workbook xmlns=\"urn:schemas-microsoft-com:office:spreadsheet\"\n";
+    out = out + " xmlns:ss=\"urn:schemas-microsoft-com:office:spreadsheet\">\n";
+    out = out + "<Worksheet ss:Name=\"Sheet1\">\n<Table>\n";
+
+    let mut r: i64 = 0;
+    while r < rows.len() {
+        out = out + "<Row>";
+        for cell in rows.get(r).unwrap() {
+            out = out + "<Cell><Data ss:Type=\"String\">" + xml_escape(cell) + "</Data></Cell>";
+        }
+        out = out + "</Row>\n";
+        r += 1;
+    }
+
+    out = out + "</Table>\n</Worksheet>\n</Workbook>\n";
+    return out;
+}
+
+// ============================================================================
+// 入口 / main
+// ============================================================================
+fn main(raw_args: Vec[Untrusted[str]]) -> i64 with io, fs {
+
+    // argv 是污点载体:逐个过净化器取净值(校验不改写,拒控制字符)
+    // argv elements are tainted; sanitize each before using it as a path.
+    let mut args: Vec[str] = [];
+    for a in raw_args {
+        match std.unstr.sanitize_cli_path(a) {
+            Ok(p) => {
+                args.push(p);
+            },
+            Err(e) => {
+                eprint("csv2json: " + e);
+                return 1;
+            },
+        }
+    }
+
+    if args.len() == 0 {
+        eprint("用法: node bin/ming.js run tools/csv2json.ming -- <in.csv> [out.json|out.xml]");
+        return 1;
+    }
+
+    let input: str = args[0];
+    let mut output: str = "";
+    if args.len() > 1 {
+        output = args[1];
+    }
+    if output.char_len() == 0 {
+        output = input + ".json";
+    }
+
+    // ---- 读 ----
+    let raw: Untrusted[str] = match std.fs.read_file(input) { Ok(t) => t, Err(e) => { eprint("csv2json: 无法读取 " + input + ": " + e); return 1; } };
+
+    // ---- 解析 ----
+    let rows: Vec[Vec[Untrusted[str]]] = parse_csv(raw);
+    if rows.len() == 0 {
+        eprint("csv2json: " + input + " 没有任何数据行");
+        return 1;
+    }
+
+    let width: i64 = rows.get(0).unwrap().len();
+    let body: Untrusted[str] = if output.ends_with(".xml") { to_xml(rows) } else { to_json(rows) };
+
+    // ---- 写 ----
+    match std.fs.write_file(output, body) {
+        Ok(_) => {
+        },
+        Err(e) => {
+            eprint("csv2json: 无法写入 " + output + ": " + e);
+            return 1;
+        },
+    }
+
+    eprint("csv2json: " + str(rows.len() - 1) + " 行 × " + str(width) + " 列 → " + output);
+    return 0;
+}

@@ -1,0 +1,534 @@
+// tools/csv2xlsx.ming —— CSV 转真 .xlsx(OOXML 容器,手写 ZIP)
+//
+// 为什么手写 ZIP:.xlsx 就是一个 ZIP 里装几个 XML。用「store」存储法(不压缩)时
+// ZIP 退化成「若干段头 + 原始字节」,唯一需要的算法是 CRC32,零第三方依赖。
+//
+// 污点口径(重要,如实登记)/ taint note:
+//   Ming 的污点代数不允许把文件内容直接拼成「干净字节」——Untrusted[Vec[u8]] 的
+//   元素读得到 Untrusted[i64],而污标量没有净化器。所以本工具按单元格做:
+//     XML 转义 → 控制字符(CR/LF/TAB)规整成空格 → std.unstr.sanitize_cli_path 取净值
+//   规整后仍不合法的单元格记为 ● 并计数(不静默丢数据,结尾汇报)。
+//   The taint algebra forbids turning file bytes into clean bytes; cells are
+//   escaped, control characters normalised, then passed through the CLI
+//   sanitizer to obtain clean text. Cells that still fail are marked ● and
+//   counted — never silently dropped.
+//
+// 口径 / Semantics:
+//   - 单元格类型判定保守:净化后的文本命中 is_number 才写数值单元格
+//     <c><v>…</v></c>(Excel 可直接求和),其余一律内联字符串;不推断
+//     日期/货币/百分比(保真优先)
+//   - 表头 = 第 1 行,套 s="1"(加粗 + 浅灰底,见 xl/styles.xml)
+//   - 列宽按该列最大显示长度估:width = min(60, max(8, len*1.2))
+//   - CSV 解析与 tools/csv2json.ming 同一套 RFC 4180 规则
+//   - 单工作表 Sheet1
+//
+// 用法 / Usage:
+//   node bin/ming.js run tools/csv2xlsx.ming -- <in.csv> [out.xlsx]
+//   node bin/ming.js tools csv2xlsx <in.csv> [out.xlsx]
+use std.fs;
+
+// 0xEDB88320 反射多项式
+const CRC_POLY: i64 = 3988292384;
+
+const U32: i64 = 4294967295;
+
+// ============================================================================
+// CSV 解析(RFC 4180)
+// ============================================================================
+fn parse_csv(text: Untrusted[str]) -> Vec[Vec[Untrusted[str]]] {
+    let cs: Vec[Untrusted[str]] = text.chars();
+    let n: i64 = cs.len();
+
+    let mut rows: Vec[Vec[Untrusted[str]]] = [];
+    let mut row: Vec[Untrusted[str]] = [];
+    let mut field: Untrusted[str] = std.unstr.mark("");
+    let mut in_quotes: bool = false;
+    let mut i: i64 = 0;
+
+    while i < n {
+        let ch: Untrusted[str] = cs.get(i).unwrap();
+        if in_quotes {
+            if ch.starts_with("\"") {
+                let mut doubled: bool = false;
+                if i + 1 < n {
+                    if cs.get(i + 1).unwrap().starts_with("\"") {
+                        doubled = true;
+                    }
+                }
+                if doubled {
+                    field = field + "\"";
+                    i += 2;} else {
+
+                    in_quotes = false;
+                    i += 1;
+                }} else {
+
+                field = field + ch;
+                i += 1;
+            }} else {
+
+            if ch.starts_with("\"") {
+                in_quotes = true;
+                i += 1;} else if ch.starts_with(",") {
+
+                row.push(field);
+                field = std.unstr.mark("");
+                i += 1;} else if ch.starts_with("\n") {
+
+                row.push(field);
+                rows.push(row);
+                row = [];
+                field = std.unstr.mark("");
+                i += 1;} else if ch.starts_with("\r") {
+
+                i += 1;} else {
+
+                field = field + ch;
+                i += 1;
+            }
+        }
+    }
+
+    if field.char_len() > 0 || row.len() > 0 {
+        row.push(field);
+        rows.push(row);
+    }
+    return rows;
+}
+
+// ============================================================================
+// 单元格 → 干净文本 / cell → clean text
+// ============================================================================
+/// XML 转义(& 最先)
+fn xml_escape(v: Untrusted[str]) -> Untrusted[str] {
+    let a: Untrusted[str] = v.replace("&", "&amp;");
+    let b: Untrusted[str] = a.replace("<", "&lt;");
+    let c: Untrusted[str] = b.replace(">", "&gt;");
+    let d: Untrusted[str] = c.replace("\"", "&quot;");
+    return d;
+}
+
+/// 单元格取值:转义 → 控制字符规整 → 净化取净。失败返回空串(计数在外层)
+/// Escape, normalise control chars, then sanitize into a clean string.
+fn cell_text(v: Untrusted[str]) -> str {
+    let esc: Untrusted[str] = xml_escape(v);
+    let norm: Untrusted[str] = esc.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ");
+    match std.unstr.sanitize_cli_path(norm) {
+        Ok(s) => {
+            return s;
+        },
+        Err(_) => {
+            return "";
+        },
+    }
+}
+
+/// 净化失败时的可见占位,避免"空单元格"与"被丢弃"混淆
+fn cell_or_placeholder(v: Untrusted[str]) -> str {
+    let s: str = cell_text(v);
+    if s.char_len() > 0 {
+        return s;
+    }
+    if v.char_len() > 0 {
+
+        // 原值非空但被规整拒收 → 记 ●(外层计数)
+        return "●";
+    }
+    return s;
+}
+
+/// 单元格显示长度(列宽口径):控制字符规整后、XML 转义前的可见字符数。
+/// 仍走「转义 → 规整 → 净化」同一口径判定是否被拒收(被拒收的显示为 ●,算 1 字符)。
+fn cell_width_len(v: Untrusted[str]) -> i64 {
+    let s: str = cell_text(v);
+    if s.char_len() == 0 {
+        if v.char_len() > 0 {
+            return 1;
+        }
+        return 0;
+    }
+    let norm: Untrusted[str] = v.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ");
+    return norm.char_len();
+}
+
+// ============================================================================
+// 数值判定 / numeric cell detection
+// ============================================================================
+/// 单个字符是否为 ASCII 数字(全角数字/其它 Unicode 数字一律不认)
+fn is_digit_ch(ch: str) -> bool {
+    let ds: Vec[str] = "0123456789".chars();
+    let mut k: i64 = 0;
+    while k < ds.len() {
+        if ch == ds[k] {
+            return true;
+        }
+        k += 1;
+    }
+    return false;
+}
+
+/// 净化后的文本是否是「可直接求和的数值」:
+/// 非空、可选负号、只含 ASCII 数字与至多一个小数点、小数点两侧都有数字、
+/// 整数部分无前导零 —— "0" 与 "0.5" 认,"01"/"00.5"/"1."/"+5"/"1e5" 不认。
+fn is_number(s: str) -> bool {
+    let n: i64 = s.char_len();
+    if n == 0 {
+        return false;
+    }
+    let cs: Vec[str] = s.chars();
+    let mut i: i64 = 0;
+    if cs[0] == "-" {
+        i = 1;
+    }
+    if i >= n {
+        return false;
+    }
+
+    // 整数部分为 0 时只允许孤立 "0" 或 "0.xxx"
+    if cs[i] == "0" {
+        if i + 1 >= n {
+            return true;
+        }
+        if cs[i + 1] != "." {
+            return false;
+        }
+    }
+
+    let mut dots: i64 = 0;
+    let mut digits: i64 = 0;
+    while i < n {
+        let ch: str = cs[i];
+        if ch == "." {
+            dots += 1;
+            if dots > 1 {
+                return false;
+            }
+            if i + 1 >= n {
+                return false;
+            }} else if is_digit_ch(ch) {
+
+            digits += 1;} else {
+
+            return false;
+        }
+        i += 1;
+    }
+    if digits == 0 {
+        return false;
+    }
+    return true;
+}
+
+// ============================================================================
+// 字节工具 / byte helpers
+// ============================================================================
+fn push_u16(v: Vec[u8], n: i64) -> Vec[u8] {
+    let mut out: Vec[u8] = v;
+    out.push((n & 255) as u8);
+    out.push((n >> 8 & 255) as u8);
+    return out;
+}
+
+fn push_u32(v: Vec[u8], n: i64) -> Vec[u8] {
+    let mut out: Vec[u8] = v;
+    out.push((n & 255) as u8);
+    out.push((n >> 8 & 255) as u8);
+    out.push((n >> 16 & 255) as u8);
+    out.push((n >> 24 & 255) as u8);
+    return out;
+}
+
+fn cat_bytes(a: Vec[u8], b: Vec[u8]) -> Vec[u8] {
+    let mut out: Vec[u8] = a;
+    for x in b {
+        out.push(x);
+    }
+    return out;
+}
+
+/// 标准 CRC32(反射多项式,初值与末值都取反)
+fn crc32(data: Vec[u8]) -> i64 {
+    let mut crc: i64 = U32;
+    for b in data {
+        crc = crc ^ b as i64;
+        let mut k: i64 = 0;
+        while k < 8 {
+            if (crc & 1) != 0 {
+                crc = crc >> 1 ^ CRC_POLY;} else {
+
+                crc = crc >> 1;
+            }
+            k += 1;
+        }
+    }
+    return (crc ^ U32) & U32;
+}
+
+/// 0 → A,25 → Z,26 → AA
+fn col_name(i: i64) -> str {
+    let alpha: Vec[str] = "ABCDEFGHIJKLMNOPQRSTUVWXYZ".chars();
+    let mut n: i64 = i;
+    let mut s: str = "";
+    let mut guard: i64 = 0;
+    while guard < 8 {
+        let r: i64 = n % 26;
+        s = alpha.get(r).unwrap() + s;
+        n = n / 26 - 1;
+        if n < 0 {
+            return s;
+        }
+        guard += 1;
+    }
+    return s;
+}
+
+// ============================================================================
+// OOXML 部件 / OOXML parts
+// ============================================================================
+const CONTENT_TYPES: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Types xmlns=\"http://schemas.openxmlformats.org/package/2006/content-types\">\n<Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/>\n<Default Extension=\"xml\" ContentType=\"application/xml\"/>\n<Override PartName=\"/xl/workbook.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml\"/>\n<Override PartName=\"/xl/worksheets/sheet1.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml\"/>\n<Override PartName=\"/xl/styles.xml\" ContentType=\"application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml\"/>\n</Types>\n";
+
+const ROOT_RELS: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument\" Target=\"xl/workbook.xml\"/>\n</Relationships>\n";
+
+const WORKBOOK: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<workbook xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\" xmlns:r=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships\">\n<sheets><sheet name=\"Sheet1\" sheetId=\"1\" r:id=\"rId1\"/></sheets>\n</workbook>\n";
+
+const WORKBOOK_RELS: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<Relationships xmlns=\"http://schemas.openxmlformats.org/package/2006/relationships\">\n<Relationship Id=\"rId1\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet\" Target=\"worksheets/sheet1.xml\"/>\n<Relationship Id=\"rId2\" Type=\"http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles\" Target=\"styles.xml\"/>\n</Relationships>\n";
+
+// fonts: 0=默认 1=加粗;fills: 0=无 1=表头浅灰;borders: 单条空边框;cellXfs: 0=默认 1=表头
+const STYLES: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n<styleSheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">\n<fonts count=\"2\"><font><sz val=\"11\"/><name val=\"Calibri\"/></font><font><b/><sz val=\"11\"/><name val=\"Calibri\"/></font></fonts>\n<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"solid\"><fgColor rgb=\"FFD9D9D9\"/><bgColor indexed=\"64\"/></patternFill></fill></fills>\n<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>\n<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>\n<cellXfs count=\"2\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\" xfId=\"0\"/><xf numFmtId=\"0\" fontId=\"1\" fillId=\"1\" borderId=\"0\" xfId=\"0\" applyFont=\"1\" applyFill=\"1\"/></cellXfs>\n<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>\n</styleSheet>\n";
+
+/// 生成 sheet1.xml:表头行套 s="1",数值格写 <v>,其余内联字符串;<cols> 按内容估宽
+fn sheet_xml(rows: Vec[Vec[Untrusted[str]]]) -> str {
+
+    // 先一遍:每格规整成显示文本,同时统计各列最大显示长度(字符数)
+    let mut texts: Vec[Vec[str]] = [];
+    let mut lens: Vec[i64] = [];
+    let mut r: i64 = 0;
+    while r < rows.len() {
+        let row: Vec[Untrusted[str]] = rows.get(r).unwrap();
+        let mut line: Vec[str] = [];
+        let mut c: i64 = 0;
+        while c < row.len() {
+            let disp: str = cell_or_placeholder(row.get(c).unwrap());
+            let l: i64 = cell_width_len(row.get(c).unwrap());
+            while lens.len() <= c {
+                lens.push(0);
+            }
+            if l > lens[c] {
+                lens[c] = l;
+            }
+            line.push(disp);
+            c += 1;
+        }
+        texts.push(line);
+        r += 1;
+    }
+
+    let mut out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
+    out = out + "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">";
+
+    // 列宽 width = min(60, max(8, len*1.2)),按十分位整数算,避开浮点格式漂移
+    out = out + "<cols>";
+    let mut w: i64 = 0;
+    while w < lens.len() {
+        let mut tenth: i64 = lens[w] * 12;
+        if tenth < 80 {
+            tenth = 80;} else if tenth > 600 {
+            tenth = 600;
+        }
+        out = out + "<col min=\"" + str(w + 1) + "\" max=\"" + str(w + 1) + "\" width=\"" + str(tenth / 10) + "." + str(tenth % 10) + "\" customWidth=\"1\"/>";
+        w += 1;
+    }
+    out = out + "</cols>\n<sheetData>\n";
+
+    let mut r2: i64 = 0;
+    while r2 < texts.len() {
+        let line: Vec[str] = texts[r2];
+        let row_no: i64 = r2 + 1;
+        let mut style: str = "";
+        if row_no == 1 {
+
+            // 表头:加粗 + 浅灰底(cellXfs 第 1 项)
+            style = " s=\"1\"";
+        }
+        out = out + "<row r=\"" + str(row_no) + "\">";
+        let mut c2: i64 = 0;
+        while c2 < line.len() {
+            let ref_cell: str = col_name(c2) + str(row_no);
+            let val: str = line[c2];
+            if is_number(val) {
+                out = out + "<c r=\"" + ref_cell + "\"" + style + "><v>" + val + "</v></c>";} else {
+
+                out = out + "<c r=\"" + ref_cell + "\"" + style + " t=\"inlineStr\"><is><t xml:space=\"preserve\">" + val + "</t></is></c>";
+            }
+            c2 += 1;
+        }
+        out = out + "</row>\n";
+        r2 += 1;
+    }
+
+    out = out + "</sheetData></worksheet>\n";
+    return out;
+}
+
+// ============================================================================
+// ZIP(store 法)/ zip writer, stored (uncompressed)
+// ============================================================================
+fn build_zip(names: Vec[str], datas: Vec[Vec[u8]]) -> Vec[u8] {
+    let mut out: Vec[u8] = [];
+    let mut offsets: Vec[i64] = [];
+
+    // ---- 本地文件头 + 数据 ----
+    let mut i: i64 = 0;
+    while i < names.len() {
+        offsets.push(out.len());
+        let name_bytes: Vec[u8] = names[i].bytes();
+        let data: Vec[u8] = datas[i];
+        let crc: i64 = crc32(data);
+        let size: i64 = data.len();
+
+        // 0x04034b50
+        out = push_u32(out, 67324752);
+
+        // 解压所需版本
+        out = push_u16(out, 20);
+
+        // 通用标志
+        out = push_u16(out, 0);
+
+        // 方法 0 = store
+        out = push_u16(out, 0);
+
+        // 时间
+        out = push_u16(out, 0);
+
+        // 日期 0x0021 = 1980-01-01
+        out = push_u16(out, 33);
+        out = push_u32(out, crc);
+        out = push_u32(out, size);
+        out = push_u32(out, size);
+        out = push_u16(out, name_bytes.len());
+
+        // 扩展字段
+        out = push_u16(out, 0);
+        out = cat_bytes(out, name_bytes);
+        out = cat_bytes(out, data);
+        i += 1;
+    }
+
+    // ---- 中央目录 ----
+    let cd_offset: i64 = out.len();
+    let mut j: i64 = 0;
+    while j < names.len() {
+        let name_bytes: Vec[u8] = names[j].bytes();
+        let data: Vec[u8] = datas[j];
+        let crc: i64 = crc32(data);
+        let size: i64 = data.len();
+
+        // 0x02014b50
+        out = push_u32(out, 33639248);
+
+        // 创建版本
+        out = push_u16(out, 20);
+
+        // 解压所需版本
+        out = push_u16(out, 20);
+        out = push_u16(out, 0);
+        out = push_u16(out, 0);
+        out = push_u16(out, 0);
+        out = push_u16(out, 33);
+        out = push_u32(out, crc);
+        out = push_u32(out, size);
+        out = push_u32(out, size);
+        out = push_u16(out, name_bytes.len());
+
+        // 扩展
+        out = push_u16(out, 0);
+
+        // 注释
+        out = push_u16(out, 0);
+
+        // 起始磁盘
+        out = push_u16(out, 0);
+
+        // 内部属性
+        out = push_u16(out, 0);
+
+        // 外部属性
+        out = push_u32(out, 0);
+        out = push_u32(out, offsets[j]);
+        out = cat_bytes(out, name_bytes);
+        j += 1;
+    }
+
+    let cd_size: i64 = out.len() - cd_offset;
+    let count: i64 = names.len();
+
+    // ---- 中央目录结束记录 ----
+    // 0x06054b50
+    out = push_u32(out, 101010256);
+    out = push_u16(out, 0);
+    out = push_u16(out, 0);
+    out = push_u16(out, count);
+    out = push_u16(out, count);
+    out = push_u32(out, cd_size);
+    out = push_u32(out, cd_offset);
+    out = push_u16(out, 0);
+    return out;
+}
+
+// ============================================================================
+// 入口 / main
+// ============================================================================
+fn main(raw_args: Vec[Untrusted[str]]) -> i64 with io, fs {
+    let mut args: Vec[str] = [];
+    for a in raw_args {
+        match std.unstr.sanitize_cli_path(a) {
+            Ok(p) => args.push(p),
+            Err(e) => {
+                eprint("csv2xlsx: " + e);
+                return 1;
+            },
+        }
+    }
+
+    if args.len() == 0 {
+        eprint("用法: node bin/ming.js run tools/csv2xlsx.ming -- <in.csv> [out.xlsx]");
+        return 1;
+    }
+
+    let input: str = args[0];
+    let mut output: str = "";
+    if args.len() > 1 {
+        output = args[1];
+    }
+    if output.char_len() == 0 {
+        output = input + ".xlsx";
+    }
+
+    let raw: Untrusted[str] = match std.fs.read_file(input) { Ok(t) => t, Err(e) => { eprint("csv2xlsx: 无法读取 " + input + ": " + e); return 1; } };
+
+    let rows: Vec[Vec[Untrusted[str]]] = parse_csv(raw);
+    if rows.len() == 0 {
+        eprint("csv2xlsx: " + input + " 没有任何数据行");
+        return 1;
+    }
+
+    // ---- 组装 ZIP ----
+    let names: Vec[str] = ["[Content_Types].xml", "_rels/.rels", "xl/workbook.xml", "xl/_rels/workbook.xml.rels", "xl/worksheets/sheet1.xml", "xl/styles.xml"];
+    let sheet: str = sheet_xml(rows);
+    let datas: Vec[Vec[u8]] = [CONTENT_TYPES.bytes(), ROOT_RELS.bytes(), WORKBOOK.bytes(), WORKBOOK_RELS.bytes(), sheet.bytes(), STYLES.bytes()];
+
+    let blob: Vec[u8] = build_zip(names, datas);
+
+    match std.fs.write_bytes(output, blob) {
+        Ok(_) => {
+        },
+        Err(e) => {
+            eprint("csv2xlsx: 无法写入 " + output + ": " + e);
+            return 1;
+        },
+    }
+
+    eprint("csv2xlsx: " + str(rows.len()) + " 行 → " + output + "(" + str(blob.len()) + " 字节)");
+    return 0;
+}

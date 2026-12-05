@@ -1,0 +1,327 @@
+// ============================================================================
+// browser_auto.ming —— 无头浏览器自动化(完整版)/ Headless browser automation
+//
+// 覆盖能力 / Feature coverage:
+//   1. 打开指定网址                      goto
+//   2. 等页面完全加载(含动态 JS 渲染)   goto 内建 readyState + 网络空闲双等待
+//   3. 点击 / 输入 / 滚动 / 等元素        click fill type press scroll waitFor
+//   4. 提取文本 / 属性 / 截图 / PDF       extract screenshot pdf
+//   5. 弹窗 / iframe / 反爬               dialog frame --ua --jitter --proxy
+//   6. 异常处理与重试                     --retries + 指数退避
+//
+// 架构 / Architecture:
+//   Ming(本文件)  = 编排层:配置、动作脚本、进程拉起、结果判定、退出码
+//   驱动(.mjs)    = 浏览器层:CDP 协议、DOM 操作、截图/PDF 落盘
+//
+//   为什么必须拆开:Ming 没有 WebSocket、没有 DOM、也没有 async/await。
+//   异步边界落在进程边界上 —— 驱动内部全是 Promise 并发,但对外是一个同步进程;
+//   Ming 用 proc.exec 等它结束,拿回一行 JSON。这就是"同步语言驱动异步工作"的形态。
+//
+//   Ming has no WebSocket, DOM or async/await. The async boundary sits at the
+//   process boundary: the driver is fully Promise-based inside and synchronous
+//   from the outside; Ming waits for it with proc.exec and gets one JSON line.
+//
+// 效果声明 / Effects:
+//   io          print / eprint
+//   fs(...)     只允许读写 .ming-browser/ 下的文件(越界 → M3054 panic, exit 101)
+//   exec(allow) 只允许执行 node(其它命令 → M3057 panic, exit 101)
+//
+// 运行 / Run:
+//   node bin/ming.js run examples/browser_auto.ming
+// ============================================================================
+use std.fs;
+
+use std.json;
+
+use std.proc;
+
+// ============================================================================
+// 配置 / Configuration —— 改这里就够了 / this is the only block you need to edit
+// ============================================================================
+// --- 目标 / target ---------------------------------------------------------
+// true  = 跑自带演示页(离线,可复现);false = 跑 TARGET_URL 指向的真实站点。
+// true runs the bundled offline demo page; false hits TARGET_URL.
+const USE_LOCAL_PAGE: bool = true;
+
+const TARGET_URL: str = "https://example.com";
+
+// --- 启动参数 / launch options ---------------------------------------------
+// 无头模式;false 会弹出真实窗口便于调试
+const HEADLESS: bool = true;
+
+// chrome | edge
+const BROWSER: str = "chrome";
+
+const VIEW_W: i64 = 1440;
+
+const VIEW_H: i64 = 900;
+
+// 单步超时(毫秒)/ per-action timeout
+const TIMEOUT: i64 = 30000;
+
+// 导航+网络空闲超时 / navigation budget
+const NAV_TIMEOUT: i64 = 45000;
+
+// 整体重试次数 / whole-plan retries
+const RETRIES: i64 = 3;
+
+// 退避基数(第 n 次重试等 n×base)
+const BACKOFF: i64 = 2000;
+
+// 每步人为放慢(毫秒),调试用
+const SLOW_MO: i64 = 0;
+
+// --- 反爬 / anti-bot -------------------------------------------------------
+// "random" 或固定 UA 字符串
+const UA: str = "random";
+
+// 语言,影响 Accept-Language
+const LOCALE: str = "zh-CN";
+
+// 时区,影响 Date 指纹
+const TIMEZONE: str = "Asia/Shanghai";
+
+// 例 "http://user:pass@127.0.0.1:7890";空=直连
+const PROXY: str = "";
+
+// 拦截的资源类型,加速加载;空=不拦
+const BLOCK: str = "image,media,font";
+
+// 每步随机延时区间(毫秒)
+const JITTER: str = "200,900";
+
+// --- 选择器 / selectors ----------------------------------------------------
+// 主按钮
+const CLICK_SEL: str = "#go";
+
+// 输入框
+const INPUT_SEL: str = "#q";
+
+// 结果容器
+const EXTRACT_SEL: str = "#list";
+
+// 动态渲染才出现的元素
+const WAIT_SEL: str = "#delayed";
+
+// iframe
+const IFRAME_SEL: str = "#inner-frame";
+
+// iframe 内部元素
+const IFRAME_TEXT_SEL: str = "#inner-body";
+
+// --- 产物 / artifacts ------------------------------------------------------
+const OUT_DIR: str = ".ming-browser";
+
+const DRIVER: str = "examples/browser_auto_cdp.mjs";
+
+const PAGE: str = ".ming-browser/page.html";
+
+const PLAN: str = ".ming-browser/plan.txt";
+
+const SHOT: str = ".ming-browser/shot.png";
+
+const PDF: str = ".ming-browser/page.pdf";
+
+const RESULT_JSON: str = ".ming-browser/result.json";
+
+// --- 演示页 / demo page ----------------------------------------------------
+// 一个按钮、一个输入框、一个延迟渲染的段落、一个 iframe、一个 Cookie 弹窗。
+// HTML 属性统一用单引号,避免和 Ming 的双引号字符串打架。
+const DEMO_HTML: str = "<!doctype html>\n<html lang='zh'>\n<head>\n<meta charset='utf-8'>\n<title>Ming 无头浏览器演示</title>\n<style>\nbody { font-family: sans-serif; padding: 24px; }\n#cookie-banner { position: fixed; bottom: 0; left: 0; right: 0; background: #222; color: #fff; padding: 12px; }\n#list li { padding: 4px 0; }\n.spacer { height: 1600px; }\n</style>\n</head>\n<body>\n<div id='cookie-banner'><span>本站使用 Cookie。</span><button id='accept-cookie'>接受</button></div>\n<h1 id='title'>Ming 无头浏览器演示</h1>\n<input id='q' placeholder='输入关键词' />\n<button id='go'>搜索</button>\n<button id='alert-btn'>弹个窗</button>\n<ul id='list'></ul>\n<div id='delayed-slot'></div>\n<iframe id='inner-frame' width='600' height='160'></iframe>\n<div class='spacer'>滚动区</div>\n<div id='bottom-marker'>到底了</div>\n<script>\ndocument.getElementById('accept-cookie').addEventListener('click', function () {\n  document.getElementById('cookie-banner').remove();\n});\ndocument.getElementById('go').addEventListener('click', function () {\n  var q = document.getElementById('q').value;\n  var ul = document.getElementById('list');\n  ['结果A', '结果B', '结果C'].forEach(function (it) {\n    var li = document.createElement('li');\n    li.textContent = q + ' - ' + it;\n    li.dataset.src = 'demo';\n    ul.appendChild(li);\n  });\n});\ndocument.getElementById('alert-btn').addEventListener('click', function () { alert('你好'); });\nsetTimeout(function () {\n  document.getElementById('delayed-slot').innerHTML = '<p id=delayed>延迟渲染完成</p>';\n}, 1200);\nvar f = document.getElementById('inner-frame');\nvar d = f.contentDocument;\nd.open();\nd.write('<h2 id=inner-title>iframe 内部</h2><p id=inner-body>iframe 里的文本</p>');\nd.close();\n</script>\n</body>\n</html>\n";
+
+// ============================================================================
+// 动作脚本生成 / build the action script
+//   返回逐行 DSL,驱动按行执行。纯函数,无效果,方便单测。
+//   Returns the line-based DSL the driver executes. Pure, no effects.
+// ============================================================================
+fn build_plan() -> Vec[str] {
+    let mut out: Vec[str] = [];
+
+    // --- 1) 打开 + 等加载 ---
+    // 本地页给相对路径,驱动会转成 file:// 绝对 URL;真实站点给完整 URL。
+    if USE_LOCAL_PAGE {
+        out.push("goto " + PAGE);
+    }
+    if !USE_LOCAL_PAGE {
+        out.push("goto " + TARGET_URL);
+    }
+
+    // --- 2) 处理 Cookie 弹窗(DOM 层弹窗)---
+    // waitFor → click → waitGone:确认它真的消失了,而不是假装点过。
+    out.push("waitFor #cookie-banner visible");
+    out.push("click #accept-cookie");
+    out.push("waitGone #cookie-banner");
+
+    // --- 3) 输入 + 点击 ---
+    out.push("fill " + INPUT_SEL + " 手机");
+    out.push("click " + CLICK_SEL);
+
+    // 等结果列表的第一项出现(点击触发的异步渲染)
+    out.push("waitFor " + EXTRACT_SEL + " li visible");
+
+    // --- 4) 等动态渲染元素 ---
+    out.push("waitFor " + WAIT_SEL + " visible 5000");
+
+    // --- 5) JS 弹窗(alert/confirm/prompt)---
+    // dialog accept = 自动接受;策略在点击之前设好,避免弹窗卡住后续动作。
+    out.push("dialog accept");
+    out.push("click #alert-btn");
+    out.push("wait 300");
+
+    // --- 6) 滚动到底 ---
+    out.push("scroll bottom");
+
+    // --- 7) 提取:文本 + 属性 ---
+    out.push("extract " + EXTRACT_SEL + " text");
+    out.push("extract " + CLICK_SEL + " attrs");
+
+    // --- 8) iframe:切进去读,再切回主文档 ---
+    out.push("frame " + IFRAME_SEL);
+    out.push("extract " + IFRAME_TEXT_SEL + " text");
+    out.push("frame --main");
+
+    // --- 9) 截图 + PDF ---
+    out.push("screenshot " + SHOT + " full");
+    out.push("pdf " + PDF + " A4");
+
+    return out;
+}
+
+// ============================================================================
+// 主流程 / main
+// ============================================================================
+// 两个 fs 模式取并集:目录本身 + 目录下全部文件。
+fn main() -> i64 with io, fs(".ming-browser"), fs(".ming-browser/"), exec(allow = ["node"]) {
+    print("=== 无头浏览器自动化 / headless browser automation ===");
+
+    // ---- 步骤 0:输出目录 ----
+    if !std.fs.exists(OUT_DIR) {
+        match std.fs.make_dir(OUT_DIR) {
+            Ok(_) => print("[0] 已创建输出目录 / created: " + OUT_DIR),
+            Err(e) => {
+                eprint("[0] 建目录失败 / mkdir failed: " + e);
+                return 1;
+            },
+        }
+    }
+
+    // ---- 步骤 1:本地演示页 ----
+    if USE_LOCAL_PAGE {
+        match std.fs.write_file(PAGE, DEMO_HTML) {
+            Ok(_) => print("[1] 演示页已写入 / demo page written: " + PAGE),
+            Err(e) => {
+                eprint("[1] 写演示页失败 / write failed: " + e);
+                return 1;
+            },
+        }
+    }
+
+    // ---- 步骤 2:生成并落盘动作脚本 ----
+    let plan: Vec[str] = build_plan();
+
+    // 注意用 Vec 的 join("\n") 而不是 std.str.join —— 后者是无分隔符拼接,
+    // 会把所有动作粘成一行。/ Vec.join(sep) inserts the newline; str.join does not.
+    let plan_text: str = plan.join("\n");
+    match std.fs.write_file(PLAN, plan_text) {
+        Ok(_) => print("[2] 动作脚本 / action script: " + str(plan.len()) + " 步 → " + PLAN),
+        Err(e) => {
+            eprint("[2] 写动作脚本失败 / write failed: " + e);
+            return 1;
+        },
+    }
+
+    // ---- 步骤 3:拼装驱动启动参数 ----
+    let mut args: Vec[str] = [DRIVER];
+    args.push("--script");
+    args.push(PLAN);
+    args.push("--headless");
+    args.push(str(HEADLESS));
+    args.push("--browser");
+    args.push(BROWSER);
+    args.push("--width");
+    args.push(str(VIEW_W));
+    args.push("--height");
+    args.push(str(VIEW_H));
+    args.push("--timeout");
+    args.push(str(TIMEOUT));
+    args.push("--nav-timeout");
+    args.push(str(NAV_TIMEOUT));
+    args.push("--retries");
+    args.push(str(RETRIES));
+    args.push("--backoff");
+    args.push(str(BACKOFF));
+    args.push("--slow-mo");
+    args.push(str(SLOW_MO));
+    args.push("--ua");
+    args.push(UA);
+    args.push("--locale");
+    args.push(LOCALE);
+    args.push("--timezone");
+    args.push(TIMEZONE);
+    args.push("--block");
+    args.push(BLOCK);
+    args.push("--jitter");
+    args.push(JITTER);
+
+    // 代理只在配置了才传,空串会让驱动误以为要连 ""。
+    if PROXY.char_len() > 0 {
+        args.push("--proxy");
+        args.push(PROXY);
+    }
+
+    print("[3] 启动驱动 / launching: node " + DRIVER + " (headless=" + str(HEADLESS) + ", browser=" + BROWSER + ")");
+
+    // ---- 步骤 4:执行(重试在驱动内部完成)----
+    // exec 的 cmd/args 是命令注入 sink;这里全部是程序常量,无外部输入流入。
+    let run = std.proc.exec("node", args);
+    let (code, out, err) = match run { Ok(t) => t, Err(e) => { eprint("[4] 驱动启动失败 / failed to spawn: " + e); return 1; } };
+
+    // ---- 步骤 5:落盘原始结果(失败也留证)----
+    let _ = std.fs.write_file(RESULT_JSON, out);
+
+    if code != 0 {
+        eprint("[5] 驱动退出码 / driver exit code: " + str(code));
+        eprint(err);
+    }
+
+    // ---- 步骤 6:解析结果 ----
+    // out 是 Untrusted[str](子进程输出 = 外部内容);json.parse 产出 Untrusted[Json],
+    // 这里只读布尔/数值这类净投影,不做字符串洗白。
+    let doc = match std.json.parse(out.trim()) { Ok(j) => j, Err(e) => { eprint("[6] 结果不是合法 JSON / not valid JSON: " + e); print(out); return 1; } };
+
+    let ok = doc.get("ok").unwrap().as_bool().unwrap_or(false);
+    let attempts = doc.get("attempts").unwrap().as_num().unwrap_or(0.0) as i64;
+    let step_count = doc.get("stepCount").unwrap().as_num().unwrap_or(0.0) as i64;
+    let error_count = doc.get("errorCount").unwrap().as_num().unwrap_or(0.0) as i64;
+
+    print("");
+    print("=== 结果 / result ===");
+    print("  整体成功 / ok        : " + str(ok));
+    print("  尝试次数 / attempts  : " + str(attempts));
+    print("  完成步数 / steps     : " + str(step_count));
+    print("  页面异常 / js errors : " + str(error_count));
+
+    // ---- 步骤 7:校验产物真的落盘了 ----
+    let shot_ok: bool = std.fs.exists(SHOT);
+    let pdf_ok: bool = std.fs.exists(PDF);
+    print("  截图 / screenshot    : " + str(shot_ok) + "  " + SHOT);
+    print("  PDF                  : " + str(pdf_ok) + "  " + PDF);
+
+    print("");
+    print("=== 驱动原始输出 / raw driver output ===");
+
+    // 里面含每一步的 op / ok / ms / result(提取到的文本、属性、iframe 内容都在)
+    print(out);
+
+    // ---- 步骤 8:判定 ----
+    // 四关:整体成功 + 全部步骤完成 + 两个产物都在。
+    if ok && step_count == plan.len() && shot_ok && pdf_ok {
+        print("");
+        print("PASS —— 打开 / 等待 / 点击 / 输入 / 滚动 / 弹窗 / iframe / 提取 / 截图 / PDF 全部成功");
+        return 0;
+    }
+
+    eprint("");
+    eprint("FAIL —— 有环节没达成,见上方字段 / some stage failed");
+    return 1;
+}

@@ -23,3 +23,6 @@ tests/.par-child-*
 # 示例运行自建目录(fs_effect_demo*.ming 授权内 make_dir 自举;fixture 无存在必要,
 # 删除后 run 时重建——demo_data 目录不入库,复核 m3 处置)
 demo_data/
+
+# browser_auto.ming runtime artifacts (page.html / shot.png / result.json)
+.ming-browser/
