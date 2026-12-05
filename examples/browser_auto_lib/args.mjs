@@ -22,13 +22,25 @@ import path from 'node:path';
 // 0. 通用小工具 / helpers
 // ---------------------------------------------------------------------------
 
+/** @param {number} ms @returns {Promise<void>} */
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-/** 闭区间随机整数 / random int in [min, max] */
+/**
+ * 闭区间随机整数 / random int in [min, max]
+ * @param {number} min
+ * @param {number} max
+ * @returns {number}
+ */
 export const randInt = (min, max) => min + Math.floor(Math.random() * (max - min + 1));
 
-/** 解析 "--key value" / "--key=value" / 布尔开关 */
+/**
+ * 解析 "--key value" / "--key=value" / 布尔开关
+ * 值可能是字符串,也可能是不带值的 true。
+ * @param {string[]} argv
+ * @returns {Record<string, string | boolean>}
+ */
 export function parseArgs(argv) {
+  /** @type {Record<string, string | boolean>} */
   const out = {};
   for (let i = 2; i < argv.length; i++) {
     const a = argv[i];
@@ -53,7 +65,12 @@ export function parseArgs(argv) {
   return out;
 }
 
-/** 字符串 → 布尔 / "false" 也要被正确识别 */
+/**
+ * 字符串 → 布尔 / "false" 也要被正确识别
+ * @param {unknown} v
+ * @param {boolean} [dflt]
+ * @returns {boolean}
+ */
 export function toBool(v, dflt = false) {
   if (v === undefined || v === null) return dflt;
   if (typeof v === 'boolean') return v;
@@ -61,6 +78,11 @@ export function toBool(v, dflt = false) {
   return !(s === 'false' || s === '0' || s === 'no' || s === 'off');
 }
 
+/**
+ * @param {string | number | boolean | null | undefined} v
+ * @param {number} dflt
+ * @returns {number}
+ */
 export function toInt(v, dflt) {
   // 空串必须回落到默认值:Number('') === 0,会把"没给超时"变成"超时 0 毫秒"
   // Empty string must fall back: Number('') === 0 would turn "no timeout given"
@@ -70,7 +92,11 @@ export function toInt(v, dflt) {
   return Number.isFinite(n) ? Math.trunc(n) : dflt;
 }
 
-/** 本地路径 → file:// URL(Windows 反斜杠转正斜杠) */
+/**
+ * 本地路径 → file:// URL(Windows 反斜杠转正斜杠)
+ * @param {string} p
+ * @returns {string}
+ */
 export function toFileUrl(p) {
   const abs = path.resolve(p);
   let u = abs.replace(/\\/g, '/');
@@ -78,7 +104,12 @@ export function toFileUrl(p) {
   return 'file://' + encodeURI(u);
 }
 
-/** 多行消息压成一行(取根因用)/ flatten a message to a single readable line */
+/**
+ * 多行消息压成一行(取根因用)/ flatten a message to a single readable line
+ * @param {unknown} msg
+ * @param {number} [max]
+ * @returns {string}
+ */
 export function oneLine(msg, max = 400) {
   const s = String(msg ?? '').replace(/\s+/g, ' ').trim();
   return s.length > max ? s.slice(0, max) + '…' : s;
@@ -92,9 +123,11 @@ export function oneLine(msg, max = 400) {
 //   process.stderr.write is async on Windows pipes and gets truncated.
 // ---------------------------------------------------------------------------
 
-/** 本进程所有告警(未知 --block 值、拦截未生效等),退出前统一刷出 */
+/** 本进程所有告警(未知 --block 值、拦截未生效等),退出前统一刷出
+ * @type {string[]} */
 const WARNINGS = [];
-/** 已经落过盘的告警行(避免流式刷出后又重复一遍)*/
+/** 已经落过盘的告警行(避免流式刷出后又重复一遍)
+ * @type {Set<string>} */
 const WARNINGS_FLUSHED = new Set();
 /**
  * 一旦有失败尝试,告警改成"立刻落盘"。
@@ -110,12 +143,18 @@ let warnStreaming = false;
  * main() 在第一次失败尝试之后调用(见原 warnStreaming 注释)。
  * Toggle streaming warnings. Import bindings are read-only in ESM, so the
  * entry flips it through this setter instead of assigning the binding.
+ * @param {unknown} v
+ * @returns {void}
  */
 export function setWarnStreaming(v) {
   warnStreaming = !!v;
 }
 
-/** 记录一条告警到 stderr(去重;脱离 opts,便于退出路径统一刷) */
+/**
+ * 记录一条告警到 stderr(去重;脱离 opts,便于退出路径统一刷)
+ * @param {string} msg
+ * @returns {void}
+ */
 export function warn(msg) {
   const line = oneLine(msg, 600);
   if (!WARNINGS.includes(line)) WARNINGS.push(line);
@@ -124,19 +163,29 @@ export function warn(msg) {
   if (warnStreaming) flushWarning(line);
 }
 
-/** 把一条告警同步写到 stderr(每行最多一次)/ emit one warning line once */
+/**
+ * 把一条告警同步写到 stderr(每行最多一次)/ emit one warning line once
+ * @param {string} line
+ * @returns {void}
+ */
 export function flushWarning(line) {
   if (WARNINGS_FLUSHED.has(line)) return;
   WARNINGS_FLUSHED.add(line);
   writeStderrSync('[browser_auto_cdp] 警告 / warning: ' + line);
 }
 
-/** 刷出所有尚未落盘的告警 / flush every warning not yet emitted */
+/** 刷出所有尚未落盘的告警 / flush every warning not yet emitted
+ * @returns {void} */
 export function flushWarnings() {
   for (const w of WARNINGS) flushWarning(w);
 }
 
-/** 同步写 fd / write to a file descriptor synchronously */
+/**
+ * 同步写 fd / write to a file descriptor synchronously
+ * @param {number} fd
+ * @param {string} text
+ * @returns {void}
+ */
 export function writeFdSync(fd, text) {
   const s = text.endsWith('\n') ? text : text + '\n';
   try { fs.writeSync(fd, s); } catch {
@@ -146,5 +195,7 @@ export function writeFdSync(fd, text) {
   }
 }
 
-/** stderr 同步写出(process.stderr.write 的同步形态)/ synchronous stderr line */
+/** stderr 同步写出(process.stderr.write 的同步形态)/ synchronous stderr line
+ * @param {string} line
+ * @returns {void} */
 export const writeStderrSync = (line) => writeFdSync(2, line);

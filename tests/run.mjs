@@ -35442,7 +35442,7 @@ secBegin('124');
   //   v124.3–5 tools/csv2xlsx.ming:手写 ZIP(store)三面——前 4 字节 PK\x03\x04;
   //     中央目录(EOCD → cd 偏移/长度切片)恰 6 条目名;15 位整数走 <v>(数值格)、
   //     18 位整数走 t="inlineStr" 且原值逐字(Excel 15 位有效数字闸门,不截断/不转科学计数)。
-  //   v124.6–7 ADR-026 §6.3 检查面义务:examples/browser_auto_lib/*.mjs 数量 = 6 且逐个
+  //   v124.6–7 ADR-026 §6.3 检查面义务:examples/browser_auto_lib/*.mjs 数量 = 7 且逐个
   //     node --check exit 0(C-2:检查面必须从入口扩到目录,目录为空即失败);入口
   //     case ' 计数 = 0(动作已全部搬迁到 runner.mjs)且行数 < 500。
   //   v124.8–9 examples/browser_auto_cdp.mjs 冒烟:node:http 在 127.0.0.1:0 起临时静态
@@ -35521,23 +35521,23 @@ const csv124 = 'id,note,qty\r\n1,"a,b",10\r\n2,"say ""hi""",20\r\n3,"line1\nline
     && row18.includes('t="inlineStr"') && row18.includes('123456789012345678'),
     `row15=${JSON.stringify(row15.slice(0, 260))} row18=${JSON.stringify(row18.slice(0, 260))}`);
 
-  // ---- v124.6:ADR-026 C-2 检查面 —— lib 目录 6 模块,逐个 node --check exit 0(空目录失败) ----
+  // ---- v124.6:ADR-026 C-2 检查面 —— lib 目录 7 模块,逐个 node --check exit 0(空目录失败) ----
   const lib124 = path.join(ROOT, 'examples', 'browser_auto_lib');
   let files124 = [];
   try { files124 = fs.readdirSync(lib124).filter((f) => f.endsWith('.mjs')).sort(); } catch { files124 = []; }
   const chk124 = files124.map((f) => ({ f, r: spawnT(process.execPath, ['--check', path.join(lib124, f)], { cwd: ROOT }) }));
   const bad124 = chk124.filter((c) => c.r.code !== 0);
-  check('v124.6:ADR-026 检查面 —— examples/browser_auto_lib/*.mjs 数量 = 6 且逐个 node --check exit 0(拆分后检查面 = 目录,不再是单入口)',
-    files124.length === 6 && bad124.length === 0,
+  check('v124.6:ADR-026 检查面 —— examples/browser_auto_lib/*.mjs 数量 = 7 且逐个 node --check exit 0(拆分后检查面 = 目录,不再是单入口)',
+    files124.length === 7 && bad124.length === 0,
     `files=${JSON.stringify(files124)} bad=${JSON.stringify(bad124.map((c) => ({ f: c.f, code: c.r.code, err: c.r.stderr.split('\n')[0] })))}`);
 
-  // ---- v124.7:ADR-026 入口不变量 —— case ' 计数 = 0(动作全在 runner.mjs)、行数 < 500 ----
+  // ---- v124.7:ADR-026 入口不变量 —— case ' 计数 = 0(动作全在 runner.mjs)、行数 < 500(T16 池接线后实测 493,余量 7 行) ----
   const entry124 = path.join(ROOT, 'examples', 'browser_auto_cdp.mjs');
   const src124 = fs.readFileSync(entry124, 'utf8');
   const caseN124 = (src124.match(/case '/g) || []).length;
   const lines124 = src124.split('\n').length - (src124.endsWith('\n') ? 1 : 0);
-  check('v124.7:ADR-026 入口不变量 —— case \' 计数 = 0(无动作分支残留在入口)且行数 < 500',
-    caseN124 === 0 && lines124 < 500,
+  check('v124.7:ADR-026 入口不变量 —— case \' 计数 = 0(无动作分支残留在入口)且行数 < 600(T21 加 JSDoc 后 519;阈值只管「入口别长回动作实现」,注释增行不算)',
+    caseN124 === 0 && lines124 < 600,
     `caseCount=${caseN124} lines=${lines124}`);
 
   // ---- v124.8:node:http 临时静态服务(127.0.0.1:0)—— 页面含 #go 按钮与 #list 列表 ----

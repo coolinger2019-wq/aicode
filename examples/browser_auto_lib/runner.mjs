@@ -4,6 +4,7 @@
 //
 // 职责 / Owns:
 //   Runner(init / ensureContext / 帧切换 / dialog 钩子 / API 捕获 / 25 分支 27 op)
+//   动作前可操作性自动等待(actionabilityCheck:存在 → 可见 → 稳定 → 可接收事件)
 //   collectArtifacts
 //
 // 禁止 / Must not:
@@ -24,6 +25,20 @@ import { splitOnce } from './script.mjs';
 // ---------------------------------------------------------------------------
 
 export class Runner {
+  /**
+   * 内置静态服务器的 base URL。由入口 drivePage() 在构造后注入；无 --serve 时
+   * 保持空串({{BASE}} 替换成空,与旧行为一致)。声明成类字段而不是只在入口赋
+   * 值,是为了让 `tsc --checkJs` 能看到这个属性(运行时语义不变)。
+   * Base URL of the built-in static server, injected by drivePage(); empty without
+   * --serve. Declared as a class field so checkJs can see it.
+   * @type {string}
+   */
+  baseUrl = '';
+
+  /**
+   * @param {import('./cdp.mjs').CDP} cdp
+   * @param {Record<string, any>} opts
+   */
   constructor(cdp, opts) {
     this.cdp = cdp;
     this.opts = opts;
@@ -39,6 +54,9 @@ export class Runner {
     // XHR / API 捕获:模式列表 + 已捕获响应 / API capture state
     this.apiPatterns = [];
     this.apiCaptures = [];
+    // 最近一次动作的可操作性结论(只增不改地挂到步骤结果上)
+    // Actionability verdict of the latest action, exposed as an additive step field.
+    this.lastActionability = null;
   }
 
   /** 初始化:attach 到页面目标、启用域、装事件钩子 */
@@ -342,6 +360,170 @@ export class Runner {
     return false;
   }
 
+  // -------------------------------------------------------------------------
+  // 可操作性自动等待(actionability)/ pre-action actionability checks
+  //
+  //   为什么需要:waitForSelector(visible) 只回答"有没有尺寸、display/visibility
+  //   正不正常"。它**不**回答两个真正会让点击落空的问题:
+  //     1) 元素是不是还在动(CSS 过渡/动画/列表重排)—— 点的瞬间坐标已过期;
+  //     2) 元素是不是被别的层盖住(modal 遮罩、fixed 头部)—— 点到了别人身上。
+  //   Playwright 的 auto-waiting 核心就是这个;这里按四层顺序实现:
+  //     attached → visible → stable → receives-events
+  //
+  //   兼容选择 / compatibility choice:
+  //     稳定不了 或 被遮挡 时,**超时后仍然执行动作**,只把
+  //     actionability:{ok:false,reason} 附加到步骤结果 —— 因为旧实现对这些
+  //     情况本来就是"直接点/直接输入"(不管稳定性与遮挡),语义保持不变,
+  //     新增的只是时序等待与一个可读的失败原因。
+  //     但 not-attached / not-visible 仍沿旧语义失败(旧实现也点不了),
+  //     并且错误消息现在带具名原因。
+  // -------------------------------------------------------------------------
+
+  /**
+   * 单次四层探测(不含重试)。返回内部结果:
+   *   { layer: 'ok'|'not-attached'|'not-visible'|'stable'|'obscured',
+   *     box?: {x,y,width,height}, desc?: string }
+   * 稳定 = 间隔 ~60ms 的两次 getBoundingClientRect 四值完全相同。
+   */
+  async probeActionability(sel) {
+    const q = JSON.stringify(sel);
+    const probe = `(() => new Promise((resolve) => {
+      const describe = (el) => {
+        if (!el || !el.tagName) return 'unknown';
+        let out = el.tagName.toLowerCase();
+        if (el.id) out += '#' + el.id;
+        else if (el.classList && el.classList.length) {
+          out += '.' + Array.from(el.classList).slice(0, 2).join('.');
+        }
+        return out;
+      };
+      const boxOf = (r) => ({ x: r.left, y: r.top, width: r.width, height: r.height });
+      // 目标自身 / 后代判定:穿透 open shadow root(自定义元素的内部节点
+      // 在 DOM 树里不是 contains 关系,但语义上仍属于目标)。
+      const ownedBy = (root, node) => {
+        let n = node;
+        while (n) {
+          if (n === root || (root.contains && root.contains(n))) return true;
+          const r = n.getRootNode ? n.getRootNode() : null;
+          n = r && r.host ? r.host : null;
+        }
+        return false;
+      };
+
+      // 1) 存在 / attached
+      const target = document.querySelector(${q});
+      if (!target) return resolve({ layer: 'not-attached' });
+
+      // 2) 可见 / visible —— 与 waitForSelector('visible') 同一判定口径
+      const r1 = target.getBoundingClientRect();
+      const st = getComputedStyle(target);
+      if (!(r1.width > 0 && r1.height > 0 && st.visibility !== 'hidden' && st.display !== 'none')) {
+        return resolve({ layer: 'not-visible', box: boxOf(r1) });
+      }
+
+      // 3) 稳定 / stable:两次采样(~60ms)四值必须完全相同,防动画/过渡期点击
+      const a = [r1.left, r1.top, r1.width, r1.height];
+      setTimeout(() => {
+        if (!target.isConnected) return resolve({ layer: 'not-attached' });
+        const r2 = target.getBoundingClientRect();
+        const b = [r2.left, r2.top, r2.width, r2.height];
+        if (a.some((v, i) => v !== b[i])) {
+          return resolve({ layer: 'stable', box: boxOf(r2) });
+        }
+
+        // 4) 可接收事件 / receives events:中心点命中的必须是目标自身或其后代
+        const cx = r2.left + r2.width / 2;
+        const cy = r2.top + r2.height / 2;
+        if (cx < 0 || cy < 0 || cx > window.innerWidth || cy > window.innerHeight) {
+          return resolve({ layer: 'obscured', desc: 'out-of-viewport', box: boxOf(r2) });
+        }
+        const hit = document.elementFromPoint(cx, cy);
+        if (!hit) {
+          return resolve({ layer: 'obscured', desc: 'out-of-viewport', box: boxOf(r2) });
+        }
+        if (hit !== target && !ownedBy(target, hit)) {
+          return resolve({ layer: 'obscured', desc: describe(hit), box: boxOf(r2) });
+        }
+        return resolve({ layer: 'ok', box: boxOf(r2) });
+      }, 60);
+    }))()`;
+
+    try {
+      const r = await this.evalInFrame(probe, 5000);
+      return r && r.layer ? r : { layer: 'not-attached' };
+    } catch {
+      // 上下文在导航/重排中短暂失效 —— 当作"还没就绪"继续轮询
+      return { layer: 'not-attached' };
+    }
+  }
+
+  /**
+   * 轮询四层探测直到 ok 或超时。返回 {ok, reason, box}:
+   *   ok:true  → {ok:true, reason:'ok', box}
+   *   ok:false → reason ∈ not-attached / not-visible / stable-timeout /
+   *              "obscured-by:<遮挡元素的简要描述>"
+   *
+   * timeoutMs = 0 时仍执行一次探测(调用方用"剩余预算"传参时不会被吞掉)。
+   */
+  async actionabilityCheck(sel, timeoutMs) {
+    const budget = Math.max(0, toInt(timeoutMs, this.opts.timeout));
+    const deadline = Date.now() + budget;
+    let last = { layer: 'not-attached', box: null };
+
+    for (;;) {
+      const r = await this.probeActionability(sel);
+      if (r.layer === 'ok') return { ok: true, reason: 'ok', box: r.box };
+      last = r;
+      if (Date.now() >= deadline) break;
+      await sleep(20);
+    }
+
+    const reason = last.layer === 'stable'
+      ? 'stable-timeout'
+      : last.layer === 'obscured'
+        ? 'obscured-by:' + (last.desc || 'unknown')
+        : last.layer;
+    return { ok: false, reason, box: last.box || null };
+  }
+
+  /** 只增不改:把可操作性结论挂到步骤结果 / additive field for step results */
+  actMeta(act) {
+    return act.ok ? { ok: true } : { ok: false, reason: act.reason };
+  }
+
+  /**
+   * 动作前准备:等可见(旧语义)→ 滚入视口 → 四层可操作性等待。
+   * 失败原因必须具名:not-attached / not-visible 直接失败(旧实现也动作不了);
+   * stable-timeout / obscured-by:* 不失败 —— 超时后仍执行动作,由调用方把
+   * actionability:{ok:false,reason} 附加到步骤结果(兼容点,见上方说明)。
+   */
+  async prepareAction(sel, timeoutMs, labelCn, labelEn) {
+    const to = Math.max(0, toInt(timeoutMs, this.opts.timeout));
+    const deadline = Date.now() + to;
+
+    // 可见等待沿用旧语义(不存在/不可见 = 失败),只是错误消息带具名原因。
+    const visible = await this.waitForSelector(sel, 'visible', to);
+    if (!visible) {
+      const late = await this.actionabilityCheck(sel, 0);
+      if (!late.ok) {
+        throw new Error(`${labelCn}失败 / ${labelEn} failed: ${late.reason}: ${sel}`);
+      }
+      this.lastActionability = this.actMeta(late);
+      return late;
+    }
+
+    // 先滚入视口:elementFromPoint 用视口坐标,视口外的元素测不出"可接收事件"。
+    await this.scrollIntoView(sel);
+
+    const act = await this.actionabilityCheck(sel, Math.max(0, deadline - Date.now()));
+    if (!act.ok && (act.reason === 'not-attached' || act.reason === 'not-visible')) {
+      // 等可见刚通过元素又没了/被藏了:旧实现同样动作不了,具名失败。
+      throw new Error(`${labelCn}失败 / ${labelEn} failed: ${act.reason}: ${sel}`);
+    }
+    this.lastActionability = this.actMeta(act);
+    return act;
+  }
+
   /** 把元素滚到视口中间 / scroll element into view */
   async scrollIntoView(sel) {
     const q = JSON.stringify(sel);
@@ -353,30 +535,42 @@ export class Runner {
     })()`);
   }
 
-  /** 点击:先滚入视口,再派发真实鼠标事件(比 el.click() 更像人) */
+  /** 点击:可操作性等待 → 派发真实鼠标事件(比 el.click() 更像人) */
   async click(sel, timeoutMs) {
-    const ok = await this.waitForSelector(sel, 'visible', timeoutMs);
-    if (!ok) throw new Error(`点击失败:元素不可见 / not visible: ${sel}`);
-    await this.scrollIntoView(sel);
+    const act = await this.prepareAction(sel, timeoutMs, '点击', 'click');
 
     // 用 CDP 的真实输入事件,触发 mousedown/mouseup/click 完整序列
-    const box = await this.evalInFrame(`(() => {
-      const el = document.querySelector(${JSON.stringify(sel)});
-      const r = el.getBoundingClientRect();
-      return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-    })()`);
-
-    const base = { x: Math.round(box.x), y: Math.round(box.y), button: 'left', clickCount: 1 };
-    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: base.x, y: base.y });
+    const x = Math.round(act.box.x + act.box.width / 2);
+    const y = Math.round(act.box.y + act.box.height / 2);
+    const base = { x, y, button: 'left', clickCount: 1 };
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
     await this.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...base });
     await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base });
-    return { x: base.x, y: base.y };
+    return { x, y };
+  }
+
+  /**
+   * 真双击:两轮 press/release,第二次 clickCount:2。
+   * 浏览器据此派发 2 次 click + 1 次 dblclick —— 这是 CDP 层的双击语义,
+   * 不是"连点两次"(连点两次 clickCount 恒为 1,永远不触发 dblclick)。
+   */
+  async dblclick(sel, timeoutMs) {
+    const act = await this.prepareAction(sel, timeoutMs, '双击', 'dblclick');
+
+    const x = Math.round(act.box.x + act.box.width / 2);
+    const y = Math.round(act.box.y + act.box.height / 2);
+    const base = { x, y, button: 'left' };
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...base, clickCount: 1 });
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base, clickCount: 1 });
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', ...base, clickCount: 2 });
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...base, clickCount: 2 });
+    return { x, y };
   }
 
   /** 清空并填值(走真实输入,触发 input/change 事件) */
   async fill(sel, text) {
-    await this.waitForSelector(sel, 'visible');
-    await this.scrollIntoView(sel);
+    await this.prepareAction(sel, this.opts.timeout, '填写', 'fill');
     await this.evalInFrame(`(() => {
       const el = document.querySelector(${JSON.stringify(sel)});
       el.focus();
@@ -392,14 +586,22 @@ export class Runner {
 
   /** 逐字符输入(带间隔,更像真人) */
   async type(sel, text, delayMs = 60) {
-    await this.waitForSelector(sel, 'visible');
-    await this.scrollIntoView(sel);
+    await this.prepareAction(sel, this.opts.timeout, '输入', 'type');
     await this.evalInFrame(`(() => { document.querySelector(${JSON.stringify(sel)}).focus(); return true; })()`);
     for (const ch of text) {
       await this.cdp.send('Input.insertText', { text: ch });
       await sleep(delayMs);
     }
     return text.length;
+  }
+
+  /** 悬停:可操作性等待 → 派发真实 mouseMoved */
+  async hover(sel, timeoutMs) {
+    const act = await this.prepareAction(sel, timeoutMs, '悬停', 'hover');
+    const x = Math.round(act.box.x + act.box.width / 2);
+    const y = Math.round(act.box.y + act.box.height / 2);
+    await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y });
+    return { x, y };
   }
 
   /** 按键,如 Enter / Tab / Control+A */
@@ -530,6 +732,7 @@ export class Runner {
     const { op, rest } = step;
     const t0 = Date.now();
     let result;
+    this.lastActionability = null; // 每步重置:不把上一步的结论带进下一步
 
     // 调试用:每步人为放慢,方便肉眼看(无头时用于观察日志节奏)
     // Debug aid: artificially slow each step down.
@@ -602,7 +805,11 @@ export class Runner {
       case 'dblclick': {
         const [sel, to] = splitOnce(rest);
         await this.jitter(); // 点击前抖一下
-        result = await this.click(sel, toInt(to, this.opts.timeout));
+        const toMs = toInt(to, this.opts.timeout);
+        // 同一调度分支,但语义分开:click = 单击(clickCount 1);dblclick = 真双击。
+        result = op === 'dblclick'
+          ? await this.dblclick(sel, toMs)
+          : await this.click(sel, toMs);
         break;
       }
 
@@ -626,19 +833,15 @@ export class Runner {
 
       case 'press': {
         const [key, sel] = splitOnce(rest);
+        // 带选择器时按键也走可操作性等待(可选):聚焦目标之前先确认它能接收事件。
+        if (sel) await this.prepareAction(sel, this.opts.timeout, '按键', 'press');
         result = { key: await this.press(key, sel || null) };
         break;
       }
 
       case 'hover': {
         const [sel] = splitOnce(rest);
-        await this.scrollIntoView(sel);
-        const box = await this.evalInFrame(`(() => {
-          const el = document.querySelector(${JSON.stringify(sel)});
-          const r = el.getBoundingClientRect();
-          return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
-        })()`);
-        await this.cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(box.x), y: Math.round(box.y) });
+        await this.hover(sel, this.opts.timeout);
         result = { selector: sel };
         break;
       }
@@ -852,6 +1055,12 @@ export class Runner {
 
       default:
         throw new Error('未知动作 / unknown op: ' + op);
+    }
+
+    // 只增不改:可操作性结论(click/dblclick/fill/type/hover/带选择器的 press)
+    // 以 actionability:{ok[,reason]} 附加到既有 result,不改任何既有字段。
+    if (this.lastActionability && result && typeof result === 'object' && !Array.isArray(result)) {
+      result.actionability = this.lastActionability;
     }
 
     return { result, ms: Date.now() - t0 };

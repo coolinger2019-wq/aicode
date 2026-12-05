@@ -73,25 +73,62 @@ Ming 不能开 WebSocket、不能 `querySelector`、不能读 `document`;这些�
 
 **后果**:不做日期/货币/百分比/公式推断,不做多工作表,不保留原 CSV 的原始字节;BOM、控制字符、超长文本都按上述规则处理或被 `●` 标记。
 
-### 1.4 实现布局:入口 + 6 个模块(ADR-026)
+### 1.4 实现布局:入口 + 7 个模块(ADR-026)
 
-驱动已按 [ADR-026](adr-026-driver-modularization.md) 从单文件拆为「入口 + `examples/browser_auto_lib/` 6 个模块」。**入口路径 `examples/browser_auto_cdp.mjs` 是外部契约**:两个 `.ming` 的 `DRIVER` 常量、`std.proc.exec` 的寻址、本文的所有用法都只认它。**实现可以拆**:`proc.exec` 只观察「一个 node 进程 + argv + 退出码 + stdout/stderr 两条流」,ESM 的模块解析发生在进程内、按模块自身 URL 定位,不改变任何可观察面。真正会破坏契约的是改入口路径 / 改名 / 挪目录,不是把实现分成几个文件。
+驱动已按 [ADR-026](adr-026-driver-modularization.md) 从单文件拆为「入口 + `examples/browser_auto_lib/` 7 个模块」,其中 `pool.mjs` 是 T16 新增的常驻池,其余文件是 ADR-026 拆分的模块。**入口路径 `examples/browser_auto_cdp.mjs` 是外部契约**:两个 `.ming` 的 `DRIVER` 常量、`std.proc.exec` 的寻址、本文的所有用法都只认它。**实现可以拆**:`proc.exec` 只观察「一个 node 进程 + argv + 退出码 + stdout/stderr 两条流」,ESM 的模块解析发生在进程内、按模块自身 URL 定位,不改变任何可观察面。真正会破坏契约的是改入口路径 / 改名 / 挪目录,不是把实现分成几个文件。
 
-| 文件 | 行数(2026-12-05 实测) | 职责 | 禁止面 |
+| 文件 | 行数(2026-12-06 实测) | 职责 | 禁止面 |
 |---|---:|---|---|
-| `examples/browser_auto_cdp.mjs` | 445 | 入口:`main()` 重试循环 + `runOnce()` 装配 + `finish()` 收尾;`case '` 计数 = 0 | 不放动作实现;不放 CDP / 浏览器 / 服务器细节 |
-| `browser_auto_lib/args.mjs` | 150 | argv 解析、进程级小工具、stderr / 告警通道(`WARNINGS` 单例 + `setWarnStreaming()`) | 不 resolve `--script` / `--out` / `--serve` 路径;不碰 CDP / 浏览器 / 动作 |
-| `browser_auto_lib/browser.mjs` | 217 | 浏览器定位 / 启动 / 反爬(UA 池、代理、`STEALTH_SCRIPT`)/ 调试地址 | 不发业务 CDP 消息;不含服务器 / 动作 |
-| `browser_auto_lib/cdp.mjs` | 212 | CDP 客户端(`connect` / `send` / `evalJson`)+ `--block` 归一化与 Fetch 域拦截 | 不含动作语义、选择器、页面断言 |
-| `browser_auto_lib/runner.mjs` | 871 | `Runner`:25 分支 / 27 op 的全部动作 + 步骤产物归并(`collectArtifacts`) | 不启动浏览器、不建 CDP / 服务器、不 parse argv、不写 stdout / stderr |
-| `browser_auto_lib/script.mjs` | 39 | 动作脚本解析(`parseLine` / `splitOnce` / `loadScript`) | 不执行动作;不做 opts 装配 |
-| `browser_auto_lib/server.mjs` | 95 | 内置静态服务器(`startStaticServer`,含 `/api/items` 分页接口与路径穿越防护) | 不 import 浏览器 / CDP / runner;不做动作 |
+| `examples/browser_auto_cdp.mjs` | 519 | 入口:`main()` 重试循环 + `runOnce()` 装配 + `finish()` 收尾 + 池模式的分派;`case '` 计数 = 0 | 不放动作实现;不放 CDP / 浏览器 / 服务器细节 |
+| `browser_auto_lib/args.mjs` | 201 | argv 解析、进程级小工具、stderr / 告警通道(`WARNINGS` 单例 + `setWarnStreaming()`) | 不 resolve `--script` / `--out` / `--serve` 路径;不碰 CDP / 浏览器 / 动作 |
+| `browser_auto_lib/browser.mjs` | 298 | 浏览器定位 / 启动 / 反爬(UA 池、代理、`STEALTH_SCRIPT`)/ 调试地址 | 不发业务 CDP 消息;不含服务器 / 动作 |
+| `browser_auto_lib/cdp.mjs` | 296 | CDP 客户端(`connect` / `send` / `evalJson`)+ `--block` 归一化、Fetch 域拦截与资源拦截(`enableFetchBlocking` / `installResourceBlocking`) | 不含动作语义、选择器、页面断言 |
+| `browser_auto_lib/pool.mjs` | 635 | 常驻 Chrome 池 + 每任务 page 生命周期 + 池模式调度:`ChromePool`(`init` / `acquire` / `openPlan` / `closePlan` / `release` / `destroy`)+ `runPool` | 不 import 入口(动作执行 `drivePage` 与服务器收尾 `closeStaticServer` 以 hooks 注入);不实现动作;不解析 argv |
+| `browser_auto_lib/runner.mjs` | 1080 | `Runner`:25 分支 / 27 op 的全部动作 + 步骤产物归并(`collectArtifacts`) | 不启动浏览器、不建 CDP / 服务器、不 parse argv、不写 stdout / stderr |
+| `browser_auto_lib/script.mjs` | 58 | 动作脚本解析(`parseLine` / `splitOnce` / `loadScript`) | 不执行动作;不做 opts 装配 |
+| `browser_auto_lib/server.mjs` | 121 | 内置静态服务器(`startStaticServer`,含 `/api/items` 分页接口与路径穿越防护) | 不 import 浏览器 / CDP / runner;不做动作 |
 
-依赖方向单向:`entry → {args, browser, cdp, server, script, runner}`;`runner → {args, script}`;`browser → args`;`cdp → args`;`server` / `script` / `args` 为叶。`Runner` 需要的 `CDP` 实例由 `runOnce()` 创建后注入——这是**实例注入**,不是 `runner → cdp` 的 import 边。任何反向 import(如 `cdp → browser`)都是设计错误。
+依赖方向单向:`entry → {args, browser, cdp, server, script, runner, pool}`;`pool → {args, browser, cdp, server, script}`;`runner → {args, script}`;`browser → args`;`cdp → args`;`server` / `script` / `args` 为叶。`Runner` 需要的 `CDP` 实例由 `runOnce()` 创建后注入——这是**实例注入**,不是 `runner → cdp` 的 import 边。`pool` 不 import 入口,动作执行与静态服务器收尾由入口以 hooks 注入(否则形成循环依赖)。任何反向 import(如 `cdp → browser`、`pool → entry`)都是设计错误。
 
 **分发与检查代价**:目录必须随入口一起复制——只拷 `browser_auto_cdp.mjs` 会 `ERR_MODULE_NOT_FOUND`;`node --check` 也必须逐模块跑(入口 0 个 `case` 只证明入口里没有动作)。三条 export 断言与测试义务见 ADR-026 §3.2 / §6.3。
 
-**行数口径**:拆分前单文件 1897 行(ADR-026 §1.1 实测);拆分后入口 445 + 6 模块 1584 = 2029 行,增量来自模块边界(import / export 与头注),没有新增动作面。
+**行数口径**:拆分前单文件 1897 行(ADR-026 §1.1 实测);当前实测入口 519 + 7 模块 2689 = 3208 行,较拆分前 +1311 行。其中 `pool.mjs` 635 行是**新增能力**(池模式),不是拆分开销;扣除 pool.mjs 后入口 493 + 其余模块 1830 = 2323 行(+426),来自模块边界(import / export 与头注)和入口的池模式接线,没有新增动作面。
+
+### 1.5 池模式(一次调用跑多 plan)
+
+单 `--script` 模式是「一个 plan = 一次进程 + 一个 Chrome」;池模式在**一次 `proc.exec` 调用内**跑一批 plan,复用常驻 Chrome 进程(`pool.mjs`)。动机很直接:跨 `proc.exec` 调用无法保活浏览器,复用只能发生在一次调用内部;目标多时省掉每目标一次 Chrome 启动/关闭。
+
+```bash
+# 目录里所有 *.txt(按文件名排序)一次跑完,4 个常驻 Chrome,逐个 plan 落完整结果
+node examples/browser_auto_cdp.mjs --plan-dir .ming-browser/plans --pool-size 4 --out-dir .ming-browser/out
+# 逗号分隔列表
+node examples/browser_auto_cdp.mjs --plans a.txt,b.txt --pool-size 2 --out-dir .ming-browser/out
+```
+
+四个旗标:
+
+- `--plans a.txt,b.txt`:逗号分隔的 plan 列表;空列表报错。
+- `--plan-dir DIR`:只取 DIR 下 `*.txt`(**不递归**),按文件名排序执行(确定性)。`--plans` 与 `--plan-dir` 互斥。
+- `--pool-size N`:**请求的**常驻 Chrome 数,默认 1,**硬上限 8**(超出时 stderr 告警后按 8 跑);实际启动数 = 实际车道数 = `min(pool-size, plan 数)`(plan 数为 0 时不起 Chrome)。
+- `--out-dir DIR`:每个 plan 的完整结果写 `DIR/<plan 基名>.json`(成功/失败都写,失败会覆盖上一轮的成功文件,避免误读旧结果);plan 路径与 `outPath` 统一用 `/`,跨平台可移植。**不同路径但 basename 相同**会直接报错(否则两份结果会写同一个 `DIR/<basename>.json`,绝不静默覆盖);**完全相同的 plan 路径**重复出现不报错(同一 plan 跑两次,写同一个 `outPath`)。
+
+与 `--script` 的关系:
+
+- 池模式与 `--script` **互斥**——给了 `--plans` / `--plan-dir` / `--pool-size` / `--out-dir` 任一旗标再给 `--script` 直接报错;`--script` 的旧行为逐字不变。
+- `--out` 是单 plan 模式的落盘路径,池模式请用 `--out-dir`;两者同给会报错。
+- 传 `--serve` 时所有 plan 共享一个静态服务器实例,`{{BASE}}` 对所有 plan 生效;`--retries` 仍是**单 plan 内整段重跑**(不是整批重跑)。
+
+stdout 只有一行摘要 JSON(完整结果在 `--out-dir` 的文件里;无 `--out-dir` 时 `outPath` 为空串):
+
+```json
+{"ok":true,"poolSize":4,"plans":[{"plan":"plans/a.txt","ok":true,"title":"...","url":"...","stepCount":7,"errorCount":0,"outPath":"out/a.json","ms":3120}],"totalMs":12800}
+```
+
+- 顶层 `ok` = 所有 plan 都成功;有失败时多一个 `error` 字符串(列出失败 plan 路径),进程 exit 1,但其余 plan 仍会跑完(单 plan 失败只记结果,不中断车道)。逐 plan 的根因在其 `outPath` 文件的 `error` / `steps[]` 里。
+- `poolSize` 是**请求值**(`--pool-size` 经 1..8 夹取后),不是实际启动数;实际启动数 = `min(poolSize, plan 数)`,见 stderr 的 `[browser_auto_cdp] pool: poolSize=… planCount=… → launching N worker(s) / 实际启动数 = min(pool-size, plan 数)` 行。`totalMs` 是整次调用墙钟;`plans[].ms` 是该 plan 从取车道到写盘的时间。
+- 池模式是「一次调用跑一批」,所以**批总时长必须 < 55s**(`proc.exec` 硬上限,见 §5.8)。
+
+**已知取舍:同一 worker 内 cookie / localStorage 共享。** 一个 worker = 一个 Chrome 进程 + 一个 profile;page 只隔离 DOM 与 JS 全局,**不隔离存储**。同一 worker 先后跑的 plan 会看到前一个 plan 留下的 cookie / localStorage / IndexedDB / HTTP 缓存。`--profile` 未指定时用临时 profile(进程结束即删,污染不跨进程);指定时 `pool-size 1` 沿用根目录,`pool-size > 1` 时每个 worker 用 `<profile>/pool-worker-<i>` 子目录(worker 之间互相隔离,worker 内仍共享,且**不继承**单 plan 模式在根目录攒下的登录态)。要求绝对干净的任务请回单 plan 模式(一 plan 一进程);浏览器级 incognito context(`Target.createBrowserContext`)能真正隔离 cookie,但会改变「登录态复用」这一核心语义,本次不做(`pool.mjs` 头注已登记为未来选项)。排查池调度可设 `MING_CDP_POOL_TRACE=1`(stderr 打 worker 端口与任务区间)。
 
 ---
 
@@ -267,6 +304,41 @@ node bin/ming.js tools csv2xlsx .ming-browser/collect.csv .ming-browser/collect.
 - **整段重试会重复副作用**:`--retries` 从第 1 步重跑,点击/提交类动作会再来一次;需要幂等或用 `cookies save` 保留现场。
 - **`eval` 的隔离世界**:能读 DOM,不能读页面自己的 JS 变量;需要页面状态时用 `extract`/`eval` 操作 DOM,而不是假设 `window.xxx` 可见。
 
+### 5.8 `proc.exec` 单次上限 55s:池模式必须由编排侧分批
+
+`std.proc.exec` 的 worker 里是 `execFile(..., { timeout: 55000 })`(`src/interp.js` 的 `procExec()`),**写死且没有旗标/环境变量可配**;主线程侧只把等待钳到剩余墙钟配额,worker 内的 55s 子进程超时不动。超时即杀子进程:**Ming 侧通常拿到 `Ok(exit=-1)`**(子进程被 SIGTERM 杀死时 `err.code` 不是数字,worker 按 exit=-1 回报),**stdout/stderr 可能为空**(摘要还没写,失败/告警行也可能尚未产生);若 stderr 在被杀前已有输出,现有 `procExec` 会把 `exit=-1` 误判成“命令不存在或无法执行”而返回 `Err`(已知误分类,登记不改)。无论哪种,被杀只影响本次调用的 stdout 摘要与**未完成**的 plan——**已完成的 plan 结果文件仍在 `--out-dir`**,可据此续跑。
+
+- 单 plan 模式一次只跑一个 plan(3–5s 量级),通常离上限很远;池模式是「一次调用跑一批 plan」,**整批墙钟必须 < 55s**——`totalMs` 超过 55s 的批次不是“慢”,是被杀。
+- 估算口径(经验值,不是实测承诺):普通静态页单目标 ≈ 3–5s(含 Chrome 启动与一次 `goto`);含滚动/翻页/接口等待的目标更久(示例批量 4 目标整批约 11s,其中含一个 6 轮滚动流目标)。再加每 plan 的 page 开关与结果写盘。
+- 建议批大小:按 5s/目标估,单批 **≤ 8–10 个**;滚动/翻页目标混入时按 8–12s/目标估,单批 **≤ 4–6 个**。目标更多时必须由 Ming 编排侧切批,每批一次 `proc.exec`(或分多个 `--plan-dir`),不要把几百个 plan 塞进一次调用。
+- 55s 是 `proc.exec` 的子进程超时,和 `--max-ms`(Ming 全局墙钟配额)是两回事;调大 `--max-ms` **不会**放宽 55s。
+- 建议留余量:估算到 40s 左右就收口——批次里最慢的目标决定整批是否被杀,而 `totalMs` 只有跑完才知道。
+
+### 5.9 类型检查(`tsc --checkJs`,可选)
+
+驱动的 8 个文件(入口 `browser_auto_cdp.mjs` + `browser_auto_lib/*.mjs`)带 JSDoc 类型标注,可以用 TypeScript 做**渐进式**检查。`tsc` 与 `@types/node` 都是**开发机可选工具**,不是运行时依赖——仓库零依赖纪律不变。跳过的条件是**缺 `tsc`**:此时检查入口打印提示并 exit 0。注意:若 `tsc` 存在而 `@types/node` 缺失,不会跳过——`tsc` 会如实报 `TS2688` 并以非零退出,这是刻意的(装了工具但装不全不该伪装成功)。
+
+**口径(`tsconfig.json`)**
+
+- `allowJs: true` + `checkJs: true` + `noEmit: true`:只检查 `.mjs`,不产出任何文件。
+- `target`/`module` = `es2022`,`moduleResolution` = `bundler`,`types: ["node"]`,`skipLibCheck: true`。
+- `include` 只含 `examples/browser_auto_cdp.mjs` 与 `examples/browser_auto_lib/**/*.mjs`,不把 `tests/`、`src/` 拉进来。
+- **`strict: false` 是刻意的**:本轮目标是让驱动已有的 15 个错误归零,不做会强迫改运行时布局的全量严格检查;后续可逐项收紧(先 `strictNullChecks`,再 `noImplicitAny`),每收紧一项都单独跑一遍行为验收。
+
+**入口(`scripts/typecheck.mjs`,零依赖)**
+
+```bash
+node scripts/typecheck.mjs                      # 有 tsc 就跑,没有就跳过
+node scripts/typecheck.mjs --tsc /path/to/typescript/bin/tsc
+node scripts/typecheck.mjs -- --typeRoots /path/to/@types   # -- 之后透传给 tsc
+```
+
+探测顺序:① 仓库本地 `node_modules/typescript/bin/tsc` → ② `npx --no-install tsc`(不联网、不安装)→ ③ PATH 上的全局 `tsc`。三者都没有时打印「未找到 tsc,跳过类型检查(安装: npm i -D typescript @types/node)」并 **exit 0**——不阻塞开发,与仓库的 gcc 探测同理。找到则执行 `tsc -p tsconfig.json`,透传 tsc 的退出码。
+
+`--tsc <path>`(或环境变量 `MING_TSC`)用于显式注入便携工具链;探测 ②③ 会核对输出里的 `Version X.Y.Z`,因为 npm 上另有一个同名 `tsc` 占位包会打印横幅并 exit 0,只看退出码会误判。
+
+> **CI 注意**:缺工具时本入口按设计跳过并 exit 0。若 CI 要求类型检查必须执行,请在流水线里显式安装 `typescript` 与 `@types/node`,并以 `[typecheck] using ...` 那行日志确认真的跑了。
+
 ---
 
 ## 6. 故障排查表
@@ -297,4 +369,4 @@ GUIDE §19 工具表已加一行指向本文;本文不重复工具表的其它�
 
 - 想直接改单页流程:从 `auto` 的配置常量块(`USE_LOCAL_PAGE` … `RESULT_JSON`)开始,再改 `build_plan()`。
 - 想改批量目标/并发/续采:从 `batch` 的配置常量块(`PARALLEL` … `RETRY_FILE`)开始,再改 `build_plan(target, plan_path)`。
-- 想改驱动能力:先看 §1.4 的实现布局(入口 / 6 模块的职责与禁止面),再看驱动头注的「动作脚本语法」表,再改 `Runner.runAction()`,最后同步本文第 3 节。
+- 想改驱动能力:先看 §1.4 的实现布局(入口 / 7 模块的职责与禁止面),再看驱动头注的「动作脚本语法」表,再改 `Runner.runAction()`,最后同步本文第 3 节。

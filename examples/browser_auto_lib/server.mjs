@@ -21,6 +21,18 @@ import path from 'node:path';
 //   The demo needs real http:// so cookies and XHR behave like production.
 // ---------------------------------------------------------------------------
 
+/**
+ * 启动失败时抛出的具名错误:在 Error 上挂端口/根目录/底层 cause。
+ * Named startup error carrying port + root + the underlying cause.
+ * @typedef {Error & {
+ *   code?: string,
+ *   port?: number,
+ *   root?: string,
+ *   cause?: unknown,
+ * }} StaticServerError
+ */
+
+/** @type {Record<string, string>} */
 export const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
@@ -30,6 +42,11 @@ export const MIME = {
   '.txt': 'text/plain; charset=utf-8',
 };
 
+/**
+ * @param {string} root
+ * @param {number} [port]
+ * @returns {Promise<{ server: import('node:http').Server, port: number, base: string }>}
+ */
 export function startStaticServer(root, port = 0) {
   return new Promise((resolve, reject) => {
     const srv = http.createServer((req, res) => {
@@ -72,11 +89,15 @@ export function startStaticServer(root, port = 0) {
       });
     });
     const absRoot = path.resolve(root);
-    srv.on('error', (err) => {
+    srv.on('error', (cause) => {
       // 启动失败必须具名:把端口与目录带进错误里,否则上层只看到
       // "listen EADDRINUSE" 这类无上下文的消息,重试也难定位。
       // Name the failure and carry port + root, otherwise the caller only sees
       // a bare "listen EADDRINUSE" with no context.
+      // Node 的 'error' 参数是 ErrnoException(带 code);@types/node 把监听器
+      // 参数标成 Error,这里用 JSDoc 收窄,仅为类型可见,运行时对象不变。
+      const err = /** @type {NodeJS.ErrnoException} */ (cause);
+      /** @type {StaticServerError} */
       const named = new Error(
         'StaticServerError: 内置静态服务器启动失败 / static server failed to start: ' +
         `port=${port} root=${absRoot} (${err.code || err.message})`
@@ -89,7 +110,12 @@ export function startStaticServer(root, port = 0) {
       reject(named);
     });
     srv.listen(port, '127.0.0.1', () => {
-      resolve({ server: srv, port: srv.address().port, base: `http://127.0.0.1:${srv.address().port}` });
+      // listen 到 TCP 端口成功后 address() 恒为 AddressInfo;显式收窄只是让
+      // `string | AddressInfo | null` 的联合类型可见,运行时路径与原来一致
+      // (成功时取 address().port)。
+      const addr = srv.address();
+      const boundPort = addr && typeof addr === 'object' ? addr.port : port;
+      resolve({ server: srv, port: boundPort, base: `http://127.0.0.1:${boundPort}` });
     });
   });
 }

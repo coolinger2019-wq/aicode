@@ -77,7 +77,7 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 
 | Item | Value |
 |------|-------|
-| Current version | **v1.15.1** (2026-12-05) |
+| Current version | **v1.16.0** (2026-12-06) |
 | Regression suite | **2069 checks, all green** (§1–§123; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 programs — 0 divergences; proof_fuzz 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (v0.96 refresh 2026-11-20; 16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
@@ -92,6 +92,7 @@ Strictly descending. Full table and per-version details: [README.md](README.md#�
 
 | Version | Date | Theme | Tests |
 |---------|------|-------|-------|
+| v1.16.0 | 2026-12-06 | Headless browser capability upgrade: actionability auto-wait (attached/visible/stable/hit-target) + real dblclick + resident Chrome pool (--plans/--pool-size, per-worker storage sharing documented) + JSDoc/tsc type checking (0 errors) + xlsx significant-digit gate and XML-illegal codepoint filtering + DevToolsActivePort EBUSY race fix (no language-surface change, zero new M codes) | 2084 |
 | v1.15.1 | 2026-12-05 | Headless browser toolchain consolidation: ADR-026 driver modularization (445-line entry + 6 modules, zero behaviour change) + section 124 regression (2084 checks) + xlsx 15-significant-digit gate and CJK display width (no language-surface change, zero new M codes) | 2084 |
 | v1.15.0 | 2026-12-05 | Headless browser toolchain: CDP driver (28 actions) + single-page/batch orchestration + chunked spawn_all, pagination, infinite scroll, incremental resume, retry queue + self-hosted tools csv2json (#19) / csv2xlsx (#20) + docs/browser-automation.md (no language-surface change, zero new M codes) | 2069 |
 | v1.14.0 | 2026-11-30 | P1 6.2 batch 6 = C backend net emission MVP = net.http_get (ADR-025: only net.http_get really emitted — returns Result[(i64, Untrusted[str]), str] = (status, body) tuple; new ming_hs/ming_res_hs flat-specialized carriers (no pointers), consumption MVP = let two-element destructure; http:// plaintext over POSIX sockets + winsock2 (#ifdef dispatch) with hand-written HTTP/1.1 GET parsing, win32 build-flag conditional -lws2_32; M3056 C-side pre-connect enforcement via per-fn net_auth tables + ming_net_authorize(url) — first line verbatim with interp, exit 101, bare net = no tables no checks; 8MB response cap / 35s default timeout best-effort aligned, not verbatim; engine capability gaps honestly registered — no redirect following / no proxy / https without TLS = named Err; serve and http_request still named-rejected; zero new M codes) | 2069 |

@@ -3,18 +3,40 @@
 //
 // 能力 / Capabilities:
 //   1. 批量采集      目标列表 → 每目标一份动作脚本 → 结果汇总 CSV;失败不中断
-//   2. 分批并发      spawn_all 按 chunk 调用;chunk 可按可用内存自适应
-//   3. 翻页采集      paginate:按钮可见就点、等新一页接口,按钮消失即停
-//   4. 无限滚动      scrollLoad:滚到底 + 等接口;连续 N 轮接口计数不增即停
-//   5. 增量续采      跳过 CSV 里 ok=1 的目标,只补失败项
-//   6. 失败队列      ok=0 的目标导出成 retry.txt(每行 "<目标>\t<原因>"),
+//   2. 分批并发      USE_POOL=false 时 spawn_all 按 chunk 调用(每 plan 一个进程)
+//   3. 常驻池        USE_POOL=true 时按 POOL_BATCH 分批驱动调用跑完所有 plan,
+//                    POOL_SIZE 个 Chrome 常驻复用(任务只开/关页面,不重启浏览器)
+//   4. 翻页采集      paginate:按钮可见就点、等新一页接口,按钮消失即停
+//   5. 无限滚动      scrollLoad:滚到底 + 等接口;连续 N 轮接口计数不增即停
+//   6. 增量续采      跳过 CSV 里 ok=1 的目标,只补失败项
+//   7. 失败队列      ok=0 的目标导出成 retry.txt(每行 "<目标>\t<原因>"),
 //                    RETRY_ONLY 时只跑第一列(目标),原因不参与调度
-//   7. 登录态        cookies save / load
-//   8. 接口直取      listen + waitApi:直接拿 XHR 的 JSON
+//   8. 登录态        cookies save / load
+//   9. 接口直取      listen + waitApi:直接拿 XHR 的 JSON
 //
 // 架构 / Architecture:
-//   Ming   = 编排:演示页、计划生成、分批调度、CSV 聚合、增量/重试判定、退出码
+//   Ming   = 编排:演示页、计划生成、调度(池/分批)、CSV 聚合、增量/重试判定、退出码
 //   驱动   = 浏览器:CDP、DOM、截图、内置静态服务器(/api/items 分页接口)
+//            池模式下驱动内部维持 N 个常驻 Chrome(见 browser_auto_lib/pool.mjs)
+//
+//   池模式的边界:一次进程内 N 个 Chrome → 一次调用跑多个 plan。proc.exec 是
+//   "一次调用一个进程" 的模型,跨调用的浏览器保活做不到,所以复用必须发生在
+//   一次调用内部;Ming 侧按 POOL_BATCH 分批发起 node 调用,每批拿回一个 plans 摘要。
+//   The pool reuses browsers inside ONE driver process because proc.exec cannot keep
+//   a process alive across calls; Ming calls the driver once per POOL_BATCH plans.
+//
+//   进程预算 / process budget(为什么必须分批):
+//     proc.exec 有 **55s 硬上限**(一次调用一个子进程)。池模式若一次调用跑完全部
+//     plan,目标数一多就触顶被杀,且失败原因会被误读成 stderr 首行的
+//     "pool worker ... ready"(那只是 worker 就绪日志,不是根因)。
+//     因此池路径按 POOL_BATCH 切批:每批一次 `proc.exec --plans <这批>`,单批失败
+//     只让本批目标落 err,不影响其它批;所有批汇总后统一写 CSV / retry.txt。
+//     POOL_BATCH = 8 的依据:本机实测 4 目标约 13s、8 目标约 26s,8 个 plan 约为
+//     55s 上限的一半,留出机器抖动与慢站点的余量;更多目标只是多切批,结果语义不变。
+//     proc.exec caps a call at 55s. Running every plan in one call times out as the
+//     target count grows, and the misleading first stderr line is just a worker-ready
+//     log. The pool path therefore calls the driver once per POOL_BATCH plans; a
+//     failed batch only records errors for its own plans and later batches continue.
 //
 //   Ming has no async/await: concurrency lives at the process boundary.
 //
@@ -40,13 +62,31 @@ use std.sync;
 // spawn_all 分批并发
 const PARALLEL: bool = true;
 
-// 按可用内存自动定 chunk
+// 常驻 Chrome 池 / resident Chrome pool:
+//   true  = 按 POOL_BATCH 分批调用驱动跑完全部 plan:驱动进程内维持 POOL_SIZE 个
+//           常驻 Chrome,每个 plan 只在该 Chrome 里新开/关闭一个页面(不重启浏览器)。
+//   false = 回退到旧的 spawn_all 分批逻辑(每 plan 一个进程 + 一个 Chrome,
+//           作为对照与回退路径,行为保持原样)。
+//   注意:同一 worker 内先后跑的 plan 共享 profile 的 cookie/localStorage
+//   (页面隔离不隔离存储);需要绝对干净请用 false。详见 pool.mjs 文件头。
+const USE_POOL: bool = true;
+
+// 常驻 Chrome 数量(驱动侧上限 8);1 = 串行复用
+// 实际启动数 = min(POOL_SIZE, 本批 plan 数):plan 少时不多起 Chrome;
+// 输出 JSON 里的 poolSize 仍报请求值(语义不变),实际启动数由驱动写 stderr。
+const POOL_SIZE: i64 = 2;
+
+// 池模式每批最多跑几个 plan(每批一次 proc.exec,避免撞 55s 硬上限)。
+// 取值依据:本机实测 4 目标约 13s、8 目标约 26s ≈ 55s 的一半,留出余量。
+const POOL_BATCH: i64 = 8;
+
+// 按可用内存自动定 chunk(仅 USE_POOL=false 时生效)
 const AUTO_CHUNK: bool = true;
 
-// AUTO_CHUNK=false 时用它
+// AUTO_CHUNK=false 时用它(仅 USE_POOL=false 时生效)
 const CHUNK: i64 = 2;
 
-// 自适应上限(别把机器跑满)
+// 自适应上限(别把机器跑满;仅 USE_POOL=false 时生效)
 const CHUNK_MAX: i64 = 4;
 
 // 跳过 CSV 里已 ok=1 的目标
@@ -429,6 +469,227 @@ fn collect_one(plan_path: str) -> i64 with io, fs(".ming-browser/"), exec(allow 
 }
 
 // ============================================================================
+// 常驻池执行体 / resident-pool run(分批调用驱动,每批一次 node 进程)
+//   驱动在**一次进程内**维持 POOL_SIZE 个常驻 Chrome;每个 plan 只开/关一个页面。
+//   proc.exec 有 55s 硬上限,所以这里按 POOL_BATCH 切批:每批一次
+//   `proc.exec --plans <这批>`,单批失败只让本批目标落 err,不中断后续批次;
+//   所有批的结果由 collect_pool 汇总后再交给 main 写 CSV / retry.txt。
+//   单个 plan 的完整结果由驱动写进 OUT_SUB/<planBaseName>.json;stdout 只有一行
+//   摘要 { ok, poolSize, plans:[...], totalMs }。这里解析 plans 数组:
+//     - 统计成功数(由 collect_pool 累加给 main 的 ok_count)
+//     - 失败项把根因落到 out/<base>.err(CSV 的 error 列与 retry.txt 都用它)
+//   返回 -1 = 本批整体失败(启动失败/输出不可解析;失败原因已按目标写 err),
+//             >=0 = 本批成功 plan 数。
+// ============================================================================
+fn run_pool_batch(batch: Vec[str], batch_no: i64, batch_total: i64) -> i64 with io, fs(".ming-browser/"), exec(allow = ["node"]) {
+
+    // 先清掉本批目标的旧结果:驱动正常会重写全部结果,但池启动失败时不能把旧文件当成功
+    for p in batch {
+        match std.fs.remove_file(out_of(p)) {
+            Ok(_) => {
+            },
+            Err(_) => {
+            },
+        }
+        match std.fs.remove_file(err_of(p)) {
+            Ok(_) => {
+            },
+            Err(_) => {
+            },
+        }
+    }
+
+    // 每批只传本批目标(--plans)。--plan-dir 会跑整个目录,和分批互斥,故不再使用。
+    let mut args: Vec[str] = [DRIVER];
+    args.push("--plans");
+    args.push(batch.join(","));
+    args.push("--pool-size");
+    args.push(str(POOL_SIZE));
+    args.push("--out-dir");
+    args.push(OUT_SUB);
+    args.push("--serve");
+    args.push(OUT_DIR);
+    args.push("--headless");
+    args.push(HEADLESS);
+    args.push("--browser");
+    args.push(BROWSER);
+    args.push("--timeout");
+    args.push(TIMEOUT);
+    args.push("--retries");
+    args.push(RETRIES);
+    args.push("--scroll-idle-rounds");
+    args.push(str(SCROLL_IDLE_ROUNDS));
+
+    print("  批次 " + str(batch_no) + "/" + str(batch_total) + " / pool batch(" + str(batch.len()) + " 个 plan)");
+
+    match std.proc.exec("node", args) {
+        Ok(t) => {
+            let (code, o, e) = t;
+            let e_reason: Untrusted[str] = clean_reason(e);
+
+            let mut ok_n: i64 = 0;
+            let mut parsed: bool = false;
+            let mut seen_n: i64 = 0;
+            match std.json.parse(o.trim()) {
+                Ok(doc) => {
+                    match doc.get("plans") {
+                        Some(plans_json) => {
+                            match plans_json.as_arr() {
+                                Some(items) => {
+                                    parsed = true;
+                                    seen_n = items.len();
+                                    let mut k: i64 = 0;
+                                    while k < items.len() {
+                                        let item = items[k];
+                                        let ok: bool = match item.get("ok") { Some(v) => v.as_bool().unwrap_or(false), None => false };
+                                        if ok {
+                                            ok_n += 1;
+                                        }
+                                        if !ok {
+
+                                            // plan 路径来自驱动输出(外部内容):过 sanitize_cli_path
+                                            // 校验(校验不改写),失败项没有结果文件时也能落原因
+                                            let mut plan_path: str = "";
+                                            match item.get("plan") {
+                                                Some(pv) => {
+                                                    match pv.as_str() {
+                                                        Some(ps) => {
+                                                            match std.unstr.sanitize_cli_path(ps) {
+                                                                Ok(clean) => {
+                                                                    plan_path = clean;
+                                                                },
+                                                                Err(_) => {
+                                                                },
+                                                            }
+                                                        },
+                                                        None => {
+                                                        },
+                                                    }
+                                                },
+                                                None => {
+                                                },
+                                            }
+                                            let mut reason: Untrusted[str] = std.unstr.mark("");
+                                            if plan_path.char_len() > 0 {
+                                                match std.fs.read_file(out_of(plan_path)) {
+                                                    Ok(raw) => {
+                                                        reason = reason_from_stdout(raw);
+                                                    },
+                                                    Err(_) => {
+                                                    },
+                                                }
+                                            }
+                                            if reason.char_len() == 0 {
+                                                reason = reason_from_stdout(o);
+                                            }
+                                            if reason.char_len() == 0 {
+                                                reason = e_reason;
+                                            }
+                                            if reason.char_len() == 0 {
+                                                reason = std.unstr.mark("plan 失败(无原因)");
+                                            }
+                                            if plan_path.char_len() > 0 {
+                                                match std.fs.write_file(err_of(plan_path), reason + "\n") {
+                                                    Ok(_) => {
+                                                    },
+                                                    Err(we) => eprint("  [写失败原因失败] " + we),
+                                                }
+                                            }
+                                            eprint("  [池失败] " + plan_path + ": " + reason);
+                                        }
+                                        k += 1;
+                                    }
+                                },
+                                None => {
+                                },
+                            }
+                        },
+                        None => {
+                        },
+                    }
+                },
+                Err(pe) => eprint("[6] 池结果 JSON 解析失败: " + pe),
+            }
+
+            if !parsed {
+
+                // 本批整体失败(启动失败/输出不是合法 JSON):本批每个目标都落 err,
+                // 让 CSV 的 error 列与 retry.txt 都能拿到根因;其它批继续
+                let mut reason: Untrusted[str] = reason_from_stdout(o);
+                if reason.char_len() == 0 {
+                    reason = e_reason;
+                }
+                if reason.char_len() == 0 {
+                    reason = std.unstr.mark("池驱动失败(无输出,exit=" + str(code) + ")");
+                }
+                for p in batch {
+                    match std.fs.write_file(err_of(p), reason + "\n") {
+                        Ok(_) => {
+                        },
+                        Err(we) => eprint("  [写失败原因失败] " + we),
+                    }
+                }
+                eprint("[6] 池驱动失败: " + reason);
+                return -1;
+            }
+            if seen_n != batch.len() {
+                eprint("[6] 池返回 plans 数量 " + str(seen_n) + " ≠ 本批计划数 " + str(batch.len()) + "(仍按结果文件汇总)");
+            }
+            if code != 0 {
+                eprint("[6] 池驱动退出码 " + str(code) + "(失败项已写结果文件,见 plans[].ok)");
+            }
+            return ok_n;
+        },
+        Err(e) => {
+
+            // 连 node 都没拉起来:本批目标全部落 err,返回 -1,其它批继续
+            let reason: Untrusted[str] = clean_reason(std.unstr.mark(e));
+            for p in batch {
+                match std.fs.write_file(err_of(p), reason + "\n") {
+                    Ok(_) => {
+                    },
+                    Err(we) => eprint("  [写失败原因失败] " + we),
+                }
+            }
+            eprint("[6] 池驱动启动失败: " + e);
+            return -1;
+        },
+    }
+}
+
+/// 池入口:把 todo 按 POOL_BATCH 切批,逐批调用驱动,汇总成功数。
+/// 单批失败只影响本批目标(run_pool_batch 已按目标写 err),后续批照常执行。
+fn collect_pool(todo: Vec[str]) -> i64 with io, fs(".ming-browser/"), exec(allow = ["node"]) {
+    let batch_total: i64 = (todo.len() + POOL_BATCH - 1) / POOL_BATCH;
+    let mut ok_count: i64 = 0;
+    let mut start: i64 = 0;
+    let mut batch_no: i64 = 0;
+    while start < todo.len() {
+        batch_no += 1;
+        let mut end: i64 = start + POOL_BATCH;
+        if end > todo.len() {
+            end = todo.len();
+        }
+        let mut batch: Vec[str] = [];
+        let mut k: i64 = start;
+        while k < end {
+            batch.push(todo[k]);
+            k += 1;
+        }
+
+        let got: i64 = run_pool_batch(batch, batch_no, batch_total);
+        if got < 0 {
+            eprint("  [池批次失败] 批次 " + str(batch_no) + "/" + str(batch_total) + " 整体失败(原因已按目标写 err,继续下一批)");
+        }
+        if got > 0 {
+            ok_count += got;
+        }
+        start = end;
+    }
+    return ok_count;
+}
+
+// ============================================================================
 // 主流程 / main
 // ============================================================================
 fn main() -> i64 with io, fs(".ming-browser"), fs(".ming-browser/"), exec(allow = ["node"]), sync {
@@ -493,6 +754,32 @@ fn main() -> i64 with io, fs(".ming-browser"), fs(".ming-browser/"), exec(allow 
     }
 
     // ---- 4) 生成计划 + 挑出要跑的 ----
+    // 池模式按 --plan-dir 扫 *.txt:先清掉上一轮遗留的 plan,否则目标数变少
+    // (或 RETRY_ONLY)时旧 plan 会被一起重跑,plans 数与计划数对不上。
+    if USE_POOL {
+        match std.fs.list_dir(PLAN_DIR) {
+            Ok(names) => {
+                for n in names {
+                    if n.ends_with(".txt") {
+                        match std.unstr.sanitize_cli_path(n) {
+                            Ok(clean) => {
+                                match std.fs.remove_file(PLAN_DIR + "/" + clean) {
+                                    Ok(_) => {
+                                    },
+                                    Err(_) => {
+                                    },
+                                }
+                            },
+                            Err(_) => {
+                            },
+                        }
+                    }
+                }
+            },
+            Err(_) => {
+            },
+        }
+    }
     let mut plan_paths: Vec[str] = [];
     let mut todo: Vec[str] = [];
     let mut skipped: i64 = 0;
@@ -521,53 +808,74 @@ fn main() -> i64 with io, fs(".ming-browser"), fs(".ming-browser/"), exec(allow 
     print("[4] 计划 " + str(plan_paths.len()) + " 个;本次执行 " + str(ran) + ",跳过 " + str(skipped));
 
     // ---- 5) 决定并发度 ----
+    //   池模式:POOL_SIZE 个常驻 Chrome,plan 按 POOL_BATCH 分批,每批一次驱动调用
+    //           (避免 proc.exec 55s 硬上限;实际启动数 = min(pool-size, 本批 plan 数))
+    //   旧模式:按可用内存/固定值算 chunk,再交给 spawn_all 每 plan 一个进程
     let mut chunk: i64 = CHUNK;
-    if AUTO_CHUNK {
-        chunk = detect_chunk();
-        print("[5] 自适应并发 / adaptive chunk = " + str(chunk) + "(按可用内存推算)");
+    if USE_POOL {
+        print("[5] 常驻池 / pool: 请求 " + str(POOL_SIZE) + " 个 Chrome 复用;" + str(ran) + " 个 plan 按每批 " + str(POOL_BATCH) + " 个分批驱动(实际启动数 = min(pool-size, 本批 plan 数),见池日志)");
     }
-    if !AUTO_CHUNK {
-        print("[5] 固定并发 / fixed chunk = " + str(chunk));
+    if !USE_POOL {
+        if AUTO_CHUNK {
+            chunk = detect_chunk();
+            print("[5] 自适应并发 / adaptive chunk = " + str(chunk) + "(按可用内存推算)");
+        }
+        if !AUTO_CHUNK {
+            print("[5] 固定并发 / fixed chunk = " + str(chunk));
+        }
     }
 
-    // ---- 6) 分批并发执行 ----
+    // ---- 6) 执行 ----
     let mut ok_count: i64 = 0;
-    if PARALLEL && ran > 0 {
-        let mut start: i64 = 0;
-        while start < todo.len() {
-            let mut end: i64 = start + chunk;
-            if end > todo.len() {
-                end = todo.len();
-            }
-            let mut batch: Vec[str] = [];
-            let mut k: i64 = start;
-            while k < end {
-                batch.push(todo[k]);
-                k += 1;
-            }
-            print("  批次 / batch " + str(start) + ".." + str(end - 1) + "(" + str(batch.len()) + " 个)");
+    if USE_POOL {
+        if ran > 0 {
 
-            let results: Vec[Result[i64, str]] = std.sync.spawn_all(collect_one, batch);
-            for r in results {
-                match r {
-                    Ok(0) => {
-                        ok_count += 1;
-                    },
-                    Ok(_) => {
-                    },
-                    Err(e) => eprint("  [任务异常] " + e),
-                }
+            // 按 POOL_BATCH 切批,逐批 --plans(驱动返回每批的 plans 摘要);
+            // 批次内失败隔离由 run_pool_batch 负责,批与批之间互不影响。
+            let pooled: i64 = collect_pool(todo);
+            if pooled >= 0 {
+                ok_count = pooled;
             }
-            start = end;
         }
     }
-    if !PARALLEL || ran == 0 {
-        if ran > 0 {
-            print("[6] 顺序执行 / serial");
+    if !USE_POOL {
+        if PARALLEL && ran > 0 {
+            let mut start: i64 = 0;
+            while start < todo.len() {
+                let mut end: i64 = start + chunk;
+                if end > todo.len() {
+                    end = todo.len();
+                }
+                let mut batch: Vec[str] = [];
+                let mut k: i64 = start;
+                while k < end {
+                    batch.push(todo[k]);
+                    k += 1;
+                }
+                print("  批次 / batch " + str(start) + ".." + str(end - 1) + "(" + str(batch.len()) + " 个)");
+
+                let results: Vec[Result[i64, str]] = std.sync.spawn_all(collect_one, batch);
+                for r in results {
+                    match r {
+                        Ok(0) => {
+                            ok_count += 1;
+                        },
+                        Ok(_) => {
+                        },
+                        Err(e) => eprint("  [任务异常] " + e),
+                    }
+                }
+                start = end;
+            }
         }
-        for p in todo {
-            if collect_one(p) == 0 {
-                ok_count += 1;
+        if !PARALLEL || ran == 0 {
+            if ran > 0 {
+                print("[6] 顺序执行 / serial");
+            }
+            for p in todo {
+                if collect_one(p) == 0 {
+                    ok_count += 1;
+                }
             }
         }
     }
@@ -607,36 +915,59 @@ fn main() -> i64 with io, fs(".ming-browser"), fs(".ming-browser/"), exec(allow 
             Ok(raw) => {
                 match std.json.parse(raw.trim()) {
                     Ok(doc) => {
-                        let sum = doc.get("summary").unwrap();
-                        let ok = sum.get("ok").unwrap().as_bool().unwrap_or(false);
-                        let steps = sum.get("steps").unwrap().as_num().unwrap_or(0.0) as i64;
-                        let errors = sum.get("errors").unwrap().as_num().unwrap_or(0.0) as i64;
-                        let text_len = sum.get("textLen").unwrap().as_num().unwrap_or(0.0) as i64;
-                        let api_count = sum.get("apiCount").unwrap().as_num().unwrap_or(0.0) as i64;
-                        let pages = sum.get("pages").unwrap().as_num().unwrap_or(0.0) as i64;
-                        let page_items = sum.get("pageItems").unwrap().as_num().unwrap_or(0.0) as i64;
-                        let s_rounds = sum.get("scrollRounds").unwrap().as_num().unwrap_or(0.0) as i64;
-                        let s_items = sum.get("scrollItems").unwrap().as_num().unwrap_or(0.0) as i64;
-                        let title = match sum.get("title").unwrap().as_str() { Some(t) => t, None => std.unstr.mark("") };
-                        let url = match sum.get("url").unwrap().as_str() { Some(u) => u, None => std.unstr.mark("") };
 
-                        let mut ok_i: i64 = 0;
-                        if ok {
-                            ok_i = 1;
-                            total_ok += 1;
-                        }
+                        // 成功结果有 summary;池模式的失败结果也会落盘(ok:false/error/steps,
+                        // 没有 summary)—— 必须按"无结果"处理:补 0 行 + 进失败队列,
+                        // 绝不因为 unwrap 缺失字段而崩掉整个汇总。
+                        match doc.get("summary") {
+                            Some(sum) => {
+                                let ok = sum.get("ok").unwrap().as_bool().unwrap_or(false);
+                                let steps = sum.get("steps").unwrap().as_num().unwrap_or(0.0) as i64;
+                                let errors = sum.get("errors").unwrap().as_num().unwrap_or(0.0) as i64;
+                                let text_len = sum.get("textLen").unwrap().as_num().unwrap_or(0.0) as i64;
+                                let api_count = sum.get("apiCount").unwrap().as_num().unwrap_or(0.0) as i64;
+                                let pages = sum.get("pages").unwrap().as_num().unwrap_or(0.0) as i64;
+                                let page_items = sum.get("pageItems").unwrap().as_num().unwrap_or(0.0) as i64;
+                                let s_rounds = sum.get("scrollRounds").unwrap().as_num().unwrap_or(0.0) as i64;
+                                let s_items = sum.get("scrollItems").unwrap().as_num().unwrap_or(0.0) as i64;
+                                let title = match sum.get("title").unwrap().as_str() { Some(t) => t, None => std.unstr.mark("") };
+                                let url = match sum.get("url").unwrap().as_str() { Some(u) => u, None => std.unstr.mark("") };
 
-                        // 成功行 error 必须为空串(哪怕上一轮的原因文件还留着)
-                        if ok_i == 1 {
-                            err_cell = std.unstr.mark("");
-                        }
-                        if !ok {
-                            retry_text = retry_text + targets[j] + "\t" + err_cell + "\n";
-                        }
-                        let row: Untrusted[str] = str(j) + "," + str(ok_i) + "," + str(steps) + "," + str(errors) + "," + str(text_len) + "," + str(api_count) + "," + str(pages) + "," + str(page_items) + "," + str(s_rounds) + "," + str(s_items) + "," + quote(title) + "," + quote(url) + "," + stamp + "," + quote(err_cell) + "\n";
-                        if std.fs.append_file(csv_path, row).is_ok() {
-                            rows += 1;
-                            wrote = true;
+                                let mut ok_i: i64 = 0;
+                                if ok {
+                                    ok_i = 1;
+                                    total_ok += 1;
+                                }
+
+                                // 成功行 error 必须为空串(哪怕上一轮的原因文件还留着)
+                                if ok_i == 1 {
+                                    err_cell = std.unstr.mark("");
+                                }
+                                if !ok {
+                                    retry_text = retry_text + targets[j] + "\t" + err_cell + "\n";
+                                }
+                                let row: Untrusted[str] = str(j) + "," + str(ok_i) + "," + str(steps) + "," + str(errors) + "," + str(text_len) + "," + str(api_count) + "," + str(pages) + "," + str(page_items) + "," + str(s_rounds) + "," + str(s_items) + "," + quote(title) + "," + quote(url) + "," + stamp + "," + quote(err_cell) + "\n";
+                                if std.fs.append_file(csv_path, row).is_ok() {
+                                    rows += 1;
+                                    wrote = true;
+                                }
+                            },
+                            None => {
+
+                                // 失败 payload:优先用结果文件顶层 error 当原因(比 stderr 首行精准)
+                                match doc.get("ok") {
+                                    Some(okv) => {
+                                        if !okv.as_bool().unwrap_or(false) {
+                                            let r: Untrusted[str] = reason_from_stdout(raw);
+                                            if r.char_len() > 0 {
+                                                err_cell = r;
+                                            }
+                                        }
+                                    },
+                                    None => {
+                                    },
+                                }
+                            },
                         }
                     },
                     Err(e) => eprint("[7] 结果 JSON 解析失败: " + e),

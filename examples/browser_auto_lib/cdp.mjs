@@ -60,6 +60,10 @@ export const BLOCK_TYPE_MAP = new Map([
  * 未知值:warn 一条(列可用值)后跳过,绝不静默丢。
  * 合法枚举但本机 Chrome 不认的值不在这里拦 —— 由 enableFetchBlocking() 处理。
  */
+/**
+ * @param {string[]} tokens
+ * @returns {string[]}
+ */
 export function normalizeBlockTypes(tokens) {
   const out = [];
   for (const raw of tokens) {
@@ -91,6 +95,18 @@ export function normalizeBlockTypes(tokens) {
  * resourceType, so one unimplemented (but spec-valid) enum value silently
  * disables all blocking. Parse the rejected name out of the protocol error,
  * remove it, warn, retry — at most len rounds, independent of Chrome version.
+ */
+/**
+ * 资源拦截安装结果 / resource-blocking install result.
+ * @typedef {object} BlockResult
+ * @property {string[]} active
+ * @property {string | null} error
+ */
+
+/**
+ * @param {CDP} cdp
+ * @param {string[]} types
+ * @returns {Promise<BlockResult>}
  */
 export async function enableFetchBlocking(cdp, types) {
   let active = types.slice();
@@ -126,19 +142,68 @@ export async function enableFetchBlocking(cdp, types) {
   return { active, error: null };
 }
 
+/**
+ * 在页面会话上装好资源拦截(--block):先挂暂停请求处理器、清空 URL 黑名单,
+ * 再调 enableFetchBlocking 逐个剔除本机不认的枚举值。
+ * 返回 { active, error };error 时只告警(不静默);一个类型都装不上 → 抛配置类
+ * 错误(noRetry),调用方重试无意义。
+ * Install --block on a page session: register the pause handler first, then enable
+ * fetch blocking. Returns { active, error }; throws a noRetry config error when no
+ * type could be installed (retrying cannot fix it).
+ */
+/**
+ * @param {CDP} cdp
+ * @param {string[]} types
+ * @returns {Promise<BlockResult>}
+ */
+export async function installResourceBlocking(cdp, types) {
+  // 先挂 handler 再开拦截:反过来的话,enable 与 handler 之间到达的暂停请求
+  // 没人处理,页面就会卡在 pending 上。
+  // Register the handler before enabling; requests paused in between would
+  // otherwise sit unanswered and stall the page.
+  cdp.on('Fetch.requestPaused', async (p) => {
+    try { await cdp.send('Fetch.failRequest', { requestId: p.requestId, errorReason: 'BlockedByClient' }); }
+    catch { /* 已取消 / already gone */ }
+  });
+  await cdp.send('Network.setBlockedURLs', { urls: [] }).catch(() => {});
+  const enabled = await enableFetchBlocking(cdp, types);
+  if (enabled.error) {
+    // 不静默丢:拦截没装上必须让调用方看得见
+    // Never swallow this: if blocking is not active, say so.
+    warn(`资源拦截未生效 / resource blocking inactive (Fetch.enable rejected: ${enabled.error})`);
+  } else if (!enabled.active.length) {
+    // 请求拦截却一个类型都装不上 → 不能 exit 0 假装拦住了
+    // Blocking was requested but nothing is active: never exit 0 pretending it worked.
+    throw Object.assign(
+      new Error(
+        `--block 列出的类型全部被本机 Chrome 协议拒绝,拦截未生效 / ` +
+        `no --block type accepted by this Chrome (requested: ${types.join(', ')})`
+      ),
+      { noRetry: true } // 配置类错误,重试不会变好
+    );
+  }
+  return enabled;
+}
+
 // ---------------------------------------------------------------------------
 // 3. CDP 客户端 / minimal CDP client
 // ---------------------------------------------------------------------------
-
 export class CDP {
+  /** @param {string} wsUrl */
   constructor(wsUrl) {
+    /** @type {string} */
     this.wsUrl = wsUrl;
+    /** @type {number} */
     this.nextId = 0;
+    /** @type {Map<number, { resolve: (value: any) => void, reject: (err: any) => void }>} */
     this.pending = new Map();
-    this.listeners = new Map(); // method -> Set<fn>
+    /** @type {Map<string, Set<(params: any) => void>>} method -> Set<fn> */
+    this.listeners = new Map();
+    /** @type {WebSocket | null} */
     this.ws = null;
   }
 
+  /** @returns {Promise<void>} */
   async connect() {
     if (typeof WebSocket !== 'function') {
       throw new Error('需要 Node >= 22(全局 WebSocket)/ Node >= 22 required');
@@ -170,12 +235,23 @@ export class CDP {
     });
   }
 
+  /**
+   * @param {string} method
+   * @param {(params: any) => void} fn
+   * @returns {() => void}
+   */
   on(method, fn) {
     if (!this.listeners.has(method)) this.listeners.set(method, new Set());
     this.listeners.get(method).add(fn);
     return () => this.listeners.get(method)?.delete(fn);
   }
 
+  /**
+   * @param {string} method
+   * @param {Record<string, any>} [params]
+   * @param {number} [timeoutMs]
+   * @returns {Promise<any>}
+   */
   send(method, params = {}, timeoutMs = 30000) {
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
@@ -191,8 +267,15 @@ export class CDP {
     });
   }
 
-  /** 页面内求值,返回 JSON 值 / evaluate in the page, return plain JSON */
+  /**
+   * 页面内求值,返回 JSON 值 / evaluate in the page, return plain JSON
+   * @param {string} expression
+   * @param {number} [timeoutMs]
+   * @param {string} [contextId]
+   * @returns {Promise<any>}
+   */
   async evalJson(expression, timeoutMs = 30000, contextId) {
+    /** @type {Record<string, any>} */
     const params = {
       expression,
       returnByValue: true,
@@ -208,5 +291,6 @@ export class CDP {
     return res.result?.value;
   }
 
+  /** @returns {void} */
   close() { try { this.ws?.close(); } catch { /* ignore */ } }
 }

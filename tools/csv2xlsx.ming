@@ -6,19 +6,36 @@
 // 污点口径(重要,如实登记)/ taint note:
 //   Ming 的污点代数不允许把文件内容直接拼成「干净字节」——Untrusted[Vec[u8]] 的
 //   元素读得到 Untrusted[i64],而污标量没有净化器。所以本工具按单元格做:
-//     XML 转义 → 控制字符(CR/LF/TAB)规整成空格 → std.unstr.sanitize_cli_path 取净值
+//     XML 转义 → 控制字符(CR/LF/TAB)规整成空格 → XML 非法码点替换为 U+FFFD
+//     → std.unstr.sanitize_cli_path 取净值
 //   规整后仍不合法的单元格记为 ● 并计数(不静默丢数据,结尾汇报)。
 //   The taint algebra forbids turning file bytes into clean bytes; cells are
-//   escaped, control characters normalised, then passed through the CLI
-//   sanitizer to obtain clean text. Cells that still fail are marked ● and
-//   counted — never silently dropped.
+//   escaped, control characters normalised, XML-illegal code points replaced
+//   with U+FFFD, then passed through the CLI sanitizer to obtain clean text.
+//   Cells that still fail are marked ● and counted — never silently dropped.
+//
+// XML 1.0 非法字符过滤(处理方式 = **替换为 U+FFFD**,非丢弃):
+//   XML 1.0 的 Char 产生式不允许 U+0000–U+0008 / U+000B / U+000C / U+000E–U+001F /
+//   U+FFFE / U+FFFF(孤立代理 U+D800–U+DFFF 亦非法)。这些码点若原样写进 sheet1.xml,
+//   整个 xlsx 会因 XML 解析失败而打不开(U+FFFE/U+FFFF 是合法 UTF-8,能通过净化器)。
+//   本工具在单元格规整阶段把它们逐个替换为 U+FFFD(替换字符),选择「替换」的理由:
+//     1) U+FFFD 是 XML 1.0 合法字符,在 Excel 里可见——明确标出「此处有一个不可表示
+//        字符」,不静默截断整行、也不静默吞字符(丢弃会让前后文本粘连,更难发现数据被改);
+//     2) 保持单元格非空与字符数/列宽语义,后续仍按原单元格位置输出,行列结构不变。
+//   孤立代理不重复处理(不是遗漏):输入经 UTF-8 解码、产物经 UTF-8 编码,两端都会把
+//   孤立代理换成 U+FFFD,写出路径不可能产生代理序列;即便 chars() 产出孤立代理,
+//   bytes() 看到的也是 U+FFFD 编码(详见 xml_illegal_scrub 注释)。
 //
 // 口径 / Semantics:
 //   - 单元格类型判定保守:净化后的文本命中 is_number 才写数值单元格
 //     <c><v>…</v></c>(Excel 可直接求和),其余一律内联字符串;不推断
 //     日期/货币/百分比(保真优先)
-//   - **长数字闸门**:Excel 数值只保留 15 位有效数字,所以整数部分位数 > 15 的
-//     一律判非数字走 inlineStr —— 18 位订单号/毫秒时间戳不再被截断或转科学计数
+//   - **有效数字闸门**(2026-12-05 修):Excel 数值只保留 15 位有效数字,所以去掉符号与
+//     前导零后,数字字符总数(整数位 + 小数位)> 15 的一律判非数字走 inlineStr ——
+//     18 位订单号 / 毫秒时间戳 / "123456789012345.6"(15+1)/ "0.1234567890123456"
+//     不再被截断或转科学计数
+//   - 前导零规则维持:整数部分带前导零且后面跟非零数字(如 "007")只可能是编号,一律
+//     inlineStr 保真;全零整数部分 + 小数("000.5" 即 0.5)按 0.5 写数值格
 //   - 表头 = 第 1 行,套 s="1"(加粗 + 浅灰底,见 xl/styles.xml)
 //   - 列宽按该列最大**显示宽度**估(CJK/全角/emoji 记 2,ASCII 记 1):
 //     width = clamp(8, 60, displayWidth*1.1 + 2)
@@ -111,12 +128,13 @@ fn xml_escape(v: Untrusted[str]) -> Untrusted[str] {
     return d;
 }
 
-/// 单元格取值:转义 → 控制字符规整 → 净化取净。失败返回空串(计数在外层)
-/// Escape, normalise control chars, then sanitize into a clean string.
+/// 单元格取值:转义 → 控制字符规整 → XML 非法码点替换 → 净化取净。失败返回空串(计数在外层)
+/// Escape, normalise control chars, scrub XML-illegal code points, then sanitize into a clean string.
 fn cell_text(v: Untrusted[str]) -> str {
     let esc: Untrusted[str] = xml_escape(v);
     let norm: Untrusted[str] = ctrl_norm(esc);
-    match std.unstr.sanitize_cli_path(norm) {
+    let scrub: Untrusted[str] = xml_illegal_scrub(norm);
+    match std.unstr.sanitize_cli_path(scrub) {
         Ok(s) => {
             return s;
         },
@@ -143,6 +161,54 @@ fn cell_or_placeholder(v: Untrusted[str]) -> str {
 /// 控制字符(CR/LF/TAB)规整成空格;XML 转义前后都用同一份口径。
 fn ctrl_norm(v: Untrusted[str]) -> Untrusted[str] {
     return v.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ");
+}
+
+/// XML 1.0 非法码点 → U+FFFD(替换字符);「替换而非丢弃」的理由见文件头。
+///
+/// 非法集(XML 1.0 Char 产生式的补集):
+///   U+0000–U+0008 / U+000B / U+000C / U+000E–U+001F / U+FFFE / U+FFFF
+/// CR(U+000D)/LF(U+000A)/TAB(U+0009)是 XML 合法字符,且已由 ctrl_norm 规整成空格,
+/// 不在此列——本函数不改变既有 CR/LF/TAB 行为。
+/// 孤立代理 U+D800–U+DFFF 不逐码点处理(不是遗漏):read_file 按 UTF-8 解码、
+/// bytes() 按 UTF-8 编码,两端都会把孤立代理换成 U+FFFD,写出路径不可能产生代理序列。
+/// 用 replace 链而非 chars() 逐码点判定:Untrusted[str] 的 chars() 元素仍是污值,
+/// 没有「码位 → 净 i64」的出口;replace 是污值代数里的保污纯函数(ADR-007),
+/// 本函数保持 Untrusted[str] → Untrusted[str],净化仍只由 sanitize_cli_path 完成。
+fn xml_illegal_scrub(v: Untrusted[str]) -> Untrusted[str] {
+    let r: str = "�";
+    let mut out: Untrusted[str] = v;
+    out = out.replace("\0", r);
+    out = out.replace("\u{1}", r);
+    out = out.replace("\u{2}", r);
+    out = out.replace("\u{3}", r);
+    out = out.replace("\u{4}", r);
+    out = out.replace("\u{5}", r);
+    out = out.replace("\u{6}", r);
+    out = out.replace("\u{7}", r);
+    out = out.replace("\u{8}", r);
+    out = out.replace("\u{b}", r);
+    out = out.replace("\u{c}", r);
+    out = out.replace("\u{e}", r);
+    out = out.replace("\u{f}", r);
+    out = out.replace("\u{10}", r);
+    out = out.replace("\u{11}", r);
+    out = out.replace("\u{12}", r);
+    out = out.replace("\u{13}", r);
+    out = out.replace("\u{14}", r);
+    out = out.replace("\u{15}", r);
+    out = out.replace("\u{16}", r);
+    out = out.replace("\u{17}", r);
+    out = out.replace("\u{18}", r);
+    out = out.replace("\u{19}", r);
+    out = out.replace("\u{1a}", r);
+    out = out.replace("\u{1b}", r);
+    out = out.replace("\u{1c}", r);
+    out = out.replace("\u{1d}", r);
+    out = out.replace("\u{1e}", r);
+    out = out.replace("\u{1f}", r);
+    out = out.replace("￾", r);
+    out = out.replace("￿", r);
+    return out;
 }
 
 // ============================================================================
@@ -224,7 +290,7 @@ fn display_width(s: str) -> i64 {
 }
 
 /// 单元格显示宽度(列宽口径):控制字符规整后、XML 转义前的可见显示宽度。
-/// 仍走「转义 → 规整 → 净化」同一口径判定是否被拒收(被拒收的显示为 ●,算 1 格)。
+/// 仍走「转义 → 规整 → XML 非法码点替换 → 净化」同一口径判定是否被拒收(被拒收的显示为 ●,算 1 格)。
 fn cell_width_len(v: Untrusted[str]) -> i64 {
     let s: str = cell_text(v);
     if s.char_len() == 0 {
@@ -233,7 +299,7 @@ fn cell_width_len(v: Untrusted[str]) -> i64 {
         }
         return 0;
     }
-    let norm: Untrusted[str] = ctrl_norm(v);
+    let norm: Untrusted[str] = xml_illegal_scrub(ctrl_norm(v));
     match std.unstr.sanitize_cli_path(norm) {
         Ok(p) => {
             return display_width(p);
@@ -260,16 +326,18 @@ fn is_digit_ch(ch: str) -> bool {
     return false;
 }
 
-/// Excel 数值单元格只保留 15 位有效数字;超过这个长度的整数会被截断成
-/// 15 位或显示为科学计数法(18 位订单号 / 毫秒时间戳会直接失真)。
-const MAX_INT_DIGITS: i64 = 15;
+/// Excel 数值单元格只保留 15 位有效数字(整数位 + 小数位,去掉符号与前导零后计数);
+/// 超过就会被截断成 15 位或显示为科学计数法(18 位订单号 / 毫秒时间戳 / 长小数会失真)。
+const MAX_SIG_DIGITS: i64 = 15;
 
 /// 净化后的文本是否是「可直接求和的数值」:
-/// 非空、可选负号、只含 ASCII 数字与至多一个小数点、小数点两侧都有数字、
-/// 整数部分无前导零,且**整数部分位数 <= 15** —— "0" 与 "0.5" 认,
-/// "01"/"00.5"/"1."/"+5"/"1e5" 不认,16 位以上的长整数一律不认(走 inlineStr 保真)。
-/// 长度闸门口径:纯数字的有效位数 = 整数部分位数(前导零已在上方被拒),带小数点的
-/// 仍按原规则判定,只对整数部分位数加同一条 15 位闸门。
+/// 非空、可选负号、只含 ASCII 数字与至多一个小数点、小数点两侧都有数字,
+/// 且**有效数字合计 <= 15**(去掉符号与前导零后,整数位 + 小数位的数字字符总数)——
+/// "0" 与 "0.5" 认,"01"/"007"/"1."/"+5"/"1e5" 不认;
+/// 整数部分前导零规则维持:前导零后跟非零数字(编号形态)不认;
+/// 全零整数部分 + 小数("000.5" = 0.5)认,前导零不计入有效位数。
+/// 例:"123456789012345"(15)认;"1234567890123456"(16)、
+///     "123456789012345.6"(15+1=16)、"0.1234567890123456"(16)一律不认 → inlineStr。
 fn is_number(s: str) -> bool {
     let n: i64 = s.char_len();
     if n == 0 {
@@ -284,20 +352,26 @@ fn is_number(s: str) -> bool {
         return false;
     }
 
-    // 整数部分为 0 时只允许孤立 "0" 或 "0.xxx"
+    // 整数部分为 0 时的既有前导零规则(维持):全零整数部分只在两种形态下认——
+    //   恰好一个 "0"(值 0),或全零整数部分 + 小数点("000.5" = 0.5);
+    // 前导零后跟非零数字(如 "007")只可能是编号,不认(走 inlineStr 保真)。
     if cs[i] == "0" {
-        if i + 1 >= n {
-            return true;
+        let mut z: i64 = i;
+        while z < n && cs[z] == "0" {
+            z += 1;
         }
-        if cs[i + 1] != "." {
+        if z >= n {
+            return z - i == 1;
+        }
+        if cs[z] != "." {
             return false;
         }
     }
 
     let mut dots: i64 = 0;
     let mut digits: i64 = 0;
-    let mut int_digits: i64 = 0;
-    let mut seen_dot: bool = false;
+    let mut sig_digits: i64 = 0;
+    let mut sig_started: bool = false;
     while i < n {
         let ch: str = cs[i];
         if ch == "." {
@@ -307,12 +381,16 @@ fn is_number(s: str) -> bool {
             }
             if i + 1 >= n {
                 return false;
-            }
-            seen_dot = true;} else if is_digit_ch(ch) {
+            }} else if is_digit_ch(ch) {
 
             digits += 1;
-            if !seen_dot {
-                int_digits += 1;
+
+            // 有效数字 = 去掉符号与前导零后的数字字符(首位非零起全部计入,含后续 0)
+            if ch != "0" {
+                sig_started = true;
+            }
+            if sig_started {
+                sig_digits += 1;
             }} else {
 
             return false;
@@ -323,8 +401,8 @@ fn is_number(s: str) -> bool {
         return false;
     }
 
-    // 长度闸门:整数部分超过 15 位 → Excel 存不住,判为非数字走 inlineStr
-    if int_digits > MAX_INT_DIGITS {
+    // 有效数字合计闸门:整数位 + 小数位 > 15 → Excel 存不住,判非数字走 inlineStr
+    if sig_digits > MAX_SIG_DIGITS {
         return false;
     }
     return true;

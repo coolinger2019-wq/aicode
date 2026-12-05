@@ -1,0 +1,38 @@
+{
+  // ==========================================================================
+  // 渐进式类型检查 / progressive type checking（examples/browser_auto_lib）
+  //
+  // 这是**渐进式**口径，不是全量 strict：
+  //   - checkJs 打开，但 strict: false 是刻意选择——本轮目标是让已经暴露的
+  //     15 个错误归零，不引入会强迫改运行时布局的严格检查。
+  //   - 后续可以把 strict 逐项收紧（先 strictNullChecks，再 noImplicitAny），
+  //     每收紧一项都必须单独跑一遍全量行为验收。
+  //
+  // 依赖：只在开发机上装 typescript + @types/node（npm i -D typescript @types/node）；
+  //   tsc 不是运行时依赖，缺失时 scripts/typecheck.mjs 会跳过（exit 0）。
+  // ==========================================================================
+  "compilerOptions": {
+    "allowJs": true,
+    "checkJs": true,
+    "noEmit": true,
+    "target": "es2022",
+    "module": "es2022",
+    "moduleResolution": "bundler",
+    "types": ["node"],
+    // @types/node 的正常来源是本地 devDependency(<repo>/node_modules/@types,第一项)。
+    // 第二项是**本机验收环境**的便携工具链回退(TEMP 里的 typescript + @types/node,
+    // 见 scripts/typecheck.mjs 的注入用法);该目录不存在时 TypeScript 会直接忽略,
+    // 不影响安装了本地 @types/node 的机器。正式把 typescript 落成 devDependency 后
+    // 可以删掉这一项。
+    "typeRoots": [
+      "./node_modules/@types"
+    ],
+    "strict": false,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true
+  },
+  "include": [
+    "examples/browser_auto_cdp.mjs",
+    "examples/browser_auto_lib/**/*.mjs"
+  ]
+}

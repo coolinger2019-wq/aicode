@@ -10,8 +10,8 @@
 
 | 文件 | 行数 | 角色 | 状态 |
 |---|---:|---|---|
-| `examples/browser_auto_cdp.mjs` | 445 | CDP 驱动**入口**(浏览器层;路径 / CLI / 进程边界不变,ADR-026) | 可用,25 分支 / 27 op(文档口径 28,见 ADR-026 §5.1 注) |
-| `examples/browser_auto_lib/*.mjs` | 1584 | 驱动实现 6 模块:args 150 / browser 217 / cdp 212 / runner 871 / script 39 / server 95 | 可用,ADR-026 已落地(布局见 `docs/browser-automation.md` §1.4) |
+| `examples/browser_auto_cdp.mjs` | 493 | CDP 驱动**入口**(浏览器层;路径 / CLI / 进程边界不变,ADR-026) | 可用,25 分支 / 27 op(文档口径 28,见 ADR-026 §5.1 注) |
+| `examples/browser_auto_lib/*.mjs` | 2432 | 驱动实现 7 模块:args 150 / browser 231 / cdp 249 / pool 602 / runner 1066 / script 39 / server 95 | 可用,ADR-026 已落地(布局见 `docs/browser-automation.md` §1.4) |
 | `examples/browser_auto.ming` | 305 | 单页编排(教学/最小) | 可用,19 步 PASS |
 | `examples/browser_auto_batch.ming` | 509 | 批量编排(生产向) | 可用,4 目标 PASS |
 | `tools/csv2json.ming` | 235 | CSV → JSON / SpreadsheetML | 可用,自举 #19 |
@@ -61,7 +61,7 @@ Ming(编排)  ── proc.exec ──▶  CDP 驱动(Node)  ──WebSocket─�
 | R2 | 失败不可归因 | 无法分流重试 | T3:CSV 加 `error` 列,`retry.txt` 带原因 |
 | R3 | xlsx 数字当文本 | Excel 无法聚合 | T2:`is_number` 判定 + 数值单元格 |
 | R4 | 无时间戳 | 无法做"补最近 N 天" | T3:`fetched_at` |
-| R5 | 驱动原为单文件(ADR-026 §1.1 实测 1897 行) | 维护成本 | 已按 ADR-026 拆为入口 445 行 + `browser_auto_lib/` 6 模块;入口路径 / CLI / 进程边界不变,风险关闭 |
+| R5 | 驱动原为单文件(ADR-026 §1.1 实测 1897 行) | 维护成本 | 已按 ADR-026 拆为入口 493 行 + `browser_auto_lib/` 7 模块(合计 2432 行);入口路径 / CLI / 进程边界不变,风险关闭 |
 | R6 | 并发下端口/磁盘竞争 | 偶发 EADDRINUSE | 已用 `--serve-port 0` 规避;T1 补断言 |
 
 ---
@@ -230,7 +230,7 @@ implementer ──▶ reviewer(独立上下文) ──▶ [有问题] fixer ─�
 
 ### 8.5 遗留(不阻塞,已登记)
 
-- 驱动已按 ADR-026 拆分:入口 445 行 + `browser_auto_lib/` 6 模块(args 150 / browser 217 / cdp 212 / runner 871 / script 39 / server 95);`proc.exec` 寻址的入口路径与进程边界不变,布局见 `docs/browser-automation.md` §1.4
+- 驱动已按 ADR-026 拆分:入口 493 行 + `browser_auto_lib/` 7 模块(args 150 / browser 231 / cdp 249 / pool 602 / runner 1066 / script 39 / server 95,合计 2432 行);`proc.exec` 寻址的入口路径与进程边界不变,布局见 `docs/browser-automation.md` §1.4
 - `--profile` 在 Windows headless 下 cookie 不落盘(用 `cookies save/load` 替代,已文档化)
 - xlsx:CJK 列宽按码点估算偏窄;>15 位纯数字会退化为数值丢精度
 - `tests/run.mjs` 未覆盖 `browser_auto*`(离线可测的子集可以补,但需要 mock 服务器分节)
@@ -245,7 +245,7 @@ implementer ──▶ reviewer(独立上下文) ──▶ [有问题] fixer ─�
 |---|---|---|---|
 | T9 | xlsx 长数字保真(>15 位退 inlineStr)+ CJK 显示宽度 | 1 轮 APPROVE | OK |
 | T11 | ADR-026 驱动模块化决策 | 2 轮(第 1 轮 3 MAJOR)→ APPROVE | OK |
-| T12 | 按 ADR-026 拆分驱动(入口 + 6 模块) | 1 轮 APPROVE | OK |
+| T12 | 按 ADR-026 拆分驱动(入口 + 模块化;T16 后现为 7 模块) | 1 轮 APPROVE | OK |
 | T10 | §124 回归分节(mock 服务器 + 离线子集) | reviewer 失败,lead 自验 + 自修 | OK(无独立审查) |
 | T13 | 文档收口(删反向结论 + 补实现布局 + ADR 6 MINOR) | reviewer 失败,lead 自验 | OK(无独立审查) |
 
@@ -282,3 +282,59 @@ implementer ──▶ reviewer(独立上下文) ──▶ [有问题] fixer ─�
 1. Wave F 的两个 reviewer 返回 null(agent 失败),T10 / T13 由 lead 自验并自行修复三处回归失败 —— 这两项没有独立审查,登记为流程缺口。其余 3 项均有独立 code-reviewer 结论。
 2. T9-B3 的「4 字符 CJK 列宽 2 倍」验收项不可达:clamp(8,60,dw*1.1+2) 带常数项,比值恒为 1.35 而非 2。这是 lead 写验收标准时的算术错误;实现保留现公式(行为正确),口径登记。
 3. docs/plan.md 登记方式:AGENTS §7 要求每次发版同步 docs/plan.md,但那是语言计划;浏览器工具链不是语言面。处理为在「当前状态」表加一行指向本文件与 ADR-026,不改语言路线。
+
+---
+
+## 10. v1.16.0 结果(2026-12-06)
+
+### 10.1 四项任务与审查
+
+| 任务 | 内容 | 审查 | 结果 |
+|---|---|---|---|
+| T14 | dblclick 真双击 + actionability 自动等待(四层) | 1 轮 APPROVE | OK |
+| T15 | xlsx 有效数字合计闸门 + XML 非法码点过滤 | 1 轮 APPROVE | OK |
+| T16 | 常驻池(一次进程跑多 plan,+pool.mjs) | 1 轮 APPROVE(2 MAJOR 转 T18/T19) | OK |
+| T18 | 测试/文档跟进(6→7 模块、池文档、55s 登记) | 1 轮 APPROVE | OK |
+| T19 | 池分批(绕 55s)+ min(poolSize,planCount) | 1 轮 APPROVE | OK |
+| T20 | DevToolsActivePort EBUSY 竞态 + 文档精度 | 1 轮 APPROVE | OK |
+| T21 | JSDoc + tsc --checkJs 归零 + 类型检查入口 | 1 轮 APPROVE | OK |
+
+合计 **18 次独立 code-reviewer**,0 次 REQUEST_CHANGES(全部首轮 APPROVE,MINOR 由 lead 直接收口)。
+
+### 10.2 关键证据
+
+| 判据 | 结果 |
+|---|---|
+| actionability 遮挡场景 | 报 `obscured-by:div#overlay`,遮罩计数 1 / 按钮 0 |
+| actionability 动画场景 | clickAt 在 animationend 后 115ms,命中时 left=300(终点) |
+| dblclick 计数 | dblclick 后 click=2 / dblclick=1;click 后 1/0 |
+| 池并发 | 两 worker 端口 9992/5095 区间重叠;page 复用 targetId 变、端口不变 |
+| 池失败隔离 | 3 plan 中间失败 → `[true,false,true]`,其余照跑 |
+| EBUSY 修复 | 改前注入即抛错,改后成功;真实启停 20 次 0 失败 |
+| tsc | 5.9.3 -p tsconfig.json → 0 错误;撤销标注恰好复现基线 15 个 |
+| 全量回归 | **2084 通过 / 0 失败**(1587.3s,§124 pass=9 fail=0) |
+
+### 10.3 本轮修掉的真实缺陷
+
+| 级别 | 缺陷 | 处置 |
+|---|---|---|
+| 真 bug | DevToolsActivePort `EBUSY` 竞态,多批运行约 1/6 概率整批失败 | T20:四类瞬时错误视为未就绪继续轮询 |
+| 真 bug | `dblclick` 名不符实(clickCount 固定 1) | T14:CDP 真实双击序列 |
+| 真 bug | 含 U+FFFE 的 CSV 产出打不开的 xlsx | T15:非法码点过滤为 U+FFFD |
+| 真 bug | `123456789012345.6` 被 Excel 截断 | T15:有效数字合计闸门 |
+| 能力缺口 | 无 actionability(动画/遮挡期误点) | T14:四层检查 + 只增字段 |
+| 能力缺口 | 每任务一个 Chrome,启动开销不可复用 | T16:常驻池 |
+| 工程缺口 | 2036 行 JS 无类型检查 | T21:JSDoc + tsc 0 错误 |
+
+### 10.4 设计取舍(如实登记)
+
+1. **actionability 超时后仍执行动作**(不是失败):保持与既有行为兼容,只在结果附 `actionability:{ok:false,reason}`。代价是遮挡场景仍会点下去(实测点到遮罩上),但至少原因可见。
+2. **池内 cookie/localStorage 共享**:page 只隔离 DOM/JS 全局,存储是 profile 级。`--profile` + `pool-size>1` 用 `pool-worker-<i>` 分目录。这是"复用浏览器"的固有代价。
+3. **`strict:false` 是类型检查的天花板**:本轮目标是清掉已暴露的 15 个错误,`strictNullChecks` 关闭意味着真实可空点未被抓。后续收紧会再暴露一批。
+4. **池按批调用牺牲跨批复用**:为绕开 `proc.exec` 55s 硬上限,`POOL_BATCH` 分批后批间浏览器重启,复用收益只在批内。实测 4 目标 13.0s vs 旧 spawn_all 12.9s(持平但少一半 Chrome);目标数越多,批间重启开销越明显。
+
+### 10.5 遗留
+
+- `dblclick` 的文档旧表述已在 T20 修正;`docs/plan.md:24` 仍有一处「445 行 + 6 模块」(非本次白名单)
+- `typecheck.mjs` 在 npx/全局分支用 `shell:true` 拼参,含空格路径可能失败(NIT)
+- `tests/run.mjs` 未覆盖 actionability / dblclick / 池模式(§124 只覆盖 3 步冒烟),这些行为目前靠人工证据
