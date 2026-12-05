@@ -17,8 +17,11 @@
 //   - 单元格类型判定保守:净化后的文本命中 is_number 才写数值单元格
 //     <c><v>…</v></c>(Excel 可直接求和),其余一律内联字符串;不推断
 //     日期/货币/百分比(保真优先)
+//   - **长数字闸门**:Excel 数值只保留 15 位有效数字,所以整数部分位数 > 15 的
+//     一律判非数字走 inlineStr —— 18 位订单号/毫秒时间戳不再被截断或转科学计数
 //   - 表头 = 第 1 行,套 s="1"(加粗 + 浅灰底,见 xl/styles.xml)
-//   - 列宽按该列最大显示长度估:width = min(60, max(8, len*1.2))
+//   - 列宽按该列最大**显示宽度**估(CJK/全角/emoji 记 2,ASCII 记 1):
+//     width = clamp(8, 60, displayWidth*1.1 + 2)
 //   - CSV 解析与 tools/csv2json.ming 同一套 RFC 4180 规则
 //   - 单工作表 Sheet1
 //
@@ -112,7 +115,7 @@ fn xml_escape(v: Untrusted[str]) -> Untrusted[str] {
 /// Escape, normalise control chars, then sanitize into a clean string.
 fn cell_text(v: Untrusted[str]) -> str {
     let esc: Untrusted[str] = xml_escape(v);
-    let norm: Untrusted[str] = esc.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ");
+    let norm: Untrusted[str] = ctrl_norm(esc);
     match std.unstr.sanitize_cli_path(norm) {
         Ok(s) => {
             return s;
@@ -137,8 +140,91 @@ fn cell_or_placeholder(v: Untrusted[str]) -> str {
     return s;
 }
 
-/// 单元格显示长度(列宽口径):控制字符规整后、XML 转义前的可见字符数。
-/// 仍走「转义 → 规整 → 净化」同一口径判定是否被拒收(被拒收的显示为 ●,算 1 字符)。
+/// 控制字符(CR/LF/TAB)规整成空格;XML 转义前后都用同一份口径。
+fn ctrl_norm(v: Untrusted[str]) -> Untrusted[str] {
+    return v.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ");
+}
+
+// ============================================================================
+// 显示宽度 / display width(CJK/全角/emoji 记 2,ASCII 记 1)
+// ============================================================================
+// 为什么不用 char_len:码点计数把 4 个汉字当 4 个 ASCII 宽度,Excel 里 4 个汉字
+// 占 8 个字符格,列宽会直接截断。这里按终端/Excel 的显示宽度口径算。
+// 语言面无码点内置函数,所以 chars() 拆码点后按 UTF-8 字节形态还原码位
+// (1/2/3/4 字节前缀 + 续字节位),再对码位做区间判定。
+/// 单个字符(UTF-8 一码点)的码位;空串/非法形态回 0x3F
+fn cp_of(ch: str) -> i64 {
+    let bs: Vec[u8] = ch.bytes();
+    let n: i64 = bs.len();
+    if n == 0 {
+        return 63;
+    }
+    let b0: i64 = bs[0] as i64;
+    if b0 < 128 {
+        return b0;
+    }
+    if n >= 4 {
+        let b1: i64 = bs[1] as i64;
+        let b2: i64 = bs[2] as i64;
+        let b3: i64 = bs[3] as i64;
+        return (b0 & 7) * 262144 + (b1 & 63) * 4096 + (b2 & 63) * 64 + (b3 & 63);
+    }
+    if n == 3 {
+        let b1: i64 = bs[1] as i64;
+        let b2: i64 = bs[2] as i64;
+        return (b0 & 15) * 4096 + (b1 & 63) * 64 + (b2 & 63);
+    }
+    let b1: i64 = bs[1] as i64;
+    return (b0 & 31) * 64 + (b1 & 63);
+}
+
+/// 码位是否占 2 个显示宽度:
+///   CJK 统一表意 0x4E00-0x9FFF(19968-40959)
+///   CJK 标点     0x3000-0x303F(12288-12351)
+///   全角形式     0xFF00-0xFF60(65280-65376)
+///   Hangul 音节  0xAC00-0xD7A3(44032-55203)
+///   emoji        0x1F300-0x1FAFF(127744-129791)
+///   增补平面     >= 0x20000(131072)
+fn is_wide_cp(cp: i64) -> bool {
+    if cp >= 19968 && cp <= 40959 {
+        return true;
+    }
+    if cp >= 12288 && cp <= 12351 {
+        return true;
+    }
+    if cp >= 65280 && cp <= 65376 {
+        return true;
+    }
+    if cp >= 44032 && cp <= 55203 {
+        return true;
+    }
+    if cp >= 127744 && cp <= 129791 {
+        return true;
+    }
+    if cp >= 131072 {
+        return true;
+    }
+    return false;
+}
+
+/// 净文本的显示宽度:逐码点 2 或 1
+fn display_width(s: str) -> i64 {
+    let cs: Vec[str] = s.chars();
+    let mut w: i64 = 0;
+    let mut k: i64 = 0;
+    while k < cs.len() {
+        if is_wide_cp(cp_of(cs[k])) {
+            w += 2;} else {
+
+            w += 1;
+        }
+        k += 1;
+    }
+    return w;
+}
+
+/// 单元格显示宽度(列宽口径):控制字符规整后、XML 转义前的可见显示宽度。
+/// 仍走「转义 → 规整 → 净化」同一口径判定是否被拒收(被拒收的显示为 ●,算 1 格)。
 fn cell_width_len(v: Untrusted[str]) -> i64 {
     let s: str = cell_text(v);
     if s.char_len() == 0 {
@@ -147,8 +233,15 @@ fn cell_width_len(v: Untrusted[str]) -> i64 {
         }
         return 0;
     }
-    let norm: Untrusted[str] = v.replace("\r\n", " ").replace("\r", " ").replace("\n", " ").replace("\t", " ");
-    return norm.char_len();
+    let norm: Untrusted[str] = ctrl_norm(v);
+    match std.unstr.sanitize_cli_path(norm) {
+        Ok(p) => {
+            return display_width(p);
+        },
+        Err(_) => {
+            return 1;
+        },
+    }
 }
 
 // ============================================================================
@@ -167,9 +260,16 @@ fn is_digit_ch(ch: str) -> bool {
     return false;
 }
 
+/// Excel 数值单元格只保留 15 位有效数字;超过这个长度的整数会被截断成
+/// 15 位或显示为科学计数法(18 位订单号 / 毫秒时间戳会直接失真)。
+const MAX_INT_DIGITS: i64 = 15;
+
 /// 净化后的文本是否是「可直接求和的数值」:
 /// 非空、可选负号、只含 ASCII 数字与至多一个小数点、小数点两侧都有数字、
-/// 整数部分无前导零 —— "0" 与 "0.5" 认,"01"/"00.5"/"1."/"+5"/"1e5" 不认。
+/// 整数部分无前导零,且**整数部分位数 <= 15** —— "0" 与 "0.5" 认,
+/// "01"/"00.5"/"1."/"+5"/"1e5" 不认,16 位以上的长整数一律不认(走 inlineStr 保真)。
+/// 长度闸门口径:纯数字的有效位数 = 整数部分位数(前导零已在上方被拒),带小数点的
+/// 仍按原规则判定,只对整数部分位数加同一条 15 位闸门。
 fn is_number(s: str) -> bool {
     let n: i64 = s.char_len();
     if n == 0 {
@@ -196,6 +296,8 @@ fn is_number(s: str) -> bool {
 
     let mut dots: i64 = 0;
     let mut digits: i64 = 0;
+    let mut int_digits: i64 = 0;
+    let mut seen_dot: bool = false;
     while i < n {
         let ch: str = cs[i];
         if ch == "." {
@@ -205,15 +307,24 @@ fn is_number(s: str) -> bool {
             }
             if i + 1 >= n {
                 return false;
-            }} else if is_digit_ch(ch) {
+            }
+            seen_dot = true;} else if is_digit_ch(ch) {
 
-            digits += 1;} else {
+            digits += 1;
+            if !seen_dot {
+                int_digits += 1;
+            }} else {
 
             return false;
         }
         i += 1;
     }
     if digits == 0 {
+        return false;
+    }
+
+    // 长度闸门:整数部分超过 15 位 → Excel 存不住,判为非数字走 inlineStr
+    if int_digits > MAX_INT_DIGITS {
         return false;
     }
     return true;
@@ -299,7 +410,7 @@ const STYLES: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"
 /// 生成 sheet1.xml:表头行套 s="1",数值格写 <v>,其余内联字符串;<cols> 按内容估宽
 fn sheet_xml(rows: Vec[Vec[Untrusted[str]]]) -> str {
 
-    // 先一遍:每格规整成显示文本,同时统计各列最大显示长度(字符数)
+    // 先一遍:每格规整成显示文本,同时统计各列最大显示宽度(CJK/全角/emoji 记 2)
     let mut texts: Vec[Vec[str]] = [];
     let mut lens: Vec[i64] = [];
     let mut r: i64 = 0;
@@ -326,11 +437,11 @@ fn sheet_xml(rows: Vec[Vec[Untrusted[str]]]) -> str {
     let mut out: str = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n";
     out = out + "<worksheet xmlns=\"http://schemas.openxmlformats.org/spreadsheetml/2006/main\">";
 
-    // 列宽 width = min(60, max(8, len*1.2)),按十分位整数算,避开浮点格式漂移
+    // 列宽 width = clamp(8, 60, 显示宽度*1.1 + 2),按十分位整数算,避开浮点格式漂移
     out = out + "<cols>";
     let mut w: i64 = 0;
     while w < lens.len() {
-        let mut tenth: i64 = lens[w] * 12;
+        let mut tenth: i64 = lens[w] * 11 + 20;
         if tenth < 80 {
             tenth = 80;} else if tenth > 600 {
             tenth = 600;

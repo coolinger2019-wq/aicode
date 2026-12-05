@@ -10,7 +10,8 @@
 
 | 文件 | 行数 | 角色 | 状态 |
 |---|---:|---|---|
-| `examples/browser_auto_cdp.mjs` | 1492 | CDP 驱动(浏览器层) | 可用,25 个动作 |
+| `examples/browser_auto_cdp.mjs` | 445 | CDP 驱动**入口**(浏览器层;路径 / CLI / 进程边界不变,ADR-026) | 可用,25 分支 / 27 op(文档口径 28,见 ADR-026 §5.1 注) |
+| `examples/browser_auto_lib/*.mjs` | 1584 | 驱动实现 6 模块:args 150 / browser 217 / cdp 212 / runner 871 / script 39 / server 95 | 可用,ADR-026 已落地(布局见 `docs/browser-automation.md` §1.4) |
 | `examples/browser_auto.ming` | 305 | 单页编排(教学/最小) | 可用,19 步 PASS |
 | `examples/browser_auto_batch.ming` | 509 | 批量编排(生产向) | 可用,4 目标 PASS |
 | `tools/csv2json.ming` | 235 | CSV → JSON / SpreadsheetML | 可用,自举 #19 |
@@ -60,7 +61,7 @@ Ming(编排)  ── proc.exec ──▶  CDP 驱动(Node)  ──WebSocket─�
 | R2 | 失败不可归因 | 无法分流重试 | T3:CSV 加 `error` 列,`retry.txt` 带原因 |
 | R3 | xlsx 数字当文本 | Excel 无法聚合 | T2:`is_number` 判定 + 数值单元格 |
 | R4 | 无时间戳 | 无法做"补最近 N 天" | T3:`fetched_at` |
-| R5 | 驱动 1492 行单文件 | 维护成本 | 本迭代不拆(拆分会破坏 `proc.exec` 单文件契约),登记 |
+| R5 | 驱动原为单文件(ADR-026 §1.1 实测 1897 行) | 维护成本 | 已按 ADR-026 拆为入口 445 行 + `browser_auto_lib/` 6 模块;入口路径 / CLI / 进程边界不变,风险关闭 |
 | R6 | 并发下端口/磁盘竞争 | 偶发 EADDRINUSE | 已用 `--serve-port 0` 规避;T1 补断言 |
 
 ---
@@ -72,7 +73,7 @@ Ming(编排)  ── proc.exec ──▶  CDP 驱动(Node)  ──WebSocket─�
 **G3** 采集结果可归因:每行带 `fetched_at` 与失败原因;`retry.txt` 带原因。
 **G4** 有一份能力与边界的权威文档,后续改动以此为据。
 
-非目标(本迭代不做,登记):驱动拆模块、`--profile` cookie 落盘修复、xlsx 多表/公式、虚拟滚动 DOM 模拟。
+非目标(本迭代不做,登记):`--profile` cookie 落盘修复、xlsx 多表/公式、虚拟滚动 DOM 模拟(驱动拆模块原列于此,已由 ADR-026 落地,不再是目标)。
 
 ---
 
@@ -229,7 +230,7 @@ implementer ──▶ reviewer(独立上下文) ──▶ [有问题] fixer ─�
 
 ### 8.5 遗留(不阻塞,已登记)
 
-- 驱动 1586 行单文件未拆(拆分会破坏 `proc.exec` 单文件契约,需独立 ADR)
+- 驱动已按 ADR-026 拆分:入口 445 行 + `browser_auto_lib/` 6 模块(args 150 / browser 217 / cdp 212 / runner 871 / script 39 / server 95);`proc.exec` 寻址的入口路径与进程边界不变,布局见 `docs/browser-automation.md` §1.4
 - `--profile` 在 Windows headless 下 cookie 不落盘(用 `cookies save/load` 替代,已文档化)
 - xlsx:CJK 列宽按码点估算偏窄;>15 位纯数字会退化为数值丢精度
 - `tests/run.mjs` 未覆盖 `browser_auto*`(离线可测的子集可以补,但需要 mock 服务器分节)

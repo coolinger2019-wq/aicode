@@ -73,6 +73,26 @@ Ming 不能开 WebSocket、不能 `querySelector`、不能读 `document`;这些�
 
 **后果**:不做日期/货币/百分比/公式推断,不做多工作表,不保留原 CSV 的原始字节;BOM、控制字符、超长文本都按上述规则处理或被 `●` 标记。
 
+### 1.4 实现布局:入口 + 6 个模块(ADR-026)
+
+驱动已按 [ADR-026](adr-026-driver-modularization.md) 从单文件拆为「入口 + `examples/browser_auto_lib/` 6 个模块」。**入口路径 `examples/browser_auto_cdp.mjs` 是外部契约**:两个 `.ming` 的 `DRIVER` 常量、`std.proc.exec` 的寻址、本文的所有用法都只认它。**实现可以拆**:`proc.exec` 只观察「一个 node 进程 + argv + 退出码 + stdout/stderr 两条流」,ESM 的模块解析发生在进程内、按模块自身 URL 定位,不改变任何可观察面。真正会破坏契约的是改入口路径 / 改名 / 挪目录,不是把实现分成几个文件。
+
+| 文件 | 行数(2026-12-05 实测) | 职责 | 禁止面 |
+|---|---:|---|---|
+| `examples/browser_auto_cdp.mjs` | 445 | 入口:`main()` 重试循环 + `runOnce()` 装配 + `finish()` 收尾;`case '` 计数 = 0 | 不放动作实现;不放 CDP / 浏览器 / 服务器细节 |
+| `browser_auto_lib/args.mjs` | 150 | argv 解析、进程级小工具、stderr / 告警通道(`WARNINGS` 单例 + `setWarnStreaming()`) | 不 resolve `--script` / `--out` / `--serve` 路径;不碰 CDP / 浏览器 / 动作 |
+| `browser_auto_lib/browser.mjs` | 217 | 浏览器定位 / 启动 / 反爬(UA 池、代理、`STEALTH_SCRIPT`)/ 调试地址 | 不发业务 CDP 消息;不含服务器 / 动作 |
+| `browser_auto_lib/cdp.mjs` | 212 | CDP 客户端(`connect` / `send` / `evalJson`)+ `--block` 归一化与 Fetch 域拦截 | 不含动作语义、选择器、页面断言 |
+| `browser_auto_lib/runner.mjs` | 871 | `Runner`:25 分支 / 27 op 的全部动作 + 步骤产物归并(`collectArtifacts`) | 不启动浏览器、不建 CDP / 服务器、不 parse argv、不写 stdout / stderr |
+| `browser_auto_lib/script.mjs` | 39 | 动作脚本解析(`parseLine` / `splitOnce` / `loadScript`) | 不执行动作;不做 opts 装配 |
+| `browser_auto_lib/server.mjs` | 95 | 内置静态服务器(`startStaticServer`,含 `/api/items` 分页接口与路径穿越防护) | 不 import 浏览器 / CDP / runner;不做动作 |
+
+依赖方向单向:`entry → {args, browser, cdp, server, script, runner}`;`runner → {args, script}`;`browser → args`;`cdp → args`;`server` / `script` / `args` 为叶。`Runner` 需要的 `CDP` 实例由 `runOnce()` 创建后注入——这是**实例注入**,不是 `runner → cdp` 的 import 边。任何反向 import(如 `cdp → browser`)都是设计错误。
+
+**分发与检查代价**:目录必须随入口一起复制——只拷 `browser_auto_cdp.mjs` 会 `ERR_MODULE_NOT_FOUND`;`node --check` 也必须逐模块跑(入口 0 个 `case` 只证明入口里没有动作)。三条 export 断言与测试义务见 ADR-026 §3.2 / §6.3。
+
+**行数口径**:拆分前单文件 1897 行(ADR-026 §1.1 实测);拆分后入口 445 + 6 模块 1584 = 2029 行,增量来自模块边界(import / export 与头注),没有新增动作面。
+
 ---
 
 ## 2. 快速开始
@@ -277,4 +297,4 @@ GUIDE §19 工具表已加一行指向本文;本文不重复工具表的其它�
 
 - 想直接改单页流程:从 `auto` 的配置常量块(`USE_LOCAL_PAGE` … `RESULT_JSON`)开始,再改 `build_plan()`。
 - 想改批量目标/并发/续采:从 `batch` 的配置常量块(`PARALLEL` … `RETRY_FILE`)开始,再改 `build_plan(target, plan_path)`。
-- 想改驱动能力:先看驱动头注的「动作脚本语法」表,再改 `Runner.runAction()`,最后同步本文第 3 节。
+- 想改驱动能力:先看 §1.4 的实现布局(入口 / 6 模块的职责与禁止面),再看驱动头注的「动作脚本语法」表,再改 `Runner.runAction()`,最后同步本文第 3 节。
