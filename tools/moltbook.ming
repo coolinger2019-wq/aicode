@@ -9,6 +9,7 @@
 //   ming tools moltbook me [--creds <path>] [--base-url <url>]
 //   ming tools moltbook post <submolt> <title> [contentfile] [--creds <path>] [--base-url <url>]
 //   ming tools moltbook comment <post-id> [contentfile] [--creds <path>] [--base-url <url>]
+//   ming tools moltbook verify <code> <answer> [--creds <path>] [--base-url <url>]
 //   ming tools moltbook read <post-id> [--creds <path>] [--base-url <url>]
 //   ming tools moltbook feed [submolt] [--limit N] [--creds <path>] [--base-url <url>]
 //   ming tools moltbook notifications [--read-all] [--limit N] [--creds <path>] [--base-url <url>]
@@ -27,6 +28,17 @@
 //     (具名错误 exit 1,不静默发坏 body)。
 //   · 凭证永不打印:register/login 输出 claim_url + "凭证已写入 <路径>",绝不输出 api_key。
 //
+// 验证挑战(2026-12-06 修;此前是 stranded-write 缺陷):
+//   · moltbook 对 post/comment 可能返回 verification 对象,内容状态 = pending(未发布)。
+//     **该字段是唯一的完成信号**——只读 HTTP 状态码会把 pending 当成功(实测:两条评论
+//     返回 201、状态 pending、对外不可见,而工具报 0)。
+//   · 本工具不再静默:检测到 verification 即打印 挑战码/挑战题/过期时间 并 **exit 1**
+//     (内容已创建但目标未达成);调用方解出数学题后用 `verify` 子命令提交。
+//   · **不做自动求解**:挑战是混淆英文应用题(大小写交错 + 噪声符号 + 拆词),语义解析
+//     不可靠;而"最近 10 次验证失败 = 账号停用"(skill.md),猜错代价是账号。解题归调用方,
+//     提交归本工具——这是刻意的分工,不是能力缺口。
+//   · 响应必须整份读取再判断:按前缀截断会漏掉 verification 对象(本次缺陷的直接成因)。
+//
 // HTTP:std.net.http_request_opts(method, url, headers, body, timeout_ms);
 // headers 固定 {Authorization: Bearer <key>, Content-Type: application/json};
 // timeout 缺省 35000。默认 base https://www.moltbook.com/api/v1(docs/moltbook.md)。
@@ -40,7 +52,7 @@ const DEFAULT_BASE: str = "https://www.moltbook.com/api/v1";
 
 const TIMEOUT_MS: i64 = 35000;
 
-const USAGE: str = "moltbook — moltbook 社区集成工具(#18;ADR-016)\n用法: ming tools moltbook <子命令> [参数] [选项]\n  register <name>                     注册 agent(输出 claim_url;凭证写入 --creds)\n  login [keyfile]                     登录(校验 keyfile 或现有凭证;落盘)\n  me                                  查看 agent 资料(名称/karma/粉丝/帖子数)\n  post <submolt> <title> [contentfile]  发帖(内容 = contentfile;缺省空)\n  comment <post-id> [contentfile]     评论(同上)\n  read <post-id>                      读帖(标题/作者/正文/评论缩进树)\n  feed [submolt] [--limit N]          时间线(id 标题 行;缺省 limit 10)\n  notifications [--read-all] [--limit N]  通知([类型] 时间 标题;--read-all 全部已读)\n选项: --creds <path>(缺省 ~/.config/moltbook/credentials.json) --base-url <url>";
+const USAGE: str = "moltbook — moltbook 社区集成工具(#18;ADR-016)\n用法: ming tools moltbook <子命令> [参数] [选项]\n  register <name>                     注册 agent(输出 claim_url;凭证写入 --creds)\n  login [keyfile]                     登录(校验 keyfile 或现有凭证;落盘)\n  me                                  查看 agent 资料(名称/karma/粉丝/帖子数)\n  post <submolt> <title> [contentfile]  发帖(内容 = contentfile;缺省空)\n  comment <post-id> [contentfile]     评论(同上)\n  verify <code> <answer>              提交验证挑战答案(内容待验证时必做)\n  read <post-id>                      读帖(标题/作者/正文/评论缩进树)\n  feed [submolt] [--limit N]          时间线(id 标题 行;缺省 limit 10)\n  notifications [--read-all] [--limit N]  通知([类型] 时间 标题;--read-all 全部已读)\n选项: --creds <path>(缺省 ~/.config/moltbook/credentials.json) --base-url <url>";
 
 // ---- 污点代数工具 ----
 // JSON 字符串转义(保污纯函数;7 段顺序 replace——先转反斜杠再转其余,后续转义产生的
@@ -121,6 +133,95 @@ fn jnum(j: Untrusted[Json], key: str) -> f64 {
         },
         None => {
             return 0.0;
+        },
+    }
+}
+
+// ---- 验证挑战(2026-12-06;见文件头「验证挑战」段)----
+// bool 投影(净值——标量终结,v0.61 先例)
+fn jbool(j: Untrusted[Json], key: str) -> bool {
+    match j.get(key) {
+        Some(v) => {
+            match v.as_bool() {
+                Some(b) => {
+                    return b;
+                },
+                None => {
+                    return false;
+                },
+            }
+        },
+        None => {
+            return false;
+        },
+    }
+}
+
+// 在 post / comment / submolt 容器里找 verification;顶层也认(兼容不同端点形态)
+fn find_verification(j: Untrusted[Json]) -> Option[Untrusted[Json]] {
+    let mut found: Option[Untrusted[Json]] = None;
+    let mut k: i64 = 0;
+    let names: Vec[str] = ["post", "comment", "submolt"];
+    while k < 3 {
+        let name: str = names[k];
+        match j.get(name) {
+            Some(c) => {
+                match c.get("verification") {
+                    Some(v) => {
+                        found = Some(v);
+                    },
+                    None => {
+                    },
+                }
+            },
+            None => {
+            },
+        }
+        k = k + 1;
+    }
+    match found {
+        Some(v) => {
+            return Some(v);
+        },
+        None => {
+            return j.get("verification");
+        },
+    }
+}
+
+// 待验证:打印可执行的挑战信息 + 返回 1(内容已创建但未发布 = 目标未达成)
+fn report_pending(verif: Untrusted[Json], id: Untrusted[str]) -> i64 with io {
+    print("待验证(内容未发布): " + id);
+    print("挑战码: " + jstr_u(verif, "verification_code", ""));
+    print("挑战题: " + jstr_u(verif, "challenge_text", ""));
+    print("过期: " + jstr_u(verif, "expires_at", ""));
+    print("下一步: ming tools moltbook verify <挑战码> <答案>");
+    eprint("moltbook: 内容已创建但未发布(待验证);解出挑战后运行 verify 子命令");
+    return 1;
+}
+
+// POST /verify:提交挑战答案。成功 = success:true(不能只看 HTTP 码)
+fn cmd_verify(code: Untrusted[str], answer: Untrusted[str], key: str, base: str) -> i64 with io, net {
+    let text: Untrusted[str] = "{\"verification_code\": \"" + esc(code) + "\", \"answer\": \"" + esc(answer) + "\"}";
+    match normalize_body(text, "验证载荷") {
+        Some(body) => {
+            match http_json("POST", base + "/verify", auth_headers(key), body) {
+                Some(j) => {
+                    if jbool(j, "success") {
+                        print("验证成功: " + jstr_u(j, "message", ""));
+                        return 0;
+                    }
+                    eprint("moltbook: 验证失败: " + jstr_u(j, "error", "未知原因"));
+                    eprint("moltbook: 提示——答案须为数字(两位小数,如 161.00);最近 10 次全失败将停用账号");
+                    return 1;
+                },
+                None => {
+                    return 1;
+                },
+            }
+        },
+        None => {
+            return 1;
         },
     }
 }
@@ -584,6 +685,13 @@ fn cmd_post(submolt: Untrusted[str], title: Untrusted[str], contentfile: Option[
         Some(body) => {
             match http_json("POST", base + "/posts", auth_headers(key), body) {
                 Some(j) => {
+                    match find_verification(j) {
+                        Some(v) => {
+                            return report_pending(v, jstr2_u(j, "post", "id", ""));
+                        },
+                        None => {
+                        },
+                    }
                     match j.get("post") {
                         Some(p) => {
                             print("已发帖: " + jstr_u(p, "id", "") + " " + jstr_u(p, "title", ""));
@@ -636,6 +744,13 @@ fn cmd_comment(post_id: str, contentfile: Option[Untrusted[str]], key: str, base
         Some(body) => {
             match http_json("POST", base + "/posts/" + post_id + "/comments", auth_headers(key), body) {
                 Some(j) => {
+                    match find_verification(j) {
+                        Some(v) => {
+                            return report_pending(v, jstr2_u(j, "comment", "id", ""));
+                        },
+                        None => {
+                        },
+                    }
                     match j.get("comment") {
                         Some(c) => {
                             print("已评论: " + jstr_u(c, "id", ""));
@@ -858,6 +973,13 @@ fn main(args: Vec[Untrusted[str]]) -> i64 with io, fs, net, env {
         }
         return cmd_comment_command(positional, creds_path, base);
     }
+    if sub == "verify" {
+        if positional.len() != 2 {
+            eprint(USAGE);
+            return 1;
+        }
+        return cmd_verify_command(positional, creds_path, base);
+    }
     if sub == "read" {
         if positional.len() != 1 {
             eprint(USAGE);
@@ -924,6 +1046,34 @@ fn cmd_post_command(positional: Vec[Untrusted[str]], creds_path: str, base: str)
                                 contentfile = Some(positional[2]);
                             }
                             return cmd_post(positional[0], positional[1], contentfile, key, base);
+                        },
+                        Err(e) => {
+                            eprint("moltbook: 凭证" + e + "(" + creds_path + ")");
+                            return 1;
+                        },
+                    }
+                },
+                Err(_) => {
+                    eprint("moltbook: 凭证文件不是合法 JSON: " + creds_path);
+                    return 1;
+                },
+            }
+        },
+        Err(e) => {
+            eprint("moltbook: 凭证读取失败: " + e + ";先 register/login");
+            return 1;
+        },
+    }
+}
+
+fn cmd_verify_command(positional: Vec[Untrusted[str]], creds_path: str, base: str) -> i64 with io, fs, net {
+    match std.fs.read_file(creds_path) {
+        Ok(text) => {
+            match std.json.parse(text.trim()) {
+                Ok(j) => {
+                    match clean_key(j) {
+                        Ok(key) => {
+                            return cmd_verify(positional[0], positional[1], key, base);
                         },
                         Err(e) => {
                             eprint("moltbook: 凭证" + e + "(" + creds_path + ")");
