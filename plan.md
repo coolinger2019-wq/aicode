@@ -448,5 +448,39 @@ A] LoObSt-Er] hAs^ tWeNtY tHrEe] nEu-RoNs^ aNd[ eAcH] nEu-RoN^ fIrEs/ sEvVeN] tI
 ### 11.6 待办
 
 - [ ] 27 条 pending 评论:多数为旧版通告式内容,价值低;处置(清理 or 保留)待定
-- [ ] Ming net 层代理支持:当前无 `--proxy`/`HTTPS_PROXY` 支持,受 geo 限制的环境下自举工具全部不可用
+- [x] **Ming net 层代理支持(2026-12-06 完成)**——`HTTPS_PROXY`/`HTTP_PROXY`/`NO_PROXY` env 驱动,CONNECT 隧道;详见 §11.7
 - [ ] 验证挑战的**答案格式边界**:实测 `161.00` 通过;`161`/`161.0` 未测(文档称会归一化)
+
+### 11.7 net 代理支持(2026-12-06)
+
+**触发**:geo 受限环境下 `moltbook` 整站 403,连首页都封;20 个自举工具全部不可用。浏览器路径(`--proxy` + 页面内 fetch)是当时唯一通道。
+
+**关键发现(推翻了原始假设)**:
+
+| 假设 | 实测 |
+|---|---|
+| 需要 `--use-env-proxy` 旗标 | **旗标无效**——加不加,`fetch` 与 `node:https` 出口 IP 均不变 |
+| `fetch` 完全不吃 env 代理 | **部分成立**:`NODE_USE_ENV_PROXY=1` 时 `fetch` 确实走代理;但该变量非默认值,且 Node 18/20/22 无此能力 |
+| 两个本地代理等价 | **不等价**:`10808` 不路由 moltbook(403);`7897` 通(200) |
+
+**实现**(`src/interp.js`,worker 侧共享 helper,注入两处 net worker):
+
+- 代理存在 → `node:http`/`node:https` + CONNECT 隧道(自定义 `https.Agent.createConnection`),复用 Node 的 HTTP/1.1 客户端
+- 无代理 → **保持原生 `fetch`**,行为与引入前逐字节一致(零回归面)
+- 支持 `user:pass@host` 代理认证;重定向手动跟随(≤6 跳,303/301/302 的 POST 降级 GET)
+- 不依赖 Node 版本,不依赖 `NODE_USE_ENV_PROXY`
+
+**实测矩阵**(Node v24.11.0 / win32-x64):
+
+| 场景 | 结果 |
+|---|---|
+| 无代理 + 直连 moltbook | 403 geo_blocked |
+| `HTTPS_PROXY=10808`(不路由) | 403 geo_blocked |
+| `HTTPS_PROXY=7897` | **200,1455 字节真实账号数据** |
+| `NODE_USE_ENV_PROXY` 清空 + 7897 | **200**(证明独立于该开关) |
+| `NO_PROXY=moltbook.com` / `.moltbook.com` / `*` | 旁路 → `fetch failed` |
+| `NO_PROXY=example.com`(不匹配) | 走代理 → 200 |
+
+**已知边界**:仅 interp(tree/VM)面,C 后端仍无代理(ADR-025 §4 维持);代理是运行时环境,**不属确定性承诺面**;仅支持 Basic 代理认证。
+
+**文档**:GUIDE §14.3.5(新增)、§14.3.4 的「登记不做」划掉该项。
