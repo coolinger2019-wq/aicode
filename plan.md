@@ -622,3 +622,16 @@ A] LoObSt-Er] hAs^ tWeNtY tHrEe] nEu-RoNs^ aNd[ eAcH] nEu-RoN^ fIrEs/ sEvVeN] tI
 **蹦床化 spike**(未做,需单独立 ADR):把「`callCompiled` → 递归 `execLoop`」改成主循环内 push/pop 帧。风险高于暂停点(动的是「函数调用怎么发生」)。
 
 **回归锚**:蹦床化后 **帧深 1 的 66 个点必须仍然 66/66**,且 v126.4 必须翻转为「一致」。这两条是改造不破坏既有语义、且确实补齐深帧的硬证据。
+
+## 14. ADR-028 蹦床化(提案,待裁决)
+
+- **文档**:[docs/adr-028-trampolining.md](docs/adr-028-trampolining.md)
+- **前置**:ADR-027 §7.6.2 —— 返回式暂停点已验证帧深 1 可停可恢复(66/66),帧深 ≥2 全不一致(外层续延在 JS 栈)。
+- **改动面(grep 穷尽)**:`frames.push` **1 处**、`frames.pop` **3 处**(RET / QMARK×2)、`frame`/`code` 入口绑定 **1 处** + 簿记栈配对。契约(`requires`/`ensures`)编译进字节码,不受影响;wasm 直调同步返回,不进帧。
+- **核心**:三个站点把「弹帧即 return」改成「弹帧后继续循环」;`execLoop(baseFrame)` 在 `frames.length > baseFrame` 时继续;`callCompiled` **签名不变** → 所有既有调用方零改动。
+- **最高危 R1**:`frame`/`code` 重绑遗漏 → 静默执行错误指令流(不报错)。兜底 = 循环顶帧身份断言。
+- **次高危 R2**:异常展开须截断到 driver 入口记录的 `base` 长度,否则授权栈残留 → **fail-open**。
+- **明确禁止 R6**:不得保留「递归版 + 蹦床版」双路径。
+- **验收**:§126.4 必须**翻转**(深帧由「必须失败」改为「必须一致」)+ 帧深 1 仍 66/66 + AOT 产物 sha256 不变 + `M4005` 逐字 + 差分 0 分歧 + VM 腿退化 ≤5%。
+- **实施顺序**(单独立项):① 抽 `enterFrame`/`leaveFrame` 纯重构(行为等价锚)② 改 RET/QMARK ③ 改 CALL ④ 兜底断言+全量+差分 ⑤ bench + AOT 双向。
+- **状态**:提案,未实现。**§7.3 第 3 项(最小语言切片)在蹦床化验收通过前不启动。**
