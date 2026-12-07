@@ -110,6 +110,14 @@ function runMing(args, opts = {}) {
   // v0.94(O1 审查 m3):MING_NO_OPT 同款剥离——开发者 shell 导出时默认腿会误跑
   // 未优化字节码,§104 的 on 腿断言(折叠/裁剪生效)全部失真。需要 off 态显式传 env。
   if (!opts.env || !Object.prototype.hasOwnProperty.call(opts.env, 'MING_NO_OPT')) delete env.MING_NO_OPT;
+  // v1.17(§123 连线用例可复现性):代理环境变量同款剥离——开发者 shell 导出
+  // HTTP_PROXY/ALL_PROXY 后,对 127.0.0.1:1 的「连接拒绝」会被代理接走并回包,
+  // is_err 从 true 翻成 false,v123.74/77/116 三条假失败(实测:仅 ALL_PROXY 存在即可触发)。
+  // 需要代理的用例(§125)显式传 env,行为不变。与 AGENTS §6.7「测试输出必须可复现」同口径。
+  const PROXY_KEYS = ['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'NO_PROXY', 'http_proxy', 'https_proxy', 'all_proxy', 'no_proxy'];
+  for (const k of PROXY_KEYS) {
+    if (!opts.env || !Object.prototype.hasOwnProperty.call(opts.env, k)) delete env[k];
+  }
   const r = spawnT(process.execPath, [MING, ...args], { ...opts, env });
   return { code: r.code, stdout: r.stdout, stderr: r.stderr, timedOut: r.timedOut };
 }

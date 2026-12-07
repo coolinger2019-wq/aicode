@@ -26,3 +26,7 @@ demo_data/
 
 # browser_auto.ming runtime artifacts (page.html / shot.png / result.json)
 .ming-browser/
+
+# 会话工件(临时目录 / 回归日志)
+.zcode-run*
+.probe-tmp/
