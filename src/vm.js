@@ -581,6 +581,31 @@ export class VMInterp extends Interp {
     return ptr;
   }
 
+  // ── 帧进出场(ADR-028 §3.1 第 1 步:纯抽取,调用方式不变)──────────────
+  // 本步只搬「确定性」部分:形参归一 + 建帧 + depth/callStack。
+  // **授权栈(fs/net/exec)仍留在 callCompiled 内用局部变量配对** —— 那是 §5 R5 的
+  // 「数据配对」迁移,属独立的语义改动,不与纯重构混做(否则行为等价锚失效)。
+  enterFrame(fn, args, span, noCopySelf, captures, fnSpecs) {
+    const pspecs = fnSpecs?.params ?? [];
+    const locals = new Array(fn.nLocals);
+    for (let i = 0; i < fn.nParams; i++) {
+      let a = (noCopySelf && i === 0) ? args[i] : deepCopy(args[i]);
+      if (pspecs[i]) a = normBindValue(a, pspecs[i], span);
+      locals[i] = a;
+    }
+    this.depth++;
+    this.callStack.push({ name: fn.name, span });
+    // v0.44 修复:帧记录操作数栈基址——RET/? 提前返回时截断本帧残留
+    //(match 降级的 DUP/SWAP/POP 清栈会被 return 跳过)
+    this.frames.push({ fn, ip: 0, locals, captures, stackBase: this.valueStack.length });
+  }
+
+  // 与 enterFrame 配对(授权栈不在内,理由见上注)。
+  leaveFrame() {
+    this.depth--;
+    this.callStack.pop();
+  }
+
   callCompiled(fnIdx, args, span, noCopySelf = false, captures = null) {
     const bc = this.compiled;
     const fn = bc.functions[fnIdx];
@@ -705,18 +730,8 @@ export class VMInterp extends Interp {
     // bits/signed),lambda 由编译器 narrowSpecs 附加。窄型形参函数本就不 wasm
     // eligible(shape 阶段 numOk 拒绝),故此路径只服务字节码帧。
     const fnSpecs = narrowSpecsOfFn(fn);
-    const pspecs = fnSpecs?.params ?? [];
     const retSpecV = fnSpecs?.ret ?? null;
-    const locals = new Array(fn.nLocals);
-    for (let i = 0; i < fn.nParams; i++) {
-      let a = (noCopySelf && i === 0) ? args[i] : deepCopy(args[i]);
-      if (pspecs[i]) a = normBindValue(a, pspecs[i], span);
-      locals[i] = a;
-    }
-    this.depth++;
-    this.callStack.push({ name: fn.name, span });
-    // v0.44 修复:帧记录操作数栈基址——RET/? 提前返回时截断本帧残留(match 降级的 DUP/SWAP/POP 清栈会被 return 跳过)
-    this.frames.push({ fn, ip: 0, locals, captures, stackBase: this.valueStack.length });
+    this.enterFrame(fn, args, span, noCopySelf, captures, fnSpecs);
     // ADR-021(P1 6.2):字节码帧授权集入栈/出栈——与 tree callUser 同口径(被调方声明
     // 的 fs 参数集;fn.entry 来自 checker,源码模式带 decl.effects;AOT wire 形态降级见
     // fsAuthOfSigEffects)。wasm 快路径在本段之前已提前返回,不受影响。
@@ -785,8 +800,7 @@ export class VMInterp extends Interp {
       // 挂起:直接返回哨兵,**不**执行 depth--/callStack.pop/授权栈弹——
       // 这些簿记必须与帧链一起保留,否则恢复后语义错位。
       if (this.paused) return PROBE_PAUSE;
-      this.depth--;
-      this.callStack.pop();
+      this.leaveFrame();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
       if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
       if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
@@ -799,8 +813,7 @@ export class VMInterp extends Interp {
       if (e instanceof Panic && !e.stack.length) {
         e.stack = this.callStack.slice();
       }
-      this.depth--;
-      this.callStack.pop();
+      this.leaveFrame();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
       if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
       if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
