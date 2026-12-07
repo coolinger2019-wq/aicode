@@ -634,4 +634,12 @@ A] LoObSt-Er] hAs^ tWeNtY tHrEe] nEu-RoNs^ aNd[ eAcH] nEu-RoN^ fIrEs/ sEvVeN] tI
 - **明确禁止 R6**:不得保留「递归版 + 蹦床版」双路径。
 - **验收**:§126.4 必须**翻转**(深帧由「必须失败」改为「必须一致」)+ 帧深 1 仍 66/66 + AOT 产物 sha256 不变 + `M4005` 逐字 + 差分 0 分歧 + VM 腿退化 ≤5%。
 - **实施顺序**(单独立项):① 抽 `enterFrame`/`leaveFrame` 纯重构(行为等价锚)② 改 RET/QMARK ③ 改 CALL ④ 兜底断言+全量+差分 ⑤ bench + AOT 双向。
-- **状态**:提案,未实现。**§7.3 第 3 项(最小语言切片)在蹦床化验收通过前不启动。**
+- **已过对抗审查**(`adr28-reviewer`,fresh context):**REQUEST_CHANGES / 3 BLOCKER / 3 MAJOR / 1 MINOR**,7 条全部并入 v2。
+  - BLOCKER-1 wasm 快路径就住在 `callCompiled` 里 → `OP.CALL` 改写必须为 wasm eligible 保留同步分派(否则 wasm 层失效或蹦床化不生效)
+  - BLOCKER-2 返回边界窄型归一(`normBindValue(ret, retSpecV)`)会丢 → v97.3/v97.4 从 M4002 变**静默 300**
+  - BLOCKER-3 **暂停不可跨越同步内建/HOF**:`vec.map(cb)` 在 lambda 内暂停后 HOF 继续迭代,帧与 depth 双泄漏(实测 frames 1→6、`exit=10`、输出全丢)
+  - MAJOR: `resumePause` 是第 2 个 `execLoop` 调用点(`driverBase` 缺失); 异常展开须含 `depth` 与授权**活指针**且 `e.stack` 必须在截断前填; 250 层判定须留在 `enterFrame` 用 `frames.length`
+- **主笔自查撤回一条错误判断**:曾判断「用户方法建字节码帧,§3.3 写错」——实测 `entryFnIdx` 无方法(`impl` 编译后只含 `main`/`helper`)、帧链无方法帧,原判断正确;但**后果更严重**——方法体由 tree 求值器执行,其 JS 帧在 VM 之下(B2),蹦床化救不了。
+- **目标收窄(核心修正)**:暂停面 = **`main` 起始的连续字节码调用链**;HOF 回调(B1)与方法体(B2)是明确禁区,蹦床化后**仍然红**且作为护栏断言。
+- **门槛 4 新增**:语料必须扩到 B1/B2 两个用例(否则只用 `fib` 会**全绿而目标未达成**)。
+- **状态**:提案 v2,未实现。**§7.3 第 3 项(最小语言切片)在蹦床化验收通过前不启动。**

@@ -1,35 +1,44 @@
 # ADR-028:VM 蹦床化(帧流转数据)——为 async 深帧挂起解阻
 
-> **状态**:提案(待裁决)· **日期**:2026-12-07 · **版本基线**:v1.18.0(2094 项回归全绿)
-> **前置**:ADR-027 §7.6.2 —— 返回式暂停点已验证帧深 1 可停可恢复(66/66 逐字一致),帧深 ≥2 全部不一致。
+> **状态**:提案 v2(已过对抗审查,7 条发现全部并���)· **日期**:2026-12-07 · **版本基线**:v1.18.0(2094 项回归全绿)
+> **前置**:ADR-027 §7.6.2 —— 返回式暂停点已验证帧深 1 可停可恢复(66/66 逐字一致),帧深 ≥2 全部不一致(0/414)。
 
 ---
 
 ## 1. 要解决的问题
 
-`execLoop()` 是**单帧**语义:它只执行栈顶帧,遇到 `OP.RET` 就 `frames.pop()` 并 `return` 返回值;函数调用是 **JS 递归** —— `OP.CALL` → `callValue` → `callCompiled` → 再进一层 `execLoop`。
+`execLoop()` 是**单帧**语义:只执行栈顶帧,遇 `OP.RET` 就 `frames.pop()` 并 `return`;函数调用是 **JS 递归** —— `OP.CALL` → `callValue` → `callCompiled` → 再进一层 `execLoop`。
 
-后果:暂停在帧深 ≥2 时,**外层 execLoop 的续延住在 JS 调用栈上**。返回式暂停点能让内层帧原地保留,但 JS 栈帧无法交给另一个协程 —— 恢复后必然错位(实测两种形态:`exit=1 vs 0`、`M3008 不能比较 undefined 与 int`)。
+后果:暂停在帧深 ≥2 时,**外层 execLoop 的续延住在 JS 调用栈上**,返回式暂停点救不了(恢复后必然错位:实测 `exit=1 vs 0` 与 `M3008 不能比较 undefined 与 int`)。
 
-**目标**:让帧流变成**数据**(`this.frames`),JS 调用栈深度恒为 1,从而任意帧深都能暂停/恢复。
+**目标**:让帧流变成**数据**(`this.frames`),`main` 起始的连续字节码调用链 JS 栈深度恒为 1,从而该链任意深度可暂停/恢复。
+
+> **注意目标收窄**:原 v1 草案写「任意帧深可暂停/恢复」—— **经审查证伪**。暂停面受三个边界限制,见 §3.3。
 
 ---
 
-## 2. 现状实测(改动面清点)
+## 2. 现状清点(实测 + grep 穷尽)
 
-蹦床化的全部改动面,**已 grep 穷尽**(2026-12-07,v1.18.0):
+### 2.1 帧面站点
 
-| 面 | 站点 | 说明 |
+| 面 | 站点 | 每站义务 |
 |---|---|---|
-| `frames.push` | **1 处**(`callCompiled`,建帧) | 唯一的建帧点 |
-| `frames.pop` | **3 处**(`OP.RET`、`OP.QMARK` None、`OP.QMARK` Err) | 全部"弹帧即 return" |
-| `frames.length` 读 | 4 处 | 深度上限 / beforeLen / 异常截断 / execLoop 入口绑定 |
-| `frame` / `code` 句柄 | `execLoop` **入口绑定一次** | `let frame = frames[last]; let code = frame.fn.code` |
-| 簿记栈 push | `callStack` + `fsAuthSaved`/`netAuthSaved`/`execAuthSaved`(条件推) | 各自在 `callCompiled` 推、在尾声/catch 弹 |
-| `ensuresStack` / `contractEnvStack` | **不在帧面** | 契约是**编译进字节码**的(`requires` 入口检查 / `ensures` 经 resultSlot,失败走 `OP.PANICX`),与帧管理无关 |
-| wasm 直调 | `frame_push`/`frame_pop`(`wasmCallFrames`,仅 panic 栈) | **同步返回**,不进 `this.frames`,不受影响 |
+| `frames.push` | **1 处**(`callCompiled`) | 形参归一 + 建帧 + `depth++` + `callStack.push` + 授权栈入栈 |
+| `frames.pop` | **3 处**(`OP.RET` / `OP.QMARK` None / `OP.QMARK` Err) | ① 截栈至 `frame.stackBase` ② 弹帧 ③ `leaveFrame`(退深度/弹调用栈/还原授权) ④ **返回边界窄型归一**(R2) |
+| `frames.length` 读 | **5 处** | 588 深度上限 / 701 `beforeLen` / 807 异常截断 / 820 入口绑定 / **843 `TRACE`** |
+| `frame`/`code` 句柄 | `execLoop` 入口绑定 **1 处** | 帧变更后必须重绑(R1) |
+| **`execLoop(` 调用点** | **2 处** | 489 `resumePause` / 784 `callCompiled` — **`resumePause` 也是调用点**(R4) |
+| 簿记栈 | `callStack` + `fsAuthSaved`/`netAuthSaved`/`execAuthSaved`(条件推) | 推/弹配对 + **活指针** `this.fsAuth` 还原(R5) |
 
-**结论:改动面是 1 push + 3 pop + 1 入口绑定 + 若干簿记。** 这不是"重写解释器",是把 4 个站点从"return"改成"继续循环"。
+### 2.2 不在帧面的东西(实证)
+
+| 面 | 结论 | 证据 |
+|---|---|---|
+| 契约 `requires`/`ensures`/`invariant` | **编译进字节码**(`OP.PANICX`),与帧管理无关 | `compiler.js` 函数入口发 requires、`ensures` 经 `resultSlot` |
+| **用户方法体** | **不进字节码**——`entryFnIdx` 实测只含模块函数 | 实测 `impl Doubler for P { fn double }` → `entryFnIdx.size = 1`(只有 `main`);带 `helper()` 时 `entryFnIdx = helper,main`,帧链只出现 `[main]` 与 `[main>helper]`,**无 `double` 帧** |
+| wasm 直调 | `frame_push`/`frame_pop` 仅供 panic 栈,同步返回 | `vm.js:431/435` |
+| **`callCompiled` 内的 wasm 快路径** | **是帧分派的一部分**(不是"直调") | `vm.js:595` 在 `frames.push`(701) **之前**,且自带 `this.depth++`(`vm.js:642`,字节码路径在同文件 716);主笔自测同一程序 `fib(18)`:wasm 开 **627060 步** vs `noWasm` **125416 步**,输出同为 `6764\n` |
+| AOT 产物 | 无与帧结构绑定字段 | `frames` 元素全运行时构造;`narrowSpecs` 是编译器非序列化字段 |
 
 ---
 
@@ -37,136 +46,136 @@
 
 ### 3.1 三个概念分离
 
-| 概念 | 职责 | 现状 | 目标 |
-|---|---|---|---|
-| **enterFrame** | 建帧 + 形参归一 + `depth++` + `callStack.push` + 授权栈入栈 | 在 `callCompiled` 里,建帧后立刻递归 `execLoop` | 抽出为独立步骤;**被 `OP.CALL` 直接调用** |
-| **leaveFrame** | 弹帧 + `depth--` + `callStack.pop` + 授权栈出栈 | 在 `callCompiled` 尾声 | **被 `OP.RET` / `OP.QMARK` 直接调用** |
-| **driver** | 驱动循环直到自己那一帧返回 | `execLoop()` 单帧语义 | `execLoop(baseFrame)`:弹帧后若 `frames.length > baseFrame` 则**继续**,否则返回 |
+| 概念 | 职责 |
+|---|---|
+| **enterFrame** | ① **沿用 `frames.length > 250` 判定(push 之前,用 `frames.length` 而非 `depth`——R8)** ② 形参归一(`noCopySelf`/`pspecs`)③ 建帧 ④ `depth++` + `callStack.push` ⑤ 授权栈入栈 |
+| **leaveFrame** | ① 退 `depth` ② 弹 `callStack` ③ **按帧内记录还原授权活指针**(R5) |
+| **driver** | `execLoop(baseFrame)` —— 弹帧后若 `frames.length > baseFrame` 则**继续**,否则返回 |
 
-### 3.2 三个站点改写(核心)
+`baseFrame` 的归属:`callCompiled` 传入;`resumePause` **必须用暂停时记录的 `this.driverBase`**(R4)。暂停时把当前 `baseFrame` 写入 `this.driverBase`。
+
+### 3.2 三个站点改写
 
 ```text
 OP.RET:
-  现状  const v = stack.pop(); stack.length = frame.stackBase; frames.pop(); return v;
-  目标  const v = stack.pop(); stack.length = frame.stackBase;
-        frames.pop(); leaveFrame();
-        if (frames.length > baseFrame) { stack.push(v); rebind(); continue; }
-        return v;
+  const v = stack.pop();
+  stack.length = frame.stackBase;                      // ① 截栈
+  frames.pop();                                        // ② 弹帧
+  leaveFrame();                                        // ③ 簿记
+  const nv = normBindValue(v, narrowSpecsOfFn(frame.fn)?.ret ?? null, span);  // ④ 返回归一(R2)
+  if (frames.length > baseFrame) { stack.push(nv); rebind(); continue; }
+  return nv;
 
-OP.QMARK(None/Err 早退):同 RET,只是推的值是 Option/Result 包装
+OP.QMARK(None/Err):同 RET,推构造好的 Option/Result;baseFrame 侧返回值与现状逐字同形
 
 OP.CALL:
-  现状  stack.push(this.callValue(callee, args, span));
-  目标  const r = this.callValue(callee, args, span);
-        if (r === FRAME_PUSHED) { rebind(); continue; }   // 字节码用户函数
-        stack.push(r);                                    // 内建/std/方法/wasm 仍同步
+  argc = ins[1]; args = splice(...); callee = stack.pop();
+  // ① wasm eligible 仍走 callCompiled(同步,嵌套 driver,不建字节码帧)——R6
+  if (this.wasmExports && this.wasmEligible?.has(idx) && capturesEmpty) {
+     stack.push(this.callValue(...)); break;   // 保持现状
+  }
+  // ② 字节码用户函数 → 帧压入
+  if (calleeIsBytecodeFn) { enterFrame(...); rebind(); continue; }
+  // ③ 其余内建/std/ctor/typeobj → 同步
+  stack.push(this.callValue(...)); break;
 ```
 
 `rebind()` = `frame = this.frames[this.frames.length - 1]; code = frame.fn.code;`
 
-### 3.3 什么**不进**蹦床(保持同步)
+### 3.3 三个边界(暂停不可跨越)——**本 ADR 的核心收缩**
 
-**只有字节码用户函数调用变成帧压入。** 以下全部保持现状的同步返回:
+**暂停协议是「返回哨兵」,而同步消费者会把哨兵当普通值吃掉。** 因此暂停面不是"任意深度",而是三条边界之内:
 
-- 内建函数 / `std.*` 模块方法 / `ctor` / `typeobj`(`callStd` / `typeLevelValue` / `constructVariant`)
-- **结构体/枚举方法**(`callMethod` 的 `methodImpls` 分支 —— 当前 VM 方法分发已回落 tree `callUser`)
-- **wasm 直调**(`wasmExports`,同步返回,不进 `frames`)
-- 闭包到 wasm 的 `vclose`
+| 边界 | 现象 | 实测证据 | v1 处置 |
+|---|---|---|---|
+| **B1 同步内建 / HOF 回调** | `vec.map(f)` 在 lambda 内暂停后,**HOF 继续迭代剩余元素**,每个元素又压帧并立刻返回哨兵 → 帧与 `depth` 双双泄漏,`resumePause` 去驱动 `ip=0` 的残帧 | `v.map((x)=>x*2)`:K=10 时 `frames=6 depth=6`,恢复 `out=""` `exit=10` | **登记为边界**;`callClosure`/`callUser` 见到 `PROBE_PAUSE` 立即原样返回的协议改造**另立 ADR**(需逐内建改写迭代循环) |
+| **B2 用户方法体** | 方法体由 **tree 求值器**执行(不在字节码),其 JS 帧位于 VM `execLoop` 之下 | `entryFnIdx` 无方法;帧链 `[main>helper]` 无 `double` 帧 | **登记为边界**;根本解 = **方法编译进字节码**(`entryFnIdx` 覆盖 methodImpls),这是独立前置,不属本 ADR |
+| **B3 wasm 快路径** | wasm eligible 函数同步返回,不建字节码帧 | 见 §2.2 | 保持同步;async 程序本就要求 wasm `eligible=0`(ADR-027 §7.4) |
 
-理由:它们都不建字节码帧,本来就不产生"深层续延"。让它们留在同步路径,**把改动面钉死在用户函数调用上**。
+**因此:本 ADR 只保证 `main` 起始的连续字节码调用链可任意深度暂停/恢复。** 跨越 B1/B2 的暂停点**蹦床化之后仍然是红的**,ADR 不承诺修复。
 
 ### 3.4 `callCompiled` 保留为外部 API
 
-`callCompiled(fnIdx, args, span, noCopySelf, captures)` 的**签名与语义不变**(返回该函数的值)。它变成:
+签名与语义不变(返回该函数的值)。所有既有调用方(`runMain` / `runTests` / `spawn` / `sync` 子解释器 / `eval` / 内建 HOF)**零改动**——递归只发生在 `callCompiled` 这一层(被内建 HOF 嵌套时),深度浅且有界。
 
+---
+
+## 4. 必须保持不变的语义(逐条须有测试锚)
+
+1. **三引擎/四后端输出逐字一致**;字节码**不变** → **AOT 产物必须仍然可用**(旧产物跑新解释器)。
+2. **`M4005 调用栈过深(>250 层递归);如需更深递归请改写为循环`** —— 消息逐字、exit 101 逐字、**判定点与判据(`frames.length > 250`,push 之前)逐字**。见 R8。
+3. **panic 调用栈** —— `e.stack = this.callStack.slice()` 的**内容、顺序、以及与截断的先后顺序**不变。见 R5。
+4. **`--max-steps` 口径不变** —— 含 wasm 快路径的 `tick()` 步数(实测 50 步/次 wasm 调用)。
+5. **传参**与**返回**双侧窄型归一判定点不变 —— 显式锁定 **v97.3 / v97.4**(修复前静默 300)。
+6. **授权栈** —— `M3054`/`M3056`/`M3057` 首行消息逐字(含"活跃授权集");**活指针** `this.fsAuth` 必须还原,不能只截保存栈。
+7. **`syncScopeStack` 异常展开** —— drain 到 `scopeBase` 行为不变(审查已推演两种嵌套,等价)。
+8. **`MING_TRACE=1` 输出逐字不变**(注意变量名是 `MING_TRACE`,不是 `MING_VM_TRACE`)——挂起点 843 的 `frames.length` 与 `frame.ip - 1` 取值在改造前后相同。
+9. **暂停点协议** —— `pauseAtStep` 语义不变;**帧深 1 仍 66/66**;**连续字节码链**的深帧由「必须失败」翻转为「必须一致」;B1/B2 维持「必须失败」(护栏)。
+
+---
+
+## 5. 风险与缓解
+
+### R1(最高危)帧句柄重绑遗漏
+`frame`/`code` 入口绑定一次;`CALL`/`RET`/`QMARK` 后忘 `rebind()` → 用**旧 code + 新 ip** 取指令,**静默执行错误指令流**(不报错不 panic)。
+**缓解**:`rebind()` 单点定义;循环顶加帧身份断言(`MING_VM_ASSERT=1` 门控)。
+
+### R2(最高危)返回边界窄型归一丢失
+`callCompiled` 尾声的 `normBindValue(ret ?? UNIT, retSpecV, span)` 是 v97.3/v97.4 的**唯一**实现点。若 RET 只弹帧推值不归一 → `f() + 100u8` 从 **M4002** 变**静默 300**,三引擎分歧。
+**缓解**:归一写进 RET/QMARK(§3.2 第 ④ 步);门槛显式点名 v97.3/v97.4。
+
+### R3 异常展开不全 → **fail-open**
+一个 driver 承载 N 帧后,panic 必须展开 N 层。现行 catch 只弹一次。
+**缓解**:driver 入口记录 `base = { frames, callStack, fsAuthSaved, netAuthSaved, execAuthSaved, **depth**, **fsAuth/netAuth/execAuth 活指针** }`;catch 时:
 ```text
-callCompiled = enterFrame(...) → execLoop(baseFrame) → leaveFrame() 由 RET 完成
+1. e.stack = this.callStack.slice()   // 必须在截断之前!否则吃掉整条 panic 栈
+2. frames.length = base.frames; callStack.length = base.callStack;
+3. *AuthSaved.length = base.*;  this.fsAuth = base.fsAuth;  /* net/exec 同 */
+4. this.depth = base.depth;      // 标量指针,不截断就静默泄漏
+5. drain syncScopeStack 到 scopeBase
 ```
 
-因为 `execLoop` 现在会在 `frames.length > baseFrame` 时继续,`callCompiled` 天然"跑到自己那帧返回为止"。
+### R4 `resumePause` 的 `baseFrame` 缺失
+`execLoop(baseFrame)` 若 `resumePause` 不传参 → `frames.length > undefined` 恒 false → **弹掉最深一帧就返回**,外层帧永久悬空。
+**缓解**:暂停时记 `this.driverBase`;`resumePause` 用之。
 
-**关键收益**:`callCompiled` 的所有既有调用方(`runMain` / `runTests` / `spawn` / `sync` 子解释器 / `eval` / 内建 HOF) **一律零改动**。递归只发生在 `callCompiled` 这一层(被内建 HOF 嵌套时),深度浅且有界。
+### R5 授权栈条件推/弹配对
+现状靠"同一函数的局部变量"保证配对;拆分后靠局部变量不可行。
+**缓解**:"是否推了"记在帧对象(`frame.fsPushed`/`frame.fsPrev`),`leaveFrame` 按帧内记录还原 —— 配对由**数据**保证,不由控制流保证。
 
----
+### R6 wasm 快路径归属
+`OP.CALL` 若一律走 `enterFrame`,wasm eligible 函数会被当字节码帧压入 → 要么 wasm 层失效,要么蹦床化不生效。
 
-## 4. 必须保持不变的语义(契约清单)
-
-逐条都必须有测试锚,任何一条不满足即 **REJECT**:
-
-1. **三引擎/四后端输出逐字一致** —— 尤其 tree vs VM;字节码**不变**(蹦床化是解释器帧管理,不碰 codegen),因此 **AOT 产物(`dist/`)必须仍然可用**。
-2. **`M4005 调用栈过深(>250 层递归);如需更深递归请改写为循环`** —— 消息逐字、exit 101 逐字。语义从"保护 JS 栈"变为"保持既有可观察行为",**不得因为蹦床化不再需要它而放松或删除**。
-3. **panic 调用栈** —— `e.stack = this.callStack.slice()` 的内容与顺序不变(它本来就是数据栈)。
-4. **`--max-steps` / `--max-ms` / `--max-alloc`** —— 计数口径不变;步数是**指令数**,与帧结构无关。
-5. **值语义** —— 实参/形参/接收者的 `deepCopy` 判定点不变(`noCopySelf`、`methodArgsNeedCopy`)。
-6. **授权栈(fs/net/exec)** —— 入栈/出栈与函数边界严格配对;`M3054`/`M3056`/`M3057` 的首行消息与 exit 101 逐字。
-7. **`syncScopeStack` 异常展开** —— catch 时 drain 到 `scopeBase` 的行为不变。
-8. **契约 `requires`/`ensures`/`invariant`** —— 在字节码内,不受影响;`M4015` 消息逐字。
-9. **暂停点** —— `pauseAtStep` 语义不变;但**帧深 ≥2 现在也必须可恢复**(ADR-027 §7.6.2 的 §126.4 断言必须翻转)。
-
----
-
-## 5. 风险与缓解(按危险度排序)
-
-### R1 —— 帧句柄重绑遗漏(**最高危**)
-
-`frame` / `code` 在 `execLoop` 入口绑定一次。若在 `CALL`/`RET`/`QMARK` 之后忘记 `rebind()`,接下来会用**旧帧的 code 数组 + 新帧的 ip** 取指令 —— 静默执行错误指令流,不报错、不 panic,只是结果错。
-
-**缓解**:
-- `rebind()` 只写一次,三个站点共用;
-- **兜底断言**:循环顶 `if (frame !== this.frames[this.frames.length - 1]) throw new Panic('M4001', '内部错误:执行帧未重绑')` —— 开发期启用(可用 `MING_VM_ASSERT=1` 门控),发布期保留字面量但跳过检查。
-- 验收:全部 2094 项 + 差分模糊器 0 分歧。
-
-### R2 —— 簿记栈异常展开遗漏
-
-现状:每层 `callCompiled` 各自 catch 一次、各弹一层授权栈。蹦床化后**一个 driver 可能承载 N 层帧**,panic 必须把 N 层的 `callStack` / 授权栈**全部展开**。
-
-现状的 `catch` 只弹一次 → 展开不完整 → 残留授权导致**后续调用被错误放行**(fail-open,安全面)。
-
-**缓解**:driver 入口记录 `base = { frames, callStack, fsAuthSaved, netAuthSaved, execAuthSaved }` 的**长度**,catch 时**截断到这些长度**而不是逐层弹:
+**主笔实测的今日双态**(同一无限递归程序 `fn deep(n){deep(n+1)}`):
 ```text
-frames.length = base.frames;  callStack.length = base.callStack;
-fsAuthSaved.length = base.fsAuthSaved;  /* 同理 net/exec */
-/* fsAuth 本身恢复为保存值 —— 见 R3 */
+VM+wasm  leg: M4005[stack-overflow]: wasm 执行异常:Maximum call stack size exceeded   (6:19)  exit 101
+--no-wasm leg: M4005[stack-overflow]: 调用栈过深(>250 层递归);如需更深递归请改写为循环 (2:16)  exit 101
 ```
-**截断比逐层弹更安全**:不依赖"每一层都正确配平",一次性把状态按记录长度复位。
+两条**今日已经不同**(pre-existing,非本 ADR 引入)。蹦床化若把 wasm 折进 `enterFrame`,wasm 腿会开始命中 `frames.length > 250` → 消息与位置从上一行变成下一行 —— **这是可观察漂移,必须禁止**。
+**缓解**:§3.2 第 ① 步前置判据;门槛加 `tick()` 步数口径。
 
-### R3 —— 授权栈的条件推/弹配对
+### R7 性能
+**判定线**:VM 腿墙钟退化 **> 5% 即 REJECT**(与 §60 P3 同口径)。
 
-现状:`fsAuth !== undefined` 才推,尾声同条件才弹 —— 靠"同一个 `callCompiled` 的局部变量"保证配对。蹦床化后推在 `enterFrame`、弹在 `leaveFrame`,是**两个函数**,局部变量不共享。
+### R8 250 层上限不可达
+若 `enterFrame` 不含该判定,driver 内部 `frames.length` 只涨 1 → `f(10000)` 从 **M4005/exit 101** 变**正常返回**。
+**缓解**:判定放在 `enterFrame` 的 push **之前**,判据用 `frames.length`(**不是 `depth`** —— `depth` 含 wasm 快路径的 `depth++`,`wasm.js:642`,会让纯 wasm 递归误报);门槛加 n=1000 深递归用例。
 
-**缓解**:把"是否推了"记在**帧对象**上(`frame.fsPushed = fsAuth !== undefined; frame.fsPrev = this.fsAuth`),`leaveFrame` 按帧内记录恢复。这样配对由数据保证,不由控制流保证。
-
-> 这条同时**简化**了现状:三个平行数组(`*AuthSaved`)可退化为帧字段。**但这是行为等价性风险点** —— 若退化为帧字段,须逐字核验 `M3054`/`M3056`/`M3057` 的首行消息(它们含"活跃授权集")。
-
-### R4 —— 性能
-
-每帧不再消耗 JS 栈,但每条 `CALL`/`RET` 多一次分支与重绑。
-
-**缓解**:`tests/bench.mjs` 前后对照;**判定线**:VM 腿墙钟退化 **> 5% 即 REJECT**(与 §60 P3 invariant 判据同口径)。若超线,退化为"只有暂停/恢复需求时才启用蹦床"(双路径)—— **但双路径本身是风险(R6),默认单路径 + 优化**。
-
-### R5 —— AOT 产物兼容
-
-蹦床化不改 codegen,产物应逐字节不变。
-
-**缓解**:`ming build` 产物在改造前后各生成一次,`sha256` 逐字节比对;并用旧产物跑新解释器 + 新产物跑旧解释器(双向)。
-
-### R6 —— 双路径分裂(明确禁止)
-
-**不得**保留"递归版 execLoop + 蹦床版 execLoop"两条路径。两条语义路径 = 两份 bug 面,且测试只覆盖其中一条的概率极高。
-
-**只有一条路径**:蹦床化后,旧的递归行为不存在。
+### R9 双路径分裂(**明确禁止**)
+不得保留"递归版 + 蹦床版"。两份 bug 面,测试只会覆盖一条。
 
 ---
 
-## 6. 替代方案(逐个裁决)
+## 6. 替代方案
 
 | 方案 | 裁决 | 理由 |
 |---|---|---|
-| **A. 生成器化 execLoop**(`function*`,调用处 `yield`) | **否决** | JS 生成器确实可跨协程持有,但:(1) 每次调用分配一个生成器对象 → 调用密集负载退化;(2) `yield` 必须散布到**每一个**可能调用用户代码的站点(远多于 3 个),改动面比蹦床大一个量级;(3) 生成器与 `try/finally` 的交互会改变 panic 传播细节(§4.3 的逐字对齐风险)。改动面论证:蹦床 3 站点 vs 生成器 N 站点。 |
-| **B. 只支持帧深 1 的 async** | **保留为降级预案** | 成立但语义残缺:`async fn` 体内不能把 `await` 放在任何被调函数里(连 `let x = helper(); await ...` 都受限制),实用性低。**若蹦床化 spike 失败,退回此档并如实文档化**,不伪装成 async。 |
-| **C. 编译期 CPS 变换** | **否决** | 改变字节码 → AOT 产物不兼容(违反 §4.1),且 CPS 化会让三引擎差分失去可比性。 |
-| **D. 异步放进程外(现状)** | **否决(但它是 v1 答案)** | 这正是 ADR-001 的 `spawn` 方案,已在用。本 ADR 的目的是**取代**它作为唯一途径,不是否定它。 |
-| **E. 双路径(短函数递归 / 深函数蹦床)** | **否决** | 见 R6。 |
+| A 生成器化 `execLoop` | 否决 | 每次调用分配生成器对象;`yield` 须散布到远多于 3 个站点;生成器 × `try/finally` 会改变 panic 传播细节(违反 §4.3 逐字对齐) |
+| **B1/B2 协议改造**(内建 HOF 见哨兵即返回) | **另立 ADR,不并入本项** | 需逐内建改写迭代循环(`vec.map` 的 `a.map(cb)` 无法中途 break),面远大于本 ADR |
+| C 编译期 CPS 变换 | 否决 | 改字节码 → AOT 不兼容(违反 §4.1) |
+| D 异步全放进程外 | 否决(但它是 v1 答案) | ADR-001 的 `spawn`,已在用;本 ADR 是取代其"唯一途径"地位 |
+| E 只支持帧深 1 | 保留为降级预案 | 蹦床化失败时退回,如实文档化,**不伪装成 async** |
+| F **方法编译进字节码** | **独立前置,不属本 ADR** | B2 的根本解;属 VM 覆盖率问题(现状已回落 tree),与本 ADR 正交 |
 
 ---
 
@@ -176,49 +185,60 @@ fsAuthSaved.length = base.fsAuthSaved;  /* 同理 net/exec */
 
 | # | 断言 | 判据 |
 |---|---|---|
-| 1 | 全量回归 | `node tests/run.mjs` **0 失败** |
-| 2 | **帧深 1 不退化** | 探针帧深 1 仍 **66/66** 逐字一致;§126.2(K=10)仍通过 |
-| 3 | **帧深 ≥2 翻转** | **§126.4 必须从"必须失败"改为"必须一致"**;探针 `verdict = go`(全深度) |
-| 4 | AOT 兼容 | 产物 sha256 改造前后一致;双向运行通过 |
-| 5 | 深度上限 | `M4005` 消息 + exit 101 逐字 |
-| 6 | 差分 | `node tests/fuzz.mjs --seed 44044 --count 40` **0 分歧** |
-| 7 | 性能 | `tests/bench.mjs` VM 腿退化 **≤ 5%** |
-| 8 | 授权面 | `M3054`/`M3056`/`M3057` 首行逐字;§123 全过 |
+| 1 | 全量回归 | **0 失败** |
+| 2 | 帧深 1 不退化 | 探针帧深 1 仍 **66/66**;§126.2(K=10)仍通过 |
+| 3 | **连续链深帧翻转** | 探针 `fib` 用例:帧深 ≥2 由「必须失败」改「必须一致」;§126.4 翻转 |
+| 4 | **语料必须扩到 B1/B2** | 新增两个用例:**HOF 回调内暂停**(`v.map(lambda)` 暂停)与**方法体调用的函数内暂停**(`impl Doubler for P` + `helper`)→ 二者**必须仍然失败**(护栏),探针 `verdict` 不得因它们而变 `go` |
+| 5 | wasm 口径 | `tick()` 步数 50/次 不变;无限递归 wasm 腿与 `--no-wasm` 腿的**错误消息各自不变** |
+| 6 | 窄型返回 | **v97.3 / v97.4** 三腿 M4002 逐字 |
+| 7 | 250 层 | n=1000 深递归:M4005 消息 + exit 101 + 触发点逐字 |
+| 8 | AOT 兼容 | 产物 sha256 前后一致;**旧产物跑新解释器**通过 |
+| 9 | `MING_TRACE=1` | 输出逐字不变(抽样 3 段) |
+| 10 | 差分 | `fuzz --seed 44044 --count 40` **0 分歧** |
+| 11 | 性能 | VM 腿退化 **≤ 5%** |
+| 12 | 授权面 | §123 全过;`M3054/M3056/M3057` 首行逐字 |
 
-### 7.2 建议实施顺序(单独立项,不在本 ADR 内执行)
+> **门槛 4 是本次审查最重要的修正**:原草案只用 `fib` + `noWasm`,既无 HOF、无方法、无窄型返回 → **门槛会全绿而目标未达成**。
 
-1. 抽出 `enterFrame` / `leaveFrame`(**纯重构,不改变调用方式**)→ 全量回归绿 = 行为等价证明;
-2. 改 `OP.RET` + `OP.QMARK`(三处 pop 点)→ 回归 + §126.2;
-3. 改 `OP.CALL`(帧压入)→ 回归 + §126.4 翻转;
-4. 加 R1 兜底断言,跑全量 + 差分;
-5. bench 与 AOT 双向对照。
+### 7.2 实施顺序
 
-**第 1 步是整个改造的行为等价性锚**:如果"抽函数"这一步就红了,说明现状的簿记有隐式耦合,必须先查清再往下走。
+1. **抽 `enterFrame` / `leaveFrame`(纯重构,不改调用方式)** → 全量回归绿 = 行为等价锚。**这一步红了就停,说明簿记有隐式耦合。**
+2. 改 `OP.RET` + `OP.QMARK`(含 ④ 返回归一)→ 回归 + §126.2 + v97.3/4
+3. 改 `OP.CALL`(含 wasm 前置判据 + `enterFrame` 的 250 判定)→ 回归 + 门槛 3/5/7
+4. `driverBase` + 异常展开 `base` 结构补齐 → 门槛 8/9
+5. 扩语料(B1/B2 护栏)→ 门槛 4
+6. bench + AOT 双向
 
 ---
 
 ## 8. 后果
 
-### 8.1 收益
+### 8.1 收益(精确表述)
 
-- **任意帧深可暂停/恢复** → async 最小切片(§7.3 第 3 项)解除架构阻塞;
-- **JS 栈深度恒为 1** → 深递归不再受 Node 栈限制(但 `M4005` 250 层语义保留,所以对外不可见);
-- 帧流变成数据 → 未来"快照/序列化帧"成为可能(不是承诺,是副产品)。
+- **`main` 起始的连续字节码调用链**任意深度可暂停/恢复;
+- 该链的 JS 栈深度恒为 1;
+- 帧流成为数据 → 未来帧快照的**可能性**(不承诺)。
 
-### 8.2 代价
+### 8.2 代价与残留(如实登记)
 
-- 解释器核心最热路径(L1: `CALL`/`RET`)多一次分支 + 重绑;
-- 簿记栈从"控制流配对"改为"数据配对"(R3)——**表面简化,实为语义迁移**,需逐条验证;
-- 一条新的内部错误码位(`M4001` 复用,不新增码)。
-
-### 8.3 风险残留(如实登记)
-
-- 蹦床化**不解决** tree 腿(递归求值器仍需生成器化/CPS,ADR-027 §7.6.2 已登记);
-- 蹦床化**不解决** async 的簿记语义(配额/print 行原子/panic 非传染 —— ADR-027 §5.4 已定,实现另做);
-- 蹦床化**不引入** async 语法 —— 它只是让 §7.3 第 3 项可以开始。
+- 解释器最热路径(L1 `CALL`/`RET`)多一次分支 + 重绑;
+- 簿记从"控制流配对"改为"数据配对"——**表面简化,实为语义迁移**;
+- **B1(同步内建/HOF)与 B2(方法体)仍是暂停禁区**;蹦床化不解决,另需两项独立工作;
+- **不引入 async 语法** —— 只是让 §7.3 第 3 项可以开始。
 
 ---
 
 ## 9. 一句话结论
 
-**把 `OP.RET`/`OP.QMARK` 的「弹帧即 return」改成「弹帧后继续循环」,把 `OP.CALL` 的用户函数分支改成「压帧后继续循环」,并就地把三处簿记从控制流配对迁移到数据配对 —— 改动面 1 push + 3 pop + 1 绑定,风险集中在重绑遗漏(R1)与异常展开不全(R2),两条都有可验证的兜底。**
+**把 `OP.RET`/`OP.QMARK` 的「弹帧即 return」改成「弹帧、簿记、返回归一后继续循环」,把 `OP.CALL` 的字节码用户函数分支改成「压帧后继续循环」(wasm eligible 仍走 `callCompiled`),并把簿记从控制流配对迁到数据配对 —— 站点 3 个,但每站的义务不是 1 项(RET 4 项、异常展开 5 项);真正需要裁决的不是"改不改",而是承认**暂停面只覆盖连续字节码链**,HOF 与方法体是两个明确的禁区。**
+
+---
+
+## 10. 审查记录
+
+| 轮次 | 审查者 | 结论 | 处置 |
+|---|---|---|---|
+| v1 → v2 | `adr28-reviewer`(fresh context,对抗性) | **REQUEST_CHANGES**(3 BLOCKER / 3 MAJOR / 1 MINOR) | 7 条全部并入:§2 清点修正、§3.2 加返回归一、§3.3 新增三边界、§5 补 R4–R8、§7.1 扩语料并加门槛 4 |
+| 主笔自查 | — | 撤回一条**错误**判断 | 我曾判断「用户方法建字节码帧,§3.3 写错」——实测 `entryFnIdx` 无方法、帧链无方法帧,`§3.3` 原判断正确;但**后果**比原文更严重(方法体是 tree JS 栈,见 B2) |
+
+**审查中发现的两处原文事实错误**(已修):`frames.length` 读是 5 处非 4 处(含 TRACE);`execLoop` 调用点 2 处(`resumePause` 被漏算)。
