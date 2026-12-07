@@ -24,7 +24,7 @@
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -208,7 +208,7 @@ if (PAR_DRY || PARALLEL) {
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
     // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121'],
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -35749,6 +35749,101 @@ secBegin('125');
     helper125.kill();
   }
 }
+// ===================== 126. v1.18:VM 返回式暂停点(ADR-027 §7.6.2 spike)=====================
+secBegin('126');
+{
+  // 覆盖(纯内存,无端口/无子进程 → 任意组):
+  //   v126.1 opt-in 零影响:pauseAtStep 缺省时 paused 恒 false、输出/退出码等于黄金
+  //   v126.2 帧深 1 恢复闭环:暂停(帧链存活)→ resumePause → 输出+退出码逐字一致,残余帧 0
+  //   v126.3 暂停点落在步边界:暂停已产出输出是参考前缀,steps >= K
+  //   v126.4 帧深 ≥2 = **已知失败面**:恢复不一致或抛错,不得静默成功
+  //      —— 这条是未来的护栏:蹦床化落地后此断言必须翻转(届时改成"一致"),不许被悄悄删掉
+  //   v126.5 重复/空恢复安全:未暂停时 resumePause 返回 resumed=false,不改状态
+  const dir126 = path.join(TMP, 'v126');
+  fs.mkdirSync(dir126, { recursive: true });
+  const p126 = (n) => path.join(dir126, n);
+  fs.writeFileSync(p126('fib.ming'), [
+    'fn fib(n: i64) -> i64 {',
+    '    if n < 2 {',
+    '        return n;',
+    '    }',
+    '    return fib(n - 1) + fib(n - 2);',
+    '}',
+    '',
+    'fn main() -> i64 with io {',
+    '    let mut total = 0;',
+    '    for i in 1..6 {',
+    '        total += fib(i);',
+    '    }',
+    '    print(str(total));',
+    '    return 0;',
+    '}',
+    '',
+  ].join('\n'), 'utf8');
+
+  const ck126 = new Checker(p126('fib.ming'));
+  const res126 = ck126.run();
+  const BASE126 = { capture: true, maxMs: Infinity, noWasm: true };
+
+  // 参考路径
+  const refIt = new VMInterp(res126, { ...BASE126, maxSteps: Infinity });
+  const refR = refIt.runMain([]);
+  const refOut = refIt.flushCaptured();
+  const refSteps = refIt.steps;
+
+  // ---- v126.1:opt-in 零影响 ----
+  const offIt = new VMInterp(res126, { ...BASE126, maxSteps: Infinity });
+  const offR = offIt.runMain([]);
+  const offOut = offIt.flushCaptured();
+  check('v126.1:返回式暂停点 opt-in —— 不给 pauseAtStep 时 paused 恒 false,输出/退出码等于黄金 "12\\n"/0',
+    offIt.paused === false && offR.paused === undefined
+    && offOut === '12\n' && offR.exitCode === 0 && offIt.frames.length === 0
+    && offOut === refOut && offR.exitCode === refR.exitCode,
+    'paused=' + offIt.paused + ' out=' + JSON.stringify(offOut) + ' exit=' + offR.exitCode + ' frames=' + offIt.frames.length);
+
+  // ---- v126.2 帧深 1 恢复闭环 ----
+  const K1 = 10; // 实测帧深 1 区间(K=1..66)
+  const p1It = new VMInterp(res126, { ...BASE126, maxSteps: Infinity, pauseAtStep: K1 });
+  const p1R = p1It.runMain([]);
+  const p1Pre = p1It.flushCaptured();
+  const p1Frames = p1It.frames.length;
+  const p1Steps = p1It.steps;
+  const p1Resume = p1It.resumePause();
+  const p1Post = p1It.flushCaptured();
+  check('v126.2:帧深 1 暂停→恢复闭环 —— 暂停时帧链存活(1 帧)、resumePause 后输出+退出码与参考逐字一致、残余帧 0',
+    p1R.paused === true && p1Frames === 1
+    && p1Pre + p1Post === refOut && p1Resume.exitCode === refR.exitCode
+    && p1Resume.resumed === true && p1It.frames.length === 0,
+    'paused=' + p1R.paused + ' frames=' + p1Frames + ' out=' + JSON.stringify(p1Pre + p1Post) + ' exit=' + p1Resume.exitCode + ' left=' + p1It.frames.length);
+
+  // ---- v126.3 暂停点落在步边界 ----
+  check('v126.3:暂停点落在步边界 —— 已产出输出是参考前缀、steps >= K(不吞不掉)',
+    refOut.startsWith(p1Pre) && p1Steps >= K1 && refSteps > K1,
+    'pre=' + JSON.stringify(p1Pre) + ' steps=' + p1Steps + ' K=' + K1 + ' ref=' + refSteps);
+
+  // ---- v126.4 帧深 ≥2 = 已知失败面(护栏)----
+  const K2 = 40; // 实测帧深 3 区间
+  const p2It = new VMInterp(res126, { ...BASE126, maxSteps: Infinity, pauseAtStep: K2 });
+  const p2R = p2It.runMain([]);
+  const p2Pre = p2It.flushCaptured();
+  const p2Frames = p2It.frames.length;
+  const p2Resume = p2It.resumePause();
+  const p2Post = p2It.flushCaptured();
+  const p2Consistent = !p2Resume.error && p2Pre + p2Post === refOut && p2Resume.exitCode === refR.exitCode;
+  check('v126.4:帧深 ≥2 = **已知失败面**(蹦床化未做)—— 暂停确实发生在深帧,恢复后不一致或抛错;不得静默成功',
+    p2R.paused === true && p2Frames >= 2 && !p2Consistent,
+    'paused=' + p2R.paused + ' frames=' + p2Frames + ' consistent=' + p2Consistent
+    + ' err=' + (p2Resume.error ? p2Resume.error.code : 'null')
+    + ' out=' + JSON.stringify(p2Pre + p2Post));
+
+  // ---- v126.5 空恢复安全 ----
+  const freshIt = new VMInterp(res126, { ...BASE126, maxSteps: Infinity });
+  const empty = freshIt.resumePause();
+  check('v126.5:未暂停时 resumePause 安全 —— resumed=false、paused=false,不产生副作用',
+    empty.resumed === false && empty.paused === false && freshIt.frames.length === 0 && freshIt.paused === false,
+    'resumed=' + empty.resumed + ' paused=' + empty.paused + ' frames=' + freshIt.frames.length);
+}
+
 
 secEndAll();
 // T2.4 并行:子进程末尾补发末节 @@SEC 与总计行(编排器聚合依据;串行模式 PAR_CHILD=false 零输出)。

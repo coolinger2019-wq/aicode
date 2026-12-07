@@ -77,7 +77,7 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 
 | Item | Value |
 |------|-------|
-| Current version | **v1.17.1** (2026-12-07) |
+| Current version | **v1.18.0** (2026-12-07) |
 | Regression suite | **2069 checks, all green** (§1–§123; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 programs — 0 divergences; proof_fuzz 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (v0.96 refresh 2026-11-20; 16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
@@ -92,6 +92,7 @@ Strictly descending. Full table and per-version details: [README.md](README.md#�
 
 | Version | Date | Theme | Tests |
 |---------|------|-------|-------|
+| v1.18.0 | 2026-12-07 | **VM return-style pause point spike** (ADR-027 §7.6.2): opt-in `pauseAtStep`; `execLoop` returns a sentinel instead of throwing → state survives 432/432 (v1 was 0). **Frame depth 1 pause/resume 66/66 byte-identical**; depth ≥2 all mismatch → trampolining proven necessary. Section 126 (5 checks) | 2094 |
 | v1.17.1 | 2026-12-07 | `ALL_PROXY` fallback (fixes divergent proxy resolution) + runMing strips proxy env (reproducible tests) + ADR-027 §7.2 four rulings + §7.6.1 pause-resume probe (current architecture no-go: needs return-style pause point + trampolining) + design.md §4.1 capability tiers + plan §12 track split (no language-surface change) | 2089 |
 | v1.17.0 | 2026-12-07 | net egress proxy (HTTPS_PROXY/HTTP_PROXY/NO_PROXY via CONNECT tunnel; native fetch byte-identical when unset) + section 125 regression (5 checks, out-of-process local proxy) + GUIDE 14.3.5 (no language-surface change, zero new M codes) | 2089 |
 | v1.16.0 | 2026-12-06 | Headless browser capability upgrade: actionability auto-wait (attached/visible/stable/hit-target) + real dblclick + resident Chrome pool (--plans/--pool-size, per-worker storage sharing documented) + JSDoc/tsc type checking (0 errors) + xlsx significant-digit gate and XML-illegal codepoint filtering + DevToolsActivePort EBUSY race fix (no language-surface change, zero new M codes) | 2084 |

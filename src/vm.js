@@ -12,6 +12,11 @@ import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './che
 import { MATH_IMPORTS } from './wasm.js';
 import * as artifactMod from './artifact.js';
 
+// 暂停哨兵(ADR-027 §7.6.1 spike,opt-in):execLoop 以**返回**方式挂起,不抛异常。
+// 与 throw 的区别就是全部要点——抛会经 callCompiled 的 catch 执行
+// `this.frames.length = beforeLen`,把帧链截掉;返回则原地保留。
+const PROBE_PAUSE = Symbol('ming.probe.pause');
+
 // B2 修复(v1.9.0 复核)辅助:本地函数的最小 entry 只带效果名名单(sig.effects,
 // checker checkedSig 的名字 Set;effectParams 不进编译产物)。判定"该本地函数声明了
 // 指定效果"——无论裸名还是带参;用于查表 miss 时的 fail-closed 分流(见 callCompiled
@@ -84,6 +89,13 @@ export class VMInterp extends Interp {
     this.resolvedPool = this.compiled.pool.map(resolveConst);
     this.valueStack = [];
     this.frames = [];
+    // ── 暂停点 spike(ADR-027 §7.6.1)────────────────────────────────────────
+    // 全 opt-in:pauseAtStep 默认 null → pauseArmed 恒 false → 三处检查全部短路,
+    // 非 async 程序的字节码与执行路径逐字节不变(§7.4 门第 3 条的硬前提)。
+    // 这是**探针**,不是 async 实现:只验证「暂停–恢复」这一件事,不含协程调度/配额/交错。
+    this.pauseAtStep = opts.pauseAtStep ?? null;
+    this.pauseArmed = this.pauseAtStep != null;
+    this.paused = false;
     // v0.65 §4.5.2 #59:wasm→wasm 直调的调用点帧栈(frame_push/frame_pop 维护)——
     // 直调不经 callCompiled,帧不进 callStack;panic 穿透时帧留在本栈,由外层
     // callCompiled catch 合并进 e.stack(与 tree/VM 三帧逐字),catch 边界清空。
@@ -450,12 +462,43 @@ export class VMInterp extends Interp {
       throw new Panic('M3023', 'main 最多接受一个参数:args: Vec[Untrusted[str]]');
     }
     const retV = this.callCompiled(bc.mainFnIdx, args, mainFn.entry?.decl?.span ?? null, false);
+    // 挂起:main 帧已暂停,返回码尚未产生(不是 0,也不是错误)——单列 paused。
+    if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true };
     let code = 0;
     const sig = this.check.entry.items.get('main')?.sig;
     if (sig?.ret?.k === 'int' && retV?.t === 'int') {
       code = Number((BigInt(retV.v) % 256n + 256n) % 256n);
     }
     return { value: retV, exitCode: code };
+  }
+
+  // ── 暂停点 spike(ADR-027 §7.6.1):恢复入口 ──────────────────────────────
+  // 只做一件事:清挂起标志,重新进入 execLoop。它信任 frames/valueStack 原封不动
+  // (挂起路径没弹帧、没弹授权栈、没退深度)。
+  //
+  // **spike 明确不覆盖**:
+  //   · 帧深 ≥2 的外层续延仍在 JS 调用栈上(调用方是嵌套的 execLoop,不是数据),
+  //     因此深层暂停的恢复会产生错位——本方法不做蹦床化,那是 §7.3 第 3 项的前置;
+  //   · main 帧恢复后走的是 execLoop 的正常 RET 尾声,不经 callCompiled 的
+  //     depth--/callStack.pop/授权栈弹栈——spike 不补(属蹦床化同一批工作)。
+  resumePause() {
+    if (!this.paused) return { value: undefined, exitCode: 0, paused: false, resumed: false };
+    this.paused = false;
+    let ret;
+    try {
+      ret = this.execLoop();
+    } catch (e) {
+      // 深帧恢复必然失败(外层续延在 JS 调用栈上,见方法头注)——spike 不把异常泄漏给调用方,
+      // 原样上报,让探针按帧深分组统计。这是**预期失败面**,不是实现缺陷。
+      return { value: undefined, exitCode: 0, paused: false, resumed: false, error: e };
+    }
+    if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true, resumed: false };
+    let code = 0;
+    const sig = this.check.entry.items.get('main')?.sig;
+    if (sig?.ret?.k === 'int' && ret?.t === 'int') {
+      code = Number((BigInt(ret.v) % 256n + 256n) % 256n);
+    }
+    return { value: ret, exitCode: code, paused: false, resumed: true };
   }
 
   runTests(filter = null) {
@@ -739,6 +782,9 @@ export class VMInterp extends Interp {
     if (execAuth !== undefined) { this.execAuthSaved.push(this.execAuth); this.execAuth = execAuth; }
     try {
       const ret = this.execLoop();
+      // 挂起:直接返回哨兵,**不**执行 depth--/callStack.pop/授权栈弹——
+      // 这些簿记必须与帧链一起保留,否则恢复后语义错位。
+      if (this.paused) return PROBE_PAUSE;
       this.depth--;
       this.callStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
@@ -778,6 +824,14 @@ export class VMInterp extends Interp {
     let code = frame.fn.code;
 
     for (;;) {
+      // 挂起传播:本帧(或更深帧)已被暂停时,外层帧立刻退出,不再执行任何指令。
+      // 放在循环顶 = 所有 opcode 统一覆盖,不需要在每处 CALL 后补检查。
+      if (this.paused) return PROBE_PAUSE;
+      if (this.pauseArmed && this.steps >= this.pauseAtStep) {
+        this.pauseArmed = false;   // 单次触发;恢复后不再重复命中
+        this.paused = true;
+        return PROBE_PAUSE;
+      }
       if (++this.steps > this.maxSteps) {
         throw new Panic('M4001', `执行步数超过上限 ${this.maxSteps}(可能是死循环;用 --max-steps 调整)`);
       }
