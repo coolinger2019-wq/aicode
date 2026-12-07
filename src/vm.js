@@ -615,6 +615,59 @@ export class VMInterp extends Interp {
     this.callStack.pop();
   }
 
+  // ── 逐帧授权集计算(从 callCompiled 抽出,ADR-028 §5 R5 的前置步骤)──────────
+  // 纯提取,零行为变化。返回 { fs, net, exec }:值 undefined = 该域**不推栈**
+  //(透明继承调用方授权);空集 [] = 全拒(fail-closed)。
+  // 分域口径的全部理由(本地函数副表优先 / artifact wire 字段 / fail-closed 守卫)
+  // 见 callCompiled 上方原注释,本方法体为其代码部分原样搬移。
+  frameAuth(fn) {
+    const fsLocalKey = fn.local ? fn.modFile + '\u0000' + fn.name : null;
+    const localEntry = (fn.local && this.localAuth && this.localAuth.has(fsLocalKey))
+      ? this.localAuth.get(fsLocalKey) : undefined;
+    let fsAuth;
+    if (fn.local && localEntry !== undefined && localEntry.fs !== undefined) {
+      fsAuth = localEntry.fs;
+    } else if (fn.local && fn.fsAuth !== undefined) {
+      // v1.9.x batch 2(ADR-021 §5 wire 收口):产物函数记录携带 fsAuth(编译器
+      // compileLocalFn 经 fsFrameAuth({decl}) 提取,artifact 序列化/还原同字段)——
+      // null = 裸 fs(无界)/string[] = 参数化模式集。源码模式副表(上一分支)优先命中
+      //(同名歧义 fail-closed 守卫在其内),本分支仅副表 miss 时可达 = 产物模式(无 AST,
+      // 副表恒空)或副表漏采形态;值与副表同源提取,双模式一致。旧产物缺字段 → 落入
+      // 下方 fail-closed/透明继承分支(既有语义不变)。
+      fsAuth = fn.fsAuth;
+    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'fs')) {
+      fsAuth = [];
+    } else {
+      fsAuth = fsFrameAuth(fn.entry);
+    }
+    // v1.11.0(ADR-022 batch 3):net/exec 域 wire 分支同 fsAuth 形态(三态同源,
+    // 编译器记录级 netAuth/execAuth;缺失 = 旧产物,落既有分支)。
+    let netAuthWire;
+    if (fn.local && fn.netAuth !== undefined) netAuthWire = fn.netAuth;
+    let execAuthWire;
+    if (fn.local && fn.execAuth !== undefined) execAuthWire = fn.execAuth;
+    let netAuth;
+    if (fn.local && localEntry !== undefined && localEntry.net !== undefined) {
+      netAuth = localEntry.net;
+    } else if (fn.local && netAuthWire !== undefined) {
+      netAuth = netAuthWire;
+    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'net')) {
+      netAuth = [];
+    } else {
+      netAuth = netFrameAuth(fn.entry);
+    }
+    let execAuth;
+    if (fn.local && localEntry !== undefined && localEntry.exec !== undefined) {
+      execAuth = localEntry.exec;
+    } else if (fn.local && execAuthWire !== undefined) {
+      execAuth = execAuthWire;
+    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'exec')) {
+      execAuth = [];
+    } else {
+      execAuth = execFrameAuth(fn.entry);
+    }
+    return { fs: fsAuth, net: netAuth, exec: execAuth };
+  }
   callCompiled(fnIdx, args, span, noCopySelf = false, captures = null) {
     const bc = this.compiled;
     const fn = bc.functions[fnIdx];
@@ -754,55 +807,10 @@ export class VMInterp extends Interp {
     // 分域分支序(fs 域逐字保留 v1.9/v1.10 口径;net/exec 域同构无 artifact 字段——
     // 产物 wire 的本地函数 net/exec 授权 = 登记缺口,compiler/artifact 归静态面 agent
     // 与 wire 收口批,源码模式副表恒命中不受影响):
-    const fsLocalKey = fn.local ? fn.modFile + '\u0000' + fn.name : null;
-    const localEntry = (fn.local && this.localAuth && this.localAuth.has(fsLocalKey))
-      ? this.localAuth.get(fsLocalKey) : undefined;
-    let fsAuth;
-    if (fn.local && localEntry !== undefined && localEntry.fs !== undefined) {
-      fsAuth = localEntry.fs;
-    } else if (fn.local && fn.fsAuth !== undefined) {
-      // v1.9.x batch 2(ADR-021 §5 wire 收口):产物函数记录携带 fsAuth(编译器
-      // compileLocalFn 经 fsFrameAuth({decl}) 提取,artifact 序列化/还原同字段)——
-      // null = 裸 fs(无界)/string[] = 参数化模式集。源码模式副表(上一分支)优先命中
-      //(同名歧义 fail-closed 守卫在其内),本分支仅副表 miss 时可达 = 产物模式(无 AST,
-      // 副表恒空)或副表漏采形态;值与副表同源提取,双模式一致。旧产物缺字段 → 落入
-      // 下方 fail-closed/透明继承分支(既有语义不变)。
-      fsAuth = fn.fsAuth;
-    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'fs')) {
-      fsAuth = [];
-    } else {
-      fsAuth = fsFrameAuth(fn.entry);
-    }
-    // v1.11.0(ADR-022 batch 3):net/exec 域 wire 分支同 fsAuth 形态(三态同源,
-    // 编译器记录级 netAuth/execAuth;缺失 = 旧产物,落既有分支)。
-    let netAuthWire;
-    if (fn.local && fn.netAuth !== undefined) netAuthWire = fn.netAuth;
-    let execAuthWire;
-    if (fn.local && fn.execAuth !== undefined) execAuthWire = fn.execAuth;
-    let netAuth;
-    if (fn.local && localEntry !== undefined && localEntry.net !== undefined) {
-      netAuth = localEntry.net;
-    } else if (fn.local && netAuthWire !== undefined) {
-      netAuth = netAuthWire;
-    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'net')) {
-      netAuth = [];
-    } else {
-      netAuth = netFrameAuth(fn.entry);
-    }
-    let execAuth;
-    if (fn.local && localEntry !== undefined && localEntry.exec !== undefined) {
-      execAuth = localEntry.exec;
-    } else if (fn.local && execAuthWire !== undefined) {
-      execAuth = execAuthWire;
-    } else if (fn.local && localEntryDeclaresEffect(fn.entry, 'exec')) {
-      execAuth = [];
-    } else {
-      execAuth = execFrameAuth(fn.entry);
-    }
-    if (fsAuth !== undefined) { this.fsAuthSaved.push(this.fsAuth); this.fsAuth = fsAuth; }
-    // ADR-022(P1 6.2 batch 3):net/exec 域同机制同口径(平行授权栈,互不影响)。
-    if (netAuth !== undefined) { this.netAuthSaved.push(this.netAuth); this.netAuth = netAuth; }
-    if (execAuth !== undefined) { this.execAuthSaved.push(this.execAuth); this.execAuth = execAuth; }
+    const auth = this.frameAuth(fn);
+    if (auth.fs !== undefined) { this.fsAuthSaved.push(this.fsAuth); this.fsAuth = auth.fs; }
+    if (auth.net !== undefined) { this.netAuthSaved.push(this.netAuth); this.netAuth = auth.net; }
+    if (auth.exec !== undefined) { this.execAuthSaved.push(this.execAuth); this.execAuth = auth.exec; }
     try {
       const ret = this.execLoop(beforeLen);
       // 挂起:直接返回哨兵,**不**执行深度/调用栈/授权栈退栈——
@@ -810,9 +818,9 @@ export class VMInterp extends Interp {
       if (this.paused) return PROBE_PAUSE;
       // depth--/callStack.pop 与**返回边界归一**已随 ADR-028 §3.2 移入 OP.RET/QMARK
       // (那两处是真正的帧弹出处);此处只剩授权栈弹栈(仍用局部变量配对,见 §5 R5)。
-      if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
-      if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
-      if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
+      if (auth.fs !== undefined) this.fsAuth = this.fsAuthSaved.pop();
+      if (auth.net !== undefined) this.netAuth = this.netAuthSaved.pop();
+      if (auth.exec !== undefined) this.execAuth = this.execAuthSaved.pop();
       return ret;
     } catch (e) {
       // v0.30 修复:与树引擎一致,Panic 携带 Ming 层调用链(最老在前,展示层反转)
@@ -820,9 +828,9 @@ export class VMInterp extends Interp {
         e.stack = this.callStack.slice();
       }
       this.leaveFrame();
-      if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
-      if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
-      if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
+      if (auth.fs !== undefined) this.fsAuth = this.fsAuthSaved.pop();
+      if (auth.net !== undefined) this.netAuth = this.netAuthSaved.pop();
+      if (auth.exec !== undefined) this.execAuth = this.execAuthSaved.pop();
       this.frames.length = beforeLen; // 恢复调用方帧
       // 异常展开:drain 本帧(及更深)未退出的 scoped 块,吞掉子任务错误
       while ((this.syncScopeStack?.length ?? 0) > scopeBase) {
