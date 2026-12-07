@@ -96,6 +96,9 @@ export class VMInterp extends Interp {
     this.pauseAtStep = opts.pauseAtStep ?? null;
     this.pauseArmed = this.pauseAtStep != null;
     this.paused = false;
+    // ADR-028 §5 R4:暂停时记录 driver 的 baseFrame,resumePause 用它续跑。
+    // 不记则 `frames.length > undefined` 恒 false → 弹一帧就返回,外层帧永久悬空。
+    this.driverBase = undefined;
     // v0.65 §4.5.2 #59:wasm→wasm 直调的调用点帧栈(frame_push/frame_pop 维护)——
     // 直调不经 callCompiled,帧不进 callStack;panic 穿透时帧留在本栈,由外层
     // callCompiled catch 合并进 e.stack(与 tree/VM 三帧逐字),catch 边界清空。
@@ -486,7 +489,7 @@ export class VMInterp extends Interp {
     this.paused = false;
     let ret;
     try {
-      ret = this.execLoop();
+      ret = this.execLoop(this.driverBase);
     } catch (e) {
       // 深帧恢复必然失败(外层续延在 JS 调用栈上,见方法头注)——spike 不把异常泄漏给调用方,
       // 原样上报,让探针按帧深分组统计。这是**预期失败面**,不是实现缺陷。
@@ -597,7 +600,13 @@ export class VMInterp extends Interp {
     this.callStack.push({ name: fn.name, span });
     // v0.44 修复:帧记录操作数栈基址——RET/? 提前返回时截断本帧残留
     //(match 降级的 DUP/SWAP/POP 清栈会被 return 跳过)
-    this.frames.push({ fn, ip: 0, locals, captures, stackBase: this.valueStack.length });
+    // ADR-028 §3.2:返回边界归一所需的两个量**存在帧上**——RET/QMARK 在帧弹出处做归一,
+    // 那里拿不到 callCompiled 的局部变量。callSpan 必须是**调用点** span(与搬移前
+    // callCompiled 的 `span` 实参同源),否则 M4002 的报错位置会漂移(v97.3 锁 3:19)。
+    this.frames.push({
+      fn, ip: 0, locals, captures, stackBase: this.valueStack.length,
+      retSpec: fnSpecs?.ret ?? null, callSpan: span,
+    });
   }
 
   // 与 enterFrame 配对(授权栈不在内,理由见上注)。
@@ -730,7 +739,6 @@ export class VMInterp extends Interp {
     // bits/signed),lambda 由编译器 narrowSpecs 附加。窄型形参函数本就不 wasm
     // eligible(shape 阶段 numOk 拒绝),故此路径只服务字节码帧。
     const fnSpecs = narrowSpecsOfFn(fn);
-    const retSpecV = fnSpecs?.ret ?? null;
     this.enterFrame(fn, args, span, noCopySelf, captures, fnSpecs);
     // ADR-021(P1 6.2):字节码帧授权集入栈/出栈——与 tree callUser 同口径(被调方声明
     // 的 fs 参数集;fn.entry 来自 checker,源码模式带 decl.effects;AOT wire 形态降级见
@@ -796,18 +804,16 @@ export class VMInterp extends Interp {
     if (netAuth !== undefined) { this.netAuthSaved.push(this.netAuth); this.netAuth = netAuth; }
     if (execAuth !== undefined) { this.execAuthSaved.push(this.execAuth); this.execAuth = execAuth; }
     try {
-      const ret = this.execLoop();
-      // 挂起:直接返回哨兵,**不**执行 depth--/callStack.pop/授权栈弹——
+      const ret = this.execLoop(beforeLen);
+      // 挂起:直接返回哨兵,**不**执行深度/调用栈/授权栈退栈——
       // 这些簿记必须与帧链一起保留,否则恢复后语义错位。
       if (this.paused) return PROBE_PAUSE;
-      this.leaveFrame();
+      // depth--/callStack.pop 与**返回边界归一**已随 ADR-028 §3.2 移入 OP.RET/QMARK
+      // (那两处是真正的帧弹出处);此处只剩授权栈弹栈(仍用局部变量配对,见 §5 R5)。
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
       if (netAuth !== undefined) this.netAuth = this.netAuthSaved.pop();
       if (execAuth !== undefined) this.execAuth = this.execAuthSaved.pop();
-      // v0.87(§4.13.7):返回边界归一——与 tree callUser 同口径(声明返回窄型 → 重标)。
-      // wasm 路径不在此归一:窄型返回函数 shape 阶段即非 eligible(numOk bits===64),
-      // 该路径不可达,不添加死分支。
-      return normBindValue(ret ?? UNIT, retSpecV, span);
+      return ret;
     } catch (e) {
       // v0.30 修复:与树引擎一致,Panic 携带 Ming 层调用链(最老在前,展示层反转)
       if (e instanceof Panic && !e.stack.length) {
@@ -826,8 +832,10 @@ export class VMInterp extends Interp {
     }
   }
 
-  // 核心执行循环:直到当前帧 RET
-  execLoop() {
+  // 核心执行循环:执行到「弹出 baseFrame 之上那一帧」为止(ADR-028 §3.1 driver)。
+  // baseFrame = 进入本 driver 时的 frames.length;弹帧后 frames.length > baseFrame 表示
+  // 还有本 driver 承载的外层帧,应继续而非返回。
+  execLoop(baseFrame) {
     const bc = this.compiled;
     const stack = this.valueStack;
     let frame = this.frames[this.frames.length - 1];
@@ -843,6 +851,7 @@ export class VMInterp extends Interp {
       if (this.pauseArmed && this.steps >= this.pauseAtStep) {
         this.pauseArmed = false;   // 单次触发;恢复后不再重复命中
         this.paused = true;
+        this.driverBase = baseFrame;   // R4:恢复侧据此续跑
         return PROBE_PAUSE;
       }
       if (++this.steps > this.maxSteps) {
@@ -1008,13 +1017,22 @@ export class VMInterp extends Interp {
           break;
         }
         case OP.RET: {
-          // 单帧语义:execLoop 只执行当前函数帧,RET 弹帧并返回值
-          // (调用方由 CALL 的 callValue 返回后接住返回值)
+          // ADR-028 §3.2:弹帧 → 簿记 → **返回边界归一** → 视 baseFrame 决定继续或返回。
+          // 四件义务缺一不可:① 截栈 ② 弹帧 ③ leaveFrame ④ normBindValue(R2:
+          // v97.3/v97.4 靠这一行;漏了 f()+100u8 会从 M4002 变静默 300)。
           const v = stack.pop();
           // v0.44:截断本帧残留值(return 在表达式降级中途发生时,清栈指令被跳过)
           if (frame.stackBase !== undefined) stack.length = frame.stackBase;
           this.frames.pop();
-          return v;
+          this.leaveFrame();
+          const nv = normBindValue(v ?? UNIT, frame.retSpec, frame.callSpan);
+          if (this.frames.length > baseFrame) {
+            stack.push(nv);
+            frame = this.frames[this.frames.length - 1];
+            code = frame.fn.code;
+            continue;
+          }
+          return nv;
         }
         case OP.QMARK: {
           const v = stack.pop();
@@ -1022,12 +1040,28 @@ export class VMInterp extends Interp {
             if (v.def === 'builtin-opt' && v.tag === 'None') {
               if (frame.stackBase !== undefined) stack.length = frame.stackBase; // v0.44:同 RET 截断
               this.frames.pop();
-              return V.enumv('builtin-opt', 'None', []);
+              this.leaveFrame();
+              const nv = normBindValue(V.enumv('builtin-opt', 'None', []), frame.retSpec, frame.callSpan);
+              if (this.frames.length > baseFrame) {
+                stack.push(nv);
+                frame = this.frames[this.frames.length - 1];
+                code = frame.fn.code;
+                continue;
+              }
+              return nv;
             }
             if (v.def === 'builtin-res' && v.tag === 'Err') {
               if (frame.stackBase !== undefined) stack.length = frame.stackBase;
               this.frames.pop();
-              return V.enumv('builtin-res', 'Err', v.vals);
+              this.leaveFrame();
+              const nv = normBindValue(V.enumv('builtin-res', 'Err', v.vals), frame.retSpec, frame.callSpan);
+              if (this.frames.length > baseFrame) {
+                stack.push(nv);
+                frame = this.frames[this.frames.length - 1];
+                code = frame.fn.code;
+                continue;
+              }
+              return nv;
             }
             stack.push(v.vals[0]);
             break;
