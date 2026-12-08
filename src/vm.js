@@ -99,6 +99,21 @@ export class VMInterp extends Interp {
     // ADR-028 §5 R4:暂停时记录 driver 的 baseFrame,resumePause 用它续跑。
     // 不记则 `frames.length > undefined` 恒 false → 弹一帧就返回,外层帧永久悬空。
     this.driverBase = undefined;
+    // ADR-028 §5 R4 / §3.3:**承诺面 = 单层 driver**(main 起始的连续字节码调用链)。
+    // execLoop 入口把 baseFrame 压入本栈(return / throw 一律 pop);暂停时把当时
+    // 的栈深记进 pausedDriverDepth。嵌套 driver(wasm 编组失败回落、内建 HOF 回调、
+    // tree 方法体回调等——见 execLoop/resumePause 头注)里暂停时栈深 > 1,那是
+    // §3.3 B1/B3 禁区:resumePause 检测到即拒绝恢复(nested:true),不静默错值。
+    this.driverBaseStack = [];
+    this.pausedDriverDepth = 0;
+    // X2:driver 的**入口展开基准**与 driverBaseStack 平行(每层 driver 一个快照:
+    // callCompiled 在 enterFrame 前构造、execLoop 之前压入;resumePause 用暂停 driver
+    // 的入口快照做 panic 展开)。pausedDriverEntry = 暂停那一刻栈顶快照。
+    // 为什么不能用 resume 时的"当前值":暂停态本身含 N 帧的 depth/callStack/授权栈,
+    // 用当前值截断等于不展开(depth/callStack 仍停在 N);展开目标必须是 driver 真正
+    // 入口的簿记(§5 R3 的 base 语义)。
+    this.driverEntryStack = [];
+    this.pausedDriverEntry = null;
     // v0.65 §4.5.2 #59:wasm→wasm 直调的调用点帧栈(frame_push/frame_pop 维护)——
     // 直调不经 callCompiled,帧不进 callStack;panic 穿透时帧留在本栈,由外层
     // callCompiled catch 合并进 e.stack(与 tree/VM 三帧逐字),catch 边界清空。
@@ -479,21 +494,51 @@ export class VMInterp extends Interp {
   // 只做一件事:清挂起标志,重新进入 execLoop。它信任 frames/valueStack 原封不动
   // (挂起路径没弹帧、没弹授权栈、没退深度)。
   //
-  // **spike 明确不覆盖**:
-  //   · 帧深 ≥2 的外层续延仍在 JS 调用栈上(调用方是嵌套的 execLoop,不是数据),
-  //     因此深层暂停的恢复会产生错位——本方法不做蹦床化,那是 §7.3 第 3 项的前置;
-  //   · main 帧恢复后走的是 execLoop 的正常 RET 尾声,不经 callCompiled 的
-  //     depth--/callStack.pop/授权栈弹栈——spike 不补(属蹦床化同一批工作)。
+  // **承诺面 = 单层 driver**(main 起始的**连续字节码调用链**,ADR-028 §3.1)。暂停时
+  // driver 的 baseFrame 记在 this.driverBase(§5 R4),恢复用它续跑,弹帧/leaveFrame
+  // (含授权还原)由 RET/QMARK 正常完成;恢复期 panic 由 unwindTo(base) 一次性展开后
+  // 如实上报(§5 R3,与 callCompiled 同一条展开路径)。
+  //
+  // **不在承诺面 = 嵌套 driver**:wasm 编组失败回落、内建 HOF 回调、tree 方法体回调
+  // 等路径会在一个 execLoop 内部再同步调用 callCompiled → 第二个 driver。暂停落在这里
+  // 时单标量 driverBase 已被内层覆盖,恢复会把内层返回值当 main 的返回值(静默错值)。
+  // 这是 §3.3 **B1/B3 禁区**:v1 选择**检测并拒绝**(pausedDriverDepth > 1 → nested
+  // 错误),不伪装成可恢复。
   resumePause() {
     if (!this.paused) return { value: undefined, exitCode: 0, paused: false, resumed: false };
+    // X7:嵌套 driver 内暂停 = B1/B3 禁区。不尝试静默恢复,也不吞状态——frames/depth
+    // 原样保留供诊断,this.paused 保持 true。
+    if (this.pausedDriverDepth > 1) {
+      return {
+        value: undefined, exitCode: 0, paused: true, resumed: false, nested: true,
+        error: new Error('嵌套 driver 内暂停:属 ADR-028 §3.3 B3 禁区'),
+      };
+    }
     this.paused = false;
+    // X2:恢复期 panic 的展开基准 = 暂停 driver 的**入口快照**(pausedDriverEntry;
+    // 与 callCompiled 的 base 同源 = frames 取 this.driverBase、depth/callStack/
+    // 三个 Saved 长度/三个活指针/scopeBase 取 driver 入口时的值)。
+    // **fail-closed**:暂停只可能发生在 execLoopCore 内,彼时 driverEntryStack 必非空
+    // (callCompiled / resumePause 续跑均已压入入口快照),所以快照缺失 = 内部不变量
+    // 被破坏。此时**不得**按"当前值"构造 base——暂停态本身含 N 帧的 depth/callStack/
+    // 授权栈,拿当前值截断等于不展开(§5 R3 的展开目标必须是 driver 真正入口)。
+    if (!this.pausedDriverEntry) {
+      throw new Panic('M4001', '内部错误:恢复时缺少 driver 入口快照');
+    }
+    const base = this.pausedDriverEntry;
     let ret;
+    // 与 callCompiled 同款:续跑期也有 driver 入口快照(二次暂停时 pausedDriverEntry
+    // 仍指向它),panic 时 unwindTo 走同一份实现。
+    this.driverEntryStack.push(base);
     try {
       ret = this.execLoop(this.driverBase);
     } catch (e) {
-      // 深帧恢复必然失败(外层续延在 JS 调用栈上,见方法头注)——spike 不把异常泄漏给调用方,
-      // 原样上报,让探针按帧深分组统计。这是**预期失败面**,不是实现缺陷。
+      // 恢复期 panic:先 unwindTo(base) 把状态展开干净,再如实上报异常;spike 不把
+      // 异常泄漏给调用方,让探针按帧深分组统计。这是**预期失败面**,不是实现缺陷。
+      this.unwindTo(base, e);
       return { value: undefined, exitCode: 0, paused: false, resumed: false, error: e };
+    } finally {
+      this.driverEntryStack.pop();
     }
     if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true, resumed: false };
     let code = 0;
@@ -584,11 +629,16 @@ export class VMInterp extends Interp {
     return ptr;
   }
 
-  // ── 帧进出场(ADR-028 §3.1 第 1 步:纯抽取,调用方式不变)──────────────
-  // 本步只搬「确定性」部分:形参归一 + 建帧 + depth/callStack。
-  // **授权栈(fs/net/exec)仍留在 callCompiled 内用局部变量配对** —— 那是 §5 R5 的
-  // 「数据配对」迁移,属独立的语义改动,不与纯重构混做(否则行为等价锚失效)。
+  // ── 帧进出场(ADR-028 §3.1;第 3b 步起含授权栈「数据配对」§5 R5)──────────
+  // 250 层判定(§5 R8)搬入本方法、必须**在 push 之前**,判据是 `this.frames.length`
+  // (**不是 `this.depth`** —— depth 含 callCompiled wasm 快路径的 depth++,用 depth
+  // 会让纯 wasm 递归误报)。字节码路径的判定在本方法(push 之前);`callCompiled` 入口
+  // 保留同一判定,专覆盖 wasm 快路径(它在 enterFrame 之前 return)。两处判据/消息/span
+  // 相同,先到者抛即终止,故不双报。
   enterFrame(fn, args, span, noCopySelf, captures, fnSpecs) {
+    if (this.frames.length > 250) {
+      throw new Panic('M4005', `调用栈过深(>250 层递归);如需更深递归请改写为循环`, span);
+    }
     const pspecs = fnSpecs?.params ?? [];
     const locals = new Array(fn.nLocals);
     for (let i = 0; i < fn.nParams; i++) {
@@ -596,8 +646,43 @@ export class VMInterp extends Interp {
       if (pspecs[i]) a = normBindValue(a, pspecs[i], span);
       locals[i] = a;
     }
+    // ADR-021(P1 6.2)+ ADR-028 §5 R5:字节码帧授权集入栈/出栈——与 tree callUser 同口径
+    //(被调方声明的 fs 参数集;fn.entry 来自 checker,源码模式带 decl.effects;AOT wire
+    // 形态降级见 fsAuthOfSigEffects)。wasm 快路径在 callCompiled 内**先于**本方法返回,
+    // 不受影响。
+    // 本地函数(fn.local)的编译 entry 只存最小 decl(无 effects)——先查 AST 副表
+    //(collectLocalAuthTable,与 tree callLocalFn 的 decl.effects 同源;v1.11 起值 =
+    // {fs?, net?, exec?} 分域三值)。B2 修复(v1.9.0 复核):查表 miss 且 entry 名单里
+    // 声明了该效果时,绝不能回落 *FrameAuth——本地函数 sig 只有效果名名单(effectParams
+    // 不进编译产物),*AuthOfSig 会把名单里的名字误读为裸效果 = 无界(null)→ 透明继承
+    // 调用方更宽授权(fail-open)。改 fail-closed:空集 = 全拒,与副表"同名歧义置空集"
+    // 守卫同口径(具名,见 frameAuth)。副表 miss 且未声明该效果的本地函数(透明继承,
+    // 既有语义)与一切非本地函数路径不变。
+    // 分域分支序(fs 域逐字保留 v1.9/v1.10 口径;net/exec 域同构无 artifact 字段——
+    // 产物 wire 的本地函数 net/exec 授权 = 登记缺口,compiler/artifact 归静态面 agent
+    // 与 wire 收口批,源码模式副表恒命中不受影响)。
+    const auth = this.frameAuth(fn);
     this.depth++;
     this.callStack.push({ name: fn.name, span });
+    // §5 R5「数据配对」:把「推了哪些域 + 各域 prev 活指针」记在**帧对象**上,
+    // leaveFrame 按记录还原——配对由数据保证,不再靠同一函数的局部变量。
+    // 值 undefined = 该域透明继承调用方(不推);空集 [] = 全拒(fail-closed,照推)。
+    const authPushed = {};
+    if (auth.fs !== undefined) {
+      authPushed.fs = { prev: this.fsAuth };
+      this.fsAuthSaved.push(this.fsAuth);
+      this.fsAuth = auth.fs;
+    }
+    if (auth.net !== undefined) {
+      authPushed.net = { prev: this.netAuth };
+      this.netAuthSaved.push(this.netAuth);
+      this.netAuth = auth.net;
+    }
+    if (auth.exec !== undefined) {
+      authPushed.exec = { prev: this.execAuth };
+      this.execAuthSaved.push(this.execAuth);
+      this.execAuth = auth.exec;
+    }
     // v0.44 修复:帧记录操作数栈基址——RET/? 提前返回时截断本帧残留
     //(match 降级的 DUP/SWAP/POP 清栈会被 return 跳过)
     // ADR-028 §3.2:返回边界归一所需的两个量**存在帧上**——RET/QMARK 在帧弹出处做归一,
@@ -605,21 +690,27 @@ export class VMInterp extends Interp {
     // callCompiled 的 `span` 实参同源),否则 M4002 的报错位置会漂移(v97.3 锁 3:19)。
     this.frames.push({
       fn, ip: 0, locals, captures, stackBase: this.valueStack.length,
-      retSpec: fnSpecs?.ret ?? null, callSpan: span,
+      retSpec: fnSpecs?.ret ?? null, callSpan: span, authPushed,
     });
   }
 
-  // 与 enterFrame 配对(授权栈不在内,理由见上注)。
-  leaveFrame() {
+  // 与 enterFrame 配对:退深度 + 弹调用栈 + **按帧内记录**弹 *AuthSaved 并还原活指针。
+  // frame 必须由调用方传入——RET/QMARK 先 `frames.pop()` 再调本方法,不能从栈顶推断。
+  leaveFrame(frame) {
     this.depth--;
     this.callStack.pop();
+    const pushed = frame?.authPushed;
+    if (!pushed) return;
+    if (pushed.fs) { this.fsAuthSaved.pop(); this.fsAuth = pushed.fs.prev; }
+    if (pushed.net) { this.netAuthSaved.pop(); this.netAuth = pushed.net.prev; }
+    if (pushed.exec) { this.execAuthSaved.pop(); this.execAuth = pushed.exec.prev; }
   }
 
   // ── 逐帧授权集计算(从 callCompiled 抽出,ADR-028 §5 R5 的前置步骤)──────────
   // 纯提取,零行为变化。返回 { fs, net, exec }:值 undefined = 该域**不推栈**
   //(透明继承调用方授权);空集 [] = 全拒(fail-closed)。
   // 分域口径的全部理由(本地函数副表优先 / artifact wire 字段 / fail-closed 守卫)
-  // 见 callCompiled 上方原注释,本方法体为其代码部分原样搬移。
+  // 见 enterFrame 内的授权栈注(ADR-028 §5 R5 后仅 enterFrame 调用本方法)。
   frameAuth(fn) {
     const fsLocalKey = fn.local ? fn.modFile + '\u0000' + fn.name : null;
     const localEntry = (fn.local && this.localAuth && this.localAuth.has(fsLocalKey))
@@ -668,10 +759,67 @@ export class VMInterp extends Interp {
     }
     return { fs: fsAuth, net: netAuth, exec: execAuth };
   }
+
+  // ── 异常展开(ADR-028 §5 R3;X2 将 callCompiled 的快照与五步展开抽出)──────────
+  // unwindBase:构造 driver 入口的**簿记快照**。frames 由调用方给(入口帧深),其余取
+  // 当前值。正常路径由 callCompiled 在 enterFrame 之前以 frames.length 构造;恢复路径
+  // resumePause 直接用暂停 driver 的入口快照(pausedDriverEntry,与正常路径同源)。
+  // 恢复路径**不回退到本方法**:快照缺失即内部不变量破坏,resumePause 以 M4001
+  // fail-closed 具名报错(按当前值构造 = 不展开暂停态含的 N 帧,旧语义)。
+  unwindBase(frames) {
+    return {
+      frames,
+      depth: this.depth,
+      callStack: this.callStack.length,
+      fsSaved: this.fsAuthSaved.length,
+      netSaved: this.netAuthSaved.length,
+      execSaved: this.execAuthSaved.length,
+      fsAuth: this.fsAuth,
+      netAuth: this.netAuth,
+      execAuth: this.execAuth,
+      scopeBase: this.syncScopeStack?.length ?? 0,
+    };
+  }
+
+  // unwindTo:一次性展开到 base。顺序不可交换:
+  //  ① panic 调用栈必须在截断**之前**快照,否则吃掉整条 Ming 层调用链(v0.30 口径:
+  //     与树引擎一致,最老在前);
+  //  ② 帧 / 深度 / 调用栈截断到 driver 入口(一个 driver 承载 N 帧,逐帧 leaveFrame
+  //     不可达);
+  //  ③ 授权栈保存栈截断 + **活指针**还原(只截保存栈 = 静默 fail-open 安全回归);
+  //  ④ 异常展开:drain 本 driver(及更深)未退出的 scoped 块,吞掉子任务错误。
+  // callCompiled(正常路径 panic)与 resumePause(恢复期 panic,X2)共用本方法——
+  // **不得各写一份**(双路径分裂,ADR §5 R9)。
+  unwindTo(base, e) {
+    if (e instanceof Panic && !e.stack.length) {
+      e.stack = this.callStack.slice();
+    }
+    // ② 帧 / 深度 / 调用栈截断到 driver 入口
+    this.frames.length = base.frames;
+    this.depth = base.depth;
+    this.callStack.length = base.callStack;
+    // ③ 授权栈保存栈截断 + 活指针还原
+    this.fsAuthSaved.length = base.fsSaved;
+    this.netAuthSaved.length = base.netSaved;
+    this.execAuthSaved.length = base.execSaved;
+    this.fsAuth = base.fsAuth;
+    this.netAuth = base.netAuth;
+    this.execAuth = base.execAuth;
+    // ④ 异常展开:drain 本 driver(及更深)未退出的 scoped 块,吞掉子任务错误
+    while ((this.syncScopeStack?.length ?? 0) > base.scopeBase) {
+      try { this.exitSyncScope(true, null); } catch { break; }
+    }
+  }
+
   callCompiled(fnIdx, args, span, noCopySelf = false, captures = null) {
     const bc = this.compiled;
     const fn = bc.functions[fnIdx];
     if (!fn) throw new Panic('M4001', `内部错误:函数未编译 #${fnIdx}`, span);
+    // 250 层判定:字节码路径由 enterFrame 负责(R8:push 之前、frames.length 判据)。
+    // **此处这一处专为 wasm 快路径保留** —— wasm 在 enterFrame 之前就 return 了,
+    // 判定搬走后 wasm 路径会失去该门禁,导致「已在 251 个字节码帧深处再调用 wasm-eligible
+    // 纯函数」从 M4005 变成真正执行(ADR-028 §4.2 要求判定点与可观察行为逐字不变)。
+    // 不双报:两处判据与消息、span 完全相同,先到者抛即终止。
     if (this.frames.length > 250) {
       throw new Panic('M4005', `调用栈过深(>250 层递归);如需更深递归请改写为循环`, span);
     }
@@ -785,65 +933,56 @@ export class VMInterp extends Interp {
         this.wasmParamTop = paramTopSaved;
       }
     }
-    const beforeLen = this.frames.length;
-    const scopeBase = this.syncScopeStack?.length ?? 0;
+    // ADR-028 §5 R3:driver 入口记录展开基准(trampoline 后**一个 driver 承载 N 帧**,
+    // 异常不是逐层配平,而是 catch 里一次性截断到这里)。快照构造与五步展开见
+    // unwindBase/unwindTo——正常路径与恢复路径(resumePause)共用同一份实现。
+    const base = this.unwindBase(this.frames.length);
     // v0.87(§4.13.7):传参边界归一(与 tree callUser 同口径)——形参声明窄型 → 实参
     // 值重标。模块函数 sig 来自 checker(内存编译)/wire(AOT;typeToWire 保留
     // bits/signed),lambda 由编译器 narrowSpecs 附加。窄型形参函数本就不 wasm
     // eligible(shape 阶段 numOk 拒绝),故此路径只服务字节码帧。
+    // 授权栈(fs/net/exec)推入已随 ADR-028 §5 R5 迁入 enterFrame(数据配对)。
     const fnSpecs = narrowSpecsOfFn(fn);
     this.enterFrame(fn, args, span, noCopySelf, captures, fnSpecs);
-    // ADR-021(P1 6.2):字节码帧授权集入栈/出栈——与 tree callUser 同口径(被调方声明
-    // 的 fs 参数集;fn.entry 来自 checker,源码模式带 decl.effects;AOT wire 形态降级见
-    // fsAuthOfSigEffects)。wasm 快路径在本段之前已提前返回,不受影响。
-    // 本地函数(fn.local)的编译 entry 只存最小 decl(无 effects)——先查 AST 副表
-    //(collectLocalAuthTable,与 tree callLocalFn 的 decl.effects 同源;v1.11 起值 =
-    // {fs?, net?, exec?} 分域三值)。B2 修复(v1.9.0 复核):查表 miss 且 entry 名单里
-    // 声明了该效果时,绝不能回落 *FrameAuth——本地函数 sig 只有效果名名单(effectParams
-    // 不进编译产物),*AuthOfSig 会把名单里的名字误读为裸效果 = 无界(null)→ 透明继承
-    // 调用方更宽授权(fail-open)。改 fail-closed:空集 = 全拒,与副表"同名歧义置空集"
-    // 守卫同口径(具名,见上方注释)。副表 miss 且未声明该效果的本地函数(透明继承,
-    // 既有语义)与一切非本地函数路径不变。
-    // 分域分支序(fs 域逐字保留 v1.9/v1.10 口径;net/exec 域同构无 artifact 字段——
-    // 产物 wire 的本地函数 net/exec 授权 = 登记缺口,compiler/artifact 归静态面 agent
-    // 与 wire 收口批,源码模式副表恒命中不受影响):
-    const auth = this.frameAuth(fn);
-    if (auth.fs !== undefined) { this.fsAuthSaved.push(this.fsAuth); this.fsAuth = auth.fs; }
-    if (auth.net !== undefined) { this.netAuthSaved.push(this.netAuth); this.netAuth = auth.net; }
-    if (auth.exec !== undefined) { this.execAuthSaved.push(this.execAuth); this.execAuth = auth.exec; }
+    // X2:driver 入口快照压栈(与 execLoop 的 driverBaseStack 平行,供暂停时记录)。
+    this.driverEntryStack.push(base);
     try {
-      const ret = this.execLoop(beforeLen);
+      const ret = this.execLoop(base.frames);
       // 挂起:直接返回哨兵,**不**执行深度/调用栈/授权栈退栈——
       // 这些簿记必须与帧链一起保留,否则恢复后语义错位。
       if (this.paused) return PROBE_PAUSE;
-      // depth--/callStack.pop 与**返回边界归一**已随 ADR-028 §3.2 移入 OP.RET/QMARK
-      // (那两处是真正的帧弹出处);此处只剩授权栈弹栈(仍用局部变量配对,见 §5 R5)。
-      if (auth.fs !== undefined) this.fsAuth = this.fsAuthSaved.pop();
-      if (auth.net !== undefined) this.netAuth = this.netAuthSaved.pop();
-      if (auth.exec !== undefined) this.execAuth = this.execAuthSaved.pop();
+      // depth--/callStack.pop/授权栈还原与**返回边界归一**已移入帧弹出处
+      // (ADR-028 §3.2:OP.RET/QMARK 的 leaveFrame)——此处只剩返回值透传。
       return ret;
     } catch (e) {
-      // v0.30 修复:与树引擎一致,Panic 携带 Ming 层调用链(最老在前,展示层反转)
-      if (e instanceof Panic && !e.stack.length) {
-        e.stack = this.callStack.slice();
-      }
-      this.leaveFrame();
-      if (auth.fs !== undefined) this.fsAuth = this.fsAuthSaved.pop();
-      if (auth.net !== undefined) this.netAuth = this.netAuthSaved.pop();
-      if (auth.exec !== undefined) this.execAuth = this.execAuthSaved.pop();
-      this.frames.length = beforeLen; // 恢复调用方帧
-      // 异常展开:drain 本帧(及更深)未退出的 scoped 块,吞掉子任务错误
-      while ((this.syncScopeStack?.length ?? 0) > scopeBase) {
-        try { this.exitSyncScope(true, null); } catch { break; }
-      }
+      // ADR-028 §5 R3:一次性展开(unwindTo 的五步,顺序不可交换),再原样抛出。
+      this.unwindTo(base, e);
       throw e;
+    } finally {
+      this.driverEntryStack.pop();
     }
   }
 
-  // 核心执行循环:执行到「弹出 baseFrame 之上那一帧」为止(ADR-028 §3.1 driver)。
+  // 核心执行循环(ADR-028 §3.1 driver):执行到「弹出 baseFrame 之上那一帧」为止。
   // baseFrame = 进入本 driver 时的 frames.length;弹帧后 frames.length > baseFrame 表示
   // 还有本 driver 承载的外层帧,应继续而非返回。
+  //
+  // 外壳 execLoop = driver 栈簿记(X7);循环本体在 execLoopCore。
+  // 单层 driver 是承诺面;嵌套 driver(wasm 编组失败回落、内建 HOF 回调、tree 方法体
+  // 回调等——在一个 execLoop 内再同步 callCompiled)属 §3.3 B1/B3 禁区。暂停时记下
+  // driverBaseStack 栈深,pausedDriverDepth > 1 即拒绝恢复(见 resumePause)。
+  // push/pop 由 try/finally 覆盖全部退出路径(return 与 throw),否则栈随 panic 泄漏。
+  // **不是双路径**(ADR §5 R9):execLoopCore 是唯一实现,execLoop 只是簿记外壳。
   execLoop(baseFrame) {
+    this.driverBaseStack.push(baseFrame);
+    try {
+      return this.execLoopCore(baseFrame);
+    } finally {
+      this.driverBaseStack.pop();
+    }
+  }
+
+  execLoopCore(baseFrame) {
     const bc = this.compiled;
     const stack = this.valueStack;
     let frame = this.frames[this.frames.length - 1];
@@ -860,6 +999,12 @@ export class VMInterp extends Interp {
         this.pauseArmed = false;   // 单次触发;恢复后不再重复命中
         this.paused = true;
         this.driverBase = baseFrame;   // R4:恢复侧据此续跑
+        // X7:记录暂停时 driver 栈深(含当前 driver)——1 = 单层(承诺面,可恢复);
+        // >1 = 嵌套(§3.3 B1/B3 禁区,resumePause 拒绝恢复)。
+        this.pausedDriverDepth = this.driverBaseStack.length;
+        // X2:记录暂停 driver 的入口展开基准(栈顶 = 本 driver 的 callCompiled 入口
+        // 快照,或 resumePause 续跑时压入的同款快照)。
+        this.pausedDriverEntry = this.driverEntryStack[this.driverEntryStack.length - 1] ?? null;
         return PROBE_PAUSE;
       }
       if (++this.steps > this.maxSteps) {
@@ -984,7 +1129,36 @@ export class VMInterp extends Interp {
           const argc = ins[1];
           const args = stack.splice(stack.length - argc, argc);
           const callee = stack.pop();
-          stack.push(this.callValue(callee, args, this.spanOf(frame, ins)));
+          const span = this.spanOf(frame, ins);
+          // ADR-028 §3.2(第 3b 步):① 解析 callee → ② wasm eligible 仍同步 ③ 其余
+          // **字节码用户函数压帧蹦床化** ④ 内建/std/ctor/typeobj 保持同步 callValue。
+          // 判据逐条:B1(vclose)取 fnIdx/captures;B2(fnref)走 entryFnIdx,idx<0 时
+          // 不压帧(保留 callUser 防御回落——方法体不进字节码,见 ADR §3.3);wasm
+          // 前置判据见下(§5 R6:eligible 且捕获为空 → 仍由 callCompiled 同步执行,
+          // 否则 wasm 腿的 M4005 消息/触发点会漂移)。
+          let fnIdx = -1;
+          let captures = null;
+          if (callee.t === 'vclose') {
+            fnIdx = callee.fnIdx;
+            captures = callee.captures ?? [];
+          } else if (callee.t === 'fnref') {
+            fnIdx = this.indexOfEntry(callee.entry);
+          }
+          if (fnIdx >= 0) {
+            const calleeFn = bc.functions[fnIdx];
+            const wasmFast = !!this.wasmExports && !!this.wasmEligible?.has(fnIdx)
+              && (captures === null || captures.length === 0);
+            if (calleeFn && calleeFn.code && !wasmFast) {
+              // §5 R8 的 250 层判定在 enterFrame 内(push 之前);
+              // §5 R5 的授权栈推入也在 enterFrame 内(数据配对),此处不另做。
+              this.enterFrame(calleeFn, args, span, false, captures, narrowSpecsOfFn(calleeFn));
+              // R1:帧句柄必须重绑——漏了 = 用旧 code + 新 ip 静默执行错误指令流。
+              frame = this.frames[this.frames.length - 1];
+              code = frame.fn.code;
+              continue;
+            }
+          }
+          stack.push(this.callValue(callee, args, span));
           break;
         }
         case OP.CALLMETHOD: {
@@ -1031,8 +1205,8 @@ export class VMInterp extends Interp {
           const v = stack.pop();
           // v0.44:截断本帧残留值(return 在表达式降级中途发生时,清栈指令被跳过)
           if (frame.stackBase !== undefined) stack.length = frame.stackBase;
-          this.frames.pop();
-          this.leaveFrame();
+          // §5 R5:leaveFrame 需要**被弹掉的帧**(授权记录在其上),不能从新栈顶推断。
+          this.leaveFrame(this.frames.pop());
           const nv = normBindValue(v ?? UNIT, frame.retSpec, frame.callSpan);
           if (this.frames.length > baseFrame) {
             stack.push(nv);
@@ -1047,8 +1221,7 @@ export class VMInterp extends Interp {
           if (v.t === 'enum') {
             if (v.def === 'builtin-opt' && v.tag === 'None') {
               if (frame.stackBase !== undefined) stack.length = frame.stackBase; // v0.44:同 RET 截断
-              this.frames.pop();
-              this.leaveFrame();
+              this.leaveFrame(this.frames.pop());
               const nv = normBindValue(V.enumv('builtin-opt', 'None', []), frame.retSpec, frame.callSpan);
               if (this.frames.length > baseFrame) {
                 stack.push(nv);
@@ -1060,8 +1233,7 @@ export class VMInterp extends Interp {
             }
             if (v.def === 'builtin-res' && v.tag === 'Err') {
               if (frame.stackBase !== undefined) stack.length = frame.stackBase;
-              this.frames.pop();
-              this.leaveFrame();
+              this.leaveFrame(this.frames.pop());
               const nv = normBindValue(V.enumv('builtin-res', 'Err', v.vals), frame.retSpec, frame.callSpan);
               if (this.frames.length > baseFrame) {
                 stack.push(nv);

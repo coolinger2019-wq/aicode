@@ -116,6 +116,8 @@ const framesLeftDist = new Map();
 const p1Fails = [];
 const p2Samples = [];
 const byDepth = new Map();
+// Y7:恢复后状态不干净但输出正确 —— 必须显式警告(不得被"输出对"掩盖)。
+let dirtyButOutputOk = 0;
 
 for (let K = 1; K <= ref.steps; K++) {
   const r = pauseAndResume(K);
@@ -135,12 +137,35 @@ for (let K = 1; K <= ref.steps; K++) {
     p2Samples.push({ K, frames: fl, depth: r.depthAtPause, preOut: JSON.stringify(r.preOut.slice(0, 40)) });
   }
 
-  // 按帧深分组:恢复后 (输出 + 退出码) 是否与参考逐字一致
-  const ok = !r.stillPaused && !r.resumeError && r.combined === ref.out && r.postExit === ref.exitCode;
-  if (!byDepth.has(fl)) byDepth.set(fl, { tried: 0, matched: 0, fails: [], frameLeftAfter: new Set() });
+  // 按帧深分组:恢复后 (输出 + 退出码) 与参考逐字一致,**且恢复后状态干净**
+  // (残余帧与 depth 均归零)。Y7:「输出对」不等于「恢复完整」——只看前者会把
+  // 帧链/深度泄漏误判为成功,因此 finalFrames/finalDepth 也进判据。
+  const outputOk = r.combined === ref.out && r.postExit === ref.exitCode;
+  const stateClean = r.finalFrames === 0 && r.finalDepth === 0;
+  const ok = !r.stillPaused && !r.resumeError && outputOk && stateClean;
+  // Y7 暴露目的:输出正确但状态不干净 —— 记下来在报告里显式警告。
+  if (!stateClean && outputOk) dirtyButOutputOk++;
+  if (!byDepth.has(fl)) {
+    byDepth.set(fl, {
+      tried: 0,
+      matched: 0,
+      fails: [],
+      frameLeftAfter: new Set(),   // 恢复后残余帧数集合
+      depthLeftAfter: new Set(),   // 恢复后残余 depth 集合
+      residualNotClean: 0,         // 状态不干净的点数(可能输出仍正确)
+      residualSamples: [],         // 状态不干净的样本(K/frames/depth/输出是否正确)
+    });
+  }
   const b = byDepth.get(fl);
   b.tried++;
   b.frameLeftAfter.add(r.finalFrames);
+  b.depthLeftAfter.add(r.finalDepth);
+  if (!stateClean) {
+    b.residualNotClean++;
+    if (b.residualSamples.length < 2) {
+      b.residualSamples.push({ K, frames: r.finalFrames, depth: r.finalDepth, outputOk });
+    }
+  }
   if (ok) b.matched++;
   else if (b.fails.length < 2) {
     b.fails.push({
@@ -150,6 +175,8 @@ for (let K = 1; K <= ref.steps; K++) {
       exit: `${r.postExit} vs ${ref.exitCode}`,
       stillPaused: r.stillPaused,
       err: r.resumeError,
+      finalFrames: r.finalFrames,
+      finalDepth: r.finalDepth,
     });
   }
 }
@@ -167,10 +194,14 @@ const containment = [
   { item: '契约栈(ensures/contractEnv)', where: '实例字段 ensuresStack/contractEnvStack', copyable: true },
   { item: 'execLoop 的 `frame` / `code` 句柄', where: 'JS 局部变量,可从 frames 重新派生', copyable: true },
   {
-    item: '外层 execLoop 的续延(帧深 ≥2)',
-    where: 'JS 调用栈(callCompiled 递归调用 execLoop)',
-    copyable: false,
-    note: '唯一真正不可复制的部分 —— 需要蹦床化把帧放回数据栈',
+    // 口径精确化(Y6):蹦床化只对**单层 driver** 成立 —— `main` 起始的连续字节码链
+    // (JS 栈恒为 1)。嵌套 driver(HOF 回调 / 方法体 / wasm 编组回落)属 ADR-028 §3.3
+    // 的 B1/B2/B3 禁区,`resumePause` 对它们是**拒绝**而不是「可复制」。
+    item: '外层 execLoop 的续延(帧深 ≥2,单层 driver)',
+    where: '原为 JS 调用栈(callCompiled 递归调用 execLoop);蹦床化后帧流迁入数据栈',
+    copyable: true,
+    resolvedBy: 'ADR-028 蹦床化:src/vm.js 帧流转数据栈(enterFrame / leaveFrame + execLoop 主循环)',
+    note: '承诺面(单层 driver)已由 ADR-028 蹦床化解决(帧流转数据栈);嵌套 driver(HOF 回调 / 方法体 / wasm 编组回落)属 B1/B2/B3 禁区,`resumePause` 明确拒绝',
   },
 ];
 const allCopyableExceptDeep = containment.every((c) => c.copyable || c.item.includes('帧深'));
@@ -227,6 +258,8 @@ const report = {
     tried: byDepth.get(d).tried,
     matched: byDepth.get(d).matched,
     framesLeftAfterResume: [...byDepth.get(d).frameLeftAfter],
+    depthLeftAfterResume: [...byDepth.get(d).depthLeftAfter],
+    residualNotClean: byDepth.get(d).residualNotClean,
     fails: byDepth.get(d).fails,
   })),
   p4_containment: { allCopyableExceptDeep, items: containment },
@@ -268,11 +301,31 @@ if (AS_JSON) {
   for (const d of depths) {
     const b = byDepth.get(d);
     const mark = b.matched === b.tried ? '✓' : '✗';
-    line(`  帧深 ${d}:${b.matched}/${b.tried} 恢复后(输出+退出码)与参考逐字一致  ${mark}`);
-    line(`      恢复后残余帧数:${[...b.frameLeftAfter].join('/')}`);
+    line(`  帧深 ${d}:${b.matched}/${b.tried} 恢复后(输出+退出码+状态)与参考一致  ${mark}`);
+    line(`      恢复后残余帧/深度:帧 ${[...b.frameLeftAfter].join('/')} / 深度 ${[...b.depthLeftAfter].join('/')}  ${b.residualNotClean ? `✗ ${b.residualNotClean}/${b.tried} 点不干净` : '✓ 全干净'}`);
+    for (const s of b.residualSamples) {
+      line(`      残余样本 K=${s.K} 帧=${s.frames} 深度=${s.depth} 输出正确=${s.outputOk}`);
+    }
     for (const f of b.fails) {
       line(`      反例 K=${f.K} got=${f.got} want=${f.want} exit=${f.exit}${f.stillPaused ? ' (仍挂起)' : ''}${f.err ? ' err=' + f.err : ''}`);
     }
+  }
+  // Y7 汇总:所有层都干净 → 一行肯定;否则点名异常层,并对「输出对但状态脏」显式警告。
+  const dirtyDepths = depths.filter((d) => byDepth.get(d).residualNotClean > 0);
+  if (dirtyDepths.length === 0) {
+    line('  ✓ 恢复后状态干净(所有暂停点恢复后残余帧与 depth 均为 0)');
+  } else {
+    line('  ✗ 恢复后状态不干净:');
+    for (const d of dirtyDepths) {
+      const b = byDepth.get(d);
+      line(`      帧深 ${d}:${b.residualNotClean}/${b.tried} 点(残余帧 ${[...b.frameLeftAfter].join('/')} / 深度 ${[...b.depthLeftAfter].join('/')})`);
+    }
+  }
+  if (dirtyButOutputOk > 0) {
+    line(`  ⚠ 警告:${dirtyButOutputOk} 个暂停点「输出/退出码与参考一致,但恢复后状态不干净」(残余帧或 depth 未归零)`);
+    line('    —— 按 Y7 口径显式暴露:不得把「输出对」当成完全恢复。');
+  } else if (dirtyDepths.length) {
+    line('  (状态不干净的点均同时输出不一致,已由 matched/tried 下降体现)');
   }
   line('');
   line('-- P4 状态容纳性静态审计 --');

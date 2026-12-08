@@ -24,7 +24,7 @@
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -208,7 +208,7 @@ if (PAR_DRY || PARALLEL) {
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
     // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126'],
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -35754,11 +35754,13 @@ secBegin('126');
 {
   // 覆盖(纯内存,无端口/无子进程 → 任意组):
   //   v126.1 opt-in 零影响:pauseAtStep 缺省时 paused 恒 false、输出/退出码等于黄金
-  //   v126.2 帧深 1 恢复闭环:暂停(帧链存活)→ resumePause → 输出+退出码逐字一致,残余帧 0
+  //   v126.2 帧深 1 恢复闭环:暂停(帧链存活)→ resumePause → 输出+退出码逐字一致,状态干净
   //   v126.3 暂停点落在步边界:暂停已产出输出是参考前缀,steps >= K
-  //   v126.4 帧深 ≥2 = **已知失败面**:恢复不一致或抛错,不得静默成功
-  //      —— 这条是未来的护栏:蹦床化落地后此断言必须翻转(届时改成"一致"),不许被悄悄删掉
+  //   v126.4 帧深 ≥2 连续字节码链:**必须一致**(ADR-028 蹦床化已落地——此断言由
+  //      "必须失败"翻转而来;若回退蹦床化,此断言必须同步回退)
   //   v126.5 重复/空恢复安全:未暂停时 resumePause 返回 resumed=false,不改状态
+  //   v126.6 X2:深帧暂停 → 恢复期 panic(M4003)→ 实例被 unwindTo 展开干净
+  //      (frames/depth/callStack/授权簿记全 0;若 resumePause 回退成不展开,此断言必须变红)
   const dir126 = path.join(TMP, 'v126');
   fs.mkdirSync(dir126, { recursive: true });
   const p126 = (n) => path.join(dir126, n);
@@ -35810,18 +35812,31 @@ secBegin('126');
   const p1Steps = p1It.steps;
   const p1Resume = p1It.resumePause();
   const p1Post = p1It.flushCaptured();
-  check('v126.2:帧深 1 暂停→恢复闭环 —— 暂停时帧链存活(1 帧)、resumePause 后输出+退出码与参考逐字一致、残余帧 0',
+  // Y7:成功恢复后**状态必须干净**——蹦床化把帧/深度/调用栈/授权簿记都放进 driver 的
+  // 数据结构;恢复成功却留下残余 = 状态已错位,下一条闭环无从谈起。
+  const p1Clean = p1It.depth === 0 && p1It.callStack.length === 0 && p1It.frames.length === 0
+    && p1It.fsAuthSaved.length === 0 && p1It.netAuthSaved.length === 0 && p1It.execAuthSaved.length === 0
+    && p1It.fsAuth === null && p1It.netAuth === null && p1It.execAuth === null;
+  check('v126.2:帧深 1 暂停→恢复闭环 —— 暂停时帧链存活(1 帧)、resumePause 后输出+退出码与参考逐字一致、状态干净(帧/深度/调用栈/授权簿记全 0)',
     p1R.paused === true && p1Frames === 1
     && p1Pre + p1Post === refOut && p1Resume.exitCode === refR.exitCode
-    && p1Resume.resumed === true && p1It.frames.length === 0,
-    'paused=' + p1R.paused + ' frames=' + p1Frames + ' out=' + JSON.stringify(p1Pre + p1Post) + ' exit=' + p1Resume.exitCode + ' left=' + p1It.frames.length);
+    && p1Resume.resumed === true && p1Clean,
+    'paused=' + p1R.paused + ' frames=' + p1Frames + ' out=' + JSON.stringify(p1Pre + p1Post) + ' exit=' + p1Resume.exitCode
+    + ' left=' + p1It.frames.length + ' depth=' + p1It.depth + ' cs=' + p1It.callStack.length
+    + ' saved=' + p1It.fsAuthSaved.length + '/' + p1It.netAuthSaved.length + '/' + p1It.execAuthSaved.length
+    + ' auth=' + String(p1It.fsAuth) + '/' + String(p1It.netAuth) + '/' + String(p1It.execAuth));
 
   // ---- v126.3 暂停点落在步边界 ----
   check('v126.3:暂停点落在步边界 —— 已产出输出是参考前缀、steps >= K(不吞不掉)',
     refOut.startsWith(p1Pre) && p1Steps >= K1 && refSteps > K1,
     'pre=' + JSON.stringify(p1Pre) + ' steps=' + p1Steps + ' K=' + K1 + ' ref=' + refSteps);
 
-  // ---- v126.4 帧深 ≥2 = 已知失败面(护栏)----
+  // ---- v126.4 帧深 ≥2 连续字节码链:**必须一致**(ADR-028 蹦床化已落地)----
+  // 翻转锚:本断言原为"必须失败"(蹦床化前,外层续延住在 JS 调用栈上)——ADR-028
+  // §7.2 第 3b 步把 OP.CALL 的字节码用户函数调用改为帧压入后,main 起始的连续
+  // 字节码调用链任意深度可暂停/恢复,**此断言由"必须失败"翻转为"必须一致"**。
+  // **若回退蹦床化,此处必须同步回退为"必须失败"**(否则 = 删除护栏,不是修绿)。
+  // 仍红的护栏面(B1 HOF 回调 / B2 方法体)不在本节,见 ADR-028 §3.3 边界登记。
   const K2 = 40; // 实测帧深 3 区间
   const p2It = new VMInterp(res126, { ...BASE126, maxSteps: Infinity, pauseAtStep: K2 });
   const p2R = p2It.runMain([]);
@@ -35830,11 +35845,19 @@ secBegin('126');
   const p2Resume = p2It.resumePause();
   const p2Post = p2It.flushCaptured();
   const p2Consistent = !p2Resume.error && p2Pre + p2Post === refOut && p2Resume.exitCode === refR.exitCode;
-  check('v126.4:帧深 ≥2 = **已知失败面**(蹦床化未做)—— 暂停确实发生在深帧,恢复后不一致或抛错;不得静默成功',
-    p2R.paused === true && p2Frames >= 2 && !p2Consistent,
+  // Y7:与 v126.2 同口径——成功恢复后帧/深度/调用栈/授权簿记必须全部归零且活指针为 null。
+  const p2Clean = p2It.depth === 0 && p2It.callStack.length === 0 && p2It.frames.length === 0
+    && p2It.fsAuthSaved.length === 0 && p2It.netAuthSaved.length === 0 && p2It.execAuthSaved.length === 0
+    && p2It.fsAuth === null && p2It.netAuth === null && p2It.execAuth === null;
+  check('v126.4:帧深 ≥2 连续字节码链恢复必须一致(ADR-028 蹦床化已落地)—— 暂停确实发生在深帧,恢复后输出+退出码与参考逐字一致、无 error、状态干净(帧/深度/调用栈/授权簿记全 0)',
+    p2R.paused === true && p2Frames >= 2 && p2Consistent
+    && p2Resume.resumed === true && p2Clean,
     'paused=' + p2R.paused + ' frames=' + p2Frames + ' consistent=' + p2Consistent
     + ' err=' + (p2Resume.error ? p2Resume.error.code : 'null')
-    + ' out=' + JSON.stringify(p2Pre + p2Post));
+    + ' out=' + JSON.stringify(p2Pre + p2Post) + ' exit=' + p2Resume.exitCode
+    + ' left=' + p2It.frames.length + ' depth=' + p2It.depth + ' cs=' + p2It.callStack.length
+    + ' saved=' + p2It.fsAuthSaved.length + '/' + p2It.netAuthSaved.length + '/' + p2It.execAuthSaved.length
+    + ' auth=' + String(p2It.fsAuth) + '/' + String(p2It.netAuth) + '/' + String(p2It.execAuth));
 
   // ---- v126.5 空恢复安全 ----
   const freshIt = new VMInterp(res126, { ...BASE126, maxSteps: Infinity });
@@ -35842,6 +35865,214 @@ secBegin('126');
   check('v126.5:未暂停时 resumePause 安全 —— resumed=false、paused=false,不产生副作用',
     empty.resumed === false && empty.paused === false && freshIt.frames.length === 0 && freshIt.paused === false,
     'resumed=' + empty.resumed + ' paused=' + empty.paused + ' frames=' + freshIt.frames.length);
+
+  // ---- v126.6 X2:深帧暂停 → 恢复期 panic,实例必须被展开干净 ----
+  // 语料:deep(i) 返回 v[i](v 长度 2)——i=1 正常,i=2 越界 → M4003 panic。先停在
+  // deep(1) 的深帧(frames ≥ 2),恢复续跑必然走到 i=2 的越界点,panic 由 resumePause
+  // 的 catch 接住并 unwindTo(driver 入口快照)展开。
+  // **若 resumePause 回退成不展开(unwindTo 缺失或只截一部分),本断言必须变红**:
+  // frames/depth/callStack/授权栈会停在暂停态的 N 层,实例带脏状态、不可复用。
+  const p6 = p126('panic_resume.ming');
+  fs.writeFileSync(p6, [
+    'fn deep(n: i64) -> i64 {',
+    '    let v = [1, 2];',
+    '    return v[n];',
+    '}',
+    '',
+    'fn main() -> i64 with io {',
+    '    let mut t = 0;',
+    '    for i in 1..6 {',
+    '        t += deep(i);',
+    '    }',
+    '    print(str(t));',
+    '    return 0;',
+    '}',
+    '',
+  ].join('\n'), 'utf8');
+  const ck6 = new Checker(p6);
+  const res6 = ck6.run();
+  let p6It = null, p6FramesAtPause = 0;
+  for (let K = 1; ; K++) {
+    const it = new VMInterp(res6, { ...BASE126, maxSteps: Infinity, pauseAtStep: K });
+    const pre = it.runMain([]);
+    if (pre.paused !== true) break;   // 程序已跑完(或已在越界点 panic)→ 暂停点不可达
+    it.flushCaptured();
+    if (it.frames.length >= 2) { p6It = it; p6FramesAtPause = it.frames.length; break; }
+  }
+  const p6Post = p6It ? p6It.resumePause() : null;
+  const p6Err = p6Post ? p6Post.error : null;
+  const p6Clean = p6It !== null
+    && p6It.frames.length === 0 && p6It.depth === 0 && p6It.callStack.length === 0
+    && p6It.fsAuthSaved.length === 0 && p6It.netAuthSaved.length === 0 && p6It.execAuthSaved.length === 0
+    && p6It.fsAuth === null && p6It.netAuth === null && p6It.execAuth === null;
+  check('v126.6:X2 深帧暂停→恢复期 panic 必须展开干净 —— M4003 越界后 frames/depth/callStack/授权簿记全 0、活指针 null、error 非空',
+    p6It !== null && p6FramesAtPause >= 2 && p6Err != null && p6Err.code === 'M4003' && p6Clean,
+    'deepFrames=' + p6FramesAtPause + ' err=' + (p6Err ? p6Err.code : 'null')
+    + ' frames=' + (p6It ? p6It.frames.length : 'n/a') + ' depth=' + (p6It ? p6It.depth : 'n/a')
+    + ' cs=' + (p6It ? p6It.callStack.length : 'n/a')
+    + ' saved=' + (p6It ? [p6It.fsAuthSaved.length, p6It.netAuthSaved.length, p6It.execAuthSaved.length].join('/') : 'n/a')
+    + ' auth=' + (p6It ? [String(p6It.fsAuth), String(p6It.netAuth), String(p6It.execAuth)].join('/') : 'n/a'));
+}
+
+
+secBegin('127');
+{
+  // 覆盖(纯内存,无端口/无监听 → PAR_GROUPS 组3):ADR-028 §7.1 门槛 4 —— B1/B2 护栏。
+  //   v127.1 B1 同步内建/HOF 回调内暂停:**必须仍然失败**(ADR-028 §3.3 B1 禁区)
+  //   v127.2 B2 方法体走 tree → 其内调用的函数成为嵌套 driver(失败)(ADR-028 §3.3 B2 禁区)
+  //   v127.3 X7 专项:嵌套 driver 内暂停 → 具名拒绝且状态不变(frames/driverBaseStack 不变)
+  //
+  // ⚠ **护栏语义**:这三条锁死的是"禁区必须仍然红"。若未来 HOF 回调协议改造(B1)
+  // 或方法体编译进字节码(B2) 被真正支持,前两条**必须翻转为"一致"**(且同步更新本
+  // 注释与 ADR §3.3 登记)——**不得为了变绿而删除本节或删掉断言**。
+  //
+  // 扫描式判据(不硬编码步数):遍历 K = 1..refSteps,统计"暂停时深帧 frames>=2"的
+  // 样本数与其中"恢复后输出+退出码与参考一致且无 error"的数量;两个禁区都必须
+  // 深帧一致数 === 0(即全部失败),且至少采到 1 个深帧样本(否则 = 没停到深层)。
+  //
+  // **Y1 强化(否则判据不可证伪)**:只断言"输出/退出码不一致"无法区分
+  //   (a) 诚实的具名拒绝 与 (b) 静默错值/伪成功 —— 实测把 resumePause 改成入口即
+  //   `return {resumed:true,...}`(不 unwind、不拒绝),旧断言仍会全绿。因此每个
+  // 深帧样本还必须逐项满足:
+  //   post.nested === true / post.resumed === false / post.paused === true /
+  //   post.error instanceof Error 且消息含「嵌套」或「B3」/
+  //   拒绝后状态未被破坏(it.frames.length === framesAtPause);
+  // 并统计 deepNamedRefusals,要求 === deepSamples(**全部**是具名拒绝,不是"有些不一致")。
+  const dir127 = path.join(TMP, 'v127');
+  fs.mkdirSync(dir127, { recursive: true });
+  const p127 = (n) => path.join(dir127, n);
+  const BASE127 = { capture: true, maxMs: Infinity, noWasm: true };
+  const guardScan127 = (srcPath) => {
+    const ck = new Checker(srcPath);
+    const res = ck.run();
+    const refIt = new VMInterp(res, { ...BASE127, maxSteps: Infinity });
+    const refR = refIt.runMain([]);
+    const refOut = refIt.flushCaptured();
+    const refSteps = refIt.steps;
+    let pausedSamples = 0, deepSamples = 0, deepConsistent = 0, deepNamedRefusals = 0;
+    const deepNameSet = new Set();
+    for (let K = 1; K <= refSteps; K++) {
+      const it = new VMInterp(res, { ...BASE127, maxSteps: Infinity, pauseAtStep: K });
+      const pre = it.runMain([]);
+      if (pre.paused !== true) break;   // 程序已跑完 / 暂停点不可达
+      pausedSamples++;
+      const framesAtPause = it.frames.length;
+      const frameNames = it.frames.map((f) => f.fn.name);
+      const preOut = it.flushCaptured();
+      const post = it.resumePause();
+      const postOut = it.flushCaptured();
+      const consistent = !post.error && preOut + postOut === refOut && post.exitCode === refR.exitCode;
+      if (framesAtPause >= 2) {   // 深帧 = 暂停点落在 B1/B2 的禁区内层
+        deepSamples++;
+        if (consistent) deepConsistent++;
+        for (const n of frameNames) deepNameSet.add(n);
+        // 具名拒绝 = 四字段齐备 + 拒绝后状态未变;任何一项缺失都说明"红"不是护栏给的。
+        const namedRefusal = post.nested === true
+          && post.resumed === false
+          && post.paused === true
+          && post.error instanceof Error
+          && /嵌套|B3/.test(post.error.message)
+          && it.frames.length === framesAtPause;
+        if (namedRefusal) deepNamedRefusals++;
+      }
+    }
+    return {
+      refOut, refExit: refR.exitCode, refSteps, pausedSamples, deepSamples, deepConsistent,
+      deepNamedRefusals, deepFrameNames: [...deepNameSet],
+    };
+  };
+  // v127.3 专用:嵌套性判据来自 pausedDriverDepth(**暂停那一刻**记录的 driver 栈深)。
+  // runMain 返回时内层 driver 已 pop,当前 driverBaseStack 只剩外层,不能拿它判嵌套。
+  const x7Scan127 = (srcPath) => {
+    const ck = new Checker(srcPath);
+    const res = ck.run();
+    const refIt = new VMInterp(res, { ...BASE127, maxSteps: Infinity });
+    refIt.runMain([]);
+    const refSteps = refIt.steps;
+    let nestedSamples = 0, nestedOk = 0;
+    const bad = [];
+    for (let K = 1; K <= refSteps; K++) {
+      const it = new VMInterp(res, { ...BASE127, maxSteps: Infinity, pauseAtStep: K });
+      const pre = it.runMain([]);
+      if (pre.paused !== true) break;
+      it.flushCaptured();
+      const nested = it.pausedDriverDepth > 1;
+      const framesAtPause = it.frames.length;
+      const driverStackAtPause = it.driverBaseStack.length;
+      const post = it.resumePause();
+      if (!nested) continue;
+      nestedSamples++;
+      const ok = post.nested === true
+        && post.resumed === false
+        && post.paused === true
+        && post.error instanceof Error
+        && /嵌套|B3/.test(post.error.message)
+        && it.frames.length === framesAtPause          // 状态未被破坏
+        && it.driverBaseStack.length === driverStackAtPause
+        && it.paused === true;                          // 仍然挂着,可诊断
+      if (ok) nestedOk++;
+      else bad.push('K=' + K + ' frames=' + framesAtPause + '→' + it.frames.length
+        + ' drivers=' + driverStackAtPause + '→' + it.driverBaseStack.length + ' nested=' + post.nested);
+    }
+    return { nestedSamples, nestedOk, bad };
+  };
+
+  // ---- v127.1 B1:同步内建 / HOF 回调(vec.map)内暂停 —— 必须仍然失败 ----
+  // 暂停落在 lambda 帧(深帧)时,内建迭代循环在 JS 里继续/帧与 depth 泄漏,恢复不可能
+  // 与参考一致 —— 这是 ADR-028 §3.3 B1 登记边界,不是本套件的缺陷。
+  // **护栏**(翻转纪律见本节头注):未来 HOF 回调协议被真正支持时,本断言必须翻转为
+  // 「一致」,**不得为了变绿而删除本节/删掉断言**。
+  fs.writeFileSync(p127('b1_hof.ming'), [
+    'fn main() -> i64 with io {',
+    '    let v = [1, 2, 3];',
+    '    let w = v.map((x) => x * 2);',
+    '    print(str(w.len()));',
+    '    return 0;',
+    '}',
+    '',
+  ].join('\n'), 'utf8');
+  const g1 = guardScan127(p127('b1_hof.ming'));
+  check('v127.1:B1 护栏(HOF 回调内暂停)**必须仍然失败** —— 扫描 K=1..refSteps,深帧样本 ≥1、全部为具名拒绝(nested/resumed/paused/error 四字段 + frames 不变),深帧一致数 === 0',
+    g1.deepSamples >= 1 && g1.deepConsistent === 0 && g1.deepNamedRefusals === g1.deepSamples,
+    'refOut=' + JSON.stringify(g1.refOut) + ' refExit=' + g1.refExit + ' refSteps=' + g1.refSteps
+    + ' paused=' + g1.pausedSamples + ' deep=' + g1.deepSamples + ' deepConsistent=' + g1.deepConsistent
+    + ' deepNamedRefusals=' + g1.deepNamedRefusals);
+
+  // ---- v127.2 B2:方法体走 tree → 其内调用的函数成为嵌套 driver —— 必须仍然失败 ----
+  // trait 方法必须用 `trait D` + `impl D for P` 形式(`impl P { fn ... }` 报 M2002);
+  // 方法体由 tree 求值器执行,**方法帧从不出现在 frames 上**(实测深帧链是
+  // [main, helper]——helper 在 tree 方法体的 JS 帧之下又起了一个嵌套 driver)。
+  // 所以本节实际锁定的是「方法体调用路径上的嵌套 driver 必须被具名拒绝」。
+  // **护栏**(翻转纪律见本节头注):未来方法体被编译进字节码时,本断言必须翻转为
+  // 「一致」,**不得为了变绿而删除本节/删掉断言**。
+  fs.writeFileSync(p127('b2_method.ming'), [
+    'trait D { fn d(self) -> i64; }',
+    'struct P { x: i64 }',
+    'impl D for P { fn d(self) -> i64 { return helper(self.x); } }',
+    'fn helper(n: i64) -> i64 { return n * 2; }',
+    'fn main() -> i64 with io {',
+    '    let p = P { x: 3 };',
+    '    print(str(p.d()));',
+    '    return 0;',
+    '}',
+    '',
+  ].join('\n'), 'utf8');
+  const g2 = guardScan127(p127('b2_method.ming'));
+  check('v127.2:B2 护栏(方法体走 tree → 其内调用的函数成为嵌套 driver)**必须仍然失败** —— 深帧样本 ≥1、全部具名拒绝、深帧一致数 === 0,且帧链含 helper、**不含方法名 d**',
+    g2.deepSamples >= 1 && g2.deepConsistent === 0 && g2.deepNamedRefusals === g2.deepSamples
+    && g2.deepFrameNames.includes('helper') && !g2.deepFrameNames.includes('d'),
+    'refOut=' + JSON.stringify(g2.refOut) + ' refExit=' + g2.refExit + ' refSteps=' + g2.refSteps
+    + ' paused=' + g2.pausedSamples + ' deep=' + g2.deepSamples + ' deepConsistent=' + g2.deepConsistent
+    + ' deepNamedRefusals=' + g2.deepNamedRefusals + ' deepFrameNames=' + g2.deepFrameNames.join(','));
+
+  // ---- v127.3 X7 专项:嵌套 driver 内暂停 → 具名拒绝且状态不变 ----
+  // 与 v127.1 同语料(HOF 回调 = 嵌套 driver:main driver 内再起 lambda driver)。
+  // 对每个暂停快照 pausedDriverDepth > 1 的样本断言四字段 + frames.length 不变 +
+  // driverBaseStack.length 不变;样本数必须 ≥1(否则 = 扫描根本没停到嵌套 driver)。
+  const g3 = x7Scan127(p127('b1_hof.ming'));
+  check('v127.3:X7 嵌套 driver 内暂停**必须具名拒绝且状态不变** —— pausedDriverDepth>1 的样本 ≥1,全部 nested/resumed/paused/error 四字段成立、frames.length 与 driverBaseStack.length 拒绝前后一致、实例仍处于暂停态',
+    g3.nestedSamples >= 1 && g3.nestedOk === g3.nestedSamples,
+    'nested=' + g3.nestedSamples + ' ok=' + g3.nestedOk + ' bad=' + JSON.stringify(g3.bad));
 }
 
 
