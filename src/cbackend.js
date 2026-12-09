@@ -2128,6 +2128,13 @@ class CEmit {
     // 注:Unsupported 文本**带前导空格**是刻意的 —— bin 侧以 `'C1 不支持该程序形态:' + message`
     // 拼接(无分隔空格),带空格才能在 CLI/JSON 上逐字呈现 ADR-029 §6 的
     // `C1 不支持该程序形态: async fn`。
+    // v1.21(plan §17.2 / ADR-030 §7.1/§7.2):宿主端口在 C 面**发射期具名拒绝**。
+    // 判据 = 声明位(entry.host),与是否调用无关;必须在 async 判据**之前** —— 否则
+    // 含 `host fn` 的 async 程序先被 async 面挡成 `async fn`,host 面永远不可见
+    // (ADR-030 §7.2 实测的过渡态)。同样不新增 M 码,沿用 `C1 不支持该程序形态:` 先例。
+    if ((this.compiled.functions ?? []).some((f) => f?.entry?.host === true)) {
+      throw new Unsupported(' host fn');
+    }
     if ((this.compiled.functions ?? []).some((f) => f?.async === true || f?.entry?.decl?.async === true)) {
       throw new Unsupported(' async fn');
     }

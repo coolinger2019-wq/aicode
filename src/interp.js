@@ -1399,6 +1399,9 @@ class ContSig { }
 // 消息逐字来自 plan §16.2 —— 两引擎共用本常量(tree 直接用/VM import),单一事实来源。
 export const ASYNC_FRAME_LIMIT = 64;
 export const M4018_MSG = '协程数量超过上限(>64):活跃 async 帧过多;请减少嵌套 await 或改用循环';
+// v1.21(plan §17.2 / ADR-030 §7.1):tree 腿对含 `host fn` 程序的具名拒绝文本。
+// 单一事实来源:runMain 抛 Panic 与 runTests 的具名失败行共用同一串(不得各写一份)。
+export const M4021_MSG = '宿主端口需要真正的挂起/恢复:tree 引擎无法让出;请用 VM 引擎';
 
 // ===================== 解释器 =====================
 
@@ -1497,7 +1500,33 @@ export class Interp {
     return need;
   }
 
+  // 宿主端口声明表(**声明位**判定,与调用图无关;ADR-030 §7.2)。
+  hostPortDecls() {
+    const out = [];
+    for (const mod of this.check?.modules ?? []) {
+      for (const [name, entry] of mod.items ?? []) {
+        if (entry?.kind === 'fn' && entry.host === true) out.push({ name, span: entry.decl?.span ?? null });
+      }
+    }
+    return out;
+  }
+
+  // v1.21(plan §17.2 / ADR-030 §2.2 后果 1 / §7.1):tree 引擎对含 `host fn` 的程序
+  // **具名拒绝** `M4021[host-vm-only]`。判据 = **声明位**(entry.host),与是否被调用
+  // 无关(§7.2:能力线必须可由源码静态决定)。tree 求值器是 JS 递归 —— `await` 的求值
+  // 现场住在 JS 调用栈上,没有可让出的续延面;让 tree 真挂起 = 生成器化/CPS = 独立工作。
+  // 这是**能力线重划**(ADR-029 §2.2 后果 1 的债务兑现),不是缺陷修补。
+  // 不含 `host fn` 的程序在 tree 上行为零变化(v1.20 的 await 恒等路径不动)。
+  rejectHostPortsOnTree() {
+    const hs = this.hostPortDecls();
+    if (!hs.length) return;
+    // 消息逐字按 plan §17.2 / ADR-030 §7.1(不带端口名);span 指声明位
+    // —— 具名拒绝也要能点到位,否则用户不知道该删哪一条声明。
+    throw new Panic('M4021', M4021_MSG, hs[0].span);
+  }
+
   runMain(argv = []) {
+    this.rejectHostPortsOnTree();
     const entry = this.entry;
     const mainEntry = entry.items.get('main');
     if (!mainEntry || mainEntry.kind !== 'fn') {
@@ -1527,6 +1556,17 @@ export class Interp {
   }
 
   runTests(filter = null) {
+    // v1.21(ADR-030 §7.1):tree 腿对含 `host fn` 的程序同样具名拒绝(与 runMain 同判据)。
+    // 形态差异(不是双路径,是结果通道不同):`ming test` 在调用点不捕获 Panic —— 抛出
+    // 会变成未捕获异常 + Node 栈,比诊断更难读。故以**一条具名失败结果行**收口:
+    // `✗ file::host fn <名>` + `M4021[host-vm-only] ...` + 退出码 1(cmdTest 的失败计数通道)。
+    const hs = this.hostPortDecls();
+    if (hs.length) {
+      return [{
+        name: 'host fn ' + hs[0].name, ok: false, output: '',
+        error: `M4021[${M4021_MSG}]`, span: hs[0].span,
+      }];
+    }
     const results = [];
     const tests = [...this.entry.items.entries()].filter(([n, e]) => e.kind === 'test');
     for (const [name, entry] of tests) {
@@ -5256,6 +5296,104 @@ function unwireKey(k) {
   if (k.w === 'bool') return k.v;
   if (k.w === 'float') return floatFromWire(k.v);
   return k.v;
+}
+
+// ===================== v1.21 宿主编组(ADR-030 §6.4)=====================
+// 出向(Ming → 宿主 JS):整型通道**原样**——安全范围内是 JS number,超出 2^53-1 是
+// BigInt(与 V.int 同一表示)。不二次转换的理由(§6.4 裁决):一律 BigInt 会让宿主拿到
+// `42n` 与 JS 生态默认值不一致;一律 number 会让 i64/u64 超 2^53 静默丢精度。
+// f64/bool/str 零转换(str 的运行期表示就是 JS string);Json 深拷贝成 JS 值,
+// 对象键序 = Ming Map 插入序(与既有 jsonWireOf 同一条实现)。
+export function hostArgToJs(v) {
+  if (!v || typeof v !== 'object') return v;
+  switch (v.t) {
+    case 'int': return v.v;
+    case 'float': return v.v;
+    case 'bool': return v.v;
+    case 'str': return v.v;
+    case 'json': return jsonWireOf(v);
+    default: return undefined;
+  }
+}
+
+// 入向(宿主 JS → Ming):**第一层** = V.int 表示归一(§5.5 ①,plan R4)。
+// **第二层**(窄型 normBindValue,越界 M4002)必须由调用方在同一位置**按固定顺序
+// 追加**——顺序颠倒会让窄型检查看到错误的位宽标签(`await f()+100u8` 的 fits 门按
+// 注入值的 bits 判定,不归一则按 64 位判定,溢出静默)。
+// 返回 { ok:true, v } 或 { ok:false, reason }(reason = M4022 的原因位,§6.3 表)。
+export function hostResultToMing(r, kind, decl) {
+  switch (kind) {
+    case 'int': {
+      // 接受安全整数 number 与 BigInt(§6.4 整型通道)。三个失败面分开(§6.3 表):
+      //   · 非 number/BigInt(undefined/函数/symbol/对象)→ bad-return(载体不符)
+      //   · number 但非安全整数(1.5 / NaN / 2**60)→ bad-int(数值面不符)
+      //   · 超出**声明宽度/符号** → rangeFail(调用方映射 M4002,ADR-030 §6.4/§5.5)
+      // W1(审查):原先硬编码 V.int(r, 64, true) + declaredSpecOfTy 对 bits=64 返回 null
+      // → 64 位两型的宽度/符号**完全不校验**(`-> i64` 收 2^63、`-> u64` 收 -1 静默通过),
+      // 且合法 u64 值 2^63 被标成有符号后 +1u64 误报 M4002。故在此按声明宽度归一。
+      // 注意:不能只靠 normBindValue —— 它对"同宽同符号"走早退(v.bits===spec.bits && v.signed===spec.signed),
+      // 恰好会跳过越界检查;而 hostResultToMing 产出的正是 64/有符号,故 64 位检查必须在这里做。
+      const bits = decl && typeof decl.bits === 'number' ? decl.bits : 64;
+      const signed = decl && decl.signed !== undefined ? !!decl.signed : true;
+      let raw;
+      if (typeof r === 'bigint') raw = r;
+      else if (typeof r === 'number') {
+        if (!Number.isSafeInteger(r)) return { ok: false, reason: 'bad-int' };
+        raw = r;
+      } else return { ok: false, reason: 'bad-return' };
+      if (!fits(raw, bits, signed)) return { ok: false, rangeFail: true, raw, bits, signed };
+      return { ok: true, v: V.int(raw, bits, signed) };
+    }
+    case 'float':
+      // ±Infinity / NaN 照收(IEEE,与语言内 f64 语义一致)
+      if (typeof r !== 'number') return { ok: false, reason: 'bad-return' };
+      return { ok: true, v: V.float(r, 64) };
+    case 'bool':
+      // 不做真值化(语言立场):0/1、"true" 一律 bad-bool
+      if (typeof r !== 'boolean') return { ok: false, reason: 'bad-bool' };
+      return { ok: true, v: V.bool(r) };
+    case 'str':
+      if (typeof r !== 'string') return { ok: false, reason: 'bad-str' };
+      return { ok: true, v: V.str(r) };
+    case 'json':
+      return jsonFromJs(r, new Set());
+    default:
+      return { ok: false, reason: 'bad-return' };
+  }
+}
+
+// Json 入向:深拷贝成 Ming Json 值;对象键序 = JS 对象自有属性序(规范确定,不排序)。
+// fail-closed(plan H3):函数 / symbol / undefined / BigInt 元素 / 循环引用 → bad-return。
+function jsonFromJs(x, seen) {
+  if (x === null) return { ok: true, v: V.json('null', null) };
+  const t = typeof x;
+  if (t === 'boolean') return { ok: true, v: V.json('bool', x) };
+  if (t === 'number') return { ok: true, v: V.json('num', x) };
+  if (t === 'string') return { ok: true, v: V.json('str', x) };
+  // function / symbol / undefined / bigint 都不是 Json 载体(§6.4 失败面)
+  if (t !== 'object') return { ok: false, reason: 'bad-return' };
+  if (seen.has(x)) return { ok: false, reason: 'bad-return' }; // 循环引用
+  seen.add(x);
+  try {
+    if (Array.isArray(x)) {
+      const arr = [];
+      for (const el of x) {
+        const r = jsonFromJs(el, seen);
+        if (!r.ok) return r;
+        arr.push(r.v);
+      }
+      return { ok: true, v: V.json('arr', arr) };
+    }
+    const m = new Map();
+    for (const k of Object.keys(x)) {
+      const r = jsonFromJs(x[k], seen);
+      if (!r.ok) return r;
+      m.set(k, r.v);
+    }
+    return { ok: true, v: V.json('obj', m) };
+  } finally {
+    seen.delete(x); // 只拦**循环**引用;同一子对象在多处出现是合法的
+  }
 }
 
 // ADR-011 P1+P2(#82):自由变量过滤快照——闭包创建点(v0.99)与复制点(本版)共用的

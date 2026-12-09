@@ -67,6 +67,26 @@ export function collectDocItems(programItems, exprSrc) {
       // 非 async 函数:键完全不出现(逐字向后兼容)。
       if (it.async) item.is_async = true;
       items.push(item);
+    } else if (it.nt === 'HostFnDecl') {
+      // v1.21(plan §17.4 W2-B / ADR-030 §4.1):宿主端口声明必须出现在 doc 面,否则
+      // `ming doc` 漏项(与 v1.20 async 位丢失同族的工具面缺口)。
+      // 形态要点:
+      //   · 签名前缀是 `host fn`(不是 `async fn`、也不是裸 `fn`)—— 这是三分之一的
+      //     声明形态,混写会让文档对读者撒谎;`with host` 不回显(前缀已表达)。
+      //   · kind 仍为 'fn':文本输出的既有过滤(fn/struct/enum/const)因此自动包含它,
+      //     无需改过滤面(非 host 文件零影响)。
+      //   · `is_host: true` 仅在 host 项出现(非 host 项省略该键)——与 is_async 同款
+      //     "省略而非 false"策略,保证非 host 输出逐字不变。
+      const params = it.params.map(p => `${p.name}: ${sigType(p.type)}`).join(', ');
+      const item = {
+        kind: 'fn',
+        name: it.name,
+        line: it.span.line,
+        doc: it.docs ?? [],
+        signature: `host fn ${it.name}(${params})${it.ret ? ' -> ' + sigType(it.ret) : ''}`,
+      };
+      item.is_host = true;
+      items.push(item);
     } else if (it.nt === 'StructDecl') {
       items.push({ kind: 'struct', name: it.name, line: it.span.line, doc: it.docs ?? [], signature: `struct ${it.name}{ ${it.fields.map(f => `${f.name}: ${sigType(f.type)}`).join(', ')} }` });
     } else if (it.nt === 'EnumDecl') {

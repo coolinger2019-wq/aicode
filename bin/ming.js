@@ -5,7 +5,7 @@
 
 import * as path from 'node:path';
 import * as fs from 'node:fs';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as nodeModule from 'node:module';
 import { createHash } from 'node:crypto';
 // child_process 仅 cc 用:实测内建导入 ~1.6ms,对 tools/version 是纯开销 → 按命令惰性加载。
@@ -16,7 +16,7 @@ async function lazySpawnSync() {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const VERSION = '1.20.0';
+export const VERSION = '1.21.0';
 
 // v0.57 tools AOT(usage-audit §4 行动1)配套:Node 编译缓存 + 全惰性模块加载。
 // 实测(同窗口 A/B):全图 ESM 解析+编译 ≈ 28ms,占 ming tools 命中路径开销的大头;
@@ -35,13 +35,15 @@ try {
 // 加载仅数 ms,不再细拆。绑定全部走这些 let,调用面在 main() 之后必然已加载完成。
 let Checker, Interp, Panic, VMInterp, parse, attachDocsImpl;
 let getDeepCopyCount, resetDeepCopyCount; // O0.1:MING_STATS deepCopy 计数(interp.js 导出)
-let Diagnostic, MingError, formatDiag, cacheSourceLines, SEVERITY, diagJson;
+let Diagnostic, MingError, formatDiag, cacheSourceLines, SEVERITY, diagJson, CODES;
 let compile, CompileError, serializeArtifact, deserializeArtifact, makeCheckLike;
 let Unsupported, wasmLayerStatus;
 let renderProofScript; // v1.1 S-1:src/proofsmt.js — 证明义务 → SMT-LIB 文本(纯函数,check --proof-format smt-lib)
 let buildCerts, renderCertScript; // v1.3.0 S-3a:src/proofcert.js — 证书数据构造 + 文本渲染(check --proof-format cert)
 let _core = null;
-async function loadCore() {
+// v1.21(W2-B):导出供驱动验证代码直调(与 driveHostLoop/loadHostModule 配套)——
+// 它同时把 Panic/Diagnostic/CODES 等绑定就绪,驱动抛 M4022/M4019 依赖这些绑定。
+export async function loadCore() {
   if (_core) return _core;
   const [mChecker, mInterp, mVm, mParser, mDiag, mCompiler, mArtifact, mWasm, mProofSmt] = await Promise.all([
     import('../src/checker.js'),
@@ -59,7 +61,7 @@ async function loadCore() {
   VMInterp = mVm.VMInterp;
   parse = mParser.parse;
   attachDocsImpl = mParser.attachDocs;
-  ({ Diagnostic, MingError, formatDiag, cacheSourceLines, SEVERITY, diagJson } = mDiag);
+  ({ Diagnostic, MingError, formatDiag, cacheSourceLines, SEVERITY, diagJson, CODES } = mDiag);
   ({ compile, CompileError } = mCompiler);
   ({ serializeArtifact, deserializeArtifact, makeCheckLike } = mArtifact);
   ({ Unsupported, wasmLayerStatus } = mWasm);
@@ -99,7 +101,7 @@ const usage = `
 Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
 
 用法:
-  ming run   [file.ming] [--json] [--tree] [--no-wasm] [--no-opt] [--strict-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [-- args...]
+  ming run   [file.ming] [--json] [--tree] [--no-wasm] [--no-opt] [--strict-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [--host <宿主模块.mjs>] [-- args...]
   ming check [file.ming...] [--json] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
   ming test  [file.ming...] [--json] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
   ming build [--json] [--clean-cache] [--with-source] [--no-dist] [--no-opt]
@@ -122,6 +124,8 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * bridge:--from 支持 ts(JSDoc)、py(PEP 484 注解 + docstring 数学不等式,Google Args:/Returns: 分节优先、散行兜底;ADR-018)与 rust(顶层 fn/pub fn 类型映射 + /// doc 注释数学不等式,散行兜底;ADR-019);生成物确定性(无时间戳);规范见 docs/bridge-protocol.md;check --stub 对同名 extern fn 做签名核对(失配 M3052),并对调用点字面量实参做桩 requires 满足性检查(违反 M3053;不可判只计数 contracts)
   * 副作用必须显式声明:fn main() with io { ... };v0.4 无文件系统/网络能力(io/time 之外)
   * 顶层声明:fn / struct / enum / use / test / const / trait / impl
+  * host fn(宿主端口,v1.21):声明 "host fn 名(...) -> T;",实现由 run --host <模块.mjs> 的默认导出对象按键提供(键 = 端口名);调用方须 with host 并 await。VM 真挂起;tree 具名拒绝 M4021
+  * --host 只对 run 有效(check/test/build/cc 具名拒绝);宿主模块加载失败 exit 1,默认导出不是对象 = M4022 宿主违约 exit 101
   * 项目模式:run/check/test/build 不带文件参数时,自动向上查找 ming.toml
 `.trim();
 
@@ -132,7 +136,7 @@ function parseArgs(argv) {
   const dashRest = []; // v0.52:'--' 之后的程序参数,不再混入文件位置参数
   const errors = [];
   let afterDoubleDash = false;
-  const VALUE_FLAGS = new Set(['max-steps', 'max-alloc', 'max-ms', 'out', 'proof-format', 'proof-manifest', 'from', 'stub']); // 空格分隔取值的参数
+  const VALUE_FLAGS = new Set(['max-steps', 'max-alloc', 'max-ms', 'out', 'proof-format', 'proof-manifest', 'from', 'stub', 'host']); // 空格分隔取值的参数
   const NUMERIC_FLAGS = new Set(['max-steps', 'max-alloc', 'max-ms']);
   const takeValue = (name, i) => {
     const nxt = argv[i + 1];
@@ -261,6 +265,150 @@ function emitRunStats(interp) {
   process.stderr.write(line + '\n');
 }
 
+// ---------- v1.21 宿主 Future 桥驱动(plan §17.2/§17.4 W2-B;ADR-030 §6)----------
+// `ming run prog.ming --host hostmod.mjs`
+//
+// 分工(逐条对应 ADR-030 §6.1/§6.3/§6.5 与 plan §17.2 的"装载在驱动、查找在调用点"):
+//   · 装载 + 端口表构造 = **本驱动**(一次;默认导出必须是对象);
+//   · 端口查找 / M4019 / 参数与返回白名单 / 注入值归一 / M4020 / M4023 = **引擎**
+//     (在调用点,带 span 与 Ming 调用栈 —— 驱动不另造这些消息);
+//   · 派发与等待 = **驱动**:引擎同步返回 { paused:true, reason:{kind:'host-await',...} },
+//     驱动 await 宿主返回的 Promise,拿到值再 interp.resumeWith(value) 续跑。
+//
+// **为什么"真挂起"在这里成立**:引擎是同步的(ADR-028 的 432/432 全部依赖这一点),
+// 它遇到未决宿主句柄只记录挂起原因并返回哨兵,**帧原样保留**;等待发生在驱动的
+// `await` 上。于是 runMain 在 Promise 未决期间**已经返回**,VM 已让出(不是忙等到底)。
+
+// 码名兜底(降级路径):M4022/M4023 现已登记进 src/diag.js 的 CODES,正常路径由 CODES 命名。
+// 本兜底只在**极端降级**时生效(CODES 被裁剪 / 产物内 diag 版本不匹配),保证码本身与消息
+// 意义上不丢失,绝不渲染成 `M4022[unknown]`。
+const HOST_CODE_NAME_FALLBACK = { M4022: 'host-protocol-error', M4023: 'host-multi-pending' };
+
+// `--host` 的适用面(旗标纪律,plan §17.4 W2-B):只有 run(以及与 run 共用 cmdRun 的
+// tools)执行宿主端口。这四个命令对 `--host` **具名拒绝**(不静默忽略——静默会让
+// "为什么 check 说没问题但 run 报 M4019"变成无从查起的差异)。
+const HOST_IRRELEVANT_CMDS = new Set(['check', 'test', 'build', 'cc']);
+
+function hostProtocolMessage(portName, reason) {
+  // ADR-030 §6.3 的模板逐字:`宿主端口 <名> 违反宿主协议:<原因>(宿主实现必须在
+  // --host 模块内按协议返回值)`。原因标签取 §6.3 表格的左列(throw / not-object /
+  // bad-return / bad-int / bad-str / bad-bool)。
+  return `宿主端口 ${portName} 违反宿主协议:${reason}(宿主实现必须在 --host 模块内按协议返回值)`;
+}
+
+// M4022 的 Panic 构造:codeName 供 panicDiag 兜底命名;span/栈若引擎挂在挂起原因上
+// (reason.span / reason.stack)则透传 —— 否则驱动侧诊断没有 Ming 调用栈可比。
+function hostProtocolPanic(portName, reason, pauseReason = null) {
+  const p = new Panic('M4022', hostProtocolMessage(portName, reason), pauseReason?.span ?? null);
+  p.codeName = HOST_CODE_NAME_FALLBACK.M4022;
+  if (Array.isArray(pauseReason?.stack)) p.stack = pauseReason.stack.slice();
+  return p;
+}
+
+// 挂起原因的形状(ADR-030 §5.4):{ kind:'host-await', fn, reqId, args }。
+// 只认 kind==='host-await';其它 kind(探针面暂停)不归本驱动管,原样上报(§6.5)。
+function isHostAwait(res) {
+  return res?.paused === true && res.reason?.kind === 'host-await';
+}
+
+// 装载宿主模块。返回 { ok:true, ports, path } | { ok:false, error } | { ok:false, protocol }。
+// 两类别混在一起是刻意的:
+//   · **加载失败**(路径不存在/语法错误)→ CLI 输入错误,具名 + exit 1(用户拼错路径
+//     不是宿主实现违约,不该拿到 panic 码);
+//   · **默认导出不是对象** → 宿主违约 M4022 + exit 101(ADR-030 §6.1:不静默当成
+//     "没有端口",否则每个端口都变 M4019,诊断指错方向)。
+export async function loadHostModule(spec) {
+  const abs = path.resolve(spec);
+  let st = null;
+  try { st = fs.statSync(abs); } catch { st = null; }
+  if (!st) return { ok: false, error: `--host 无法加载宿主模块 "${abs}": 文件不存在` };
+  if (!st.isFile()) return { ok: false, error: `--host 需要宿主模块文件(得到目录 "${abs}")` };
+  let mod;
+  try {
+    mod = await import(pathToFileURL(abs).href);
+  } catch (e) {
+    return { ok: false, error: `--host 无法加载宿主模块 "${abs}": ${e?.message ?? e}` };
+  }
+  const ports = mod?.default;
+  if (ports === null || typeof ports !== 'object' || Array.isArray(ports)) {
+    const got = ports === null ? 'null' : Array.isArray(ports) ? 'array' : typeof ports;
+    return { ok: false, protocol: `not-object: --host 模块的默认导出必须是对象(得到 ${got})` };
+  }
+  return { ok: true, ports, path: abs };
+}
+
+// 驱动循环。语义(不是伪码):
+//   1. 引擎返回 paused && reason.kind==='host-await' → 取端口名
+//   2. 取 pending:引擎已派发 → 用 interp.pendingPromise;否则由驱动派发 impl(args)
+//   3. await 它(**真挂起**:VM 已返回,JS 在等 Promise)
+//   4. interp.resumeWith(value) → 回到 1 的判定;非 paused → 返回终态
+// 宿主违约(impl 抛错 / Promise reject)→ M4022;端口缺失 → M4019(引擎负责,驱动
+// fail-closed 兜底同一消息,绝不把 undefined 当值推栈)。
+// 观测面(MING_HOST_TRACE=1):每次挂起/恢复向 stderr 打一行时间戳。
+// 用途只有一个 —— **证明"真挂起"**:挂起行的时刻 = runMain/上一个 resumeWith 返回
+// 之后、驱动第一次 `await` 之前;它早于宿主 Promise 的 resolve 时刻即证明 VM 已让出
+// (不是忙等到底)。默认关闭,零输出、零耗时面变化(与 MING_STATS 同款观测纪律)。
+function hostTraceOn() { return process.env.MING_HOST_TRACE === '1'; }
+
+export async function driveHostLoop(interp, ports, res) {
+  let cur = res;
+  while (cur?.paused) {
+    if (!isHostAwait(cur)) return cur; // 探针面/其它暂停:原样上报
+    const reason = cur.reason;
+    const name = reason.fn;
+    // 未决对象 = 引擎同步派发时记下的 pendingPromise(ADR-030 §6.5:解释器只派发、
+    // 不 await)。驱动**不清理**它(状态归引擎,injectHostValue 自会置空),只等待。
+    let pending = interp.pendingPromise ?? null;
+    if (pending == null) {
+      // 兜底派发:引擎只记录挂起原因、把派发交给驱动的实现形态(plan §17.4 W2-B 口径)。
+      // 当前引擎走的是上面的 pendingPromise 形态,本分支是形态兼容面,不是主路径 ——
+      // 但绝不能因为形态差异把 undefined 当值推栈(plan H3)。
+      const impl = ports && Object.prototype.hasOwnProperty.call(ports, name) ? ports[name] : undefined;
+      if (typeof impl !== 'function') {
+        // 端口查找的权威在调用点(引擎发 M4019,带 span 与 Ming 调用栈);走到这里说明
+        // 引擎没拿到端口表或没做调用点判定。消息用 plan §17.2 的逐字文本,不另造说法。
+        const p = new Panic('M4019', `宿主未提供端口 ${name}:--host 模块未导出该函数(宿主端口必须在宿主侧实现)`, reason.span ?? null);
+        if (Array.isArray(reason.stack)) p.stack = reason.stack.slice();
+        throw p;
+      }
+      try {
+        pending = impl(reason.args ?? []);
+      } catch (e) {
+        throw hostProtocolPanic(name, `throw ${e?.message ?? String(e)}`, reason);
+      }
+    }
+    let value;
+    // 观测点 = runMain/上次 resumeWith 已返回、本次 await 尚未开始的那一瞬。
+    const traceOn = hostTraceOn();
+    const tSuspend = traceOn ? performance.now() : 0;
+    if (traceOn) process.stderr.write(`[host] suspend fn=${name} reqId=${reason.reqId} t=${tSuspend.toFixed(3)}\n`);
+    try {
+      // 真挂起点:非 thenable 也照常 await(恒等)。就绪判定面(thenable 与否)属引擎
+      // (ADR-030 §6.2),驱动只负责"拿到值"(含正常 resolve 与 thenable 已决两种)。
+      value = await pending;
+      if (traceOn) process.stderr.write(`[host] resumed fn=${name} reqId=${reason.reqId} waitedMs=${(performance.now() - tSuspend).toFixed(3)}\n`);
+    } catch (e) {
+      // 宿主违约(reject)。引擎提供了 rejectWith 就交给它 —— 它按 ADR-030 §6.3 发
+      // M4022(span = await 表达式 + Ming 调用栈),并把挂起态按恢复期 panic 同一份
+      // 路径展开干净;驱动不重复造消息、不改写。
+      if (typeof interp.rejectWith === 'function') interp.rejectWith(e); // 该调用必然抛出
+      throw hostProtocolPanic(name, `throw ${e?.message ?? String(e)}`, reason);
+    }
+    if (typeof interp.resumeWith !== 'function') {
+      // 引擎返回了宿主挂起却没有 resumeWith = 引擎未接宿主驱动(plan §17.4 W2-A 的
+      // 交付面)。fail-closed,不静默 exit 0 —— 否则"程序没跑完却报成功"。
+      process.stderr.write('宿主驱动:引擎返回 host-await 挂起但未提供 resumeWith(宿主驱动接入不完整,plan §17.4 W2-A)\n');
+      return { value: undefined, exitCode: 2, paused: false, driverError: true };
+    }
+    cur = interp.resumeWith(value);
+    // 恢复期 panic(注入越界 M4002、挂起次数上限 M4020、嵌套 driver 禁区等)由引擎以
+    // `{ error }` **返回**而非抛出(ADR-028 §5 R3 的展开路径)。这里必须如实上报:
+    // 否则 cmdRun 会按 exitCode 0 收尾,把失败伪装成成功。
+    if (cur && cur.error) throw cur.error;
+  }
+  return cur;
+}
+
 // v0.57 tools AOT:prebuilt 非空(缓存命中)时跳过 loadAndCheck 与 interp 构造,
 // 直接用调用方装配好的 VMInterp 运行;其余 runMain/panic/RangeError/内部错误路径
 // 与原逻辑完全共用 —— 输出与退出码逐字一致。
@@ -283,6 +431,31 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
   // O0.1:MING_STATS=1 时清零 deepCopy 计数(统计本次 run 的编译+执行;loadCore 此刻已完成,
   // 绑定可用;未开启 MING_STATS=1 时零开销)
   if (process.env.MING_STATS === '1') resetDeepCopyCount();
+
+  // v1.21 宿主驱动(plan §17.2 / ADR-030 §6.1):装载 `--host` 模块,构造端口表。
+  // 装载期失败分两类(见 loadHostModule 注释):加载失败 = CLI 输入错误 exit 1;
+  // 默认导出不是对象 = 宿主违约 M4022 exit 101。不带 --host 时本段零开销、零行为变化
+  // (hostPorts 保持 null,interp 选项与实例属性都不多一个键)。
+  let hostPorts = null;
+  const hostSpec = typeof opts.host === 'string' ? opts.host : null;
+  if (hostSpec) {
+    const loaded = await loadHostModule(hostSpec);
+    if (!loaded.ok) {
+      if (loaded.protocol) {
+        // 宿主违约:走与运行时 M4022 同一条 panic 渲染(exit 101 + 命名诊断)
+        const p = hostProtocolPanic('--host', loaded.protocol, null);
+        const d = panicDiag(p, result);
+        if (json) {
+          process.stdout.write(JSON.stringify({ ok: false, exit_code: 101, diagnostics: [d.toJson()] }, null, 2) + '\n');
+        } else {
+          process.stderr.write(formatDiag(d, process.stderr.isTTY) + '\n');
+        }
+        return 101;
+      }
+      return fail(loaded.error, json);
+    }
+    hostPorts = loaded.ports;
+  }
 
   // v0.53 strict:先判定 wasm 分层,回落 → 退出码 2(不运行);预编译产物传给 VM 避免双份 compile。
   // 非 strict 不进入此分支 —— 现状静默回落行为逐字不变。
@@ -315,8 +488,13 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
       maxMs: opts['max-ms'] ? Number(opts['max-ms']) : 600_000,
     };
     if (strictStatus) interpOpts.precompiled = strictCompiled;
+    // v1.21:端口表随实例交给引擎 —— 端口**查找**必须发生在调用点(引擎发 M4019 时
+    // 才有 span 与 Ming 调用栈;ADR-030 §6.3 的实施注)。两个落点都设:构造选项(引擎
+    // 在构造期读取)与实例属性(引擎在调用期读取),不给引擎实现挑落点制造缺口。
+    if (hostPorts) interpOpts.hostPorts = hostPorts;
     interp = flags.has('tree') ? new Interp(result, interpOpts) : new VMInterp(result, interpOpts);
   }
+  if (hostPorts) interp.hostPorts = hostPorts; // prebuilt 路径同样装配(缓存命中不跳驱动)
   // v0.53 additive:run --json 的 wasm_status(vm 模式;tree 无 wasm 分层,键集保持不变)。
   // 非 strict 时仅 --json 输出才判定(惰性);strict 时复用运行前的判定(字符串化)。
   // --no-wasm:wasm 层未参与执行,不输出该字段(否则会被误读为"wasm 已跑过")。
@@ -328,7 +506,12 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
   };
   const t0 = Date.now();
   try {
-    const { exitCode } = interp.runMain(programArgs);
+    // v1.21 宿主驱动:引擎同步返回挂起哨兵,驱动 await 宿主 Promise 后
+    // resumeWith(value) 续跑,直到不再 paused。不带 --host 时这就是原来那一行
+    // `interp.runMain(programArgs)` 单次调用(paused 也不可能发生:无宿主端口可挂起)。
+    let runRes = interp.runMain(programArgs);
+    if (hostPorts && runRes?.paused) runRes = await driveHostLoop(interp, hostPorts, runRes);
+    const exitCode = runRes.exitCode ?? 0;
     if (json) {
       const out = {
         ok: true, engine: flags.has('tree') ? 'tree' : 'vm', wasm: !flags.has('tree') && !flags.has('no-wasm'), exit_code: exitCode, ms: Date.now() - t0,
@@ -412,7 +595,16 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
 function panicDiag(p, result) {
   const mod = result.modules.find(m => m.file === p.span?.file) ?? result.entry;
   if (mod) cacheSourceLines(mod.file, mod.src);
-  return new Diagnostic(p.code, SEVERITY.ERROR, p.message, p.span ?? null);
+  const d = new Diagnostic(p.code, SEVERITY.ERROR, p.message, p.span ?? null);
+  // v1.21(plan §17.2 / ADR-030 §6.3):驱动侧新增码(M4022[host-protocol-error];
+  // M4023 由引擎派发面发射,此处仅兜底命名)
+// 的码名以 src/diag.js CODES 为单一事实来源;CODES 未登记时用 Panic.codeName 兜底命名,
+  // 绝不渲染成 `M4022[unknown]`(码本身不变,CODES 优先、本分支是降级路径)。
+  // 实例自有属性遮蔽原型上的 name getter,toJson 走同一条读取,文本/JSON 两侧一致。
+  if (p.codeName && CODES[p.code] === undefined) {
+    Object.defineProperty(d, 'name', { value: p.codeName, enumerable: true, configurable: true });
+  }
+  return d;
 }
 
 // ---------- check ----------
@@ -1816,6 +2008,10 @@ async function main() {
     process.stdout.write(`Ming v${VERSION}\n`);
     return 0;
   }
+  // v1.21 旗标纪律:`--host` 只服务 run/tools(见 HOST_IRRELEVANT_CMDS),具名拒绝。
+  if (opts.host !== undefined && HOST_IRRELEVANT_CMDS.has(cmd)) {
+    return fail(`--host 只用于 ming run(宿主端口由 run 的宿主驱动装配);${cmd} 不执行宿主端口,请去掉 --host`, flags.has('json'));
+  }
 
   switch (cmd) {
     case 'run': {
@@ -1858,11 +2054,27 @@ async function main() {
 // lsp 常驻:main 返回 null 时不退出进程
 // v0.54 审查 B5:编译器内部错误(run/test/check 路径)也按诊断格式输出,不裸栈。
 // (CompileError 在核心模块加载前不可能发生;绑定未就绪时短路判定,避免 ReferenceError。)
-let __code;
-try {
-  __code = await main();
-} catch (e) {
-  if (CompileError && e instanceof CompileError) process.exit(reportCompileError(e, process.argv.includes('--json')));
-  throw e;
+//
+// v1.21(W2-B):**入口守卫** —— 只有被当成脚本直接执行时才跑 main()。
+// 理由:宿主驱动(driveHostLoop/loadHostModule)必须能被验证代码 `import` 直调,
+// 而本文件尾部的 `await main()` 会在 import 时抢先执行 CLI 并 `process.exit`。
+// 判定纪律:任何不确定(无 argv[1] / realpath 失败 / 符号链接解析异常)一律**按入口
+// 处理** —— 默认行为 = 现在的行为,CLI 语义与退出码零变化。
+function __isCliEntry() {
+  try {
+    if (!process.argv[1]) return true;
+    const a = fs.realpathSync(path.resolve(process.argv[1]));
+    const b = fs.realpathSync(fileURLToPath(import.meta.url));
+    return a === b;
+  } catch { return true; }
 }
-if (__code !== null) process.exit(__code);
+if (__isCliEntry()) {
+  let __code;
+  try {
+    __code = await main();
+  } catch (e) {
+    if (CompileError && e instanceof CompileError) process.exit(reportCompileError(e, process.argv.includes('--json')));
+    throw e;
+  }
+  if (__code !== null) process.exit(__code);
+}

@@ -340,6 +340,7 @@ io, time, fs, net, sync, proc, env, rand, crypto, ffi, unsafe, eval, asm, exec
 **第 2 项 no-go 时**:async 保持为契约预案(§8.3),不进入发布面。语义文档保留,语言面开发停止。
 
 > **实现层**:最小语言切片(上列第 3 项)的架构决定与边界已落盘 —— 见 **ADR-029**(`docs/adr-029-async-v1.md`)。
+> **实现层(第 4 项)**:可挂起 IO 的架构决定已落盘 —— 见 **ADR-030**(`docs/adr-030-host-future-bridge.md`,宿主 Future 桥 = 选 B)。
 ### 7.4 v1 实现门(可勾选,逐项须可验证)
 
 - [ ] §7.2 四条已写入 ADR,无「待定」字样

@@ -77,7 +77,7 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 
 | Item | Value |
 |------|-------|
-| Current version | **v1.20.0** (2026-12-09) |
+| Current version | **v1.21.0** (2026-12-09) |
 | Regression suite | **2069 checks, all green** (§1–§123; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 programs — 0 divergences; proof_fuzz 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (v0.96 refresh 2026-11-20; 16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
@@ -92,6 +92,7 @@ Strictly descending. Full table and per-version details: [README.md](README.md#�
 
 | Version | Date | Theme | Tests |
 |---------|------|-------|-------|
+| v1.21.0 | 2026-12-09 | **Host Future bridge** (ADR-027 §7.3 item 4 = option B): `host fn` declaration + `--host` driver + `OP.AWAIT` gives **v1 its first real suspend/resume** (`runMain` returns in 1ms; the host Promise resolves 40ms later); **zero replay** (`ip` advances past AWAIT, each suspend point calls the host exactly once, `reqId` unique); value injection uses two ordered normalizations (`V.int` then narrow `normBindValue`; injecting `300` into `u8` gives M4002); single pending suspend (M4023 checked before dispatch), limit 100000 (M4020, exercised to 100001); six codes `M4019`/`M4020`/`M4021`/`M4022`/`M4023`/`M4024`; **tree downgrades from "really executes async" to "rejects `host fn`"** (M4021, the first async-related tree/VM capability gap, recorded honestly); wasm/C named rejection (host check ordered before async, otherwise "host without await" silently exits 0); AOT source mode; fixed the fmt P1 bug (**it deleted `host fn` declarations entirely**); §129 with 29 checks | 2153 |
 | v1.20.0 | 2026-12-09 | **async v1 minimal language slice**: `async fn` / `await` / `with async` (15th effect) + `Future[T]` (runtime-erased, `await` is identity, zero new opcodes); **tree and VM both really execute** (v1 has no real suspension, so output equals an isomorphic synchronous program); wasm `--strict-wasm` exit 2 with named reason / C emit-time `C1 不支持该程序形态: async fn` / **AOT falls back to source mode** (M4018 cannot take effect in artifacts; honest fail-closed); three codes `M3058` / `M3059` / `M4018` (live async frames > 64; 63/64 pass, 65 fails; VM and tree byte-identical); §128 holds 26 checks; fixed two dual-engine divergences (`?` not penetrating `Future`: `41` vs `141`; struct-field hole: `Outer{i:1}` was VM exit 101 / tree exit 0) and the fmt P1 silent `async` loss | 2124 |
 | v1.19.0 | 2026-12-09 | **ADR-028 VM trampolining landed**: frame flow moved from the JS call stack to the data stack → **frame depth 1..6 all pausable/resumable (432/432, was 0/366)**; auth stacks moved into frame records (fail-open prevented); one-shot unwinding to driver-entry base; nested drivers (HOF/method-body/wasm fallback) refused by name; §126 (6 checks) + §127 (3 checks, falsification-tested); bytecode artifacts byte-identical; call overhead measured **−5.0%/−6.0%** | 2098 |
 | v1.18.0 | 2026-12-07 | **VM return-style pause point spike** (ADR-027 §7.6.2): opt-in `pauseAtStep`; `execLoop` returns a sentinel instead of throwing → state survives 432/432 (v1 was 0). **Frame depth 1 pause/resume 66/66 byte-identical**; depth ≥2 all mismatch → trampolining proven necessary. Section 126 (5 checks) | 2094 |

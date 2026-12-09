@@ -258,6 +258,15 @@ export function wasmLayerStatus(check, compiled) {
   // 判定的是**状态聚合**而不是 eligible 计数,故 eligible 按契约报 0(程序级拒绝)。
   // 边界:eval 的 'none' 路径(§72.13 锁定:效果级拒绝 → 'none' → strict exit 0)不受
   // 影响——本判定只看 async,非 async 程序的 wasm_status 逐字段不变。
+  //
+  // v1.21(plan §17.2 / ADR-030 §7.1):**必须单独加 host 判据** —— 只靠下面的 async 分支
+  // 不够:实测「含 `host fn` 但无 `await` 调用方」的程序(async 分支不命中)会走
+  // eligible 判定落到 'none'(reason:null) → `--strict-wasm` **exit 0**(与 v1.20 的
+  // C1 同类陷阱)。判据 = 声明位(entry.host),与是否调用无关(§7.2)。
+  // 顺序放在 async 之前:host 是更具体的形态(host fn 自带 async 效果),reason 点责任面。
+  if ((compiled.functions ?? []).some((f) => f?.entry?.host === true)) {
+    return { status: 'fallback', eligible: 0, reason: '程序含 host fn:wasm 不支持宿主端口挂起(ADR-030 §7)' };
+  }
   if ((compiled.functions ?? []).some((f) => f?.async === true || f?.entry?.decl?.async === true)) {
     return { status: 'fallback', eligible: 0, reason: '程序含 async:wasm 不支持 async v1(ADR-027 §7.4 / ADR-029 §6)' };
   }

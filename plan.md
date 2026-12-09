@@ -935,3 +935,181 @@ fn main() -> i64 with io, async {
 | W2-B 文档三条 | ✅ fmt P1 修复(曾静默丢 `async`;61 形态幂等) + `src/doc.js` 抽出 + lsp 下钻;doc 非 async 输出 90 项 A/B 零差异 |
 | W3-A 测试 §128 | ✅ **26 条 check**;三条可证伪自检(破坏实现 → 对应条变红,复原后回绿并给 sha 证据) |
 | W3-B 偏差审计 | ✅ 独立审查 APPROVE(代码面 0 反例):6 程序 × 4 腿逐字节、45 文件 check 逐字、doc 90 项逐字、AOT sha 同、TRACE 同;**Z5 反证** `Outer{i:1}` 在 HEAD 是 VM exit 101 / tree exit 0 的双引擎分歧 |
+
+## 17. 宿主 Future 桥实施计划(2026-12-09,ADR-027 §7.3 第 4 项 = 选 B)
+
+> 权威前置:ADR-027 §7.3 第 4 项「另开 ADR:可挂起 IO(会话型 net 或宿主 Future 桥)」
+> 用户裁决:**选 B(宿主 Future 桥)** —— 只把宿主端口包成 future,语言侧不新增 IO 语义
+> 基线:HEAD=cce647c · v1.20.0 · 2124 项全绿 · 蹦床化(ADR-028)已就绪
+
+### 17.1 可行性评估
+
+**结论:可行,但这是第一次让「静态契约」变成「运行时真的让出」——三处能力承诺要重新划线。**
+
+#### 17.1.1 为什么 `extern fn` 不能复用(实测)
+
+`extern fn` 在本仓库是 **C-FFI 专属**(v0.42):`checker` 只登记签名(`ExternFnDecl` 不做体检查),
+C 后端走 `dlsym`,而 **tree/VM 给「诚实 M4001」**(v60.35 锁定)。它表示"符号在 C 侧",
+不是"实现由宿主提供"。所以宿主端口**必须**是新的声明形态,不得重载 `extern`。
+
+#### 17.1.2 已就绪的部分(ADR-028 的回报)
+
+| 能力 | 状态 |
+|---|---|
+| 帧流在数据栈(帧深 1..6 可暂停/恢复) | ✅ 432/432 |
+| `execLoop(baseFrame)` driver 语义 + `driverBaseStack` | ✅ |
+| 暂停 → `callCompiled` 返回哨兵 → `runMain` 返回 `{paused}` | ✅ |
+| 恢复期 panic 一次性展开(`unwindTo`)+ 授权/`asyncFrames` 复位 | ✅ |
+| `resumePause()` | ⚠ **不接受值** —— 宿主桥必须能注入解析结果 |
+
+#### 17.1.3 三处必须重新划的能力线(这是 B 的真实代价)
+
+| 承诺 | v1.20 现状 | v1.21(B)后 |
+|---|---|---|
+| tree 真实执行 async | ✅ 真实执行(v1 无真实挂起) | ❌ **具名拒绝含 `host fn` 的程序** —— tree 求值器是 JS 递归,无法让出 |
+| VM 真实执行 async | ✅(蹦床化未启用) | ✅ **蹦床化首次真正投入使用** |
+| AOT | 源码模式 | 源码模式(不变) |
+
+**如实登记**:ADR-029 §2.2 的债务「tree 未支持真实挂起」在 B 落地时**变成用户可见的限制**,
+而不是纯文档债务。这是选 B 的代价,不粉饰。tree 的生成器化仍是独立工作。
+
+#### 17.1.4 关键实现判断:`await` 从「恒等」变「真挂起点」需要新 opcode
+
+v1.20 的 `await` 编译成操作数本身(**零 opcode**)。B 必须能在 await 点停下并**稍后注入值**,
+所以引入 `OP.AWAIT`:
+
+```
+eval 操作数 → push(Future 句柄)
+OP.AWAIT    → pop 句柄
+              · 已就绪  → push(值) 继续
+              · 未就绪  → 记录挂起原因 → paused = true → 返回哨兵(帧保留,ip 已越过 AWAIT)
+resumeWith(value) → push(value) → execLoop(driverBase) 继续
+```
+
+**为什么不能"重执行 CALL"**:`await port(x)` 若靠回退 ip 重跑,会把 `port(x)` **再调一次**(重复请求)。
+新 opcode 让 `ip` 越过 AWAIT,恢复只推值,零重放。
+
+**无 async 程序字节码仍逐字节不变**;含 `await` 的程序字节码相对 v1.20 变化 = 预期(无不变量承诺)。
+
+#### 17.1.5 主要风险
+
+| # | 风险 | 表现 |
+|---|---|---|
+| **H1** | 挂起态跨 `runMain` 返回 | 宿主必须能从 `runMain` 拿到**可恢复的**实例;若 `runMain` 内部展开状态,宿主拿到死实例 |
+| **H2** | 挂起次数无上限 = 活锁 | 宿主永不解析 → 死循环;须有确定性上限 + 具名错误 |
+| **H3** | 宿主实现抛错/返回错类型 | 必须 fail-closed 成具名 panic,不得静默把 `undefined` 当值推栈 |
+| **H4** | `resumeWith` 绕过归一/簿记 | 推栈值必须走**两层固定顺序**:① `V.int` 表示归一(JS number/BigInt → Ming 表示)② `normBindValue` 窄型归一(越界 → M4002)。顺序颠倒会让窄型检查看到错误的位宽 |
+| **H5** | 并发宿主调用 | v1 只允许**单挂起点**(一次一个未决),不排队不并发 |
+
+### 17.2 我预裁的接口与消息(两 agent 的单一事实来源)
+
+**声明形态**(第 16 个效果 `host`):
+
+```ming
+host fn browser_click(sel: str) -> Json;
+
+async fn main() -> i64 with io, async, host {
+    let r = await browser_click("#go");
+    print(debug(r));   // Json 无 str() 转换;要文本请用 json_text
+    return 0;
+}
+```
+
+- `host fn` 是**声明**(无体),隐含 `host` 效果;调用方须 `with host`。
+- **`host` 必须是上下文关键字,不得进 `KEYWORDS`**:取证 `git grep -nE "\\bhost\\b" -- "*.ming"` →
+  占用 **19** 处(`tools/xnsni.ming`、`tools/xnopen.ming` 用 `host` 作局部变量名),升硬关键字会让
+  这两个工具从「零诊断」变语法错。判据:仅当 id-host 紧跟 kw-fn 时按端口声明解析。
+- 调用类型 = `fn(...) -> Future[T]`(与 `async fn` 同口径);**只能 `await`,不能直接当值用**(否则 M3002)。
+- 参数/返回类型白名单(超出 → M3002):`i8/u8/i16/u16/i32/u32/i64/u64` `f64` `bool` `str` `Json`。
+  **窄整型必须放行**(宿主返回 `u8` 状态码是正常用法;限制它没有技术理由 —— 编组就是数字),
+  且 §17.5 #11 的归一测试正需要窄型(`await f() + 100u8` → M4002)。
+
+**宿主协议**:
+```
+ming run prog.ming --host hostmod.mjs
+```
+`hostmod.mjs` 默认导出对象:`{ portName: (args: any[]) => value | Promise<value> }`
+
+**诊断(新增两条,逐字)**:
+```
+M4019[host-port-missing]
+  宿主未提供端口 <名>:--host 模块未导出该函数(宿主端口必须在宿主侧实现)
+
+M4020[host-suspend-limit]
+  挂起次数超过上限(>100000):宿主端口未解析 future;请检查宿主实现是否总会 resolve
+```
+
+**引擎矩阵**:
+
+| 引擎 | 含 `host fn` 的程序 |
+|---|---|
+| VM | **真实执行**(真挂起/真恢复) |
+| tree | **具名拒绝**:`M4021[host-vm-only]` `宿主端口需要真正的挂起/恢复:tree 引擎无法让出;请用 VM 引擎` |
+| wasm | 具名拒绝(`--strict-wasm` exit 2)。**必须单独补 host reason**:实测「含 `host fn` 但无 `await` 调用方」的程序会走 async 前置分支失败、exit 0(与 v1.20 的 C1 同类陷阱),须在 `wasmLayerStatus` 加 host 判据 |
+| C(`ming cc`) | 发射期 `C1 不支持该程序形态: host fn` |
+| AOT(`ming build`) | 源码模式(沿用 async 回退) |
+
+> `M4021` 是**新码**而非复用 `M4016[unsafe-only]`:后者语义是"仅 C 原生",这里是"仅 VM",
+> 混用会让诊断撒谎。三条新码(`M4019`/`M4020`/`M4021`)按硬规则三处登记。
+>
+> **ADR-030 起草期追加两条(架构师已批)**:
+> ```
+> M4022[host-protocol-error]     宿主端口实现违约(抛错/返回类型不符)
+> M4023[host-multi-pending]      已有未决端口时再次挂起(v1 单挂起点)
+> ```
+> 理由:两者责任方不同(宿主违约 vs 程序并发),合并成一条会让诊断无法分流。
+>
+> **`M4019` 的发射位置**:装载在驱动、**查找在调用点**(否则 M4019 无 span 与 Ming 调用栈,
+> 与有 span 的 M4022 诊断质量不一致)。
+
+### 17.3 语法面(最小,不预支)
+
+- **只做** `host fn` 声明 + `await` 挂起。
+- **不做**:`host` 对象/命名空间、端口分组、`select`/`join`/`race`、并发未决、取消、超时、
+  宿主回调 Ming 函数(单向:语言 → 宿主)。
+- `host fn` 不得有 `requires`/`ensures`(宿主实现无法验契约)→ M2001 或既有契约错码。
+
+### 17.4 任务分解(3 波 × 2 agent)
+
+| 波 | 任务 | 文件所有权 | 并发判定 |
+|---|---|---|---|
+| **W1-A** | 语言面:`host fn` 声明解析 + `host` 效果(第 16)+ `Future[T]` 调用类型 + 白名单/契约拒绝 | `src/lexer.js`、`src/parser.js`、`src/checker.js`、`src/diag.js` | **并发安全**(与 W1-B 不相交) |
+| **W1-B** | `docs/adr-030-host-future-bridge.md`:宿主协议 + 挂起语义 + 三处能力线重划 + 五风险 | `docs/adr-030-*.md`(新) | 同上 |
+| W2-A | VM 真挂起:`OP.AWAIT` + `resumeWith(value)` + 挂起原因 + `M4019/M4020` + tree/wasm/cc 具名拒绝 | `src/compiler.js`、`src/vm.js`、`src/interp.js`、`src/wasm.js`、`src/cbackend.js` | **不并发**(依赖 W1-A 的 AST) |
+| W2-B | 宿主驱动 + 工具面:`bin/ming.js --host` 加载模块 + 驱动循环 + `M4021` tree 拒绝落点;**`fmt`/`doc`/`lsp` 补 `HostFnDecl` 分支**(实测 `fmt` 会整行丢掉 `host fn` 声明 = P1 数据丢失) | `bin/ming.js`、`src/fmt.js`、`src/doc.js`、`src/lsp.js` | 与 W2-A 文件不相交 → 可并发 |
+| W3-A | 测试 `tests/run.mjs` §129(含一个测试宿主模块 fixture)+ `PAR_GROUPS` | `tests/run.mjs` | **不并发**(全量需独占) |
+| W3-B | 文档:`GUIDE` 条目 + `docs/diagnostics.md` 三条码 + `capabilities` 矩阵 | `GUIDE.md`、`docs/diagnostics.md`、`docs/capabilities.md` | 与 W3-A 不相交 |
+
+### 17.5 验收总表
+
+| # | 断言 | 判据 |
+|---|---|---|
+| 1 | 真挂起 | 宿主返回未决 Promise → `runMain` 返回 `{paused:true, reason.kind:'host-await'}` 且**帧保留** |
+| 2 | 真恢复 | 宿主 resolve 后 `resumeWith(v)` → 程序跑完,输出与"宿主同步返回 v"**逐字一致** |
+| 3 | 多轮挂起 | 同一程序挂起 ≥3 次仍正确(证明不是一次性) |
+| 4 | 无重放 | 宿主端口**每个挂起点只被调用一次**(计数断言) |
+| 5 | `M4019` | `--host` 缺端口 → M4019 exit 101,消息逐字 |
+| 6 | `M4020` | **不能用「宿主永不 resolve」**——挂起后不再执行,驱动停在 await,`--max-ms` 也不推进(ADR-030 §10.2 实测)。改为:测试注入小上限(如 3)+ 一个每次都 resolve 的宿主,第 4 次挂起 → M4020 exit 101,消息逐字 |
+| 7 | `M4021` | `--tree` 跑含 `host fn` 的程序 → 具名拒绝,消息逐字 |
+| 8 | wasm / cc / AOT | strict exit 2 + reason;cc `C1 不支持该程序形态: host fn`;build 无 bytecode |
+| 9 | 零回归 | 无 `host fn` 的程序:全量 2124 全绿、字节码 sha 不变、6 程序 A/B 逐字 |
+| 10 | 白名单 | 非法参数/返回类型 → M3002;`host fn` 带契约 → 拒绝 |
+| 11 | 归一 | 窄型返回经 `await` 仍归一(`host fn f() -> u8` + `await f() + 100u8` → M4002) |
+| 12 | 单挂起点 | 两个并发未决 → 第二个不得静默排队(须具名拒绝或确定性串行,二选一写进 ADR) |
+
+### 17.6 审查协议
+
+同 §16.7。**额外要求**:审查者必须验证「挂起是真挂起」——
+在宿主侧记录时间戳,证明 `runMain` 在 Promise 未决**期间**已返回(而不是忙等到底)。
+
+### 17.7 执行状态
+
+| 项 | 状态 |
+|---|---|
+| §17.1 可行性评估 | ✅ 本文 |
+| W1-A 语言面 | ✅ `host fn` 上下文关键字(取证 19 处占用,升硬关键字会打断 2 个工具)、第 16 效果、`Future[T]` 调用类型、白名单、M3043 契约拒绝、M2002 三种误用。正例+8 反例逐字 |
+| W1-B ADR-030 | ✅ 599 行,§11 已回填;起草期抓出 3 处 plan 缺陷(示例 `print(str(Json))` 不合法、M4020 触发面不可达、白名单与 #11 矛盾)并追加 M4022/M4023 |
+| W2-A VM 真挂起 | ✅ `OP.HOSTCALL=48`/`OP.AWAIT=49`;零重放;100001 轮跑到真 M4020;两层归一(`200u8+100u8`→M4002);补 M4024 专用码(嵌套 driver 不再谎称"内部错误") |
+| W2-B 宿主驱动 | ✅ `--host` 装载+驱动循环,**真挂起硬证据**(`t1=71.349 < t0+200`);失败分层(加载失败 exit 1 / 违约 M4022);fmt 的 P1 修复(曾整行删 `host fn`)+ doc/lsp 补齐 |
+| W3-A 测试 §129 | ✅ **26 条 check**;v129.19 可证伪(注释 `normBindValue` → 变红且静默输出 `300`,复原后 sha 一致);**如实登记 v129.8 字面形态不可达**(带效果闭包不能当 HOF 回调) |
+| W3-B 文档 | ✅ GUIDE v1.21.0(五条代价逐条)、六条码文档与**实现发射文本**校正一致、capabilities host 行 + CAP_EXPECT 13→14 |

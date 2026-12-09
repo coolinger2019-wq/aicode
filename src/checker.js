@@ -373,7 +373,13 @@ export function isPrimitiveDisplay(t, binds) {
 // 同款自动覆盖:M3029 传播/M3030 列表/契约纯性(pureCtx effects=空集 → 契约内调用含
 // asm 函数 M3029)/wasm 资格闸(effectOk 不含 asm → with asm 永不 wasm eligible,C 路径
 // 按 C6 旗标放行)/serve handler 白名单(不进 SERVE_HANDLER_EFFECTS → M3002)。
-export const KNOWN_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'sync', 'proc', 'env', 'rand', 'crypto', 'ffi', 'unsafe', 'eval', 'asm', 'exec', 'async']); // v0.54:unsafe;v0.69:eval;v0.74:asm;v1.11(ADR-022):exec = proc 域的参数化拼写(见 checkEffects 域别名);v1.20(plan §16.3,ADR-027 §7.2):async = 第 15 个效果名(无参数)
+// v1.21(plan §17.2 D2,ADR-030):host——第 16 个效果名,"实现由宿主提供"的能力边界。
+// `host fn` 声明隐含本效果(extern fn 隐含 ffi 同口径),调用方必须 `with host`
+// (缺失 → 既有 M3029 自动兑现,不需要第二套传播规则)。`host` 本身**不是**硬关键字:
+// 取证见 src/parser.js atHostFnStart 注(tools 两个文件把 host 用作局部变量名)。
+// 同款自动覆盖:M3029 传播/M3030 列表/wasm 资格闸(effectOk 不含 host → 含宿主端口的
+// 程序永不 wasm eligible)/serve handler 白名单。
+export const KNOWN_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'sync', 'proc', 'env', 'rand', 'crypto', 'ffi', 'unsafe', 'eval', 'asm', 'exec', 'async', 'host']); // v0.54:unsafe;v0.69:eval;v0.74:asm;v1.11(ADR-022):exec = proc 域的参数化拼写(见 checkEffects 域别名);v1.20(plan §16.3,ADR-027 §7.2):async = 第 15 个效果名(无参数);v1.21(plan §17.2,D2):host = 第 16 个效果名(宿主端口;`host fn` 隐含,同 extern fn 隐含 ffi 口径)
 
 // F3 修复(v1.9.0 复核,m1):效果参数文法非法判定——parser 已对非法模式发 M2008 并
 // "文法非法也保留"进 AST(src/parser.js parse 效果声明处,单一事实来源 validateEffectParam,
@@ -1029,6 +1035,24 @@ export class Checker {
             this.dupDiag(mod, item.name, item.span);
           break;
         }
+        case 'HostFnDecl': {
+          // v1.21(plan §17.2 D1/D3,ADR-030):宿主端口声明——**登记为 kind 'fn'**
+          // (签名可见性/调用点参数检查/效果传播/M3029 全部复用既有 fn 通道),但
+          //   ① `host: true` 标记供引擎/驱动识别(W2-A/W2-B:调用点走宿主分派);
+          //   ② 体为**合成桩**(checkFnBody 对 HostFnDecl 早退,不检查);桩的作用与
+          //      extern fn 的 M4001 桩同构——引擎未接宿主驱动时以具名 panic 收尾,
+          //      而不是"函数找不到"或静默 undefined(H3 fail-closed 的最后一层)。
+          //      真挂起/恢复由 W2-A 的 OP.AWAIT 兑现,到不了这里。
+          // 调用类型 fn(...) -> Future[T] 的包装在 resolveSigs(resolveHostPort 段)做。
+          // v1.21(W2 审查):桩只在"端口被绕过调用点分派"时可达(check 期已拒绝作值,
+      // 余下路径属实现缺口);消息必须**如实** —— 旧文案"当前引擎未接宿主驱动"是假话。
+      const stubMsg = `宿主端口 "${item.name}" 的调用未经过调用点分派(端口只能直接调用或 await);若你写的就是直接调用,请报告缺陷`;
+          const stubCall = { nt: 'Call', callee: { nt: 'Ident', name: 'panic', span: item.span }, args: [{ nt: 'StrLit', parts: [{ lit: stubMsg }], span: item.span }], span: item.span };
+          const shaped = { ...item, body: { stmts: [{ nt: 'ExprStmt', expr: stubCall, span: item.span }], tail: null, span: item.span } };
+          if (!mod.add(item.name, { kind: 'fn', decl: shaped, pub: false, host: true }))
+            this.dupDiag(mod, item.name, item.span);
+          break;
+        }
         case 'TestDecl':
           if (!mod.add('test:' + item.name, { kind: 'test', decl: item, pub: false }))
             this.dupDiag(mod, 'test ' + item.name, item.span);
@@ -1324,6 +1348,67 @@ export class Checker {
     return { modules: this.modules, entry: this.entry, diags: this.diags, methodImpls: this.methodImpls, proofs: this.proofRecords, summaries: this.buildSummaryReport(), vcs: this.proofVcs, depthBailed: this.depthBailed };
   }
 
+  // ---------- v1.21(plan §17.2/§17.3,ADR-030):宿主端口类型面 ----------
+  // D4 白名单:宿主端口只支持标量/str/Json 载体(i64 f64 bool str Json)。其余形态
+  // (Vec/Map/Option/Result/结构体/Ptr/Untrusted/Future/unit)一律复用既有 M3002,不新增码。
+  // **窄整型(i8/u8/i16/u16/i32/u32/u64)放行** —— 架构师裁决(plan §17.2 D4 修订):
+  // 宿主返回 `u8` 状态码是正常用法,限制它没有技术理由(编组就是数字);且 §17.5 #11
+  // 的窄型归一测试正需要它(`await f() + 100u8` → M4002)。`f32` 仍不放行:
+  // 宿主侧 f32 无独立载体,按 f64 传会引入精度口径分歧(与 wasm 的 f32 守护同源)。
+  hostPortTyOk(t) {
+    const r = resolveT(t, new Map());
+    if (!r) return false;
+    if (r.k === 'int') return [8, 16, 32, 64].includes(r.bits); // i8..u64 全放行(见上注释)
+    if (r.k === 'float') return r.bits === 64;                     // 仅 f64
+    return r.k === 'bool' || r.k === 'str' || r.k === 'json';
+  }
+
+  // 类型 AST → 宿主端口类型。`unit` 不是 Ming 词表里的类型名(resolveTypeAst 会给
+  // M3001 cannot-find-name "unit");本处先归一为 T_UNIT,让"宿主端口必须返回值"落在
+  // M3002 上,而不是级联一条"找不到类型 unit"(D4:返回 unit 也拒绝)。
+  resolveHostPortTy(ast, mod, tp) {
+    if (ast?.nt === 'TName' && ast.name === 'unit' && !(ast.args?.length)) return T_UNIT;
+    return this.resolveTypeAst(ast, mod, tp);
+  }
+
+  resolveHostPortParam(d, p, mod, tp) {
+    const pt = p.type ? this.resolveHostPortTy(p.type, mod, tp) : T_UNIT;
+    if (!this.hostPortTyOk(pt)) {
+      this.diags.push(err('M3002',
+        `host fn "${d.name}" 的参数 "${p.name}" 类型是 ${typeStr(pt)}:宿主端口只支持标量/str/Json 载体(允许 i8/u8/i16/u16/i32/u32/i64/u64 f64 bool str Json)`,
+        p.span ?? d.span));
+    }
+    return { name: p.name, mut: !!p.mut, type: pt, span: p.span };
+  }
+
+  resolveHostPortRet(d, mod, tp) {
+    if (!d.ret) {
+      this.diags.push(err('M3002',
+        `host fn "${d.name}" 没有返回类型:宿主端口必须返回值(宿主端口只支持标量/str/Json 载体;无返回语义请用 -> bool 或 -> Json)`,
+        d.span));
+      return T_UNIT;
+    }
+    const rt = this.resolveHostPortTy(d.ret, mod, tp);
+    if (!this.hostPortTyOk(rt)) {
+      const r = resolveT(rt, new Map());
+      const why = r?.k === 'future' ? ';Future 不能嵌套(await 的结果已经是值)' : '';
+      this.diags.push(err('M3002',
+        `host fn "${d.name}" 的返回类型是 ${typeStr(rt)}:宿主端口只支持标量/str/Json 载体(允许 i8/u8/i16/u16/i32/u32/i64/u64 f64 bool str Json${why})`,
+        d.ret.span ?? d.span));
+    }
+    return rt;
+  }
+
+  // D5:宿主端口不得声明 requires/ensures——宿主实现不在 Ming 侧,契约无法验。
+  // 码的选择(不新增码;三个既有契约码里唯一语义成立的):M3041 = 调用点静态违反
+  // requires(不成立)、M3042 = ensures 可静态证伪(不成立)、M3043[contract-not-pure]
+  // = "该契约在本位置不可接受"(最近的语义位)。
+  checkHostPortClauses(d) {
+    const rej = '宿主端口实现不在 Ming 侧,无法验契约';
+    if (d.requires) this.diags.push(err('M3043', `host fn "${d.name}" 不得声明 requires(${rej})`, d.requires.span ?? d.span));
+    if (d.ensures) this.diags.push(err('M3043', `host fn "${d.name}" 不得声明 ensures(${rej})`, d.ensures.span ?? d.span));
+  }
+
   resolveSigs(mod) {
     for (const [, entry] of mod.items) {
       if (entry.kind === 'fn') {
@@ -1368,16 +1453,30 @@ export class Checker {
         // 声明 `with async` 冗余但合法),于是「调用方必须 with async」由既有 M3029 自动覆盖,
         // 不需要第二套传播规则。innerRet 非枚举挂载(同 effectParams 先例:AOT 产物
         // JSON.stringify(entry.sig) 的字节面不受影响)。
-        const innerRet = d.ret ? this.resolveTypeAst(d.ret, mod, tp) : T_UNIT;
+        // v1.21(plan §17.2 D1/D3,ADR-030):宿主端口声明(nt:'HostFnDecl')走单独的类型面——
+        //   · 参数/返回类型白名单(D4:仅 i64/f64/bool/str/Json),超出 → 既有 M3002;
+        //   · 调用类型 = fn(...) -> Future[T](D3,与 async fn 同口径,mkFuture 复用);
+        //   · 隐含 async 效果:D2 只写死 host 隐含;async 是 D3「调用类型是 Future[T]」的
+        //     必然配套——Await 分支对 Call 操作数跳过自身 async 检查(见 Await 注),若宿主
+        //     端口不带 async,就会出现"非 async 函数 await 宿主端口"的口子,与 v1.20 的
+        //     async 效果承诺不一致(plan §17.2 示例也声明 with io, async, host)。
+        const isHostPort = d.nt === 'HostFnDecl';
+        const innerRet = isHostPort
+          ? this.resolveHostPortRet(d, mod, tp)
+          : (d.ret ? this.resolveTypeAst(d.ret, mod, tp) : T_UNIT);
         if (d.async) effects.add('async');
+        if (isHostPort) effects.add('async'); // 见上
         entry.sig = {
           tparams: d.tparams,
           bounds: d.bounds ?? [],
-          params: d.params.map(p => ({ name: p.name, mut: !!p.mut, type: p.type ? this.resolveTypeAst(p.type, mod, tp) : T_UNIT, span: p.span })),
-          ret: d.async ? mkFuture(innerRet) : innerRet,
+          params: d.params.map(p => (isHostPort
+            ? this.resolveHostPortParam(d, p, mod, tp)
+            : { name: p.name, mut: !!p.mut, type: p.type ? this.resolveTypeAst(p.type, mod, tp) : T_UNIT, span: p.span })),
+          ret: (d.async || isHostPort) ? mkFuture(innerRet) : innerRet,
           effects,
         };
-        if (d.async) Object.defineProperty(entry.sig, 'asyncRet', { value: innerRet, configurable: true, writable: true });
+        if (d.async || isHostPort) Object.defineProperty(entry.sig, 'asyncRet', { value: innerRet, configurable: true, writable: true });
+        if (isHostPort) this.checkHostPortClauses(d);
         // v1.9.0(ADR-021):fs 授权模式集——非枚举挂载(checkedSig 先例):编译器 entryFnIdx
         // 序列化 entry.sig 整对象,可枚举新字段会让 AOT 产物 JSON 多出 "effectParams":{}
         //(Map 序列化为空对象,无信息量)→ 字节码等价门禁(v109)假失败。非枚举 = 属性访问
@@ -1983,6 +2082,10 @@ export class Checker {
   checkFnBody(entry, mod) {
     const d = entry.decl;
     if (d.nt === 'ExternFnDecl') return; // v0.42:外部函数,体为合成桩,不做类型检查
+    // v1.21(plan §17.2,ADR-030):宿主端口声明同口径——体是合成 panic 桩(W2-A 的
+    // OP.AWAIT 在调用点兑现,桩不可达),不做体检查;参数/返回类型面已在 resolveSigs 的
+    // 白名单段(D4)与契约段(D5)判定。
+    if (d.nt === 'HostFnDecl') return;
     const scope = new Scope(null, mod);
     for (const p of entry.sig.params) {
       scope.bind(p.name, p.type, p.mut, p.span, true);
@@ -3262,6 +3365,19 @@ export class Checker {
     // 模块级函数(当前模块,用户定义优先于内置)
     const entry = ctx.mod.items.get(name);
     if (entry?.kind === 'fn') {
+      // v1.21(W2 审查):宿主端口**不可作为函数值**。端口分派发生在调用点
+      // (HOSTCALL 需要端口名 + 实参编组规格),经函数值传递后落不到任何分派点,
+      // 只能撞上合成桩 —— 那是"checker 说合法、运行时不可执行"的假诊断。
+      // 拒绝面放在这里而非 checkCall:checkCall 对 Ident callee 走自己的分支,
+      // 本分支只服务"当作值"的形态。
+      if (entry.host === true) {
+        this.diags.push(err('M3002',
+          `宿主端口 "${name}" 不能作为函数值使用(只能直接调用或 await)`,
+          e.span,
+          `宿主端口的分派需要调用点的端口名与实参编组规格,经函数值传递后无法定位;
+请写 "${name}(...)" 或 "await ${name}(...)".`));
+        return null;
+      }
       if (entry.sig.tparams.length) {
         this.diags.push(err('M3003', `泛型函数 "${name}" 作为值使用前需要确定类型参数`, e.span, '直接调用它,让类型从实参推断。'));
         return null;
@@ -3989,6 +4105,9 @@ export class Checker {
     for (const [, entry] of mod.items) {
       if (entry.kind !== 'fn' || entry.poisoned || entry.extern) continue;
       if (!entry.decl.body || entry.decl.nt === 'ExternFnDecl') continue;
+      // v1.21:宿主端口声明同样不进摘要表(体为合成桩,无 Ming 侧语义可摘;签名含
+      // host/async 效果本就被上方纯函数过滤拦下,此处显式拒以免将来放宽纯性口径漏进)。
+      if (entry.decl.nt === 'HostFnDecl') continue;
       const sig = entry.sig;
       if (!sig || sig.tparams.length > 0) continue;
       if ((sig.effects?.size ?? 0) > 0) continue; // 纯函数
@@ -4078,6 +4197,8 @@ export class Checker {
   buildCallSiteLinear(entry) {
     const d = entry.decl;
     if (!d?.body || d.nt === 'ExternFnDecl' || !entry.sig) return;
+    // v1.21:宿主端口声明不参与调用点线性证明(体为合成桩;契约本身已被 M3043 拒绝)
+    if (d.nt === 'HostFnDecl') return;
     const paramForms = new Map();
     for (const p of entry.sig.params) {
       if (p.type?.k === 'int' && p.type.bits === 64 && p.type.signed) {
@@ -4394,6 +4515,7 @@ export class Checker {
     const d = entry.decl;
     const ens = d.ensures;
     if (!ens?.expr) return;
+    if (d.nt === 'HostFnDecl') return; // v1.21:宿主端口声明无 Ming 侧体可做直线符号执行(契约已被 M3043 拒绝)
     const sig = entry.sig;
     // v1:全 i64 参数
     for (const p of sig.params) {
@@ -4619,6 +4741,7 @@ export class Checker {
     const d = entry.decl;
     const sig = entry.sig;
     if (!d.body || !d.requires?.expr || !sig) return; // 无 requires → 无边界可依(含 extern/测试;静默)
+    if (d.nt === 'HostFnDecl') return; // v1.21:宿主端口声明无 Ming 侧体可做边界证明(契约已被 M3043 拒绝)
 
     // 参数分类(签名序,确定性):i64 参数(含 mut);非 mut 的 Vec[i64] 参数 → len$x 符号
     const i64Params = [];

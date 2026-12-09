@@ -6,7 +6,7 @@
 // 栈布局:操作数在 valueStack;每帧 {fn, ip, locals[], captures[]}。
 // 值语义:ST/SET/BIND/调用实参/集合构造全部 deepCopy;mut self 的 self 不拷贝。
 
-import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG } from './interp.js';
+import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, hostArgToJs, hostResultToMing } from './interp.js';
 import { compile, OP, BIN } from './compiler.js';
 import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './checker.js';
 import { MATH_IMPORTS } from './wasm.js';
@@ -110,6 +110,22 @@ export class VMInterp extends Interp {
     this.pauseAtStep = opts.pauseAtStep ?? null;
     this.pauseArmed = this.pauseAtStep != null;
     this.paused = false;
+    // ── v1.21 宿主 Future 桥(plan §17 / ADR-030 §5–§6)────────────────────────
+    // 本 ADR 是「蹦床化(ADR-028)首次真正投入使用」:v1.20 的暂停只有探针能触发,
+    // 宿主端口未就绪是**第一个真实的暂停请求源**。
+    // hostPorts = 驱动(bin/ming.js --host)装载的端口表 name → (args:any[]) => value|Promise。
+    // **装载在驱动、查找在调用点**(plan §17.2 R6):缺端口 → M4019 带 span 与 Ming 调用栈,
+    // 与有 span 的 M4022 诊断质量一致。
+    this.hostPorts = opts.hostPorts ?? null;
+    // R8:挂起次数上限**可注入**(默认 100000,§5.7)。注入是测试面,不是用户旗标 ——
+    // 「宿主永不 resolve」不可达(挂起后不再执行,没有第二次挂起可计数),M4020 只能靠
+    // "每次都 resolve 的小上限"构造(§10.2)。
+    this.maxHostSuspends = opts.maxHostSuspends ?? 100000;
+    this.hostSuspendCount = 0;   // 累计挂起次数(H2 量纲 = 累计,不是并发数)
+    this.hostPending = null;     // 当前未决句柄 {t:'hostfuture', name, reqId, args, promise, kind, spec, span}
+    this.pauseReason = null;     // {kind:'host-await', fn, reqId, args}(runMain/resume 返回)
+    this.pendingPromise = null;  // 驱动 await 的对象(**解释器只派发、不 await**)
+    this.hostReqSeq = 0;         // reqId 单调递增(§5.3「同一 reqId 只出现一次」判据源)
     // ADR-028 §5 R4:暂停时记录 driver 的 baseFrame,resumePause 用它续跑。
     // 不记则 `frames.length > undefined` 恒 false → 弹一帧就返回,外层帧永久悬空。
     this.driverBase = undefined;
@@ -495,7 +511,10 @@ export class VMInterp extends Interp {
     }
     const retV = this.callCompiled(bc.mainFnIdx, args, mainFn.entry?.decl?.span ?? null, false);
     // 挂起:main 帧已暂停,返回码尚未产生(不是 0,也不是错误)——单列 paused。
-    if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true };
+    // v1.21(plan §17.1.5 H1 / §17.5 #1):挂起态必须**跨 runMain 返回存活** ——
+    // 帧/操作数栈/深度/调用栈/授权栈全部原样保留(暂停返回路径在展开之前),
+    // 宿主拿到的是**可恢复的活实例**。reason 让驱动分流宿主挂起与探针暂停。
+    if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true, reason: this.pauseReason };
     let code = 0;
     const sig = this.check.entry.items.get('main')?.sig;
     // v1.20.0(R1 运行时擦除,与 tree runMain 逐字同口径):async fn main 的 sig.ret 是
@@ -523,16 +542,43 @@ export class VMInterp extends Interp {
   // 这是 §3.3 **B1/B3 禁区**:v1 选择**检测并拒绝**(pausedDriverDepth > 1 → nested
   // 错误),不伪装成可恢复。
   resumePause() {
+    return this.resumeDriver(null, false, false);
+  }
+
+  // ── v1.21 宿主 Future 桥:恢复 + **值注入**(plan §17 / ADR-030 §5.1)────────────
+  // 与 resumePause 共用同一份续跑主体(resumeDriver)——**不复制第二份实现**
+  // (ADR-028 §5 R9「双路径分裂」明确禁止)。差别两处:
+  //   ① resumeWith 在续跑前把宿主解析值归一后**注入操作数栈**(AWAIT 已 pop 句柄,
+  //      栈深正好回到"该推一个值");
+  //   ② 恢复期 panic **必须上抛**(ADR-030 §6.5:引擎抛、驱动不捕获不改写)——探针面
+  //      resumePause 的"吞进 error 字段"是 §16.4 的统计口径,不能套到宿主桥
+  //      (套上去 M4020/M4022 会变成静默 exit 0)。
+  resumeWith(value) {
+    return this.resumeDriver(value, true, true);
+  }
+
+  // 宿主 promise reject:驱动(bin/ming.js driveHostLoop)按 ADR-030 §6.3 的同一模板
+  // 自行发 M4022(它手上有端口名与 reason.span/stack)。引擎侧不复制第二份消息 ——
+  // 双路径会让两个 M4022 的文本漂移(ADR-028 §5 R9)。
+
+  resumeDriver(injected, hasInjection, rethrow = false) {
     if (!this.paused) return { value: undefined, exitCode: 0, paused: false, resumed: false };
     // X7:嵌套 driver 内暂停 = B1/B3 禁区。不尝试静默恢复,也不吞状态——frames/depth
     // 原样保留供诊断,this.paused 保持 true。
+    // v1.21:探针面(resumePause)按原口径返回 nested 标记;宿主桥(resumeWith)必须
+    // **具名失败**——返回 nested 会让驱动看到 `paused:true` 但 reason 为空 → 循环退出 →
+    // 静默 exit 0(fail-open)。宿主桥的嵌套暂停用 M4001 fail-closed 收口。
     if (this.pausedDriverDepth > 1) {
+      if (rethrow) {
+        throw new Panic('M4024',
+          '宿主挂起发生在嵌套 driver 内:await 位于 HOF 回调/方法体/wasm 编组回落等 ADR-028 §3.3 禁区,v1 不可恢复;请把 await 移到普通调用链上',
+          this.pauseReason?.span ?? null);
+      }
       return {
         value: undefined, exitCode: 0, paused: true, resumed: false, nested: true,
         error: new Error('嵌套 driver 内暂停:属 ADR-028 §3.3 B3 禁区'),
       };
     }
-    this.paused = false;
     // X2:恢复期 panic 的展开基准 = 暂停 driver 的**入口快照**(pausedDriverEntry;
     // 与 callCompiled 的 base 同源 = frames 取 this.driverBase、depth/callStack/
     // 三个 Saved 长度/三个活指针/scopeBase 取 driver 入口时的值)。
@@ -541,9 +587,17 @@ export class VMInterp extends Interp {
     // 被破坏。此时**不得**按"当前值"构造 base——暂停态本身含 N 帧的 depth/callStack/
     // 授权栈,拿当前值截断等于不展开(§5 R3 的展开目标必须是 driver 真正入口)。
     if (!this.pausedDriverEntry) {
+      this.paused = false;
       throw new Panic('M4001', '内部错误:恢复时缺少 driver 入口快照');
     }
     const base = this.pausedDriverEntry;
+    // 值注入(§5.1 步骤 1–4):两层归一 → 推栈。顺序在 resumeDriver 内固定,不变量:
+    // 注入完成后栈深 = 挂起时栈深 + 1(AWAIT 挂起前已 pop 句柄)。
+    if (hasInjection) {
+      const v = this.injectHostValue(injected);
+      this.valueStack.push(v);
+    }
+    this.paused = false;
     let ret;
     // 与 callCompiled 同款:续跑期也有 driver 入口快照(二次暂停时 pausedDriverEntry
     // 仍指向它),panic 时 unwindTo 走同一份实现。
@@ -551,14 +605,18 @@ export class VMInterp extends Interp {
     try {
       ret = this.execLoop(this.driverBase);
     } catch (e) {
-      // 恢复期 panic:先 unwindTo(base) 把状态展开干净,再如实上报异常;spike 不把
-      // 异常泄漏给调用方,让探针按帧深分组统计。这是**预期失败面**,不是实现缺陷。
+      // 恢复期 panic:先 unwindTo(base) 把状态展开干净,再如实上报异常。
+      // 两条消费面的口径不同(同一份实现,不是双路径):
+      //   · resumePause(探针面,ADR-027 §7.6.1):吞进 error 字段,让探针按帧深分组统计;
+      //   · resumeWith(宿主桥,ADR-030 §6.5):**上抛**——引擎抛、驱动不捕获不改写,
+      //     否则 M4020/M4022 会变成静默 exit 0(实测过的假绿形态)。
       this.unwindTo(base, e);
+      if (rethrow) throw e;
       return { value: undefined, exitCode: 0, paused: false, resumed: false, error: e };
     } finally {
       this.driverEntryStack.pop();
     }
-    if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true, resumed: false };
+    if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true, resumed: false, reason: this.pauseReason };
     let code = 0;
     const sig = this.check.entry.items.get('main')?.sig;
     const retTy = sig?.ret?.k === 'future' ? sig.ret.el : sig?.ret; // v1.20.0(R1):载荷类型
@@ -566,6 +624,102 @@ export class VMInterp extends Interp {
       code = Number((BigInt(ret.v) % 256n + 256n) % 256n);
     }
     return { value: ret, exitCode: code, paused: false, resumed: true };
+  }
+
+  // ── v1.21 宿主分派(plan §17.2 / ADR-030 §5.6 / §6.3 / §6.4)──────────────────
+  // 一次 host fn 调用 = 一次宿主函数调用(**恰好一次**,§17.5 #4 的计数判据锚在这里)。
+  // 三个失败面都在**派发之前或之内** fail-closed,不把 undefined 当值推栈(plan H3)。
+  hostDispatch(name, argVals, span, hr) {
+    // ① 单挂起点(§5.6):**派发之前**判定。第二个宿主调用不得先调宿主再报错——
+    //    否则宿主已收到请求、语言层把结果丢掉 = 副作用泄漏且无法撤销。
+    //    判据:拒绝时宿主侧对第二个端口的计数 = **0**(不排队、不并发、不静默覆盖)。
+    if (this.hostPending) {
+      throw new Panic('M4023',
+        `同一时刻只能有一个未决宿主请求:端口 ${name} 在 ${this.hostPending.name} 的 future 未决期间被调用(v1 单挂起点;先 await 前一个再调用下一个)`,
+        span);
+    }
+    // ② 端口查找**在调用点**(plan §17.2 R6:装载在驱动、查找在调用点——否则 M4019
+    //    没有 span 与 Ming 调用栈,与有 span 的 M4022 诊断质量不一致)。
+    // W3(审查):**必须用 own property 判定** —— 直接下标会沿原型链命中
+    // Object.prototype.toString/constructor 等,把"宿主没提供这个端口"变成
+    // "调到了 JS 内置方法"并接受其返回值 = 信任边界 fail-open(§6.3 的 M4019 判据失效)。
+    // 与驱动侧 bin/ming.js 的 hasOwnProperty 口径对齐。
+    const fn = (this.hostPorts && Object.prototype.hasOwnProperty.call(this.hostPorts, name))
+      ? this.hostPorts[name] : undefined;
+    if (typeof fn !== 'function') {
+      throw new Panic('M4019',
+        `宿主未提供端口 ${name}:--host 模块未导出该函数(宿主端口必须在宿主侧实现)`, span);
+    }
+    // ③ 出向编组(§6.4:整型通道原样 / f64·bool·str 零转换 / Json 深拷贝)
+    const args = argVals.map((v) => hostArgToJs(v));
+    let r;
+    try {
+      r = fn(args);
+    } catch (e) {
+      // 宿主同步抛错 = 违约(§6.3 throw 行)
+      throw new Panic('M4022',
+        `宿主端口 ${name} 违反宿主协议:throw ${e?.message ?? String(e)}(宿主实现必须在 --host 模块内按协议返回值)`, span);
+    }
+    const reqId = ++this.hostReqSeq;
+    // ④ 就绪判定(§6.2):thenable 与否。**不**内省 Promise 的已决状态(不可移植,
+    //    会同时破零依赖与确定性);`Promise.resolve(x)` 与直接返回 x 输出逐字一致,
+    //    差异只有多一次挂起/恢复。
+    if (r !== null && typeof r === 'object' && typeof r.then === 'function') {
+      const h = {
+        t: 'hostfuture', name, reqId, args, promise: r,
+        kind: hr?.kind ?? 'int', spec: hr?.spec ?? null, span,
+        settled: false, value: null,
+      };
+      this.hostPending = h;
+      this.pendingPromise = r;
+      return h;
+    }
+    return this.hostReadyValue(r, name, span, hr);
+  }
+
+  // 就绪值:入向编组 + **两层归一**(R4 / §5.5,顺序固定 —— 顺序颠倒会让窄型检查
+  // 看到错误的位宽:① V.int 表示归一 ② normBindValue 窄型归一,越界 M4002)。
+  hostReadyValue(r, name, span, hr) {
+    const m = hostResultToMing(r, hr?.kind ?? 'int', hr?.decl ?? null);
+    if (!m.ok) {
+      // W1(审查):宽度/符号越界与窄型归一**同码同量纲**(M4002),不混进 M4022 ——
+      // M4022 是"载体/协议不符"(宿主 bug),M4002 是"值超出声明范围"(数据问题),
+      // 责任方不同,合并会让用户按错方向排查。
+      if (m.rangeFail) {
+        throw new Panic('M4002',
+          `整数溢出:${m.raw} 超出 i${m.bits}${m.signed ? '' : 'u'} 范围(宿主端口返回)`, span);
+      }
+      throw new Panic('M4022',
+        `宿主端口 ${name} 违反宿主协议:${m.reason}(宿主实现必须在 --host 模块内按协议返回值)`, span);
+    }
+    return hr?.spec ? normBindValue(m.v, hr.spec, span) : m.v;
+  }
+
+  // 注入(§5.1 步骤 1–4):把宿主解析值落成 Ming 值并清未决态。
+  injectHostValue(value) {
+    const h = this.hostPending;
+    if (!h) throw new Panic('M4001', '内部错误:恢复注入时缺少未决宿主句柄');
+    // ① 表示归一(JS number/BigInt → V.int)② 窄型归一(越界 → M4002,span = await 表达式)
+    const v = this.hostReadyValue(value, h.name, h.span, { kind: h.kind, spec: h.spec });
+    // 同一句柄二次 await:记下已决值(不再挂起、不再注入 —— 注入口只服务第一次)
+    h.settled = true;
+    h.value = v;
+    this.hostPending = null;
+    this.pauseReason = null;
+    this.pendingPromise = null;
+    return v;
+  }
+
+  // 挂起记录(单一实现:探针暂停与宿主挂起共用,ADR-028 §5 R4/X2 的四件簿记)。
+  suspendHere(baseFrame) {
+    this.paused = true;
+    this.driverBase = baseFrame;   // R4:恢复侧据此续跑
+    // X7:记录暂停时 driver 栈深(含当前 driver)——1 = 单层(承诺面,可恢复);
+    // >1 = 嵌套(§3.3 B1/B3 禁区,resumePause 拒绝恢复)。
+    this.pausedDriverDepth = this.driverBaseStack.length;
+    // X2:记录暂停 driver 的入口展开基准(栈顶 = 本 driver 的 callCompiled 入口
+    // 快照,或 resumePause 续跑时压入的同款快照)。
+    this.pausedDriverEntry = this.driverEntryStack[this.driverEntryStack.length - 1] ?? null;
   }
 
   runTests(filter = null) {
@@ -577,7 +731,7 @@ export class VMInterp extends Interp {
       if (filter && !testName.includes(filter)) continue;
       // v0.60(#54 一半):资源门禁旗标透传到测试子实例——此前只传 maxSteps,
       // `ming test --max-alloc/--max-ms/--no-wasm` 对 test 块不生效。
-      const sub = new VMInterp(this.check, { out: this.out, errOut: this.errOut, capture: true, stdin: this.stdin, noWasm: this.noWasm, maxSteps: this.maxSteps, maxAlloc: this.maxAlloc, maxMs: this.maxMs });
+      const sub = new VMInterp(this.check, { out: this.out, errOut: this.errOut, capture: true, stdin: this.stdin, noWasm: this.noWasm, maxSteps: this.maxSteps, maxAlloc: this.maxAlloc, maxMs: this.maxMs, hostPorts: this.hostPorts, maxHostSuspends: this.maxHostSuspends });
       const r = { name: testName, ok: false, output: '', error: null, span: entry.decl.span };
       try {
         const idx = sub.compiled.fnIndexOfGet ? sub.compiled.fnIndexOfGet(entry) : sub.indexOfEntry(entry);
@@ -821,6 +975,13 @@ export class VMInterp extends Interp {
       // 字段)。不进则一次 panic 展开后计数永久泄漏 → 后续程序被**假 M4018** 打死
       //(fail-closed 变 fail-spurious)。
       asyncFrames: this.asyncFrames,
+      // v1.21(plan R9 / ADR-030 §5.4):挂起态是一种**合法状态**,不是错误状态 ——
+      // 恢复期 panic 的展开基准必须把宿主簿记一起回滚(未决句柄/挂起原因/待 await 的
+      // promise),否则展开后 hostPending 泄漏 → 后续每次宿主调用都假 M4023。
+      // hostSuspendCount **不**回滚:它是累计量(H2 量纲),回滚等于放宽活锁护栏。
+      hostPending: this.hostPending,
+      pauseReason: this.pauseReason,
+      pendingPromise: this.pendingPromise,
     };
   }
 
@@ -851,6 +1012,10 @@ export class VMInterp extends Interp {
     // v1.20.0(R2 / ADR-029 §5.3):退出路径③ panic 展开 / 蹦床化整体弹帧——async 帧计数
     // 复位到 driver 入口快照(与 frames/depth/callStack 同一份 base 语义)。
     this.asyncFrames = base.asyncFrames;
+    // v1.21(plan R9 / ADR-030 §5.4):宿主簿记随展开复位(见 unwindBase 注)。
+    this.hostPending = base.hostPending ?? null;
+    this.pauseReason = base.pauseReason ?? null;
+    this.pendingPromise = base.pendingPromise ?? null;
     // ④ 异常展开:drain 本 driver(及更深)未退出的 scoped 块,吞掉子任务错误
     while ((this.syncScopeStack?.length ?? 0) > base.scopeBase) {
       try { this.exitSyncScope(true, null); } catch { break; }
@@ -1043,14 +1208,7 @@ export class VMInterp extends Interp {
       if (this.paused) return PROBE_PAUSE;
       if (this.pauseArmed && this.steps >= this.pauseAtStep) {
         this.pauseArmed = false;   // 单次触发;恢复后不再重复命中
-        this.paused = true;
-        this.driverBase = baseFrame;   // R4:恢复侧据此续跑
-        // X7:记录暂停时 driver 栈深(含当前 driver)——1 = 单层(承诺面,可恢复);
-        // >1 = 嵌套(§3.3 B1/B3 禁区,resumePause 拒绝恢复)。
-        this.pausedDriverDepth = this.driverBaseStack.length;
-        // X2:记录暂停 driver 的入口展开基准(栈顶 = 本 driver 的 callCompiled 入口
-        // 快照,或 resumePause 续跑时压入的同款快照)。
-        this.pausedDriverEntry = this.driverEntryStack[this.driverEntryStack.length - 1] ?? null;
+        this.suspendHere(baseFrame); // R4/X7/X2 四件簿记(与宿主挂起共用同一份实现)
         return PROBE_PAUSE;
       }
       if (++this.steps > this.maxSteps) {
@@ -1170,6 +1328,46 @@ export class VMInterp extends Interp {
           const val = stack.pop(), idx = stack.pop(), base = stack.pop();
           this.setIndexValue(base, idx, deepCopy(val), this.spanOf(frame, ins));
           break;
+        }
+        case OP.HOSTCALL: {
+          // v1.21(plan §17.2 / ADR-030 §6):宿主端口调用点。
+          // a = 端口名池下标, b = argc, c = 返回编组规格池下标+1(0 = 无规格)。
+          // 不 CALL 桩体(桩体是"引擎未接宿主驱动"的 fail-closed 兜底,真挂起走这里)。
+          const argc = ins[2];
+          const name = pool[ins[1]].v;
+          const hr = ins[3] ? resolvedPool[ins[3] - 1]?.v ?? null : null;
+          const args = argc ? stack.splice(stack.length - argc, argc) : [];
+          stack.push(this.hostDispatch(name, args, this.spanOf(frame, ins), hr));
+          break;
+        }
+        case OP.AWAIT: {
+          // v1.21(plan §17.1.4 / ADR-030 §5.1):真挂起点。取指语义已让 `frame.ip`
+          // 越过本指令(`code[frame.ip++]`),所以挂起时**不改 ip**、帧原样保留,
+          // 恢复只推值 —— 零重放(§5.2)。
+          const h = stack.pop();
+          // 非未决句柄 = 已就绪(v1.20 的 await 恒等语义:用户 async fn 的 future
+          // 运行期就是载荷值;宿主同步返回的值同形)→ 原样推回。
+          if (!h || h.t !== 'hostfuture') { stack.push(h); break; }
+          if (h.settled) { stack.push(h.value); break; } // 同一句柄二次 await
+          const span = this.spanOf(frame, ins);
+          h.span = span; // M4002/M4022 的报错位置 = await 表达式(§5.5)
+          // R8 / H2:累计挂起次数上限(活锁护栏)。上限可注入(测试面,非用户旗标)。
+          if (++this.hostSuspendCount > this.maxHostSuspends) {
+            throw new Panic('M4020',
+              `挂起次数超过上限(>${this.maxHostSuspends}):宿主端口未解析 future;请检查宿主实现是否总会 resolve`,
+              span);
+          }
+          // R2 挂起原因:kind 是判别位(驱动读它分流),fn 供驱动定位端口,reqId 供
+          // §5.3 的计数断言,args 是**已编组**的实参(供诊断)。span/stack 是诊断面
+          // 附加字段(驱动在 fallback 派发/兜底 M4019 时透传 span 与 Ming 调用栈,
+          // 与引擎自己发射的 M4022 保持同一诊断质量)。
+          this.pauseReason = {
+            kind: 'host-await', fn: h.name, reqId: h.reqId, args: h.args,
+            span, stack: this.callStack.slice(),
+          };
+          this.pendingPromise = h.promise;
+          this.suspendHere(baseFrame);
+          return PROBE_PAUSE;
         }
         case OP.CALL: {
           const argc = ins[1];

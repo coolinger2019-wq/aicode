@@ -111,6 +111,7 @@ class Writer {
       case 'TraitDecl': return this.traitDecl(it);
       case 'ImplDecl': return this.implDecl(it);
       case 'ExternFnDecl': return this.externFn(it);
+      case 'HostFnDecl': return this.hostFn(it);
       default: return;
     }
   }
@@ -177,6 +178,45 @@ class Writer {
     const params = it.params.map(p => `${p.name}: ${typeAst(p.type)}`).join(', ');
     const ret = it.ret ? ' -> ' + typeAst(it.ret) : '';
     this.line(`extern${lib} fn ${it.name}(${params})${ret};`, it.span.line);
+  }
+
+  // host fn(v1.21,plan §17.2/§17.4 W2-B / ADR-030 §4.1):宿主端口声明。
+  // **P1 数据丢失修复**:修复前 item() 的顶层 switch 没有 HostFnDecl 分支 →
+  // `host fn tick(n: i64) -> i64;` **整行被丢弃**且 `--write` 落盘(exit 0),与
+  // v0.42 extern fn(P1 删声明)、v0.56 #36(删契约)、v0.74 asm 块(删块)、
+  // v1.20 async(静默丢修饰符)同族。纪律照抄那四次:**有任何不可无损表达的形态就
+  // fail-closed(FmtError → exit 1,不落盘),绝不静默删**。
+  // 形态(与 parser.parseHostFn 的输入面严格互逆):`host fn 名(名: T, ...) -> T;`
+  // —— 无体、以 `;` 结束。
+  hostFn(it) {
+    // 下面是"解析器当前不会产出、但一旦产出就必须报错"的守卫:任何一项被静默丢弃
+    // 都会改变语义(数据丢失同族),故一律具名失败而不是跳过。
+    //   pub      → parser 已 M2002 拒绝(宿主端口不是模块导出项);
+    //   泛型/约束 → parseHostFn 恒置空(tparams/bounds 存在即未知形态);
+    //   mut/self  → 端口是值进值出的边界,param.mut 无对应语法;
+    //   非 host 效果 → host fn 自身不写效果声明(parseHostFn 已拒绝 `with`),
+    //                 若 AST 里出现别的效果名,说明有 fmt 不认识的语义。
+    if (it.pub) throw new FmtError('fmt 不能保真渲染 pub host fn(pub 不是宿主端口的合法修饰符;parser 已拒绝该形态)', it.span);
+    if (it.tparams?.length || it.bounds?.length) {
+      throw new FmtError(`fmt 不支持带类型参数的 host fn "${it.name}"(parser 不产出该形态)`, it.span);
+    }
+    for (const e of it.effects ?? []) {
+      if (e?.name !== 'host') {
+        throw new FmtError(`fmt 不支持 host fn "${it.name}" 上出现的效果 "${e?.name}"(host fn 只隐含 host 效果)`, it.span);
+      }
+    }
+    for (const p of it.params) {
+      if (p.self || p.mut) {
+        throw new FmtError(`fmt 不支持 host fn "${it.name}" 的 self/mut 参数(宿主端口参数是值进值出,无该形态)`, p.span ?? it.span);
+      }
+    }
+    const params = it.params.map(p => `${p.name}: ${typeAst(p.type)}`).join(', ');
+    const ret = it.ret ? ' -> ' + typeAst(it.ret) : '';
+    // 契约子句:parseHostFn 照常解析进 AST(拒绝点在 checker 的 M3043,不在 fmt),
+    // 故这里经 contractSuffix 原样回显 —— 与 extern fn/普通 fn 同一实现,不各自处理
+    // "解析失败"形态(ADR-030 §4.5 的落点分工)。
+    const ctr = contractSuffix(it);
+    this.line(`host fn ${it.name}(${params})${ret}${ctr};`, it.span.line);
   }
 
   traitDecl(it) {

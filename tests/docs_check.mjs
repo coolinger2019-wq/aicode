@@ -148,7 +148,7 @@ function checkToolCount() {
 }
 
 // ---------- 4. 能力矩阵计数 ----------
-const CAP_EXPECT = { ok: 42, partial: 13, missing: 3 }; // 来源:2026-11-19 架构师复核(capabilities 尾注 2026-11-18 复算同口径)+ v1.2 契约桥行(🟡,56 行口径)+ v1.9 参数化效果行(🟡,ADR-021)+ v1.20 async 行(🟡,ADR-029;矩阵行变更必须同步此处)
+const CAP_EXPECT = { ok: 42, partial: 14, missing: 3 }; // 来源:2026-11-19 架构师复核(capabilities 尾注 2026-11-18 复算同口径)+ v1.2 契约桥行(🟡,56 行口径)+ v1.9 参数化效果行(🟡,ADR-021)+ v1.20 async 行(🟡,ADR-029)+ v1.21 宿主 Future 桥行(🟡,ADR-030;矩阵行变更必须同步此处)
 
 function checkCapabilityCounts() {
   console.log(`[4] 能力矩阵判定列计数(docs/capabilities.md == ${CAP_EXPECT.ok}✅ ${CAP_EXPECT.partial}🟡 ${CAP_EXPECT.missing}❌)`);

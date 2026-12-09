@@ -308,6 +308,8 @@ export class Parser {
         if (t.kind === 'kw' && ['fn', 'struct', 'enum', 'use', 'test', 'pub'].includes(t.val)) return;
         // v1.20.0:顶层 `async fn` 也是顶层项起点(条件同语句层:仅后随 fn 时停机)
         if (t.kind === 'kw' && t.val === 'async' && this.peek(1).kind === 'kw' && this.peek(1).val === 'fn') return;
+        // v1.21:顶层 `host fn` 同为顶层项起点(`host` 是上下文形态 id,回看条件同 async)
+        if (t.kind === 'id' && t.val === 'host' && this.peek(1).kind === 'kw' && this.peek(1).val === 'fn') return;
         if (t.kind === 'op' && t.val === '}') return;
         if (t.kind === 'op' && t.val === ';') { this.next(); return; }
         this.next();
@@ -371,7 +373,7 @@ export class Parser {
 
   parseItem() {
     let pub = false;
-    if (this.atKw('pub')) { this.next(); pub = true; if (!this.atKw('fn', ) && !this.atKw('struct') && !this.atKw('enum') && !this.atKw('const') && !this.atKw('async')) {
+    if (this.atKw('pub')) { this.next(); pub = true; if (!this.atKw('fn', ) && !this.atKw('struct') && !this.atKw('enum') && !this.atKw('const') && !this.atKw('async') && !this.atHostFnStart()) {
       this.bail('M2002', `"pub" 之后必须是 fn/struct/enum/const`, this.cur().span);
     } }
     // v1.20.0(plan §16.3,ADR-027 §7.2):async 修饰符在 fn **之前**(与 Rust 的 `async fn`
@@ -384,6 +386,7 @@ export class Parser {
         'async 只修饰函数:async fn name(...) -> T with async { ... }。');
       return this.parseFn(pub, false, aTok);
     }
+    if (this.atHostFnStart()) return this.parseHostFn(pub);
     if (this.atKw('fn')) return this.parseFn(pub);
     if (this.atKw('extern')) return this.parseExternFn();
     if (this.atKw('struct')) return this.parseStruct(pub);
@@ -420,6 +423,102 @@ export class Parser {
     if (this.atOp('->')) { this.next(); ret = this.parseType(); }
     this.expectOp(';', 'extern fn 声明以 ";" 结束');
     return { nt: 'ExternFnDecl', name: nameTok.val, lib, params, ret, effects: [{ name: 'ffi', span: start }], tparams: [], bounds: [], span: this.spanFrom(start) };
+  }
+
+  // v1.21(plan §17.3,ADR-030):`host fn` 的**上下文形态**判定——`host` 不是硬关键字。
+  // 取证(2026-12-09,`git grep -nE "\bhost\b" -- "*.ming"`):19 行命中,其中 tools/xnsni.ming
+  // (`let mut host = hostport;`)与 tools/xnopen.ming 把 `host` 用作**局部变量名**——升硬
+  // 关键字会让这两个工具从"check 零诊断"变成语法错误(45 文件 check 逐字门禁直接破),
+  // 故 `host` 保持 id token,只在「紧接 `fn`」这一形态下按声明前缀解释(与 async 在
+  // recover 里的"后随 fn 才算起点"同款回看;差异理由:async 语料零占用可硬升,host 有占用)。
+  // `with host` 不需要第二套解析:效果位本来就收 id token(parseFn 的 expectId('效果名'),
+  // 仅 unsafe/async 是关键字特例),`host` 作为 id 直接进效果名。
+  atHostFnStart() {
+    const t = this.cur();
+    return t.kind === 'id' && t.val === 'host' && this.peek(1).kind === 'kw' && this.peek(1).val === 'fn';
+  }
+
+  // host fn 名(参数) -> T;——宿主端口声明(v1.21,plan §17.2/§17.3,D1)。
+  // **与 extern fn 并列而不复用**(plan §17.1.1):extern 是 C-FFI 专属("符号在 C 侧",
+  // tree/VM 给 M4001,C 后端 dlsym);host fn 的语义是"实现由宿主提供"(--host 模块导出),
+  // 引擎矩阵完全不同(VM 真挂起 / tree 具名 M4021 / wasm 具名回落 / cc 具名拒绝)。
+  // 语法位:与 fn / extern fn 同级的顶层项,`host` 在 `fn` 之前,**无体、以 `;` 结束**。
+  // AST(`nt:'HostFnDecl'`):{ name, params, ret, requires, ensures, effects:[{name:'host'}],
+  //   tparams:[], bounds:[], span }——只带隐含 host 效果(D2);调用类型 `fn(...) -> Future[T]`
+  //   的包装在 checker 侧做(签名面单一事实来源,与 async fn 同口径,D3)。
+  // 契约子句**照常解析进 AST**(不在此处拒绝):拒绝点归 checker 的既有契约码(M3043,D5),
+  // 以便消息点名"宿主端口实现不在 Ming 侧,无法验契约"。
+  parseHostFn(pub) {
+    const hostTok = this.next(); // 上下文关键字 `host`(id token)
+    if (pub) this.fail('M2002', '"pub" 不能修饰 host fn(宿主端口由 --host 模块提供,不是模块导出项)', hostTok.span);
+    this.expectKw('fn');
+    const nameTok = this.expectId('host fn 端口名');
+    this.expectOp('(');
+    const params = [];
+    const seen = new Set();
+    while (!this.atOp(')')) {
+      const pName = this.expectId('参数名');
+      if (seen.has(pName.val)) this.fail('M2006', `重复的参数名 "${pName.val}"`, pName.span);
+      seen.add(pName.val);
+      this.expectOp(':', '参数名');
+      const type = this.parseType();
+      params.push({ name: pName.val, type, mut: false, span: this.spanFrom(pName) });
+      if (this.atOp(',')) { this.next(); continue; }
+      break;
+    }
+    this.expectOp(')');
+    let ret = null;
+    if (this.atOp('->')) { this.next(); ret = this.parseType(); }
+    // D2:host fn **自身**不写效果声明(隐含 host 效果,调用方才须 with host)。写了 →
+    // 具名拒绝并跳过该子句(不消费到 `;` 之外,防"with"回流顶层级联)。
+    if (this.atKw('with')) {
+      const wTok = this.cur();
+      this.fail('M2002', 'host fn 不写效果声明:宿主端口隐含 host 效果(调用方须 with host;宿主端口自身不声明)', wTok.span);
+      while (!this.atOp(';') && !this.atOp('{') && !this.at('eof')) this.next();
+    }
+    // 契约子句(requires/ensures,可重复后者覆盖;else 消息)——与 parseFn 同形,
+    // 只解析不判定(判定见 checker:host 端口声明契约 = M3043)。
+    let requires = null;
+    let ensures = null;
+    while (this.atKw('requires') || this.atKw('ensures')) {
+      const kind = this.cur().val;
+      const cStart = this.next();
+      const expr = this.parseContractExpr();
+      let msg = null;
+      let msgRaw = null;
+      if (this.atKw('else')) {
+        this.next();
+        if (this.at('str')) {
+          const t = this.next();
+          msg = (t.extra && t.extra.parts) ? null : t.val;
+          msgRaw = t.extra?.raw ?? null;
+        } else {
+          this.bail('M2002', '契约 else 后期望字符串字面量', this.cur().span);
+        }
+      }
+      const c = { expr, msg, msgRaw, span: this.spanFrom(cStart) };
+      if (kind === 'requires') requires = c; else ensures = c;
+    }
+    // 无体:D1 明确 host fn 以 `;` 结束。带 `{` 体 → M2002 具名拒绝并**吞掉整个体块**
+    // (手工平衡括号跳过,避免块内 token 回流顶层造成级联诊断——v0.70 级联抑制纪律)。
+    if (this.atOp('{')) {
+      const bTok = this.cur();
+      this.fail('M2002', 'host fn 不能有函数体:宿主端口实现不在 Ming 侧,声明以 ";" 结束(实际遇到 "{")', bTok.span);
+      let depth = 0;
+      do {
+        const t = this.next();
+        if (t.kind === 'eof') break;
+        if (t.kind === 'op' && t.val === '{') depth++;
+        else if (t.kind === 'op' && t.val === '}') depth--;
+      } while (depth > 0);
+      if (this.atOp(';')) this.next();
+    } else {
+      this.expectOp(';', 'host fn 声明以 ";" 结束(宿主端口无函数体)');
+    }
+    return {
+      nt: 'HostFnDecl', name: nameTok.val, params, ret, requires, ensures,
+      effects: [{ name: 'host', span: hostTok.span }], tparams: [], bounds: [], span: this.spanFrom(hostTok),
+    };
   }
 
   parseTrait(pub) {

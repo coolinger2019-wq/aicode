@@ -51,6 +51,13 @@ function itemSignature(it) {
       const eff = names.length ? ` with ${names.join(', ')}` : '';
       return `${it.async ? 'async ' : ''}fn ${it.name}${tps}(${params})${it.ret ? ' -> ' + sigType(it.ret) : ''}${eff}`;
     }
+    // v1.21(plan §17.4 W2-B / ADR-030 §4.1):宿主端口声明进签名面 —— 否则 hover/补全/
+    // 文档符号对它一律"无符号"(与 v1.20 async 位丢失同族的工具面缺口)。
+    // 参数类型经 sigType 逐层下钻(与 fn/struct 同一条实现,不做第二套渲染)。
+    case 'HostFnDecl': {
+      const params = it.params.map(p => `${p.name}: ${sigType(p.type)}`).join(', ');
+      return `host fn ${it.name}(${params})${it.ret ? ' -> ' + sigType(it.ret) : ''}`;
+    }
     case 'StructDecl': return `struct ${it.name} { ${it.fields.map(f => `${f.name}: ${sigType(f.type)}`).join(', ')} }`;
     case 'EnumDecl': return `enum ${it.name} { ${it.variants.map(v => v.name + (v.types.length ? `(${v.types.map(sigType).join(', ')})` : '')).join(', ')} }`;
     case 'ConstDecl': return `const ${it.name}${it.type ? ': ' + sigType(it.type) : ''}`;
@@ -212,6 +219,9 @@ function itemsOf(program) {
     switch (it.nt) {
       case 'FnDecl': put(it.name, 'fn', it, it.pub); break;
       case 'ExternFnDecl': put(it.name, 'fn', it, false); break;
+      // v1.21(ADR-030 §4.1):宿主端口是**可调用项**(`await port(...)`),补全/悬停/
+      // 跳转都要看得到;pub 恒 false(宿主端口不是模块导出项,parser 已拒绝 pub)。
+      case 'HostFnDecl': put(it.name, 'fn', it, false); break;
       case 'StructDecl': put(it.name, 'struct', it, it.pub); break;
       case 'EnumDecl': put(it.name, 'enum', it, it.pub); break;
       case 'ConstDecl': put(it.name, 'const', it, it.pub); break;
@@ -805,6 +815,12 @@ function documentSymbolsFor(file, src) {
         break;
       case 'ExternFnDecl':
         syms.push({ name: it.name, kind: 12, detail: `extern fn ${it.name}`, range: spanToRange(it.span), selectionRange: nameRangeInSrc(src, it.span, it.name) });
+        break;
+      // v1.21(ADR-030 §4.1):文档符号必须反映 `host fn` —— detail 走 itemSignature
+      // (host fn + 逐参数类型),selectionRange 用名字定位(host fn 没有 nameSpan 字段,
+      // 与 extern fn 同款回退)。
+      case 'HostFnDecl':
+        syms.push({ name: it.name, kind: 12, detail: itemSignature(it) ?? `host fn ${it.name}`, range: spanToRange(it.span), selectionRange: nameRangeInSrc(src, it.span, it.name) });
         break;
       case 'StructDecl':
         syms.push({

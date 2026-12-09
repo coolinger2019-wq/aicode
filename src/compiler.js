@@ -70,6 +70,10 @@ export const OP = {
   SYNC_ENTER: 45,  // 进入 scoped 并发块
   SYNC_EXIT: 46,   // 退出 scoped 并发块(自动 join 未完成子任务;子 panic 上抛)
   ASM: 47,         // v0.74(ADR-006):asm 块——仅 C 后端真实执行;VM 执行到即 M4017 具名回落
+  // ---- v1.21(plan §17.1.4 / ADR-030 §5.1):宿主端口 + 真实挂起点 ----
+  HOSTCALL: 48,    // a=端口名池下标, b=argc, c=返回编组规格池下标+1(0=无)
+                   //              → 弹 argc 个实参,调宿主;就绪 push 值,未决 push 未决句柄
+  AWAIT: 49,       //                              → 弹句柄;未决 → 挂起(帧保留,ip 已越过本指令)
 };
 
 // 约定:compileExpr 恰好在栈上留下 1 个值(Ret/Break/Continue 等不产值的语句在 compileStmt 层处理)。
@@ -1082,12 +1086,18 @@ class BytecodeCompiler {
         return;
       }
       case 'Await': {
-        // v1.20.0(plan §16.1.1 / ADR-029 §2.2 + §3.2,R1 运行时擦除):v1 **没有真实挂起
-        // 源**,`Future[T]` 在运行时 ≡ 其载荷值(与 Untrusted[T] 的擦除同先例)。故
-        // `await e` 的运行期动作 = 求值 e 并原样得到其值:**不加 opcode、不发射任何指令**,
-        // 编译结果与同构同步程序里那个表达式逐字节相同 → 无 async 程序的字节码产物
-        // sha256 不受本版影响。
+        // v1.21(plan §17.1.4 / ADR-030 §5.1):`await` 从「恒等」变**真挂起点**。
+        // 操作数求值(push 句柄/值)→ OP.AWAIT 消费它:
+        //   · 已就绪(普通值 / 宿主同步返回的值)→ 原样保留,继续;
+        //   · 未决宿主句柄 → 记录挂起原因 → paused → 返回哨兵(**帧保留,ip 已越过
+        //     本指令**)。
+        // 为什么必须新 opcode 而不是「回退 ip 重执行 CALL」:后者会把 `await port(x)` 的
+        // `port(x)` **再调一次**(重复请求/重复副作用),且「每个挂起点宿主只被调用一次」
+        // 这条判据(§17.5 #4)无法用计数断言验证。ip 越过 + 恢复只推值 = 零重放。
+        // 零回归口径:不含 `await` 的程序**一条 AWAIT 都不发射**(字节码逐字节不变);
+        // 含 `await` 的 v1.20 async 程序多一条 AWAIT,行为恒等(非宿主句柄走原值路径)。
         this.compileExpr(e.expr, st, want);
+        this.emit(st, OP.AWAIT, 0, 0, e.span);
         return;
       }
       case 'Unary': {
@@ -1414,6 +1424,27 @@ class BytecodeCompiler {
   compileCall(e, st, want) {
     const callee = e.callee;
 
+    // v1.21(plan §17.2 / ADR-030 §6):宿主端口调用 —— 编译成 HOSTCALL(不 CALL 桩体)。
+    // 声明位判定(entry.host,由 checker 的 HostFnDecl 分支登记),与调用图无关:
+    // 同一份源码在任何引擎上的资格只由源码决定(ADR-030 §7.2)。
+    const hostEntry = this.resolveHostPortEntry(callee, st);
+    if (hostEntry) {
+      for (const a of e.args) this.compileExpr(a, st);
+      // 返回编组规格:载荷类型(host fn 的 sig.ret 是 Future[T],asyncRet 是非枚举载荷)。
+      // kind 决定入向编组分支;spec 决定第二层窄型归一(normBindValue)。
+      const retTy = hostEntry.sig?.asyncRet
+        ?? (hostEntry.sig?.ret?.k === 'future' ? hostEntry.sig.ret.el : hostEntry.sig?.ret);
+      // W1(审查):int 载荷必须带**声明宽度/符号** —— declaredSpecOfTy 对 bits=64 返回 null
+      // (那是"无需重标"的一般口径),若只传 kind,引擎无从校验 64 位的宽度/符号。
+      const hr = { kind: retTy?.k ?? 'int', spec: declaredSpecOfTy(retTy) };
+      if (retTy?.k === 'int' && typeof retTy.bits === 'number') {
+        hr.decl = { bits: retTy.bits, signed: !!retTy.signed };
+      }
+      this.emit(st, OP.HOSTCALL, this.pstr(hostEntry.decl.name), e.args.length, e.span,
+        this.poolAdd({ __tag: 'hostret', v: hr }) + 1);
+      return;
+    }
+
     // 裸 prelude 变体构造:Some(x) / Ok(v) / Err(e)
     // v0.59-B4/MINOR7:本地名字(变量/本地函数)优先于 prelude 构造器——checker/tree
     // 均按"本地声明 > prelude"解析;此前该特例无条件生效,`fn Some(x)`/`let Some = ...`
@@ -1498,6 +1529,24 @@ class BytecodeCompiler {
       }
     }
     return v;
+  }
+
+  // v1.21(ADR-030 §4.1/§7.2):宿主端口调用的静态识别。判据 = 模块项 fn 且
+  // checker 登记 `host === true`(**声明位**,不是"是否被调用")。本地名遮蔽
+  // (变量/形参/本地 fn)优先于模块项 —— 与 compileNamedValue / tryCtorSpec 同口径。
+  // 只认两种形态:裸名 port(...)、导入模块成员 mod.port(...)(跨模块端口)。
+  resolveHostPortEntry(callee, st) {
+    if (callee.nt === 'Ident') {
+      if (this.resolveLocalName(st, callee.name)) return null;
+      const ent = st.mod.items.get(callee.name);
+      return ent?.kind === 'fn' && ent.host === true ? ent : null;
+    }
+    if (callee.nt === 'Field' && callee.base.nt === 'Ident' && !this.resolveLocalName(st, callee.base.name)) {
+      const imp = st.mod.imports.get(callee.base.name);
+      const mEntry = imp?.local?.items?.get(callee.name);
+      return mEntry?.kind === 'fn' && mEntry.host === true ? mEntry : null;
+    }
+    return null;
   }
 
   // 识别 枚举.变体(含三段路径)作为构造器调用

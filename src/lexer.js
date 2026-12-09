@@ -18,6 +18,17 @@ export const KEYWORDS = new Set([
   'async', 'await',
 ]);
 
+// v1.21(plan §17.2/§17.3,ADR-030 宿主 Future 桥):`host` **故意不进 KEYWORDS**——它是
+// 上下文形态,不是硬关键字。取证(2026-12-09,`git grep -nE "\bhost\b" -- "*.ming"`):
+// 19 行命中,其中 tools/xnsni.ming 与 tools/xnopen.ming 把 `host` 用作局部变量名
+//(`let mut host = hostport;` / `host = hp.get(0).unwrap_or("")`),升硬关键字会把这两个
+// 工具从"check 零诊断"变成语法错误(45 文件 check 逐字门禁直接破)。故:
+//   · 声明形态 `host fn` —— parser 侧回看(parser.atHostFnStart:仅「id 'host' + kw 'fn'」
+//     才按声明前缀解释,见 parseHostFn);
+//   · 效果名 `with host` —— 效果位本来就收 id token(parser.parseFn 的 expectId('效果名'),
+//     只有 unsafe/async 是关键字特例),`host` 作为 id 直接进效果名,零额外解析。
+// 对照:async/await 语料零占用,故 v1.20 直接升硬关键字。
+
 // 保留字:v0.2 不使用,但禁止作为标识符,避免 AI 生成与未来版本冲突的代码。
 export const RESERVED = new Set([
   'super', 'static', 'where',
