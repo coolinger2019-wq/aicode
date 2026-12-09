@@ -35458,7 +35458,8 @@ secBegin('124');
   //     服务供含按钮/列表的页面,先断言 HTTP 200 + 选择器锚点,再以 3 步 plan
   //     (goto {{BASE}}/x.html · click #go · extract #list text)+ --serve 跑真驱动:
   //     exit 0、stdout JSON ok:true、stepCount 3、提取文本含 alpha/beta(点击副作用可见)。
-  //     无 Chromium 时 v124.9 判过且检查名标注 skipped: no browser(不伪绿也不假红)。
+  //     无 Chromium 时 v124.9 判过且检查名标注 skipped: no browser;Node < 22(无全局
+  //     WebSocket,CDP 驱动硬要求)时同样具名 skipped —— 两处都不伪绿也不假红。
   const dir124 = path.join(TMP, 'v124');
   fs.mkdirSync(dir124, { recursive: true });
   const p124 = (n) => path.join(dir124, n);
@@ -35605,8 +35606,17 @@ const csv124 = 'id,note,qty\r\n1,"a,b",10\r\n2,"say ""hi""",20\r\n3,"line1\nline
   //      提取文本含 alpha+beta(点击确实追加了列表项)。无 Chromium → 判过并标注 skipped。 ----
   let browser124 = null;
   try { browser124 = (await import('../examples/browser_auto_lib/browser.mjs')).findBrowser('chrome'); } catch { browser124 = null; }
+  // v1.21.1(CI 矩阵修复):CDP 驱动要求 **Node >= 22**(全局 WebSocket / fetch,见
+  // examples/browser_auto_lib/cdp.mjs 的前置检查)。CI 矩阵含 node 18/20,而 GitHub runner
+  // **预装 Chrome**,原来的守卫只判"有没有浏览器" → 在 18/20 上走真跑分支并因缺 WebSocket
+  // 硬失败(实测 CI #181/#182:611 通过 / 1 失败,唯一红点就是本项),导致连续两版 CI 红灯。
+  // 纪律:环境前提不成立 → **具名跳过**(与"无浏览器"/"无编译器"先例同款),既不伪绿也不假红。
+  const hasGlobalWs124 = typeof globalThis.WebSocket === 'function';
   if (!browser124) {
     check('v124.9:browser_auto_cdp 冒烟(skipped: no browser)', true, '');
+  } else if (!hasGlobalWs124) {
+    check('v124.9:browser_auto_cdp 冒烟(skipped: node < 22,无全局 WebSocket)', true,
+      `skip: ${process.version} 无全局 WebSocket —— CDP 驱动要求 Node >= 22(CI 矩阵含 18/20);驱动自身已诚实报错,此处按"环境前提不成立"跳过`);
   } else {
     const driver124 = path.join(ROOT, 'examples', 'browser_auto_cdp.mjs');
     const r124 = spawnT(process.execPath, [
