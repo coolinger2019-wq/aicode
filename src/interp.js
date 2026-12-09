@@ -1399,9 +1399,22 @@ class ContSig { }
 // 消息逐字来自 plan §16.2 —— 两引擎共用本常量(tree 直接用/VM import),单一事实来源。
 export const ASYNC_FRAME_LIMIT = 64;
 export const M4018_MSG = '协程数量超过上限(>64):活跃 async 帧过多;请减少嵌套 await 或改用循环';
-// v1.21(plan §17.2 / ADR-030 §7.1):tree 腿对含 `host fn` 程序的具名拒绝文本。
-// 单一事实来源:runMain 抛 Panic 与 runTests 的具名失败行共用同一串(不得各写一份)。
-export const M4021_MSG = '宿主端口需要真正的挂起/恢复:tree 引擎无法让出;请用 VM 引擎';
+// v1.22(plan §18.4 / §18.3):tree 腿的 M4021 文本 —— 判据从 v1.21 的**声明位**
+// (程序里有 `host fn` 就拒绝)窄化为**真正的挂起点**(端口实际返回未决 Promise)。
+// 单一事实来源:引擎抛 Panic 用本函数(不得在调用点各写一份)。文本逐字按 plan §18.4
+// (两段用句中中文分号连接成**单行** —— 与其它 M4 消息同形态,不插入换行):
+//   宿主端口 <名> 返回了未决 Promise:tree 引擎无法让出(求值现场在 JS 调用栈上);
+//   请让该端口在宿主侧同步返回,或改用 VM 引擎(去掉 --tree)
+// 码号不变(同一族:本引擎不能挂起);旧文本「宿主端口需要真正的挂起/恢复:tree 引擎
+// 无法让出;请用 VM 引擎」描述的是已废弃的声明位判据。
+export function M4021_MSG_TREE(name) {
+  // v1.22.1(独立审查 MINOR-1):判据是 **thenable**,不是"未决"。
+  // `Promise.resolve(42)` / `Promise.reject(...)` / 以及"返回未决 Promise 但从不 await"
+  // 都会触发本码(实测),而旧文本一律称"未决 Promise" = **对已决对象说假话**。
+  // 且 tree 拒绝的真正理由是"**无法同步取值**"(Promise 在 tree 里无法表示为 Ming 值),
+  // 与对象是否已决无关 —— 文本按此改写。
+  return `宿主端口 ${name} 返回了 Promise(thenable):tree 引擎无法同步取值(求值现场在 JS 调用栈上);请让该端口在宿主侧直接返回结果,或改用 VM 引擎(去掉 --tree)`;
+}
 
 // ===================== 解释器 =====================
 
@@ -1432,6 +1445,11 @@ export class Interp {
     this.stdinPos = 0;
     this.stdinLoaded = false;
     this.maxSteps = opts.maxSteps ?? Infinity;
+    // v1.22(plan §18.4 / ADR-030 §6.3 实施注):宿主端口表 name → (args) => 值|Promise。
+    // 装载在驱动(bin/ming.js --host),**查找在调用点**(见 callHostPortTree ②:否则
+    // M4019 没有 span 与 Ming 调用栈,与有 span 的 M4022 诊断质量不一致)。与 VM 腿
+    // 同落点(vm.js 构造器同形);不带 --host 时为 null = 每个端口调用都 M4019。
+    this.hostPorts = opts.hostPorts ?? null;
     // v0.69(审查 MAJOR-1):eval 嵌套深度跨层累积——内层 Interp 构造时从 host 传入
     // (每层 eval 是新 Interp 实例,实例字段无法跨层累积;不传则 0)。守卫使 M4005 触发
     // 深度确定性化(64 层,与机器栈大小无关;RangeError 兜底见 BUILTIN_IMPLS.eval)。
@@ -1500,33 +1518,118 @@ export class Interp {
     return need;
   }
 
-  // 宿主端口声明表(**声明位**判定,与调用图无关;ADR-030 §7.2)。
-  hostPortDecls() {
-    const out = [];
-    for (const mod of this.check?.modules ?? []) {
-      for (const [name, entry] of mod.items ?? []) {
-        if (entry?.kind === 'fn' && entry.host === true) out.push({ name, span: entry.decl?.span ?? null });
-      }
-    }
-    return out;
+  // v1.21 的 `rejectHostPortsOnTree()`(声明位 blanket 拒绝)与它的辅助读面
+  // `hostPortDecls()` 均已于 v1.22 **删除**:判据从「程序声明了 host fn」(静态位)
+  // 窄化为「端口实际返回 thenable」(动态挂起点,plan §18.3/§18.4)。tree 现在**真实执行**
+  // 同步宿主程序,能力边界只在真的无法同步取值时具名暴露 —— 见 importedHostPortEntry /
+  // callHostPortTree。**不要因"M4021 仍存在"而把 blanket 拒绝加回来**:那会让同步宿主程序
+  // 无法在 tree 上运行/差分,与 plan §18.1 第一步的目的相反。
+  // v1.22.1(独立审查 MINOR-5):`hostPortDecls()` 当时被注释称为"wasm/C 资格与驱动
+  // 诊断的判据源",实则**零调用方**(wasm/C 用 `compiled.functions[].entry.host`)
+  // —— 误导性死代码,已随之删除。
+
+  // v1.22(plan §18.4 / ADR-030 §6.3):宿主端口调用的**静态识别**(导入模块成员形态),
+  // 与 VM 编译器 `Compiler#resolveHostPortEntry`(src/compiler.js)"逐条同口径"。
+  // VM 只支持两种调用形态,树腿**不多不少**覆盖这两种:
+  //   ① 裸名 `port(...)`:**本地名遮蔽优先**(变量/形参/本地 fn),否则本模块项 fn 且
+  //      host=true —— 在 evalCall 的 Ident 分支内联判定(那里已持有 env.mod.items.get
+  //      的结果,不重复查表,热路径零额外开销);
+  //   ② 导入模块成员 `mod.port(...)`:基名未被本地名遮蔽时,查 imports 的 local 模块项
+  //      —— 本方法。
+  // 多支持(如任意表达式值)= 造双引擎分歧(VM 该路径走 CALL 撞合成桩);少支持 = 漏
+  // (M4019/编组/归一在 tree 上不可达)。经函数值传递的端口由 checker 拒绝(M3002:
+  // "宿主端口不能作为函数值使用"),故 arr 元素 / 结构体字段 / 闭包捕获等间接路径到不了这里。
+  // 〔注册面事实〕`pub host fn` 被 parser 拒绝(host fn 不是模块导出项)、非 pub 成员跨模块
+  // 引用被 checker 拒(M3001),所以形态 ② 当前**语言面不可达**;保留本方法与 VM 第二支
+  // 同构,是为了不让"将来放开 pub 时的双引擎分歧"潜伏在这里(不是多支持)。
+  importedHostPortEntry(callee, env) {
+    if (callee.nt !== 'Field' || callee.base.nt !== 'Ident') return null;
+    // 先查导入表(未导入 = 一次 Map.get 即返回;常见方法调用不为此付 lookupVar 的链式代价)
+    const imp = env.mod.imports.get(callee.base.name);
+    const entry = imp?.local?.items?.get(callee.name);
+    if (!(entry?.kind === 'fn' && entry.host === true)) return null;
+    // 命中候选后才查遮蔽:局部名(变量/形参/本地 fn)优先 —— 与 VM 的 !resolveLocalName 同判据
+    return this.lookupVar(callee.base.name, env) ? null : entry;
   }
 
-  // v1.21(plan §17.2 / ADR-030 §2.2 后果 1 / §7.1):tree 引擎对含 `host fn` 的程序
-  // **具名拒绝** `M4021[host-vm-only]`。判据 = **声明位**(entry.host),与是否被调用
-  // 无关(§7.2:能力线必须可由源码静态决定)。tree 求值器是 JS 递归 —— `await` 的求值
-  // 现场住在 JS 调用栈上,没有可让出的续延面;让 tree 真挂起 = 生成器化/CPS = 独立工作。
-  // 这是**能力线重划**(ADR-029 §2.2 后果 1 的债务兑现),不是缺陷修补。
-  // 不含 `host fn` 的程序在 tree 上行为零变化(v1.20 的 await 恒等路径不动)。
-  rejectHostPortsOnTree() {
-    const hs = this.hostPortDecls();
-    if (!hs.length) return;
-    // 消息逐字按 plan §17.2 / ADR-030 §7.1(不带端口名);span 指声明位
-    // —— 具名拒绝也要能点到位,否则用户不知道该删哪一条声明。
-    throw new Panic('M4021', M4021_MSG, hs[0].span);
+  // v1.22(plan §18.4 / §18.2 第一步):tree 引擎的宿主端口派发 —— 同步宿主**真实执行**,
+  // 只有"端口返回未决 Promise"时具名拒绝(M4021)。六步语义顺序 = **单一事实来源**
+  // (与 VM `hostDispatch`/`hostReadyValue`,src/vm.js,逐步对齐;顺序本身是判据):
+  //   ① 求值实参 → hostArgToJs 出向编组(ADR-030 §6.4)
+  //   ② 端口查找在**调用点**、判据 = **own property** → 缺失 = M4019(span = 调用点)
+  //   ③ 调 impl;同步 throw = M4022(宿主违约)
+  //   ④ 返回 thenable = M4021(新文本:tree 无法让出 —— 求值现场在 JS 调用栈上)
+  //   ⑤ 就绪值 → hostResultToMing(入向编组 + 第一层 V.int 归一);rangeFail = M4002;
+  //      !ok = M4022
+  //   ⑥ normBindValue(载荷规格) 收口 —— 第二层窄型归一,**顺序不可颠倒**(§5.5:
+  //      先归一窄型再进算术,否则 `await f() + 100u8` 的 fits 门按 64 位判定、溢出静默)
+  // 与 VM 的**唯一**语义差:VM 在 ④ 处挂起并在驱动 resumeWith 后注入,树在此处具名拒绝
+  // (没有可让出的续延面)。相同的宿主实现,相同的编组/归一/诊断 —— 差分测试因此可用。
+  callHostPortTree(entry, e, env) {
+    const name = entry.decl.name;
+    // ① 实参求值 + 出向编组(值语义:实参深拷贝后再编组,与其它调用路径同纪律)
+    const args = e.args.map((a) => hostArgToJs(deepCopy(this.evalExpr(a, env))));
+    // ② 端口查找:**own property** —— 直接下标会沿原型链命中 Object.prototype.toString
+    //    /constructor 等,把"宿主没提供这个端口"变成"调到了 JS 内置方法"并接受其返回值
+    //    = 信任边界 fail-open(M4019 判据失效)。与 VM hostDispatch 及驱动侧同口径。
+    const table = this.hostPorts;
+    const impl = table && Object.prototype.hasOwnProperty.call(table, name) ? table[name] : undefined;
+    if (typeof impl !== 'function') {
+      throw new Panic('M4019',
+        `宿主未提供端口 ${name}:--host 模块未导出该函数(宿主端口必须在宿主侧实现)`, e.span);
+    }
+    // ③ 派发(每个调用点恰好一次;树无挂起/恢复,故不存在重放面)
+    let r;
+    try {
+      r = impl(args);
+    } catch (err) {
+      // 宿主同步抛错 = 违约(§6.3 throw 行),与 VM 同模板
+      throw new Panic('M4022',
+        `宿主端口 ${name} 违反宿主协议:throw ${err?.message ?? String(err)}(宿主实现必须在 --host 模块内按协议返回值)`, e.span);
+    }
+    // ④ 就绪判定(§6.2):thenable 与否。tree 无法让出 → 具名拒绝(span 在**调用点**,
+    //    不是声明位 —— 用户要改的是宿主的这条实现/这个调用)。
+    // v1.22.1(独立审查 MINOR-6):读 `.then` 本身可能抛(恶意/畸形宿主的 getter)。
+    // 那属于**宿主违约**,必须 M4022;漏出去会变成"内部错误(Ming 工具链的 bug)"exit 2 —— 归错责任方。
+    let isThenable = false;
+    try {
+      isThenable = r !== null && typeof r === 'object' && typeof r.then === 'function';
+    } catch (err) {
+      throw new Panic('M4022',
+        `宿主端口 ${name} 违反宿主协议:读取 .then 时抛出 ${err?.message ?? String(err)}(宿主实现必须在 --host 模块内按协议返回值)`, e.span);
+    }
+    if (isThenable) {
+      throw new Panic('M4021', M4021_MSG_TREE(name), e.span);
+    }
+    // ⑤ 入向编组 + 第一层归一。kind/decl 来源与 VM 的 `hr` 同构:载荷类型 = 端口声明的
+    //    返回值(Future[T] 的载荷);int 载荷必须带**声明宽度/符号**(declaredSpecOfTy 对
+    //    bits=64 返回 null,只传 kind 会让 64 位两型的宽度/符号完全不校验)。
+    const retTy = entry.sig?.asyncRet
+      ?? (entry.sig?.ret?.k === 'future' ? entry.sig.ret.el : entry.sig?.ret);
+    const kind = retTy?.k ?? 'int';
+    const decl = kind === 'int' && typeof retTy?.bits === 'number'
+      ? { bits: retTy.bits, signed: !!retTy.signed }
+      : null;
+    const m = hostResultToMing(r, kind, decl);
+    if (!m.ok) {
+      // 宽度/符号越界与窄型归一**同码同量纲**(M4002),不混进 M4022:M4022 是"载体/协议
+      // 不符"(宿主 bug),M4002 是"值超出声明范围"(数据问题) —— 责任方不同(与 VM 同裁)。
+      if (m.rangeFail) {
+        throw new Panic('M4002',
+          `整数溢出:${m.raw} 超出 i${m.bits}${m.signed ? '' : 'u'} 范围(宿主端口返回)`, e.span);
+      }
+      throw new Panic('M4022',
+        `宿主端口 ${name} 违反宿主协议:${m.reason}(宿主实现必须在 --host 模块内按协议返回值)`, e.span);
+    }
+    // ⑥ 第二层归一:载荷规格收口(§5.5)。span = 调用点(与 VM 注入路径的 h.span 同位置)
+    const spec = declaredSpecOfTy(retTy);
+    return spec ? normBindValue(m.v, spec, e.span) : m.v;
   }
 
   runMain(argv = []) {
-    this.rejectHostPortsOnTree();
+    // v1.22(plan §18.3/§18.4):**不再**做声明位 blanket 拒绝(v1.21 的
+    // rejectHostPortsOnTree 已删除)。含 host fn 的程序在 tree 上真实执行;若某次端口
+    // 调用返回未决 Promise,该调用点抛 M4021(带端口名 + 调用点 span)。
     const entry = this.entry;
     const mainEntry = entry.items.get('main');
     if (!mainEntry || mainEntry.kind !== 'fn') {
@@ -1556,17 +1659,15 @@ export class Interp {
   }
 
   runTests(filter = null) {
-    // v1.21(ADR-030 §7.1):tree 腿对含 `host fn` 的程序同样具名拒绝(与 runMain 同判据)。
-    // 形态差异(不是双路径,是结果通道不同):`ming test` 在调用点不捕获 Panic —— 抛出
-    // 会变成未捕获异常 + Node 栈,比诊断更难读。故以**一条具名失败结果行**收口:
-    // `✗ file::host fn <名>` + `M4021[host-vm-only] ...` + 退出码 1(cmdTest 的失败计数通道)。
-    const hs = this.hostPortDecls();
-    if (hs.length) {
-      return [{
-        name: 'host fn ' + hs[0].name, ok: false, output: '',
-        error: `M4021[${M4021_MSG}]`, span: hs[0].span,
-      }];
-    }
+    // v1.22(plan §18.3/§18.4):**不再**对含 `host fn` 的程序预先给一条具名失败行
+    // (v1.21 的声明位 blanket 拒绝已删除)。新语义 = test 体**真的跑**;哪个 test 里
+    // 的端口调用返回未决 Promise,就在那次调用点抛 M4021,按**与其它 panic 完全相同**
+    // 的结果通道呈现(下面 catch 分支:`M40xx[消息]` + Ming 调用栈 + 失败计数 → exit 1),
+    // 呈现形态零退化(比旧的单行文案还多出调用栈与调用点 span)。
+    // 附带如实登记:`ming test` 不装宿主端口表(--host 只对 run 有效,bin 侧具名拒绝),
+    // 故 test 体内调用端口在 test 模式下得到的是 M4019(未提供端口)——与 `run` 不带
+    // --host、以及 VM 腿完全同码同文。可执行性判据在 test 模式下始终由"端口表是否存在"
+    // 决定,不由"程序里是否声明了 host fn"决定。
     const results = [];
     const tests = [...this.entry.items.entries()].filter(([n, e]) => e.kind === 'test');
     for (const [name, entry] of tests) {
@@ -1575,7 +1676,7 @@ export class Interp {
       // v0.60(#54 另一半):资源门禁旗标透传到测试子实例——与 VMInterp.runTests(vm.js)同形。
       // --tree 时 VMInterp.runTests 回落到本方法,此前只传 maxSteps,--max-alloc/--max-ms
       // 对 test 块不生效(VM/--no-wasm 路径已生效 → 三引擎分歧);noWasm 对纯 Interp 无害。
-      const sub = new Interp(this.check, { out: this.out, errOut: this.errOut, capture: true, stdin: this.stdin, noWasm: this.noWasm, maxSteps: this.maxSteps, maxAlloc: this.maxAlloc, maxMs: this.maxMs });
+      const sub = new Interp(this.check, { out: this.out, errOut: this.errOut, capture: true, stdin: this.stdin, noWasm: this.noWasm, maxSteps: this.maxSteps, maxAlloc: this.maxAlloc, maxMs: this.maxMs, hostPorts: this.hostPorts });
       const r = { name: testName, ok: false, output: '', error: null, span: entry.decl.span };
       try {
         // #61(v0.71 任务 4):callSpan 传测试块声明位置——此前传 null,失败诊断栈行
@@ -2427,11 +2528,16 @@ export class Interp {
         const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
         return this.callLocalFn(found.sig, args, e);
       }
+      // 模块项(本模块)。v1.22:宿主端口的**裸名形态**在此派发 —— 位置与 VM 同序
+      // (compileCall 的第一句就是 resolveHostPortEntry,先于 prelude 变体分支与普通 fn
+      // 调用)。走到这里已排除本地名遮蔽(上面两个分支:变量/形参优先),与 VM 编译器的
+      // `!resolveLocalName` 判据同口径;此处复用手上这个 entry,不再重复查表。
+      const entry = env.mod.items.get(name);
+      if (entry?.kind === 'fn' && entry.host === true) return this.callHostPortTree(entry, e, env);
       // prelude 变体构造
       if (name === 'Some') return V.enumv('builtin-opt', 'Some', e.args.map(a => deepCopy(this.evalExpr(a, env))));
       if (name === 'Ok' || name === 'Err') return V.enumv('builtin-res', name, e.args.map(a => deepCopy(this.evalExpr(a, env))));
       // 模块级函数
-      const entry = env.mod.items.get(name);
       if (entry?.kind === 'fn') {
         const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
         return this.callUser(env.mod, entry, env, args, e.span);
@@ -2443,6 +2549,11 @@ export class Interp {
       throw new Panic('M4001', `内部错误:调用目标 ${name} 未解析`, e.span);
     }
     if (callee.nt === 'Field') {
+      // v1.22:宿主端口的**导入模块成员形态**(`mod.port(...)`)——与 VM 编译器
+      // resolveHostPortEntry 第二支同口径(基名未被本地名遮蔽 + imports.local 里 host=true)。
+      // 判据放在求值 callee 之前(VM 在编译期就分派;求值成 fnref 后会落到合成桩)。
+      const hport = this.importedHostPortEntry(callee, env);
+      if (hport) return this.callHostPortTree(hport, e, env);
       const f = this.evalExpr(callee, env);
       const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
       if (f.t === 'ctor') return this.constructVariant(f, args, e.span);

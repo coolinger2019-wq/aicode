@@ -24,8 +24,9 @@
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130
 //      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
+//      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -208,8 +209,8 @@ if (PAR_DRY || PARALLEL) {
     ['3', '5', '9', '12', '13', '15', '19', '20', '24', '36', '47', '53', '70', '84', '85', '92'],
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
-    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129'],
+    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听);基线 269.4s
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -36660,16 +36661,17 @@ secBegin('129');
   //     `--host hostmod.mjs` 默认导出 `{ 端口名: (args) => value | Promise }`。
   //   运行时 = VM **真挂起**:`runMain` 返回 {paused:true, reason:{kind:'host-await', fn, reqId, args, span, stack}}
   //     且**帧保留**;`resumeWith(v)` 注入 + 两层归一(① V.int 表示归一 ② normBindValue 窄型归一,M4002)。
-  //   失败面 = M4019(端口缺失)/ M4020(挂起次数上限,上限可注入)/ M4021(tree 拒绝)
-  //     / M4022(宿主违约)/ M4023(第二个未决)/ M4024(嵌套 driver 内挂起)。
-  //   引擎矩阵 = VM 真跑;tree M4021;wasm --strict-wasm exit 2(含"只声明 host fn 不 await"形态);
+  //   失败面 = M4019(端口缺失)/ M4020(挂起次数上限,上限可注入)/ M4021(tree 遇**未决
+  //     Promise**,span = 调用点)/ M4022(宿主违约)/ M4023(第二个未决)/ M4024(嵌套 driver 内挂起)。
+  //   引擎矩阵 = VM 真跑;tree **同步宿主真跑**(v1.22,ADR-031;仅未决 Promise → M4021);
+  //     wasm --strict-wasm exit 2(含"只声明 host fn 不 await"形态);
   //     cc `C1 不支持该程序形态: host fn`;build 回退源码模式(无 app.bytecode.json)。
   //   v129.1 真挂起 | v129.2 真恢复(与同步宿主逐字) | v129.3 多轮 | v129.4 零重放/reqId
   //   v129.5a/b M4020(注入上限 3 的引擎侧 + 默认上限 100000 的 CLI exit 101)
   //   v129.6a–d M4022 四形态 | v129.7 M4023(第二端口计数 0)
   //   v129.8a 字面 HOF 形态不可达(M3002)/ v129.8b M4024 | v129.9a/b 两层归一
   //   v129.10 恢复期 panic 不吞 | v129.11 CLI 真跑 | v129.12 M4019 | v129.13 模块缺失 exit 1
-  //   v129.14 tree M4021 | v129.15a/b/c wasm(含无 await 形态)+ eval 回归 | v129.16 cc
+  //   v129.14 tree 同步宿主真跑 | v129.14b tree 未决 → M4021(调用点) | v129.15a/b/c wasm(含无 await 形态)+ eval 回归 | v129.16 cc
   //   v129.17 AOT 回退 | v129.18 零回归(无 HOSTCALL;正对照含 HOSTCALL)
   //
   // ⚠ **护栏语义(可证伪纪律,与 §126/§127/§128 同款)**:
@@ -36681,6 +36683,10 @@ secBegin('129');
   //     OP.AWAIT 退化成"回退 ip 重执行 CALL",端口计数会翻倍 / reqId 会重复。
   //   · v129.1 锁死「真挂起」:宿主 Promise **永不 resolve** 时 `runMain` 必须已经返回
   //     paused 且帧保留(若驱动忙等到底,本检查会超时而不是通过)。
+  //   · v129.14 / v129.14b 锁死 v1.22 能力线(ADR-031 §5):tree 对**同步宿主**真实执行,
+  //     只在端口真的返回未决 Promise 的**调用点** M4021。若回退成 v1.21 的声明位
+  //     blanket 拒绝,这两条必须变红(前者 exit 101/M4021;后者的调用点 span 与新文本
+  //     断言失效)。
   //   任何一条都不得为了变绿而删除断言或删除本节。
   const dir129 = path.join(TMP, 'v129');
   fs.mkdirSync(dir129, { recursive: true });
@@ -37172,13 +37178,61 @@ secBegin('129');
     && !r13.stderr.includes('M4022'),
     'code=' + r13.code + ' line=' + JSON.stringify(errLines129(r13)[0] ?? ''));
 
-  // ---- v129.14 tree 具名拒绝 M4021 ----
-  const r14 = runMing(['run', pTickOne129, '--tree', '--host', HOST_FIXTURE129]);
-  check('v129.14:tree 具名拒绝 —— `--tree` 跑含 host fn 的程序:exit 101、M4021[host-vm-only],消息逐字「宿主端口需要真正的挂起/恢复:tree 引擎无法让出;请用 VM 引擎」;拒绝发生在**执行前**(不得先派发端口再报 M4019)',
-    r14.code === 101 && r14.stderr.includes('M4021[host-vm-only]')
-    && r14.stderr.includes('宿主端口需要真正的挂起/恢复:tree 引擎无法让出;请用 VM 引擎')
-    && !r14.stderr.includes('M4019'),
-    'code=' + r14.code + ' line=' + JSON.stringify(errLines129(r14)[0] ?? ''));
+  // ---- v129.14 tree 同步宿主真跑(能力线:静态拒绝 → 动态拒绝;v1.22 / ADR-031 §5)----
+  // v1.21 的声明位 blanket 拒绝(rejectHostPortsOnTree)已删除:含 `host fn` 的程序在 tree
+  // 上**真实执行**,只有端口真的返回未决 Promise 时,才在该**调用点**具名拒绝 M4021
+  // (v129.14b)。本条锁「tree 不再 blanket 拒绝」:同步宿主 + --tree 必须 exit 0 且与 VM
+  // 逐字一致。**这是能力线从「静态拒绝」变「动态拒绝」的回归锁:若回退成 blanket 拒绝
+  // (声明位 M4021 / exit 101),本条必须变红。**
+  const pSyncHost129 = w129('host_sync_tree.ming', [
+    'host fn sync_now(n: i64) -> i64;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let a = await sync_now(4);',
+    '    print(str(a));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const r14t = runMing(['run', pSyncHost129, '--tree', '--host', HOST_FIXTURE129]);
+  const r14v = runMing(['run', pSyncHost129, '--host', HOST_FIXTURE129]);
+  check('v129.14(改):tree **不再 blanket 拒绝** —— `--tree` 跑「同步宿主」的含 `host fn` 程序(fixture 的 sync_now 同步返回 4*10):**真实执行**,stdout "40\\n"、exit 0、stderr 空,且与 VM 腿 stdout/exit **逐字一致**;stderr 不含 M4021。⚠ 能力线回归锁:若回退成 v1.21 的「声明了 host fn 就拒绝」,本条必须变红(M4021 / exit 101)',
+    r14t.code === 0 && r14t.stdout === '40\n' && r14t.stderr === ''
+    && r14t.code === r14v.code && r14t.stdout === r14v.stdout && r14v.code === 0
+    && !r14t.stderr.includes('M4021'),
+    'tree code=' + r14t.code + ' out=' + JSON.stringify(r14t.stdout)
+    + ' | vm code=' + r14v.code + ' out=' + JSON.stringify(r14v.stdout)
+    + ' | treeErr=' + JSON.stringify(errLines129(r14t)[0] ?? ''));
+
+  // ---- v129.14b tree 遇未决宿主 → M4021(判据在调用点,不在声明位)----
+  // HOST_FIXTURE129 的 tick 返回**永不 resolve** 的 Promise → tree 无法让出 → M4021
+  // 新文本(端口名 tick),span = `await tick(1)` 调用点;旧文本(描述声明位判据)作废。
+  // ⚠ 与 v129.14 同一条能力线回归锁:若回退成 blanket 拒绝,声明位 span + 旧文本会让
+  // 本条的调用点/新文本断言变红。
+  const r14b = runMing(['run', pTickOne129, '--tree', '--host', HOST_FIXTURE129]);
+  const lines14b = fs.readFileSync(pTickOne129, 'utf8').split(/\r?\n/);
+  const callIdx14b = lines14b.findIndex((l) => l.includes('await tick('));
+  // parser 的 Call 节点 span 起点 = 调用括号记号(parsePostfix 的 spanFrom('('));
+  // 行 = 调用所在行 —— 与声明行(第 1 行)必须不同。
+  const span14b = callIdx14b < 0 ? null : {
+    line: callIdx14b + 1,
+    col: lines14b[callIdx14b].indexOf('(', lines14b[callIdx14b].indexOf('await tick(')) + 1,
+  };
+  const declIdx14b = lines14b.findIndex((l) => l.includes('host fn tick'));
+  const m14b = /^(.+):(\d+):(\d+): error (M\d+)\[([^\]]+)\]: (.*)$/.exec(errLines129(r14b)[0] ?? '');
+  const span14bOk = m14b && span14b
+    && Number(m14b[2]) === span14b.line && Number(m14b[3]) === span14b.col
+    && Number(m14b[2]) !== declIdx14b + 1;
+  check('v129.14b:tree 遇**thenable 宿主**(这里是永不 resolve 的 Promise) → M4021(能力线判据从声明位变调用点) —— pTickOne129(tick 返回未决 Promise)在 `--tree` 下 exit 101、M4021[host-vm-only]、**新文本逐字**(端口名 tick 代入)、span 指向 `await tick(1)` **调用点**(≠ `host fn tick` 声明行);旧文本「宿主端口需要真正的挂起/恢复」不得出现。⚠ 与 v129.14 同一条能力线回归锁',
+    r14b.code === 101
+    && m14b && m14b[4] === 'M4021' && m14b[5] === 'host-vm-only'
+    && m14b[6] === '宿主端口 tick 返回了 Promise(thenable):tree 引擎无法同步取值(求值现场在 JS 调用栈上);请让该端口在宿主侧直接返回结果,或改用 VM 引擎(去掉 --tree)'
+    && span14bOk
+    && !r14b.stderr.includes('宿主端口需要真正的挂起/恢复:tree 引擎无法让出'),
+    'code=' + r14b.code + ' line=' + JSON.stringify(errLines129(r14b)[0] ?? '')
+    + ' span=' + (m14b ? m14b[2] + ':' + m14b[3] : 'n/a')
+    + ' expect=' + (span14b ? span14b.line + ':' + span14b.col : 'n/a')
+    + ' declLine=' + (declIdx14b + 1));
 
   // ---- v129.15 wasm:含 host 即 strict exit 2(含"只声明不 await"形态)+ eval 回归 ----
   const r15a = runMing(['run', pTickOne129, '--strict-wasm', '--host', HOST_FIXTURE129]);
@@ -37349,6 +37403,467 @@ secBegin('129');
     okVal,
     'diags=' + rVal.diags.map((d) => d.code).join(',') + ' hit=' + okVal);
 
+}
+
+
+// ===================== 130. v1.22:tree 同步宿主(ADR-031;plan §18)=====================
+secBegin('130');
+{
+  // 覆盖(一次性 CLI 子进程 + 临时目录,无端口/无监听 → PAR_GROUPS 组3):
+  //   v1.22 的语义变更 = tree 的宿主端口判据从**声明位**(有 host fn 就拒绝)窄化为
+  //   **动态挂起点**(端口真的返回未决 Promise 才拒绝)。能力面因此扩张:同步宿主程序
+  //   第一次进入 tree/VM 差分射程(plan §18.1)。语义顺序的单一事实来源 =
+  //   src/interp.js callHostPortTree ①–⑥(与 src/vm.js hostDispatch / hostReadyValue
+  //   逐步对齐):实参编组 → own-property 查找(M4019)→ 派发(throw = M4022)→ thenable =
+  //   M4021 → hostResultToMing 入向编组(rangeFail = M4002)→ 载荷规格归一。
+  //   v130.1 三腿逐字 | v130.2a–d 类型面(BigInt/f64/u8/Json)| v130.3 M4021 新文本 + 调用点 span
+  //   v130.4a–c M4019/M4022/M4002 与 VM 同码同文同 span | v130.5 归一收口 | v130.6 own-property
+  //   v130.7 无 --host = M4019(不是 M4021)| v130.8a/b ming test --tree 呈现 | v130.9 零回归黄金
+  //
+  // ⚠ 反恒真假检查纪律(每条都锚「取值 / 失败方式」两侧,ADR-031 §10 判据注):
+  //   · v130.3 同时断言 exit 101 + 新文本逐字 + 调用点 span(≠ 声明行)—— 只断言"失败"区分不了
+  //     "诚实的新语义"与"回退成声明位拒绝"(后者 span 在声明行、文本是旧文案)。
+  //   · v130.4a–c 逐字比较 tree 与 VM 的**整段 stderr**(仅路径前缀归一为 <prog>),并要求
+  //     码名/正文/span 行列一致 —— 只比 exit 会让 M4019/M4022/M4002 互相冒充。
+  //   · v130.9 用**黄金值**而非 HEAD 副本:无 host 程序的 tree 输出不得因本能力落地而漂移。
+  const dir130 = path.join(TMP, 'v130');
+  fs.mkdirSync(dir130, { recursive: true });
+  const p130 = (n) => path.join(dir130, n);
+  // UTF8 无 BOM:临时 .ming / 宿主模块全部落在 TMP 下,本节末尾删除(用完删,不留工件)。
+  const w130 = (n, lines) => { const f = p130(n); fs.writeFileSync(f, lines.join('\n'), 'utf8'); return f; };
+  const hw130 = (n, src) => { const f = p130(n); fs.writeFileSync(f, src, 'utf8'); return f; };
+  const errLines130 = (r) => (r.stderr || '').split('\n').filter((l) => l.trim());
+  const head130 = (r) => {
+    const m = /^(.+):(\d+):(\d+): error (M\d+)\[([^\]]+)\]: (.*)$/.exec(errLines130(r)[0] ?? '');
+    return m ? { file: m[1], line: Number(m[2]), col: Number(m[3]), code: m[4], name: m[5], message: m[6] } : null;
+  };
+  // 路径前缀归一(ADR-031 §10 判据注允许的差异面):同一临时文件跑两腿 → 实际逐字相同;
+  // 归一只是把"未来若换相对路径"的差异面挡在比较之外,正文/码名/span 行列一律不归一。
+  const normErr130 = (r, prog) => (r.stderr || '').split(prog).join('<prog>').split('\r\n').join('\n').trimEnd();
+  // 调用点 span:行 = 含 needle 的行;列 = 该调用的 '(' 记号(parser 的 Call.span = spanFrom('('))。
+  const spanOf130 = (prog, needle) => {
+    const lines = fs.readFileSync(prog, 'utf8').split(/\r?\n/);
+    const i = lines.findIndex((l) => l.includes(needle));
+    if (i < 0) return null;
+    return { line: i + 1, col: lines[i].indexOf('(', lines[i].indexOf(needle)) + 1 };
+  };
+  const declLineOf130 = (prog, needle) => {
+    const lines = fs.readFileSync(prog, 'utf8').split(/\r?\n/);
+    const i = lines.findIndex((l) => l.includes(needle));
+    return i < 0 ? -1 : i + 1;
+  };
+
+  // ---- v130.1 tree 真跑同步宿主:--tree / 默认 / --no-wasm 三腿逐字 ----
+  const pBasic130 = w130('sync_basic.ming', [
+    'host fn num(n: i64) -> i64;',
+    'host fn text(s: str) -> str;',
+    'host fn flag(b: bool) -> bool;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let a = await num(2);',
+    '    let t = await text("ok");',
+    '    let f = await flag(true);',
+    '    print(str(a));',
+    '    print(t);',
+    '    print(str(f));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hBasic130 = hw130('host_sync_basic.mjs', [
+    'export default {',
+    '  num: (a) => Number(a[0]) + 3,',
+    '  text: (a) => String(a[0]),',
+    '  flag: (a) => Boolean(a[0]),',
+    '};',
+    '',
+  ].join('\n'));
+  const bTree130 = runMing(['run', pBasic130, '--tree', '--host', hBasic130]);
+  const bDef130 = runMing(['run', pBasic130, '--host', hBasic130]);
+  const bNoWasm130 = runMing(['run', pBasic130, '--no-wasm', '--host', hBasic130]);
+  check('v130.1:tree 真跑同步宿主(三腿逐字)—— i64/str/bool 三端口的 async main:`--tree` / 默认 / `--no-wasm` 的 stdout 与 exit **逐字一致**("5\\nok\\ntrue\\n" / 0),三腿 stderr 均为空;证明 tree 不再 blanket 拒绝、且与 VM 腿同值(端口真的被调用并收到宿主返回)',
+    bTree130.code === 0 && bDef130.code === 0 && bNoWasm130.code === 0
+    && bTree130.stdout === '5\nok\ntrue\n'
+    && bTree130.stdout === bDef130.stdout && bDef130.stdout === bNoWasm130.stdout
+    && bTree130.code === bDef130.code && bDef130.code === bNoWasm130.code
+    && bTree130.stderr === '' && bDef130.stderr === '' && bNoWasm130.stderr === '',
+    'tree=' + JSON.stringify(bTree130.stdout) + '/exit' + bTree130.code
+    + ' def=' + JSON.stringify(bDef130.stdout) + '/exit' + bDef130.code
+    + ' nowasm=' + JSON.stringify(bNoWasm130.stdout) + '/exit' + bNoWasm130.code
+    + ' err=' + JSON.stringify(errLines130(bTree130)[0] ?? ''));
+
+  // ---- v130.2 类型面全覆盖:BigInt 大整数 / f64 / u8 / Json(tree 与 --no-wasm 一致)----
+  const pTypes130 = w130('sync_types.ming', [
+    'host fn big() -> i64;',
+    'host fn ratio() -> f64;',
+    'host fn byte() -> u8;',
+    'host fn doc() -> Json;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let b = await big();',
+    '    let r = await ratio();',
+    '    let u = await byte();',
+    '    let j = await doc();',
+    '    print(str(b));',
+    '    print(str(r));',
+    '    print(str(u));',
+    '    print(debug(j));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hTypes130 = hw130('host_types.mjs', [
+    'export default {',
+    '  big: () => 1152921504606846976n,',
+    '  ratio: () => 2.5,',
+    '  byte: () => 255,',
+    '  doc: () => ({ ok: true, n: 7, s: "x", arr: [1, 2] }),',
+    '};',
+    '',
+  ].join('\n'));
+  const tTypes130 = runMing(['run', pTypes130, '--tree', '--host', hTypes130]);
+  const nTypes130 = runMing(['run', pTypes130, '--no-wasm', '--host', hTypes130]);
+  const dTypes130 = runMing(['run', pTypes130, '--host', hTypes130]);
+  const typeLine130 = (i) => (tTypes130.stdout.split('\n')[i] ?? '');
+  const typesSame130 = tTypes130.code === 0 && nTypes130.code === 0 && dTypes130.code === 0
+    && tTypes130.stdout === nTypes130.stdout && nTypes130.stdout === dTypes130.stdout
+    && tTypes130.stderr === '' && nTypes130.stderr === '' && dTypes130.stderr === '';
+  check('v130.2a:类型面 BigInt(i64 2^60)—— 宿主返回 1152921504606846976n:tree 输出 "1152921504606846976",且与 --no-wasm 逐字一致(> 2^53,证明整型通道 BigInt 编组不丢精度;按 number 通道会被截断)',
+    typesSame130 && typeLine130(0) === '1152921504606846976',
+    'tree="' + typeLine130(0) + '" same=' + typesSame130 + ' exit=' + tTypes130.code + '/' + nTypes130.code);
+  check('v130.2b:类型面 f64 —— 宿主返回 2.5:tree 输出 "2.5",与 --no-wasm 逐字一致(f64 通道零转换)',
+    typesSame130 && typeLine130(1) === '2.5',
+    'tree="' + typeLine130(1) + '" same=' + typesSame130);
+  check('v130.2c:类型面 u8 —— 宿主返回 255(声明 `-> u8`):tree 输出 "255"(合法上界必须收下,不得因窄型归一误报 M4002),与 --no-wasm 逐字一致',
+    typesSame130 && typeLine130(2) === '255',
+    'tree="' + typeLine130(2) + '" same=' + typesSame130);
+  check('v130.2d:类型面 Json —— 宿主返回 {ok:true,n:7,s:"x",arr:[1,2]}:tree 经 debug() 输出逐字 {"ok":true,"n":7,"s":"x","arr":[1,2]}(深拷贝入向、对象键序 = 插入序),与 --no-wasm 逐字一致',
+    typesSame130 && typeLine130(3) === '{"ok":true,"n":7,"s":"x","arr":[1,2]}',
+    'tree="' + typeLine130(3) + '" same=' + typesSame130);
+
+  // ---- v130.3 未决 Promise → M4021(新文本逐字 + span = 调用点)----
+  const pPending130 = w130('pending.mjs', [
+    'host fn tick(n: i64) -> i64;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let a = await tick(1);',
+    '    print(str(a));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hPending130 = hw130('host_pending.mjs', 'export default { tick: () => new Promise(() => {}) };\n');
+  const rPend130 = runMing(['run', pPending130, '--tree', '--host', hPending130]);
+  const hp130 = head130(rPend130);
+  const spanPend130 = spanOf130(pPending130, 'await tick(');
+  const declPend130 = declLineOf130(pPending130, 'host fn tick');
+  const M4021_NEW_130 = '宿主端口 tick 返回了 Promise(thenable):tree 引擎无法同步取值(求值现场在 JS 调用栈上);请让该端口在宿主侧直接返回结果,或改用 VM 引擎(去掉 --tree)';
+  check('v130.3:thenable(Promise)→ M4021 **新文本逐字** + span = 调用点 —— 宿主返回 `new Promise(() => {})`:`--tree` exit 101、stdout 空、M4021[host-vm-only]、消息逐字等于 plan §18.4 新文本(端口名 tick 代入);span 行:列 = `await tick(1)` 的调用点且 **≠ `host fn` 声明行**;旧文本(声明位判据)不得出现',
+    rPend130.code === 101 && rPend130.stdout === ''
+    && hp130 && hp130.code === 'M4021' && hp130.name === 'host-vm-only'
+    && hp130.message === M4021_NEW_130
+    && spanPend130 && hp130.line === spanPend130.line && hp130.col === spanPend130.col
+    && hp130.line !== declPend130
+    && !rPend130.stderr.includes('宿主端口需要真正的挂起/恢复')
+    && rPend130.stderr.includes('let a = await tick(1);'),
+    'exit=' + rPend130.code + ' out=' + JSON.stringify(rPend130.stdout)
+    + ' span=' + (hp130 ? hp130.line + ':' + hp130.col : 'n/a')
+    + ' expect=' + (spanPend130 ? spanPend130.line + ':' + spanPend130.col : 'n/a')
+    + ' declLine=' + declPend130
+    + ' msg=' + JSON.stringify(hp130?.message ?? errLines130(rPend130)[0] ?? ''));
+
+  // ---- v130.4 M4019 / M4022 / M4002:tree 与 VM 整段 stderr 逐字同(路径前缀归一)----
+  const pMissing130 = w130('missing.mjs', [
+    'host fn missing_port(n: i64) -> i64;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let v = await missing_port(1);',
+    '    print(str(v));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hEmpty130 = hw130('host_empty.mjs', 'export default {};\n');
+  const tMiss130 = runMing(['run', pMissing130, '--tree', '--host', hEmpty130]);
+  const vMiss130 = runMing(['run', pMissing130, '--host', hEmpty130]);
+  const hMissT130 = head130(tMiss130);
+  const hMissV130 = head130(vMiss130);
+  const spanMiss130 = spanOf130(pMissing130, 'await missing_port(');
+  check('v130.4a:M4019(缺端口)tree == VM —— 声明 host fn missing_port、宿主 {}(未导出该端口)、程序调用它:两腿 exit 均 101、**整段 stderr 逐字相同**(含 span 与调用栈,仅文件路径归一为 <prog>)、M4019[host-port-missing]、正文逐字「宿主未提供端口 missing_port:…」、span = 调用点;无 stdout',
+    tMiss130.code === 101 && tMiss130.code === vMiss130.code
+    && normErr130(tMiss130, pMissing130) === normErr130(vMiss130, pMissing130)
+    && hMissT130 && hMissV130
+    && hMissT130.code === 'M4019' && hMissV130.code === 'M4019'
+    && hMissT130.name === 'host-port-missing' && hMissV130.name === 'host-port-missing'
+    && hMissT130.message === '宿主未提供端口 missing_port:--host 模块未导出该函数(宿主端口必须在宿主侧实现)'
+    && spanMiss130
+    && hMissT130.line === spanMiss130.line && hMissT130.col === spanMiss130.col
+    && hMissV130.line === spanMiss130.line && hMissV130.col === spanMiss130.col
+    && tMiss130.stdout === '' && vMiss130.stdout === '',
+    'exit=' + tMiss130.code + '/' + vMiss130.code
+    + ' same=' + (normErr130(tMiss130, pMissing130) === normErr130(vMiss130, pMissing130))
+    + ' span=' + (hMissT130 ? hMissT130.line + ':' + hMissT130.col : 'n/a')
+    + ' expect=' + (spanMiss130 ? spanMiss130.line + ':' + spanMiss130.col : 'n/a'));
+
+  const pThrow130 = w130('throwing.ming', [
+    'host fn boom(n: i64) -> i64;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let v = await boom(1);',
+    '    print(str(v));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hBoom130 = hw130('host_boom.mjs', 'export default { boom: () => { throw new Error("boom from host"); } };\n');
+  const tThrow130 = runMing(['run', pThrow130, '--tree', '--host', hBoom130]);
+  const vThrow130 = runMing(['run', pThrow130, '--host', hBoom130]);
+  const hThrowT130 = head130(tThrow130);
+  const hThrowV130 = head130(vThrow130);
+  const spanThrow130 = spanOf130(pThrow130, 'await boom(');
+  check('v130.4b:M4022(宿主同步 throw)tree == VM —— 端口 boom 同步抛 Error("boom from host"):两腿 exit 均 101、**整段 stderr 逐字相同**(仅路径归一)、M4022[host-protocol-error]、正文逐字「宿主端口 boom 违反宿主协议:throw boom from host(宿主实现必须在 --host 模块内按协议返回值)」、span = 调用点',
+    tThrow130.code === 101 && tThrow130.code === vThrow130.code
+    && normErr130(tThrow130, pThrow130) === normErr130(vThrow130, pThrow130)
+    && hThrowT130 && hThrowV130
+    && hThrowT130.code === 'M4022' && hThrowV130.code === 'M4022'
+    && hThrowT130.name === 'host-protocol-error' && hThrowV130.name === 'host-protocol-error'
+    && hThrowT130.message === '宿主端口 boom 违反宿主协议:throw boom from host(宿主实现必须在 --host 模块内按协议返回值)'
+    && spanThrow130
+    && hThrowT130.line === spanThrow130.line && hThrowT130.col === spanThrow130.col
+    && hThrowV130.line === spanThrow130.line && hThrowV130.col === spanThrow130.col
+    && tThrow130.stdout === '' && vThrow130.stdout === '',
+    'exit=' + tThrow130.code + '/' + vThrow130.code
+    + ' same=' + (normErr130(tThrow130, pThrow130) === normErr130(vThrow130, pThrow130))
+    + ' span=' + (hThrowT130 ? hThrowT130.line + ':' + hThrowT130.col : 'n/a')
+    + ' expect=' + (spanThrow130 ? spanThrow130.line + ':' + spanThrow130.col : 'n/a'));
+
+  const pRange130 = w130('range_inject.ming', [
+    'host fn status() -> u8;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let s = await status();',
+    '    print(str(s));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hRange130 = hw130('host_u8_300.mjs', 'export default { status: () => 300 };\n');
+  const tRange130 = runMing(['run', pRange130, '--tree', '--host', hRange130]);
+  const vRange130 = runMing(['run', pRange130, '--host', hRange130]);
+  const hRangeT130 = head130(tRange130);
+  const hRangeV130 = head130(vRange130);
+  const spanRange130 = spanOf130(pRange130, 'await status(');
+  check('v130.4c:M4002(`-> u8` 收 300)tree == VM —— 宿主返回 300 超出声明 u8 范围:两腿 exit 均 101、**整段 stderr 逐字相同**(仅路径归一)、M4002[integer-overflow]、正文逐字「整数溢出:300 超出 i8u 范围(宿主端口返回)」、span = 调用点(越界注入不得被当作 M4022 宿主违约)',
+    tRange130.code === 101 && tRange130.code === vRange130.code
+    && normErr130(tRange130, pRange130) === normErr130(vRange130, pRange130)
+    && hRangeT130 && hRangeV130
+    && hRangeT130.code === 'M4002' && hRangeV130.code === 'M4002'
+    && hRangeT130.name === 'integer-overflow' && hRangeV130.name === 'integer-overflow'
+    && hRangeT130.message === '整数溢出:300 超出 i8u 范围(宿主端口返回)'
+    && spanRange130
+    && hRangeT130.line === spanRange130.line && hRangeT130.col === spanRange130.col
+    && hRangeV130.line === spanRange130.line && hRangeV130.col === spanRange130.col
+    && tRange130.stdout === '' && vRange130.stdout === '',
+    'exit=' + tRange130.code + '/' + vRange130.code
+    + ' same=' + (normErr130(tRange130, pRange130) === normErr130(vRange130, pRange130))
+    + ' span=' + (hRangeT130 ? hRangeT130.line + ':' + hRangeT130.col : 'n/a')
+    + ' expect=' + (spanRange130 ? spanRange130.line + ':' + spanRange130.col : 'n/a'));
+
+  // ---- v130.5 归一收口真执行(可证伪纪律 + 实测边界如实登记)----
+  const pNorm130 = w130('normclose.ming', [
+    'host fn f() -> u8;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let v = await f() + 100u8;',
+    '    print(str(v));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hNorm130 = hw130('host_u8_255.mjs', 'export default { f: () => 255 };\n');
+  const rNorm130 = runMing(['run', pNorm130, '--tree', '--host', hNorm130]);
+  const hNorm130b = head130(rNorm130);
+  check('v130.5:归一收口真执行(可证伪)—— `host fn f() -> u8` 同步返回 255,`await f() + 100u8`:tree exit 101、stdout 空、M4002[integer-overflow],消息含「255 + 100」与「超出 i8u 范围」;**不得静默输出 355**(355 会让 fits 门按 64 位判定)。实测边界见紧随其后的注',
+    rNorm130.code === 101 && rNorm130.stdout === ''
+    && hNorm130b && hNorm130b.code === 'M4002' && hNorm130b.name === 'integer-overflow'
+    && hNorm130b.message.includes('255 + 100') && hNorm130b.message.includes('超出 i8u 范围'),
+    'exit=' + rNorm130.code + ' out=' + JSON.stringify(rNorm130.stdout)
+    + ' msg=' + JSON.stringify(hNorm130b?.message ?? errLines130(rNorm130)[0] ?? ''));
+  // ⚠ 可证伪性实测更正(不写假的可证伪注):plan §18 声称「移除 callHostPortTree 第⑥步的
+  //   normBindValue → 本断言必须变红(静默 355)」,**实测不成立**,原因是**两层归一互为冗余**:
+  //   第①层 hostResultToMing 已按 decl(bits=8,signed=false;ADR-030 W1)把 255 标成 u8 ——
+  //   单独注释第⑥步,行为逐字不变(tree 仍 exit 101 / M4002);单独把 hostResultToMing 的
+  //   bits 硬编码 64,也不变(第⑥步又补上 u8 标签)。**只有同时移除两层**才静默 355 / exit 0
+  //   (实测:tree 打印 355 / exit 0,VM 腿仍 M4002 —— VM 的注入路径另走 hostReadyValue 的
+  //   spec 归一)。本检查因此锁「两层归一至少一层生效」的端到端性质;真实可证伪演练 =
+  //   同时禁用 decl 宽度归一 + 第⑥步 → 本断言必须变红(已实测,复原 sha 见实现报告)。
+
+  // ---- v130.6 own-property 守卫(原型链 fail-open 的信任边界)----
+  const pProto130 = w130('ownprop.mjs', [
+    'host fn toString() -> str;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let v = await toString();',
+    '    print(v);',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const rProto130 = runMing(['run', pProto130, '--tree', '--host', hEmpty130]);
+  const hProto130 = head130(rProto130);
+  check('v130.6:own-property 守卫 —— `host fn toString()` 而宿主默认导出 {}(未提供该端口):tree 必须 M4019[host-port-missing]「宿主未提供端口 toString」,**不得沿原型链命中 Object.prototype.toString** 并接受其返回值(信任边界 fail-open);exit 101,输出不得出现 [object 一类',
+    rProto130.code === 101 && hProto130 && hProto130.code === 'M4019'
+    && hProto130.name === 'host-port-missing'
+    && hProto130.message === '宿主未提供端口 toString:--host 模块未导出该函数(宿主端口必须在宿主侧实现)'
+    && !rProto130.stderr.includes('[object ') && !rProto130.stdout.includes('[object'),
+    'exit=' + rProto130.code + ' msg=' + JSON.stringify(hProto130?.message ?? errLines130(rProto130)[0] ?? '')
+    + ' out=' + JSON.stringify(rProto130.stdout));
+
+  // ---- v130.7 无 --host:调用点是 M4019(不是 M4021)----
+  const tNoHost130 = runMing(['run', pPending130, '--tree']);
+  const vNoHost130 = runMing(['run', pPending130]);
+  const hNoHostT130 = head130(tNoHost130);
+  const hNoHostV130 = head130(vNoHost130);
+  check('v130.7:无 `--host` 调端口 = M4019(**不是 M4021**)—— 同一 pending 程序不带 --host:tree 与 VM 都 exit 101、M4019[host-port-missing]「宿主未提供端口 tick」,两腿整段 stderr 逐字相同;两腿均不得出现 M4021(证明能力边界在**调用点**动态判定:端口表缺失在此先行命中,而不是回到声明位 blanket 拒绝)',
+    tNoHost130.code === 101 && vNoHost130.code === 101
+    && hNoHostT130 && hNoHostV130
+    && hNoHostT130.code === 'M4019' && hNoHostV130.code === 'M4019'
+    && hNoHostT130.name === 'host-port-missing' && hNoHostV130.name === 'host-port-missing'
+    && hNoHostT130.message === hNoHostV130.message
+    && normErr130(tNoHost130, pPending130) === normErr130(vNoHost130, pPending130)
+    && !tNoHost130.stderr.includes('M4021') && !vNoHost130.stderr.includes('M4021'),
+    'exit=' + tNoHost130.code + '/' + vNoHost130.code
+    + ' code=' + (hNoHostT130?.code ?? 'n/a') + '/' + (hNoHostV130?.code ?? 'n/a')
+    + ' same=' + (normErr130(tNoHost130, pPending130) === normErr130(vNoHost130, pPending130)));
+
+  // ---- v130.8 `ming test --tree` 的 tree 呈现(HEAD 是声明位具名失败,现在真跑)----
+  const pTestSync130 = w130('test_sync.ming', [
+    'host fn tick(n: i64) -> i64;',
+    '',
+    'test plain {',
+    '    let a = 1 + 1;',
+    '    if a == 2 { print("plain-ok"); } else { print("plain-bad"); }',
+    '}',
+    '',
+    'fn main() -> i64 with io {',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const rTestSync130 = runMing(['test', pTestSync130, '--tree']);
+  check('v130.8a:`ming test --tree` —— 「host 声明 + 普通 test(不调端口)」现在**通过**:exit 0、stdout 含「1 通过,0 失败」与 "plain-ok"、stderr 空;**不得**再出现 M4021 具名失败(v1.21 的声明位拒绝已删除)',
+    rTestSync130.code === 0 && rTestSync130.stdout.includes('1 通过,0 失败')
+    && rTestSync130.stdout.includes('plain-ok') && rTestSync130.stderr === ''
+    && !rTestSync130.stderr.includes('M4021') && !rTestSync130.stdout.includes('M4021'),
+    'exit=' + rTestSync130.code + ' out=' + JSON.stringify(rTestSync130.stdout)
+    + ' err=' + JSON.stringify(errLines130(rTestSync130)[0] ?? ''));
+
+  const pTestCall130 = w130('test_call.ming', [
+    'host fn tick(n: i64) -> i64;',
+    '',
+    'test calls_port {',
+    '    let a = await tick(1);',
+    '    print(str(a));',
+    '}',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const rTestCall130 = runMing(['test', pTestCall130, '--tree']);
+  check('v130.8b:test 内调端口 → M4019(具名,不是崩溃)—— `ming test` 不装宿主端口表(--host 只服务 run):test 体内 `await tick(1)` 得到 **M4019[宿主未提供端口 tick]**,stdout「0 通过,1 失败」、exit 1(test 失败通道,不是 exit 101 / 内部错误);stderr 无「内部错误」与 TypeError 崩溃',
+    rTestCall130.code === 1 && rTestCall130.stdout.includes('0 通过,1 失败')
+    && rTestCall130.stderr.includes('M4019')
+    && rTestCall130.stderr.includes('宿主未提供端口 tick')
+    && !rTestCall130.stderr.includes('内部错误')
+    && !/TypeError/.test(rTestCall130.stderr),
+    'exit=' + rTestCall130.code + ' out=' + JSON.stringify(rTestCall130.stdout)
+    + ' err=' + JSON.stringify(errLines130(rTestCall130)[0] ?? ''));
+
+  // ---- v130.9 零回归:无 host 程序 tree 输出逐字不变(黄金值)----
+  const golden130 = [
+    ['plain_print.ming', ['fn main() -> i64 with io {', '    let a = 1 + 2;', '    print(str(a));', '    return 0;', '}', ''], '3\n'],
+    ['plain_loop.ming', ['fn main() -> i64 with io {', '    let v = [1, 2, 3];', '    let mut s = 0;', '    for x in v {', '        s += x;', '    }', '    print(str(s));', '    return 0;', '}', ''], '6\n'],
+    ['plain_struct.ming', ['struct P { x: i64 }', '', 'fn main() -> i64 with io {', '    let p = P { x: 7 };', '    if p.x == 7 { print("seven"); } else { print("other"); }', '    return 0;', '}', ''], 'seven\n'],
+  ];
+  let goldenOk130 = true;
+  const goldenDetail130 = [];
+  for (const [n, lines, want] of golden130) {
+    const r = runMing(['run', w130(n, lines), '--tree']);
+    const ok = r.code === 0 && r.stdout === want && r.stderr === '';
+    if (!ok) goldenOk130 = false;
+    goldenDetail130.push(n + ':exit=' + r.code + ',out=' + JSON.stringify(r.stdout));
+  }
+  check('v130.9:零回归(无 host 程序 tree 逐字不变)—— 3 个不含 host fn 的程序(print 算术 / Vec 循环 / struct+if)在 `--tree` 下输出 = 黄金值("3\\n" / "6\\n" / "seven\\n")、exit 0、stderr 空(黄金值写死在断言里,不依赖 HEAD 副本)',
+    goldenOk130, goldenDetail130.join(' | '));
+
+  // ---- v130.11 独立审查 MINOR-1:**thenable ≠ 未决** ----
+  // 判据是「宿主返回了 thenable」,与对象是否已决**无关** —— tree 无法把 Promise 表示为 Ming 值,
+  // 所以**已 resolve 的 Promise 同样不可执行**。旧文本一律称"未决 Promise" = 对已决对象说假话。
+  const pResolved130 = w130('resolved.mjs', [
+    'host fn tick(n: i64) -> i64;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let a = await tick(1);',
+    '    print(str(a));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hResolved130 = hw130('host_resolved.mjs', 'export default { tick: () => Promise.resolve(42) };\n');
+  const rResTree130 = runMing(['run', pResolved130, '--tree', '--host', hResolved130]);
+  const rResVm130 = runMing(['run', pResolved130, '--host', hResolved130]);
+  const hResTree130 = head130(rResTree130);
+  check('v130.11:thenable ≠ 未决 —— 宿主返回**已 resolve** 的 Promise.resolve(42):--tree 仍 exit 101 + M4021(文本说的是「Promise(thenable)」与「无法同步取值」,**不得**说"未决"),而 VM 正常执行输出 42。本条锁死"判据 = thenable"这一事实与消息措辞的一致性:若把消息改回"未决 Promise",本断言必须变红',
+    rResTree130.code === 101
+    && hResTree130 && hResTree130.code === 'M4021'
+    && hResTree130.message.includes('Promise(thenable)')
+    && hResTree130.message.includes('无法同步取值')
+    && !hResTree130.message.includes('未决')
+    && rResTree130.stdout === ''
+    && rResVm130.code === 0 && rResVm130.stdout === '42\n',
+    'tree=' + rResTree130.code + '/out=' + JSON.stringify(rResTree130.stdout)
+    + ' msg=' + JSON.stringify(hResTree130?.message ?? '')
+    + ' vm=' + rResVm130.code + '/out=' + JSON.stringify(rResVm130.stdout));
+
+  // ---- v130.12 独立审查 MINOR-6:读 '.then' 抛异常 = 宿主违约 M4022(不是内部错误) ----
+  // 畸形宿主可用 getter 在**属性读取**时抛错;那不是 Ming 工具链的 bug,归责方是宿主。
+  // 两腿必须**同码同文**(VM 侧有同一预存漏洞,本次一并收口),否则新造双引擎分歧。
+  const pThrowThen130 = w130('throw_then.mjs', [
+    'host fn tick(n: i64) -> i64;',
+    '',
+    'async fn main() -> i64 with io, async, host {',
+    '    let a = await tick(1);',
+    '    print(str(a));',
+    '    return 0;',
+    '}',
+    '',
+  ]);
+  const hThrowThen130 = hw130('host_throw_then.mjs',
+    'const bad = {};\nObject.defineProperty(bad, "then", { get() { throw new Error("then-getter-exploded"); } });\nexport default { tick: () => bad };\n');
+  const rThrowTree130 = runMing(['run', pThrowThen130, '--tree', '--host', hThrowThen130]);
+  const rThrowVm130 = runMing(['run', pThrowThen130, '--host', hThrowThen130]);
+  const hThrowTree130 = head130(rThrowTree130);
+  const hThrowVm130 = head130(rThrowVm130);
+  check('v130.12:宿主在 .then 的 **getter 里抛错** → M4022(宿主违约),**不是**「内部错误(Ming 工具链的 bug)」exit 2 —— tree 与 VM 必须**同码同文**(否则该形态成为新的双引擎分歧):两腿 exit 101、M4022[host-protocol-error]、消息含「读取 .then 时抛出」与原始原因 then-getter-exploded,且两腿消息逐字相同',
+    rThrowTree130.code === 101 && rThrowVm130.code === 101
+    && hThrowTree130 && hThrowVm130
+    && hThrowTree130.code === 'M4022' && hThrowVm130.code === 'M4022'
+    && hThrowTree130.name === 'host-protocol-error' && hThrowVm130.name === 'host-protocol-error'
+    && hThrowTree130.message.includes('读取 .then 时抛出')
+    && hThrowTree130.message.includes('then-getter-exploded')
+    && hThrowTree130.message === hThrowVm130.message
+    && !rThrowTree130.stderr.includes('内部错误')
+    && !rThrowVm130.stderr.includes('内部错误'),
+    'tree=' + rThrowTree130.code + '/' + (hThrowTree130?.code ?? 'n/a')
+    + ' vm=' + rThrowVm130.code + '/' + (hThrowVm130?.code ?? 'n/a')
+    + ' sameMsg=' + (hThrowTree130?.message === hThrowVm130?.message)
+    + ' tMsg=' + JSON.stringify(hThrowTree130?.message ?? ''));
+
+
+  // 用完删:本节临时 .ming / 宿主模块全部清理(不遗留工件)。
+  try { fs.rmSync(dir130, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
 
 

@@ -441,7 +441,7 @@ export class Parser {
   // host fn 名(参数) -> T;——宿主端口声明(v1.21,plan §17.2/§17.3,D1)。
   // **与 extern fn 并列而不复用**(plan §17.1.1):extern 是 C-FFI 专属("符号在 C 侧",
   // tree/VM 给 M4001,C 后端 dlsym);host fn 的语义是"实现由宿主提供"(--host 模块导出),
-  // 引擎矩阵完全不同(VM 真挂起 / tree 具名 M4021 / wasm 具名回落 / cc 具名拒绝)。
+  // 引擎矩阵完全不同(VM 真挂起 / tree 在调用点遇 thenable 才具名 M4021(v1.22) / wasm 具名回落 / cc 具名拒绝)。
   // 语法位:与 fn / extern fn 同级的顶层项,`host` 在 `fn` 之前,**无体、以 `;` 结束**。
   // AST(`nt:'HostFnDecl'`):{ name, params, ret, requires, ensures, effects:[{name:'host'}],
   //   tparams:[], bounds:[], span }——只带隐含 host 效果(D2);调用类型 `fn(...) -> Future[T]`

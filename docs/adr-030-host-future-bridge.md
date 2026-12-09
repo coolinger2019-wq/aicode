@@ -452,6 +452,7 @@ exit(res.exitCode)
 | wasm | 具名拒绝(`--strict-wasm` exit 2)。**必须单独补 host reason**:实测「含 `host fn` 但无 `await` 调用方」的程序会走 async 前置分支失败、exit 0(与 v1.20 的 C1 同类陷阱),须在 `wasmLayerStatus` 加 host 判据 |
 | C(`ming cc`) | 发射期 `C1 不支持该程序形态: host fn` |
 | AOT(`ming build`) | 源码模式(沿用 async 回退) |
+> **已被取代(v1.22,ADR-031 §5)**:本节的 tree 行与 §7.2 理由 1「能力线必须可由源码静态决定」自 v1.22 起被 ADR-031 §5 取代 —— 引擎资格改由「源码 + 宿主行为」共同决定:声明 `host fn` 在 tree 上合法,只有端口真的返回未决 Promise 时才拒绝(M4021,span = 调用点)。单读本文不得据本节判断 tree 的 host 能力线。
 
 五行的落点与判据(逐行):
 

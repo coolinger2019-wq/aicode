@@ -664,7 +664,16 @@ export class VMInterp extends Interp {
     // ④ 就绪判定(§6.2):thenable 与否。**不**内省 Promise 的已决状态(不可移植,
     //    会同时破零依赖与确定性);`Promise.resolve(x)` 与直接返回 x 输出逐字一致,
     //    差异只有多一次挂起/恢复。
-    if (r !== null && typeof r === 'object' && typeof r.then === 'function') {
+    // v1.22.1(独立审查 MINOR-6):读 `.then` 可能抛(畸形宿主的 getter) → 宿主违约 M4022。
+    // 与 tree 腿(callHostPortTree 同款)同码同文:否则两引擎在该形态上分歧(一处内部错误、一处 M4022)。
+    let isThenable = false;
+    try {
+      isThenable = r !== null && typeof r === 'object' && typeof r.then === 'function';
+    } catch (err) {
+      throw new Panic('M4022',
+        `宿主端口 ${name} 违反宿主协议:读取 .then 时抛出 ${err?.message ?? String(err)}(宿主实现必须在 --host 模块内按协议返回值)`, span);
+    }
+    if (isThenable) {
       const h = {
         t: 'hostfuture', name, reqId, args, promise: r,
         kind: hr?.kind ?? 'int', spec: hr?.spec ?? null, span,
