@@ -9,12 +9,20 @@ export const KEYWORDS = new Set([
   'break', 'continue', 'match', 'use', 'pub', 'struct', 'enum', 'test',
   'true', 'false', 'as', 'const', 'with', 'trait', 'impl', 'self', 'extern',
   'requires', 'ensures', 'invariant', 'unsafe', // v0.54:unsafe 从保留字升为关键字(块语句)
+  // v1.20.0(plan §16.3,ADR-027 §7.2):async / await 从保留字升为硬关键字——
+  // 取证(2026-12-09):全语料 `.ming` 命中 3 处且全在注释里(examples/browser_auto.ming:16,20、
+  // examples/browser_auto_batch.ming:41),作为标识符零占用(此前在 RESERVED 中本就是
+  // M1006 错误,升关键字不新增任何"原本合法"程序的破坏面)。硬关键字依据:async 的后随
+  // fn 形态与 with async 效果名两处都要靠 token 种类(而非上下文回看)判定,上下文关键字
+  // 只会把同一判定拆成两份。
+  'async', 'await',
 ]);
 
 // 保留字:v0.2 不使用,但禁止作为标识符,避免 AI 生成与未来版本冲突的代码。
 export const RESERVED = new Set([
   'super', 'static', 'where',
-  'async', 'await', 'yield', 'defer', 'null', 'nil', 'var', 'class', 'interface',
+  // v1.20.0:async / await 已升为硬关键字(见 KEYWORDS),从保留字表移除。
+  'yield', 'defer', 'null', 'nil', 'var', 'class', 'interface',
   'try', 'catch', 'throw', 'switch', 'case', 'default', 'do', 'type', 'new',
   'macro', 'then', 'elif', 'foreach',
 ]);

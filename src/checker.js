@@ -46,6 +46,14 @@ export function mkPtr(el, mut = false) { return { k: 'ptr', el, mut: !!mut }; }
 // v0.68 ADR-004 §2.4 扩 Json,resolveTypeAst 白名单强制)。
 // 编译期标签、运行时擦除:值表示与载体相同,运行时分发零改动。
 export function mkUntrusted(el) { return { k: 'untrusted', el }; }
+// v1.20.0(plan §16.1/§16.3,ADR-027 §7.2):future 类型形态 {k:'future', el}——只由
+// `async fn f(...) -> U` 的**调用类型**产生(fn(T) -> Future[U]);`await` 是唯一消费者
+// (Future[U] → U)。D1 三条硬口径:
+//   ① 用户不可构造(无字面量/无构造器/类型标注位不识别 Future 名——M3001);
+//   ② 不可 `as` 转换(As 只认数值),不参与与普通类型的 unify(M3002);
+//   ③ Future[T] 之间可统一(同构递归)——支持 let 存储/传递/赋值。
+// 运行时擦除(v1 调用点急切求值,§7.2.2 明文允许"已就绪优化为同步取结果"):值表示 = U。
+export function mkFuture(el) { return { k: 'future', el }; }
 
 export const INT_TYPES = {
   i8: tint(8, true), i16: tint(16, true), i32: tint(32, true), i64: tint(64, true),
@@ -102,6 +110,7 @@ function occurs(t, id, binds) {
     case 'ptr': return occurs(t.el, id, binds);
     case 'slice': return occurs(t.el, id, binds);
     case 'untrusted': return occurs(t.el, id, binds);
+    case 'future': return occurs(t.el, id, binds); // v1.20.0 async
     case 'struct': case 'enum': return (t.targs ?? []).some(x => occurs(x, id, binds));
     default: return false;
   }
@@ -148,6 +157,10 @@ export function unify(a, b, binds) {
     // v0.61(ADR-002):Untrusted 精确匹配(载体也须一致)——Untrusted[T] 不是 T,
     // 这条免费得到 sink 门禁:未显式接受 Untrusted 的位置全是 sink。
     case 'untrusted': return unify(a.el, b.el, binds);
+    // v1.20.0(plan §16.1,D1):Future 逐位同构(同 Future 之间可统一;与普通类型
+    // a.k !== b.k → false 已由上方分支拒绝,这里是"Future[str] 与 str 互转 → M3002"的
+    // 免费兑现点——不加任何隐式转换)。
+    case 'future': return unify(a.el, b.el, binds);
     case 'join': return unify(a.el, b.el, binds);
     case 'opt': return unify(a.el, b.el, binds);
     case 'res': return unify(a.ok, b.ok, binds) && unify(a.err, b.err, binds);
@@ -184,6 +197,7 @@ export function typeStr(t, binds = null) {
     case 'ptr': return `Ptr[${t.mut ? 'mut ' : ''}${r(t.el)}]`; // v0.54
     case 'slice': return `Slice[${r(t.el)}]`; // v0.87(ADR-009 S2)
     case 'untrusted': return `Untrusted[${r(t.el)}]`; // v0.61(ADR-002 清单 15:doc/LSP/接口哈希随渲染串自动覆盖)
+    case 'future': return `Future[${r(t.el)}]`; // v1.20.0(plan §16.3):async fn 调用类型
     case 'tuple': return t.ts.length === 0 ? '()' : `(${t.ts.map(r).join(', ')})`;
     case 'fn': { const base = `(${t.ps.map(r).join(', ')}) -> ${r(t.ret)}`; const es = [...(t.effects ?? [])]; return es.length ? base + ' with ' + es.join(', ') : base; }
     case 'param': return t.name;
@@ -331,6 +345,7 @@ export function isComparable(t, binds) {
     case 'vec': return isComparable(t.el, binds);
     case 'ptr': return false; // v0.54:Ptr 不支持 ==/!=(用 is_null)
     case 'untrusted': return isComparable(t.el, binds); // v0.61:运行时擦除,相等即载体相等
+    case 'future': return false; // v1.20.0:Future 无值相等面(挂起点句柄语义;等待用 await)
     case 'map': return isComparable(t.kt, binds) && isComparable(t.vt, binds);
     case 'opt': return isComparable(t.el, binds);
     case 'res': return isComparable(t.ok, binds) && isComparable(t.err, binds);
@@ -358,7 +373,7 @@ export function isPrimitiveDisplay(t, binds) {
 // 同款自动覆盖:M3029 传播/M3030 列表/契约纯性(pureCtx effects=空集 → 契约内调用含
 // asm 函数 M3029)/wasm 资格闸(effectOk 不含 asm → with asm 永不 wasm eligible,C 路径
 // 按 C6 旗标放行)/serve handler 白名单(不进 SERVE_HANDLER_EFFECTS → M3002)。
-export const KNOWN_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'sync', 'proc', 'env', 'rand', 'crypto', 'ffi', 'unsafe', 'eval', 'asm', 'exec']); // v0.54:unsafe;v0.69:eval;v0.74:asm;v1.11(ADR-022):exec = proc 域的参数化拼写(见 checkEffects 域别名)
+export const KNOWN_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'sync', 'proc', 'env', 'rand', 'crypto', 'ffi', 'unsafe', 'eval', 'asm', 'exec', 'async']); // v0.54:unsafe;v0.69:eval;v0.74:asm;v1.11(ADR-022):exec = proc 域的参数化拼写(见 checkEffects 域别名);v1.20(plan §16.3,ADR-027 §7.2):async = 第 15 个效果名(无参数)
 
 // F3 修复(v1.9.0 复核,m1):效果参数文法非法判定——parser 已对非法模式发 M2008 并
 // "文法非法也保留"进 AST(src/parser.js parse 效果声明处,单一事实来源 validateEffectParam,
@@ -1123,6 +1138,15 @@ export class Checker {
             }
             return mkUntrusted(el);
           }
+          // v1.20.0(plan §16.1/D1 洞 1 修法):Future[T] 可作类型标注(此前走 cannotFindName
+          // → M3001"找不到类型或值 Future")。解析路径与 Ptr/Untrusted/Join 同口径:按名识别、
+          // 元数 1、递归解析实参。**只加解析面**,不放开 D1 三条硬口径:无构造器(值位
+          // `Future(...)` 仍 M3001)、无 `as`(As 只认数值 → M3019)、不与普通类型 unify
+          // (unify 的 a.k !== b.k 分支 → M3002)。元素不做白名单限制(async fn 可返回任意 U)。
+          if (parts.length === 1 && t.name === 'Future') {
+            if (t.args.length !== 1) self.diagT(t.span, `Future 需要 1 个类型参数,得到 ${t.args.length}(写法:Future[T])`);
+            return mkFuture(t.args.length ? go(t.args[0]) : T_UNIT);
+          }
           if (parts.length === 1 && t.name === 'Vec') {
             if (t.args.length !== 1) self.diagT(t.span, `Vec 需要 1 个类型参数,得到 ${t.args.length}`);
             return mkVec(go(t.args[0]));
@@ -1338,13 +1362,22 @@ export class Checker {
         // "impl 缺 for"的恢复路径(真实错误 M2002 已由解析器报告),此处不得崩溃;
         // 标记 poisoned,函数体检查跳过(调用方类型检查必然失败,编译不会发生)
         if (d.params.some(p => p.self && !p.type)) entry.poisoned = true;
+        // v1.20.0(plan §16.1 §16.3,D1):`async fn f(x: T) -> U` 的**调用类型**是
+        // fn(T) -> Future[U]——签名 ret 包一层 Future,函数体仍以 U 检查(innerRet)。
+        // 隐式效果:`async fn` 自身隐式具备 async 效果(ADR-027 §7.2 未写死,取最小值——
+        // 声明 `with async` 冗余但合法),于是「调用方必须 with async」由既有 M3029 自动覆盖,
+        // 不需要第二套传播规则。innerRet 非枚举挂载(同 effectParams 先例:AOT 产物
+        // JSON.stringify(entry.sig) 的字节面不受影响)。
+        const innerRet = d.ret ? this.resolveTypeAst(d.ret, mod, tp) : T_UNIT;
+        if (d.async) effects.add('async');
         entry.sig = {
           tparams: d.tparams,
           bounds: d.bounds ?? [],
           params: d.params.map(p => ({ name: p.name, mut: !!p.mut, type: p.type ? this.resolveTypeAst(p.type, mod, tp) : T_UNIT, span: p.span })),
-          ret: d.ret ? this.resolveTypeAst(d.ret, mod, tp) : T_UNIT,
+          ret: d.async ? mkFuture(innerRet) : innerRet,
           effects,
         };
+        if (d.async) Object.defineProperty(entry.sig, 'asyncRet', { value: innerRet, configurable: true, writable: true });
         // v1.9.0(ADR-021):fs 授权模式集——非枚举挂载(checkedSig 先例):编译器 entryFnIdx
         // 序列化 entry.sig 整对象,可枚举新字段会让 AOT 产物 JSON 多出 "effectParams":{}
         //(Map 序列化为空对象,无信息量)→ 字节码等价门禁(v109)假失败。非枚举 = 属性访问
@@ -1954,8 +1987,12 @@ export class Checker {
     for (const p of entry.sig.params) {
       scope.bind(p.name, p.type, p.mut, p.span, true);
     }
+    // v1.20.0(plan §16.3,D1):async fn 的**体**返回类型是 U(Future[U] 只是调用类型);
+    // inAsync 决定 M3058[async-sync-mix]/M3059[async-blocking-net] 的发射面。
+    const bodyRet = entry.sig.asyncRet ?? entry.sig.ret;
     const ctx = {
-      mod, scope, fnRet: entry.sig.ret, inLoop: false,
+      mod, scope, fnRet: bodyRet, inLoop: false,
+      inAsync: !!d.async,
       fnName: d.name, warnings: this.diags,
       implTypeName: entry.implTypeName ?? null, // v0.46:invariant 字段封装需要知道所在 impl 的目标类型
       fnDecl: d, // v0.44:效果修复处方需要函数体起点(函数签名尾部)
@@ -1974,7 +2011,7 @@ export class Checker {
     }
     if (d.ensures) {
       const resScope = new Scope(scope, mod);
-      resScope.bind('result', entry.sig.ret, false, d.ensures.expr.span, true);
+      resScope.bind('result', bodyRet, false, d.ensures.expr.span, true);
       const pureCtx = { ...ctx, scope: resScope, effects: new Set(), fnDecl: d, contractMode: true };
       const t = this.checkExpr(d.ensures.expr, pureCtx, T_BOOL);
       const r = t ? resolveT(t, new Map()) : null;
@@ -1982,12 +2019,12 @@ export class Checker {
     }
     // REPL 求值包装(按名字识别):块值即返回值(类型随块推断),不设期望
     const replMode = d.name.startsWith('__repl_');
-    const bt = this.checkBlock(d.body, ctx, replMode ? null : (entry.sig.ret.k === 'unit' ? null : entry.sig.ret));
+    const bt = this.checkBlock(d.body, ctx, replMode ? null : (bodyRet.k === 'unit' ? null : bodyRet));
     if (replMode) {
       entry.sig.ret = bt === null ? T_UNIT : bt; // 块值类型作为包装返回类型
       return;
     }
-    const ret = entry.sig.ret;
+    const ret = bodyRet;
     const binds = new Map();
     if (bt === null) return; // 体内已有诊断
     if (ret.k === 'unit') {
@@ -2024,13 +2061,18 @@ export class Checker {
       }
       if (e.name === 'net' || e.name === 'exec') regNetExecParams(effectParams, e);
     }
+    // v1.20.0(plan §16.3):本地 async fn 与模块级同口径——调用类型 fn(...) -> Future[U],
+    // 隐式 async 效果,innerRet 非枚举挂载(体检查用)。执行面归 W2-A。
+    const innerRet = d.ret ? this.resolveTypeAst(d.ret, ctx.mod, tp) : T_UNIT;
+    if (d.async) effects.add('async');
     const sig = {
       tparams: d.tparams,
       params: d.params.map(p => ({ name: p.name, mut: !!p.mut, type: this.resolveTypeAst(p.type, ctx.mod, tp), span: p.span })),
-      ret: d.ret ? this.resolveTypeAst(d.ret, ctx.mod, tp) : T_UNIT,
+      ret: d.async ? mkFuture(innerRet) : innerRet,
       effects,
       declSpan: d.span ?? null, // v0.59 P2 审查 MINOR#1:重复定义诊断指向首次声明
     };
+    if (d.async) Object.defineProperty(sig, 'asyncRet', { value: innerRet, configurable: true, writable: true });
     // v1.9.0(ADR-021):同模块 fn 口径——非枚举挂载(序列化零字节;见 resolveSigs 注)
     Object.defineProperty(sig, 'effectParams', { value: effectParams, configurable: true, writable: true });
     // v0.87(ADR-009 S2):本地函数签名 Slice 禁面(与模块函数同口径)
@@ -2049,8 +2091,11 @@ export class Checker {
     for (const p of sig.params) {
       scope.bind(p.name, p.type, p.mut, p.span, true);
     }
+    // v1.20.0:本地 async fn——体返回类型 U(与模块级同口径),inAsync 开启 M3058/M3059。
+    const bodyRet = sig.asyncRet ?? sig.ret;
     const ctx = {
-      mod, scope, fnRet: sig.ret, inLoop: false,
+      mod, scope, fnRet: bodyRet, inLoop: false,
+      inAsync: !!d.async,
       fnName: d.name, warnings: this.diags,
       implTypeName: null,
       fnDecl: d,
@@ -2069,27 +2114,27 @@ export class Checker {
     }
     if (d.ensures) {
       const resScope = new Scope(scope, mod);
-      resScope.bind('result', sig.ret, false, d.ensures.expr.span, true);
+      resScope.bind('result', bodyRet, false, d.ensures.expr.span, true);
       const pureCtx = { ...ctx, scope: resScope, effects: new Set(), fnDecl: d, contractMode: true };
       const t = this.checkExpr(d.ensures.expr, pureCtx, T_BOOL);
       const r = t ? resolveT(t, new Map()) : null;
       if (r && r.k !== 'bool') this.diags.push(err('M3014', `ensures 条件必须是 bool,实际是 ${typeStr(r)}`, d.ensures.expr.span));
     }
-    const bt = this.checkBlock(d.body, ctx, sig.ret.k === 'unit' ? null : sig.ret);
+    const bt = this.checkBlock(d.body, ctx, bodyRet.k === 'unit' ? null : bodyRet);
     const binds = new Map();
     if (bt === null) { scope.reportUnused(this.diags); return; } // 体内已有诊断
-    if (sig.ret.k === 'unit') {
+    if (bodyRet.k === 'unit') {
       if (!unify(bt, T_UNIT, binds) && bt.k !== 'never') {
         this.diags.push(err('M3002', `函数 "${d.name}" 没有返回类型,但块产生了 ${typeStr(bt, binds)} 值`, d.body.span,
           '删除块尾表达式,或给函数添加 "-> ' + typeStr(bt, binds) + '"。'));
       }
     } else {
       if (bt.k === 'unit') {
-        this.diags.push(err('M3017', `函数 "${d.name}" 标注返回 ${typeStr(sig.ret)},但有的执行路径不会产生返回值`, d.body.span,
+        this.diags.push(err('M3017', `函数 "${d.name}" 标注返回 ${typeStr(bodyRet)},但有的执行路径不会产生返回值`, d.body.span,
           '补上 return 语句或块尾表达式;检查 if/match 的每个分支是否都返回。'));
-      } else if (!this.untrustedMismatchDiag(bt, sig.ret, d.body.span, `函数 "${d.name}" 块尾返回类型不匹配`)
-        && !unify(bt, sig.ret, binds) && bt.k !== 'never') {
-        this.diags.push(err('M3002', `函数 "${d.name}" 返回类型是 ${typeStr(sig.ret)},但块产生 ${typeStr(bt, binds)}`, d.body.span));
+      } else if (!this.untrustedMismatchDiag(bt, bodyRet, d.body.span, `函数 "${d.name}" 块尾返回类型不匹配`)
+        && !unify(bt, bodyRet, binds) && bt.k !== 'never') {
+        this.diags.push(err('M3002', `函数 "${d.name}" 返回类型是 ${typeStr(bodyRet)},但块产生 ${typeStr(bt, binds)}`, d.body.span));
       }
     }
     scope.reportUnused(this.diags);
@@ -2203,11 +2248,42 @@ export class Checker {
   // 授权同域内建调用),required exec 可由调用方 with proc 满足(裸 proc = 无界,向后兼容
   // 根,零破坏锚);其余效果名逐一精确。参数级包含仍按拼写分域判定(M3055:exec 键集只在
   // with exec(...) 节点上采集——with proc 裸名不携带参数,无界)。
-  checkEffects(ctx, required, span, contextLabel = null) {
+  checkEffects(ctx, required, span, contextLabel = null, calleeName = null) {
     if (!required || !required.size) return;
     if (ctx.effectSink) for (const e of required) ctx.effectSink.add(e);
+    // v1.20.0(plan §16.2,ADR-027 §7.2.1 / §7.2.4):async 函数体内的两条「模型不组合」门禁。
+    //   * 发射面 = 直接调用点 + 同一函数体内的块级效果消费(sync scope 块)。
+    //     **间接链不追踪**:helper(普通 fn)里再调 sync/net、async 内只调 helper 不报
+    //     —— v1 只查直接调用,如实登记(ADR-027 §7.2 未要求跨函数追踪;helper 自身
+    //     仍是普通函数,效果照常传播)。
+    //   * 门禁先于缺失判定:在 async fn 里声明 `with sync` / `with net` **不合法化**该调用
+    //     (声明不是豁免),故命中后从 required 摘除该项,不产出 M3029 双报。
+    //   * 消息逐字来自 plan §16.2(M3058 / M3059),两侧由一道门禁共享(单一事实来源);
+    //     M3059 的 <被调函数名> = 直接调用点给的真实名字(std 内建为 mod.fn 全名)。
+    let required2 = required;
+    if (ctx.inAsync) {
+      const gate = (eff) => {
+        if (!required.has(eff)) return false;
+        if (required2 === required) required2 = new Set(required);
+        required2.delete(eff);
+        return true;
+      };
+      if (gate('sync')) {
+        this.diags.push(err('M3058',
+          'async 函数内不得调用带 sync 效果的函数:async 与 sync 是两套模型,v1 不组合;并行请用 spawn,或把异步边界放在进程外',
+          span));
+      }
+      if (gate('net')) {
+        // 阻塞 net 的触发面:checker std 签名表里 effect='net' 的全部内建
+        // (net.http_get / net.http_request / net.http_request_opts / net.serve)——v1 这四条
+        // 全是阻塞实现(HTTP 客户端 = worker+Atomics,serve = accept 线程),没有非阻塞 net。
+        this.diags.push(err('M3059',
+          `async 函数内不得调用阻塞 net:函数 ${calleeName ?? '被调函数'} 请求阻塞 net;v1 不做 async net,请改用同步函数或把网络边界放在进程外`,
+          span));
+      }
+    }
     const have = ctx.effects;
-    const missing = [...required].filter(e => !have?.has(e)
+    const missing = [...required2].filter(e => !have?.has(e)
       && !((e === 'proc' && have?.has('exec')) || (e === 'exec' && have?.has('proc'))));
     if (!missing.length) return;
     const d = err('M3029',
@@ -3060,6 +3136,30 @@ export class Checker {
         this.diags.push(err('M3008', `一元 "-" 要求数字类型,实际是 ${typeStr(r)}`, e.expr.span));
         return t;
       }
+      case 'Await': {
+        // v1.20.0(plan §16.1.4 A3 / §16.2,D1):await 的唯一语义 = Future[U] → U。
+        // 操作数非 future(普通值、以及**非 async fn** 的返回值)→ M3002 编译期拒绝,
+        // 消息体逐字含「\`await\` 的操作数必须是 \`async fn\` 返回的 future」——复用既有
+        // M3002(ADR-027 §16.2 裁决:M3 段新码只为三条 ADR 判定留,M3002 足够)。
+        // 有效果门禁:await 需要 async 效果(async fn 隐式具备;普通 fn 须显式 with async)。
+        // 顺序:先判操作数形态再查效果——非 future 的 await 本身已无意义,效果缺失不双报。
+        const t = this.checkExpr(e.expr, ctx, undefined, true);
+        if (!t) return null; // 操作数本身已报根因(poisoned)——不级联第二条 M3002
+        const r = resolveT(t, new Map());
+        if (r?.k === 'future') {
+          // 效果门禁:await 需要 async 效果。**但操作数本身是调用点时跳过本处检查**——
+          // future 只能由 async fn 的调用产生,而那次调用的 checkEffects 已经要求 async
+          // (签名 effects 里显式含 'async',见 resolveSigs/buildLocalFnSig),同一表达式
+          // 再报一次 M3029 只是双报噪声。`let f = lift(1); await f;`(两处表达式)照旧各报。
+          if (e.expr.nt !== 'Call') this.checkEffects(ctx, new Set(['async']), e.span);
+          return r.el;
+        }
+        if (r?.k === 'never') return r; // 根因已报(毒化收敛,不级联)
+        this.diags.push(err('M3002',
+          `\`await\` 的操作数必须是 \`async fn\` 返回的 future,实际是 ${typeStr(t)}`,
+          e.span));
+        return null;
+      }
       case 'Binary': return this.checkBinary(e, ctx, expected);
       case 'Range': {
         const lt = this.checkExpr(e.lo, ctx);
@@ -3370,7 +3470,7 @@ export class Checker {
         });
         this.checkPtrArgs(e.args, argTs, ctx, `函数 "${name}"`); // v0.54
         this.checkSliceArgs(e.args, argTs, `本地函数 "${name}"`); // v0.87 ADR-009 S2
-        this.checkEffects(ctx, localFn.effects, callee.span);
+        this.checkEffects(ctx, localFn.effects, callee.span, null, name);
         this.checkEffectParamContainment(ctx, localFn, callee.span, name); // v1.9.0(ADR-021 §3)+ v1.11.0(ADR-022):三域
         return localFn.ret;
       }
@@ -3447,8 +3547,8 @@ export class Checker {
   callUserFn(entry, e, ctx, expected) {
     const sig = entry.sig;
     const binds = new Map();
-    // 效果传播:调用方必须声明被调方的全部效果
-    this.checkEffects(ctx, sig.effects, e.callee.span);
+    // 效果传播:调用方必须声明被调方的全部效果(v1.20 起带被调名,M3059 消息用)
+    this.checkEffects(ctx, sig.effects, e.callee.span, null, entry.decl.name);
     // v1.9.0(ADR-021 §3):fs 参数包含(裸名面通过后,参数化双方逐模式判定)
     this.checkEffectParamContainment(ctx, sig, e.callee.span, entry.decl.name);
     // 泛型:类型参数 → 推断变量(运行时擦除;参数上的操作由体内的 M3018 报告)
@@ -4945,7 +5045,7 @@ export class Checker {
       this.diags.push(err('M3021', `${typeStr(r)} 不是函数,不能调用`, e.callee.span));
       return null;
     }
-    if (r.effects?.size) this.checkEffects(ctx, r.effects, e.callee.span);
+    if (r.effects?.size) this.checkEffects(ctx, r.effects, e.callee.span, null, '函数值');
     if (e.args.length !== r.ps.length) {
       this.diags.push(err('M3005', `这个函数需要 ${r.ps.length} 个参数,得到 ${e.args.length}`, e.span));
     }
@@ -4999,7 +5099,7 @@ export class Checker {
 
   checkBuiltinCall(name, e, ctx) {
     const spec = BUILTIN_FNS[name];
-    if (spec.effect) this.checkEffects(ctx, new Set([spec.effect]), e.callee.span);
+    if (spec.effect) this.checkEffects(ctx, new Set([spec.effect]), e.callee.span, null, name);
     const min = spec.min ?? spec.params.length;
     const max = spec.max ?? spec.params.length;
     if (e.args.length < min || e.args.length > max) {
@@ -5130,7 +5230,7 @@ export class Checker {
   checkStdCall(f, e, ctx) {
     // ---- std.sync.spawn / std.sync.join(泛型特例)----
     if (f.mod === 'sync' && f.fn.name === 'spawn') {
-      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span);
+      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span, null, `${f.mod}.${f.fn.name}`);
       if (e.args.length < 1) {
         this.diags.push(err('M3005', 'spawn 需要 1-N 个参数:spawn(函数值, 参数...)', e.span));
         return null;
@@ -5171,7 +5271,7 @@ export class Checker {
       return mkJoin(ret);
     }
     if (f.mod === 'sync' && f.fn.name === 'spawn_all') {
-      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span);
+      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span, null, `${f.mod}.${f.fn.name}`);
       if (e.args.length !== 2) {
         this.diags.push(err('M3005', 'spawn_all 需要 2 个参数:spawn_all(单参数函数值, Vec[参数类型])', e.span));
         return null;
@@ -5201,7 +5301,7 @@ export class Checker {
       return mkVec(mkRes(ret, T_STR));
     }
     if (f.mod === 'sync' && f.fn.name === 'join') {
-      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span);
+      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span, null, `${f.mod}.${f.fn.name}`);
       if (e.args.length !== 1) {
         this.diags.push(err('M3005', 'join 需要 1 个参数:join(句柄)', e.span));
         return null;
@@ -5215,7 +5315,7 @@ export class Checker {
       return mkRes(hr.el, T_STR);
     }
     if (f.mod === 'sync' && f.fn.name === 'join_detailed') {
-      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span);
+      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span, null, `${f.mod}.${f.fn.name}`);
       if (e.args.length < 1 || e.args.length > 2) {
         this.diags.push(err('M3005', 'join_detailed 需要 1-2 个参数:join_detailed(句柄[, 超时毫秒])', e.span));
         return null;
@@ -5237,7 +5337,7 @@ export class Checker {
       return mkRes(hr.el, { k: 'json' });
     }
     if (f.mod === 'sync' && f.fn.name === 'cancel') {
-      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span);
+      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span, null, `${f.mod}.${f.fn.name}`);
       if (e.args.length !== 1) {
         this.diags.push(err('M3005', 'cancel 需要 1 个参数:cancel(句柄)', e.span));
         return null;
@@ -5260,7 +5360,7 @@ export class Checker {
     // M 码——清单 4,就近复用 M3002 实参形态错)。调用方未声明 with net 由本特例开头的
     // checkEffects 以 M3029 拒绝(既有机制,登记 effect: 'net' 自动生效)。
     if (f.mod === 'net' && f.fn.name === 'serve') {
-      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span);
+      if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span, null, `${f.mod}.${f.fn.name}`);
       if (e.args.length !== 2) {
         this.diags.push(err('M3005', 'serve 需要 2 个参数:serve(端口, handler)', e.span));
         return null;
@@ -5348,7 +5448,7 @@ export class Checker {
       this.serveCallSites.push({ node: e, handlerName: hArg.name, mod: ctx.mod });
       return mkRes(INT_TYPES.i64, T_STR);
     }
-    if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span);
+    if (f.fn.effect) this.checkEffects(ctx, new Set([f.fn.effect]), e.callee?.span ?? e.span, null, `${f.mod}.${f.fn.name}`);
     // v0.54:std.mem.alloc/free 是原生存取,必须在 unsafe 块内
     if (f.mod === 'mem') this.requireUnsafeContext(ctx, e.callee?.span ?? e.span, `std.mem.${f.fn.name}`);
     const min = f.fn.min ?? f.fn.params.length;
@@ -5625,7 +5725,7 @@ export class Checker {
           };
         }
         if (sig.params[0].mut) this.checkMutReceiver(fieldCallee.base, ctx, name, mspan);
-        this.checkEffects(ctx, sig.effects, mspan);
+        this.checkEffects(ctx, sig.effects, mspan, null, `.${name}()`);
         this.checkEffectParamContainment(ctx, sig, mspan, name); // v1.9.0(ADR-021 §3)+ v1.11.0(ADR-022):fs/net/exec 三域;泛型代换 sig 经展开保留 effectParams
         if (args.length !== sig.params.length - 1) {
           this.diags.push(err('M3005', `方法 .${name}() 需要 ${sig.params.length - 1} 个参数,得到 ${args.length}`, mspan));
@@ -6994,7 +7094,13 @@ export class Checker {
       // v0.61:污点字段禁面——Untrusted 实参进净字段位必须显式拒绝(此前该位无诊断,
       // 不堵即成洗白旁路;仅对 untrusted 发 M3049,其余类型维持既有行为)。
       if (ft && !this.untrustedMismatchDiag(ft, expected, f.value.span, `字段 "${f.name}" 类型不匹配`)) {
-        unify(expected, ft, binds); // 绑定未定的类型参数
+        // v1.20.0(plan §16.1/D1 洞 2 修法):字段位此前调 unify 但**丢弃返回值**——unify
+        // 失败(如声明 str、给 Future[str];或声明 Future[str]、给 str)静默通过,check/run
+        // 全 exit 0。修法与 let 标注位同判据:`if (...) && !unify(...)` 后发 M3002,不做
+        // 隐式转换、零新码。unify 成功时照旧写入 binds(绑定未定的类型参数,泛型结构体)。
+        if (!unify(expected, ft, binds)) {
+          this.diags.push(err('M3002', `字段 "${f.name}" 类型不匹配:期望 ${typeStr(expected, binds)},实际 ${typeStr(ft, binds)}`, f.value.span));
+        }
       }
       if (typeContainsPtr(ft)) ptrField = true;
       // v0.87(ADR-009 S2):结构体字段 Slice 禁面(逐字段报,主语带字段名)
@@ -7387,6 +7493,7 @@ function deepResolveT(t, binds, depth = 0) {
     case 'map': return mkMap(deepResolveT(t.kt, binds, depth + 1), deepResolveT(t.vt, binds, depth + 1));
     case 'tuple': return mkTuple(t.ts.map(x => deepResolveT(x, binds, depth + 1)));
     case 'untrusted': return mkUntrusted(deepResolveT(t.el, binds, depth + 1));
+    case 'future': return mkFuture(deepResolveT(t.el, binds, depth + 1)); // v1.20.0 async
     case 'ptr': return mkPtr(deepResolveT(t.el, binds, depth + 1), t.mut);
     case 'range': return mkRange(deepResolveT(t.el, binds, depth + 1));
     case 'join': return mkJoin(deepResolveT(t.el, binds, depth + 1));
@@ -7409,6 +7516,7 @@ export function substTypes(t, tparams, sub) {
       case 'vec': return mkVec(go(t.el));
       case 'ptr': return mkPtr(go(t.el), t.mut); // v0.54
       case 'untrusted': return mkUntrusted(go(t.el)); // v0.61(ADR-002)
+      case 'future': return mkFuture(go(t.el)); // v1.20.0:泛型 async fn(Future[T])的返回类型代换
       case 'map': return mkMap(go(t.kt), go(t.vt));
       case 'opt': return mkOpt(go(t.el));
       case 'res': return mkRes(go(t.ok), go(t.err));
@@ -7464,4 +7572,43 @@ function levenshtein(a, b) {
     }
   }
   return dp[m][n];
+}
+
+// ===================== v1.20.0(plan §16.4 R4 / ADR-027 §7.2.2):挂起点集合静态导出 =====================
+// 纯函数:输入 checker.run() 的结果(只读 modules/program),输出**确定性**的挂起点列表。
+// 判据逐字来自 ADR-027 §7.2.2:源码中**每一处 `await`** 与**每个 `async fn` 的返回**均计入
+// 挂起点集合,与 future 是否已完成无关(v1 全就绪也不得从集合里删除该点)。因此:
+//   · 每处 Await 表达式节点 → { kind: 'await' }
+//   · 每个 async 函数声明   → { kind: 'async-return' }(含块级本地 async fn;
+//                             span 取声明起点,即 `async` 关键字)
+// 顺序 = 源码遍历序(modules 入栈序 × items 声明序 × 函数体内序遍历序;遍历器按 AST 键插入
+// 序,确定性)。不排序、不哈希:**同一程序两次调用逐元素相同** —— W3-A 的静态契约断言据此
+// 可复现。本函数不改任何既有检查逻辑:checker.run() 自身不调用它(零回归面),只在外部按需调用。
+export function collectSuspendPoints(check) {
+  const out = [];
+  const seen = new Set(); // AST 节点身份去重(同一节点不经两条引用被计两次)
+  const at = (span, mod) => ({
+    file: span?.file ?? mod?.file ?? null,
+    line: span?.line ?? null,
+    col: span?.col ?? null,
+  });
+  const walk = (node, mod, depth = 0) => {
+    if (!node || typeof node !== 'object' || depth > 4000) return;
+    if (Array.isArray(node)) { for (const x of node) walk(x, mod, depth + 1); return; }
+    if (seen.has(node)) return;
+    seen.add(node);
+    if (node.nt === 'Await') out.push({ ...at(node.span, mod), kind: 'await' });
+    if (node.nt === 'FnDecl') {
+      // async fn 的**返回**本身是一个挂起点:先记声明,再下钻体(声明序 → 体内 await 序)
+      if (node.async === true) out.push({ ...at(node.span, mod), kind: 'async-return' });
+      walk(node.body, mod, depth + 1);
+      return;
+    }
+    for (const k of Object.keys(node)) {
+      if (k === 'span' || k === 'docs') continue;
+      walk(node[k], mod, depth + 1);
+    }
+  };
+  for (const mod of check?.modules ?? []) walk(mod.program, mod, 0);
+  return out;
 }

@@ -6,7 +6,7 @@
 // 栈布局:操作数在 valueStack;每帧 {fn, ip, locals[], captures[]}。
 // 值语义:ST/SET/BIND/调用实参/集合构造全部 deepCopy;mut self 的 self 不拷贝。
 
-import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth } from './interp.js';
+import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG } from './interp.js';
 import { compile, OP, BIN } from './compiler.js';
 import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './checker.js';
 import { MATH_IMPORTS } from './wasm.js';
@@ -65,6 +65,20 @@ function narrowSpecsOfFn(fn) {
   const sig = fn.entry?.sig;
   if (!sig) return null;
   return { params: (sig.params ?? []).map((p) => declaredSpecOfTy(p.type)), ret: declaredSpecOfTy(sig.ret) };
+}
+
+// v1.20.0(plan §16.1.3 / ADR-029 §5.3,R2):该编译函数是否是 async 帧(M4018 的计数面)。
+//   · 模块 fn:entry.decl 是 checker 原始声明(源码模式)→ decl.async;tryWasm 的 clone
+//     保留 decl,故 wasm 资格解包不影响本判定。
+//   · 本地 fn:compileLocalFn 的 entry.decl 只有最小 {name, span},故编译器在记录上
+//     单独携带 fn.async(仅 async 本地函数写该键,非 async 产物零字节变化)。
+//   · AOT 产物:decl 被 artifact 剥离成 {name, span},两处均缺 → 本判定为 false。
+//     这是本版**如实登记的遗留**(async 的 AOT wire 归后续批;验收面 = 源码模式 tree/VM),
+//     不是"已支持"的承诺;AOT 下深 async 链仍由 250 层 M4005 fail-closed 兜住。
+function isAsyncFn(fn) {
+  if (!fn) return false;
+  if (fn.async === true) return true;
+  return fn.entry?.decl?.async === true;
 }
 
 export class VMInterp extends Interp {
@@ -484,7 +498,11 @@ export class VMInterp extends Interp {
     if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true };
     let code = 0;
     const sig = this.check.entry.items.get('main')?.sig;
-    if (sig?.ret?.k === 'int' && retV?.t === 'int') {
+    // v1.20.0(R1 运行时擦除,与 tree runMain 逐字同口径):async fn main 的 sig.ret 是
+    // Future[i64],运行时值仍是 i64 —— 退出码按**载荷**类型判定(否则 async main 的
+    // 返回值被静默吞成 0)。非 async main 的 sig.ret 不是 future ⇒ 既有程序零影响。
+    const retTy = sig?.ret?.k === 'future' ? sig.ret.el : sig?.ret;
+    if (retTy?.k === 'int' && retV?.t === 'int') {
       code = Number((BigInt(retV.v) % 256n + 256n) % 256n);
     }
     return { value: retV, exitCode: code };
@@ -543,7 +561,8 @@ export class VMInterp extends Interp {
     if (this.paused) return { value: PROBE_PAUSE, exitCode: 0, paused: true, resumed: false };
     let code = 0;
     const sig = this.check.entry.items.get('main')?.sig;
-    if (sig?.ret?.k === 'int' && ret?.t === 'int') {
+    const retTy = sig?.ret?.k === 'future' ? sig.ret.el : sig?.ret; // v1.20.0(R1):载荷类型
+    if (retTy?.k === 'int' && ret?.t === 'int') {
       code = Number((BigInt(ret.v) % 256n + 256n) % 256n);
     }
     return { value: ret, exitCode: code, paused: false, resumed: true };
@@ -639,6 +658,20 @@ export class VMInterp extends Interp {
     if (this.frames.length > 250) {
       throw new Panic('M4005', `调用栈过深(>250 层递归);如需更深递归请改写为循环`, span);
     }
+    // v1.20.0(plan §16.1.3 / ADR-029 §5.3,R2):M4018 协程上限——判据 = 活跃 async 帧数
+    // > 64,检查点 = async 帧入口(push 之前,与上方 250 层递归判定同一位置纪律:先增后比)。
+    // 65 < 250 ⇒ 同一递归形态下 M4018 必先于 M4005 触发,两者不互相遮蔽。
+    // 计数随**帧对象**记 asyncFrame,由 leaveFrame 递减(RET/QMARK 两条弹帧路径同源);
+    // panic 展开由 unwindTo 从 base 一次性复位(base.asyncFrames,见 unwindBase)。
+    // 抛出处撤回本次自增,不留残值。
+    const asyncFrame = isAsyncFn(fn);
+    if (asyncFrame) {
+      this.asyncFrames++;
+      if (this.asyncFrames > ASYNC_FRAME_LIMIT) {
+        this.asyncFrames--;
+        throw new Panic('M4018', M4018_MSG, span);
+      }
+    }
     const pspecs = fnSpecs?.params ?? [];
     const locals = new Array(fn.nLocals);
     for (let i = 0; i < fn.nParams; i++) {
@@ -691,6 +724,9 @@ export class VMInterp extends Interp {
     this.frames.push({
       fn, ip: 0, locals, captures, stackBase: this.valueStack.length,
       retSpec: fnSpecs?.ret ?? null, callSpan: span, authPushed,
+      // v1.20.0(R2):async 帧标记——leaveFrame 据此递减 this.asyncFrames(数据配对,
+      // 与 authPushed 同款;不从栈顶推断)
+      asyncFrame,
     });
   }
 
@@ -698,6 +734,9 @@ export class VMInterp extends Interp {
   // frame 必须由调用方传入——RET/QMARK 先 `frames.pop()` 再调本方法,不能从栈顶推断。
   leaveFrame(frame) {
     this.depth--;
+    // v1.20.0(R2):退出路径① RET / ② QMARK(蹦床化的两条弹帧同源)——async 帧计数递减。
+    // 必须在 authPushed 早退**之前**,否则无授权记录的帧会漏减(计数永久泄漏)。
+    if (frame?.asyncFrame) this.asyncFrames--;
     this.callStack.pop();
     const pushed = frame?.authPushed;
     if (!pushed) return;
@@ -778,6 +817,10 @@ export class VMInterp extends Interp {
       netAuth: this.netAuth,
       execAuth: this.execAuth,
       scopeBase: this.syncScopeStack?.length ?? 0,
+      // v1.20.0(plan §16.4.1 C2 / ADR-029 §5.3,R2):活跃 async 帧计数也进展开快照(第 12
+      // 字段)。不进则一次 panic 展开后计数永久泄漏 → 后续程序被**假 M4018** 打死
+      //(fail-closed 变 fail-spurious)。
+      asyncFrames: this.asyncFrames,
     };
   }
 
@@ -805,6 +848,9 @@ export class VMInterp extends Interp {
     this.fsAuth = base.fsAuth;
     this.netAuth = base.netAuth;
     this.execAuth = base.execAuth;
+    // v1.20.0(R2 / ADR-029 §5.3):退出路径③ panic 展开 / 蹦床化整体弹帧——async 帧计数
+    // 复位到 driver 入口快照(与 frames/depth/callStack 同一份 base 语义)。
+    this.asyncFrames = base.asyncFrames;
     // ④ 异常展开:drain 本 driver(及更深)未退出的 scoped 块,吞掉子任务错误
     while ((this.syncScopeStack?.length ?? 0) > base.scopeBase) {
       try { this.exitSyncScope(true, null); } catch { break; }

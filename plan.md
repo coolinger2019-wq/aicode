@@ -757,3 +757,181 @@ A] LoObSt-Er] hAs^ tWeNtY tHrEe] nEu-RoNs^ aNd[ eAcH] nEu-RoN^ fIrEs/ sEvVeN] tI
 | W2-B 文档同步 | ✅ ADR-028 §3.1/§5 R8 补注(250 判定两处);`capture_baseline` 空数据/`vmMs:null`/runtime 缺失不再误判 PASS;探针 P4 表述按单层 driver 收窄 |
 | W3-A bench + AOT | ✅ **AOT**:3 个字节码产物 sha256 **逐字节相同**(仅 `dist/runtime/vm.js` 变,INFO)。**性能**:单次 wall-clock bench 报 +8.24%/+7.40% 超阈,但三轮复测变 **−1.66%/+5.00%**,且**无调用的纯循环**本身漂 +3.1%/+9.8% → **本机噪声地板 > 5%**,单次 bench 不可裁决;改用 CPU 时间 + 2M 次调用放大信号:**调用密集 −5.0%**、**fib(28) −6.0%**(JS 递归消除)。判定 PASS(方向为改善,非压线) |
 | W3-B 差分 + 终验 | ✅ fuzz `--seed 44044 --count 40` **40/40 零分歧**(C 腿 7、wasm 真实执行 24);最终全量 **2098/0**(§126 6/6、§127 3/3);`--groups` 4 组 / 127 节;docs_check 18/18 |
+
+## 16. async v1 实施计划(2026-12-09)
+
+> 权威设计:docs/adr-027-async-determinism.md(§7.2 四条裁决 / §7.4 实现门 / §7.5 总则)
+> 前置:ADR-028 蹦床化已交付(v1.19.0,帧深 1..6 全部可暂停/恢复 432/432)
+> 基线:HEAD=a6b030f · v1.19.0 · 2098 项全绿
+
+### 16.1 可行性评估
+
+**结论:可行,且比 ADR-027 落盘时预期的更轻。**
+
+#### 16.1.1 关键洞察:v1 没有真实挂起源
+
+ADR-027 §7.2 的四条裁决合起来意味着 —— **v1 的 async 程序里不存在任何会真正让出控制权的东西**:
+
+| 裁决 | 推论 |
+|---|---|
+| §7.2.4 不做 async net,且禁在 async 内调阻塞 net | 没有网络挂起 |
+| §7.2.1 禁 `async` 与 `sync` 组合 | 没有子进程/线程挂起 |
+| §7.5 可 `await` 的对象**仅限用户 `async fn` 的 future** | 没有宿主 Future / IO 桥 |
+| §7.2.2 允许「已就绪优化为同步取结果」,但不得从挂起点集合删除该点 | **挂起点是契约(静态集合),不是运行时要让出的动作** |
+
+所以:**v1 的 async 程序的输出 ≡ 同构同步程序的输出**。挂起点集合是给用户与未来版本看的契约,
+v1 运行时不需要真的让出。
+
+**这直接改变了工作量估计:**
+
+- **tree 腿不需要生成器化 / CPS。** 探针报 tree「无快照面、续延驻留 JS 递归栈」是**真的**,
+  但 v1 不需要快照面 —— 没有东西要恢复。
+- VM 腿的蹦床化**在 v1 不是必需的**;它是第 4 项(可挂起 IO)的门票,v1.19.0 已经把它备好了。
+- 剩余工作 = **语言面 + 检查器 + 两腿执行 + 具名拒绝 + 测试 + 文档**,没有解释器架构改造。
+
+> **诚实标注**:这不是绕开 §7.4 的门,而是 §7.4「仅 tree + VM **真实执行**」按字面满足 ——
+> 两腿都真的跑出结果。第 4 项(可挂起 IO)落地时,tree 腿必须补生成器化,
+> **届时本计划不构成"tree 已经支持挂起"的承诺**。此边界写进 ADR-029 与 GUIDE。
+
+#### 16.1.2 已证实的前置
+
+| 项 | 证据 |
+|---|---|
+| 无 async 程序不受影响 | v1.19.0 全量 2098/0;字节码产物 sha256 逐字节不变 |
+| VM 可暂停/恢复任意帧深 | 探针 432/432、`verdict=go`(第 4 项的准备工作已就位) |
+| `M4018`/`M3058`/`M3059` 为空号 | diagnostics.md 已用至 M4017;M3054–M3057 已用,M3058/59 空 |
+| `async` 不在 `KNOWN_EFFECTS` | 现为 14 个效果,需 +1 |
+| 语言面零实现 | grep 仅 bridge.js 的「async 函数不在 MVP 范围」跳过分支(TS/Py/Rust 桥,与本计划无关) |
+
+#### 16.1.3 `M4018` 如何**诚实可测**(本计划最关键的一条)
+
+§7.4 要求「63 通过 / 64 通过 / 65 失败」。但 v1 不同步挂起,**"协程"没有一个自然的运行时对象**。
+
+**定案:`M4018` = 活跃 async 帧数 > 64**,在 **async 函数帧入口**检查(与 250 层递归判定同一位置、同一纪律)。
+
+- 判据是「当前仍在执行中的 async 函数帧数」,不是递归深度也不是调用栈深度。
+- 65 < 250,所以 `M4018` 必然先于 `M4005` 触发 —— 两者不互相遮蔽,可用同一个递归形态分别验证
+  (`await` 链 65 层 → M4018;纯 `fn` 链 251 层 → M4005)。
+- 计数器在 `leaveFrame`/函数返回时递减(与蹦床化的帧簿记同源),异常展开时随 `base` 一次性复位。
+
+#### 16.1.4 三个主要风险(不是"能不能做",而是"别做错")
+
+| # | 风险 | 表现 |
+|---|---|---|
+| A1 | `async` 成为保留字后,既有程序里的 `async` 标识符会突然报语法错 | **违反「无 async 程序逐字节不变」**;须先用全语料 grep 确认零占用 |
+| A2 | 效果传播:`with async` 必须像 `io/fs` 一样逐层声明 | 漏传播 → 无门禁代码在类型层能触达 async |
+| A3 | `await` 的操作数不是 future(用户 async fn 的返回值) | 必须**编译期**拒绝,不要留到运行时 |
+
+### 16.2 我预裁的诊断消息(两 agent 的单一事实来源,不得各自改写)
+
+```
+M3058[async-sync-mix]
+  async 函数内不得调用带 sync 效果的函数:async 与 sync 是两套模型,v1 不组合;
+  并行请用 spawn,或把异步边界放在进程外
+
+M3059[async-blocking-net]
+  async 函数内不得调用阻塞 net:函数 <被调函数名> 请求阻塞 net;
+  v1 不做 async net,请改用同步函数或把网络边界放在进程外
+
+M4018[coroutine-limit]
+  协程数量超过上限(>64):活跃 async 帧过多;请减少嵌套 await 或改用循环
+```
+
+`await` 操作数非 future 的编译期拒绝**复用既有 M3002**(类型不匹配),消息体写明「`await` 的操作数
+必须是 `async fn` 返回的 future」,**不新增码**(M3 段新码只为本 ADR 判定的三条留)。
+
+### 16.3 语法面(最小切片,不预支)
+
+```ming
+async fn fetch_name(id: i64) -> str with async, io {
+    let n = await lookup(id);
+    return n;
+}
+
+async fn lookup(id: i64) -> str with async { return "x"; }
+
+fn main() -> i64 with io, async {
+    let s = await fetch_name(1);   // main 可以是普通 fn,但调用 async fn 须在 with async 内
+    print(s);
+    return 0;
+}
+```
+
+- `async fn` 修饰位置:**`async` 在 `fn` 之前、与 `pub` 并列**。
+  ⚠ **更正(实施期实测)**:本计划初稿写「与 `unsafe fn` 先例一致」是**错的** —— `unsafe` 在本语言里是**效果**不是函数修饰符,
+  `unsafe fn f()` 实测 `M2001[unexpected-token]: 顶层只能是 fn / struct / enum / ...`。
+  即 **`async` 作为 fn 修饰符没有先例**,parser 需新开修饰符位(与 `pub` 同层),不能照抄任何既有路径。
+- `await` 是**前缀一元表达式**,优先级高于二元运算、低于后缀(成员/下标/调用)。
+- `with async` 是第 15 个效果名,无参数(不做 `async(limit=...)`,上限用**全局常量 64**)。
+- 效果传播:async fn 隐式具备 async 效果;普通 fn 内出现 await 或调用 async fn **必须显式 `with async`**,
+  否则 **M3029[undeclared-effect]**(实测即「此调用需要效果 [async],但函数 "main" 声明的是 [io]」,复用,不新增)。
+- **不预支**:不做 `async` lambda、不做 async trait 方法、不做 `select`/`join`/`race`、不做 async 闭包捕获规则变更。
+
+### 16.4 任务分解(3 波 × 2 agent)
+
+| 波 | 任务 | 文件所有权 | 并发判定 |
+|---|---|---|---|
+| **W1-A** | 语言前端:`async` 关键字 + `await` 表达式 + `with async` 效果 + `M3058`/`M3059` 发射 | `src/lexer.js`、`src/parser.js`、`src/checker.js`、`src/diag.js` | **并发安全**——与 W1-B 文件不相交 |
+| **W1-B** | `docs/adr-029-async-v1.md`:把 §16.1.1 的「v1 无真实挂起」定案 + 语法面 + 三条消息 + 边界(第 4 项才需 tree 生成器化)写成 ADR | `docs/adr-029-async-v1.md`(新文件) | 同上 |
+| W2-A | 两腿执行:`src/interp.js`(tree)+ `src/compiler.js`/`src/vm.js`(VM)+ `src/wasm.js`/`src/cbackend.js` 具名拒绝 + `M4018` 计数 | `src/interp.js`、`src/compiler.js`、`src/vm.js`、`src/wasm.js`、`src/cbackend.js` | **不并发**——依赖 W1-A 的 AST;W2-B 只写文档 |
+| W2-B | 文档:`GUIDE.md` 四条声明 + `docs/diagnostics.md` 三条码 + `docs/capabilities.md` 引擎矩阵 | `GUIDE.md`、`docs/diagnostics.md`、`docs/capabilities.md` | 与 W2-A 文件不相交 |
+| W3-A | 测试 `tests/run.mjs` §128 + `PAR_GROUPS` | `tests/run.mjs` | **不并发**——全量回归需独占 |
+| W3-B | 偏差审计:全语料 grep `async` 占用 + 无 async 程序逐字节锚定 + 三腿差分 | 只读 + 报告 | 与 W3-A 串行(避免抢 CPU) |
+
+### 16.4.1 实施约束(ADR-029 起草期发现,必须逐条落实)
+
+| # | 约束 | 若不做的后果 |
+|---|---|---|
+| **C1** | **wasm 拒绝必须真的可见。** 现状 `src/wasm.js:254` 对 `eligible.size === 0` 返回 `status:'none'` + `reason:null`,
+而 `bin/ming.js:286` **只在 `status === 'fallback'` 时 exit 2 并打印原因** → 纯 async 程序在 `--strict-wasm` 下 **exit 0 且零原因**,§7.4 门槛 2(「具名回落原因」)**静默全绿**。
+定案:`wasmLayerStatus` 在 `eligible.size === 0` 分支**之前**加一步——编译产物含 async ⇒ 返回 `{status:'fallback', eligible:0, reason:'程序含 async:wasm 不支持 async v1(ADR-027 §7.4 / ADR-029 §6)'}`。**不改 bin**(它已处理 'fallback');**不得改 eval 的 'none' 路径**(§72.13 锁定:效果级拒绝 → 'none' → strict exit 0) | 门槛 2 全绿而目标未达成 |
+| **C2** | **M4018 计数器必须并入异常展开快照。** `unwindBase`(`src/vm.js`)现记录 11 个字段,须加 `asyncFrames`;`unwindTo` 复位它。 | 一次 panic 展开后计数永久泄漏 → 后续程序被**假 M4018** 打死(fail-closed 变 fail-spurious) |
+| **C3** | **`async` 没有修饰符先例**(见 §16.3 更正)。parser 需新开「fn 前修饰符位」,与 `pub` 同层;不得照抄 `unsafe`(它是效果)。 | 照抄会得到一条走不通的解析路径 |
+
+### 16.5 文件所有权矩阵
+
+| 文件 | 唯一写者 |
+|---|---|
+| `src/lexer.js` `src/parser.js` `src/checker.js` `src/diag.js` | W1-A |
+| `docs/adr-029-async-v1.md` | W1-B |
+| `src/interp.js` `src/compiler.js` `src/vm.js` `src/wasm.js` `src/cbackend.js` | W2-A |
+| `GUIDE.md` `docs/diagnostics.md` `docs/capabilities.md` | W2-B |
+| `tests/run.mjs` | W3-A |
+| `package.json` `bin/ming.js` `README*` `AGENTS.md` `plan.md` | **主笔**(版本发布时统一) |
+
+### 16.6 验收总表(逐条对应 ADR-027 §7.4)
+
+| # | §7.4 原文 | 判据 | 归属 |
+|---|---|---|---|
+| 1 | 四条已写入 ADR,无「待定」 | ADR-027 §7.2 已入库(2026-12-07) | 已完成 |
+| 2 | **仅 tree + VM 真实执行**;wasm / C 具名拒绝 | 同一程序三腿输出逐字一致;`--strict-wasm` exit 2 且点名;`ming cc` 发射期具名拒绝 | W2-A |
+| 3 | **无 async 程序全量回归不变** | 2098 项全绿 + 全语料 grep `async` 零占用 + 字节码产物 sha256 不变 | W3-B |
+| 4 | GUIDE 写明四条 | ① async ≠ 并行 ② v1 无 async net ③ 禁混用 ④ 禁 async 内阻塞 net | W2-B |
+| 5 | M3058/M3059/M4018 各至少一正一反 | 六条 check;协程 63/64 通过、65 失败 | W3-A |
+
+附加(本计划自加,防空转绿):
+
+| # | 断言 |
+|---|---|
+| 6 | `await` 已完成 future **仍计入挂起点集合**(静态集合导出可测) |
+| 7 | `await` 非 future → M3002 编译期拒绝,消息含「必须是 async fn 返回的 future」 |
+| 8 | async 帧计数器在正常返回 / panic / 蹦床化弹帧三条路径上都递减(跑完 counter === 0) |
+
+### 16.7 审查协议
+
+- 每波完成 → 派**新 code-reviewer**(fresh context,只读代码 + **独立复跑**验收),要求证伪倾向;
+- 输出:`T<n>-A<m>: PASS/FAIL — 证据` + BLOCKER/MAJOR/MINOR + `APPROVE`/`REQUEST_CHANGES`;
+- BLOCKER/MAJOR 必修后重审;最多 2 轮;
+- **护栏必须可证伪**:审查者必须尝试「破坏某条断言所护的行为,确认该断言变红」,不能只读代码。
+
+### 16.8 执行状态
+
+| 项 | 状态 |
+|---|---|
+| §16.1 可行性评估 | ✅ 本文 |
+| W1-A 语言前端 | ✅ `async`/`await` 硬关键字(取证 173 文件 0 占用)、`await` 前缀一元、`with async` 第 15 效果、`Future[T]` 类型形态、M3058/M3059 发射。**反例六条逐字通过** |
+| W1-B ADR-029 | ✅ 327 行,§9 实现回填已填;起草期抓出 4 条(其中 C1「wasm 拒绝会静默全绿」与 C2「M4018 计数漏复位」已进 §16.4.1) |
+| W2-A 两腿执行 | ✅ 三腿一致(3 程序 × 4 腿 + 11 语料逐字节);M4018 63/64/65(VM 与 tree 逐字);C1/C2 均过;**实施期修双引擎分歧** `?` 未穿透 `Future`(41 vs 141) |
+| W2-B 文档三条 | ✅ fmt P1 修复(曾静默丢 `async`;61 形态幂等) + `src/doc.js` 抽出 + lsp 下钻;doc 非 async 输出 90 项 A/B 零差异 |
+| W3-A 测试 §128 | ✅ **26 条 check**;三条可证伪自检(破坏实现 → 对应条变红,复原后回绿并给 sha 证据) |
+| W3-B 偏差审计 | ✅ 独立审查 APPROVE(代码面 0 反例):6 程序 × 4 腿逐字节、45 文件 check 逐字、doc 90 项逐字、AOT sha 同、TRACE 同;**Z5 反证** `Outer{i:1}` 在 HEAD 是 VM exit 101 / tree exit 0 的双引擎分歧 |

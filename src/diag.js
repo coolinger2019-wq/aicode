@@ -74,6 +74,11 @@ export const CODES = {
   M3055: 'fs-effect-param-containment', // v1.9.0(ADR-021 §3):参数化调用方 fs(P) 无法证明覆盖被调方 fs(Q);v1.11(ADR-022 §2)扩展:同一码覆盖 net(host 集精确相等)/exec(allow 子集)——已发布码不改名,名字沿用 fs 首批注册
   M3056: 'net-host-denied', // v1.11.0(ADR-022 §2):运行时 net host 越权(URL host ∉ 活跃 host 授权集,或 URL 解析失败 fail-closed;发射点 = interp callStd netGate,连接前强制);v1.12.0(ADR-023 §3):net scheme 越权同码(URL scheme ∉ 活跃 scheme 授权集,声明 scheme 键时生效,连接前强制)
   M3057: 'exec-cmd-denied', // v1.11.0(ADR-022 §2):运行时 exec 命令越权(argv 首参基名 ∉ allowlist;发射点 = interp callStd execGate)
+  // v1.20.0(plan §16.2,ADR-027 §7.2.1/§7.2.4,async v1):M3058/M3059 = **静态**面
+  // (checker 发射,发射点 = checkEffects 的 async 门禁)。消息正文逐字来自 plan §16.2,
+  // 由 err(...) 直接携带(不设 CODE_HINTS——两段文本已合并进 message,避免 hint 段重复)。
+  M3058: 'async-sync-mix', // async 函数内调用带 sync 效果的函数(spawn/join/spawn_all/join_detailed/cancel/sync scope);v1 不组合两套模型
+  M3059: 'async-blocking-net', // async 函数内调用阻塞 net(net.http_get/http_request/http_request_opts/serve);v1 不做 async net
   // ---- 警告 ----
   W3101: 'unused-variable',
   W3102: 'float-equality',
@@ -98,6 +103,10 @@ export const CODES = {
   // v0.74(ADR-006):非 cc 引擎执行 asm 块。号段复用登记:M4017 曾于 v0.64 作 FFI 架构
   // 提案、经安全实测否决存档且从未发布——无已发布码冲突,按"已发布码不改号"规则复用。
   M4017: 'asm-cc-only',
+  // v1.20.0(plan §16.1.3/§16.2,ADR-027 §7.2.3,async v1):**运行时**码(发射点 = 执行引擎的
+  // async 帧入口,活跃 async 帧数 > 64;不属于本码表 owner 的发射范围,本处只登记码与消息
+  // 权威文本)。消息正文:协程数量超过上限(>64):活跃 async 帧过多;请减少嵌套 await 或改用循环
+  M4018: 'coroutine-limit',
   M5001: 'invalid-manifest', // v0.64 补登记:src/manifest.js 实际发射,此前仅 docs/diagnostics.md 有——单一事实来源缺口(第四轮 V3 发现)
 };
 

@@ -2119,6 +2119,18 @@ class CEmit {
 
   // ---- 顶层 ----
   run() {
+    // v1.20.0(plan §16.6 第 2 条 / ADR-029 §6):async v1 仅由 tree + VM **真实执行**,
+    // C 原生后端在**发射期具名拒绝**——沿用既有 `C1 不支持该程序形态:` 先例
+    //(bin/ming.js:1791 与 `语句 FnStmt`/`表达式 As` 同款),**不新增 M 码**。
+    // 判据 = 编译产物的 AST 声明位(fn.async / decl.async),与 wasmLayerStatus 同口径;
+    // 不用 effects(隐式 async 不在 decl.effects 里)。放在 analyze/发射之前 = fail-closed,
+    // 不会先产出一个"半支持"的 C 产物。
+    // 注:Unsupported 文本**带前导空格**是刻意的 —— bin 侧以 `'C1 不支持该程序形态:' + message`
+    // 拼接(无分隔空格),带空格才能在 CLI/JSON 上逐字呈现 ADR-029 §6 的
+    // `C1 不支持该程序形态: async fn`。
+    if ((this.compiled.functions ?? []).some((f) => f?.async === true || f?.entry?.decl?.async === true)) {
+      throw new Unsupported(' async fn');
+    }
     // v0.39:eligible 为空也继续 —— 只有 main 的程序(main 本身带 io 不 eligible)
     // 只要 main 具备 AOT 形态就是合法的 C1 产物;main 形态不符由发射期报 Unsupported
     // v0.43(C3.5):sigExt3 = Result[i64,str] 进入 C 面;ffi = 效果 ⊆ {ffi} 的函数可编译

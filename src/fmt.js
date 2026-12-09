@@ -124,6 +124,12 @@ class Writer {
 
   fn(it) {
     const pub = it.pub ? 'pub ' : '';
+    // v1.20.0(plan §16.3 / ADR-029 §4.1):`async` 是 fn **之前**的前置修饰符,与 pub 并列
+    // (`pub async fn`)。修复前 fn() 只渲染 pub/name/tparams/params/ret/effects/契约而**不读
+    // it.async** → `fmt --write` 把 `async fn` 写成 `fn`(exit 0 + 已落盘):语义改变且用户
+    // 无从得知,与 v0.74 asm 块静默删除同族(P1 数据丢失)。键只在异步函数上存在(AST 上
+    // 既有程序零字节变化),故非 async 程序输出逐字不变。
+    const asyncKw = it.async ? 'async ' : '';
     const tps = it.tparams?.length ? '[' + it.tparams.map(n => {
       const b = it.bounds?.find(x => x.name === n);
       return b ? `${n}: ${b.trait}` : n;
@@ -157,7 +163,7 @@ class Writer {
     const ctr = contractSuffix(it);
     // v0.56(#36):签名可能因契约多行;尾行取函数体 `{` 所在行,避免块首被误判为
     // "源码空行"而多出一个空行(单行签名与旧行为逐字一致)。
-    this.line(`${pub}fn ${it.name}${tps}(${params})${ret}${eff}${ctr} {`, it.body?.span?.line ?? it.span.line);
+    this.line(`${pub}${asyncKw}fn ${it.name}${tps}(${params})${ret}${eff}${ctr} {`, it.body?.span?.line ?? it.span.line);
     this.indent++;
     this.blockBody(it.body);
     this.indent--;
@@ -178,6 +184,10 @@ class Writer {
     this.line(`${pub}trait ${it.name} {`, it.span.line);
     this.indent++;
     for (const m of it.methods) {
+      // v1.20.0(ADR-029 §8 第 5 条):v1 无 async trait 方法(parser 也只接受裸 `fn`),
+      // 故本分支当前不可达;仍显式 fail-closed —— 若将来放宽语法,traitDecl 这条不渲染
+      // 效果/修饰符的内联路径会静默丢 async(数据丢失),宁可 exit 1 具名报错。
+      if (m.async) throw new FmtError('fmt 不支持 async trait 方法(v1 无此形态;ADR-029 §8)', m.span ?? it.span);
       const params = m.params.map(p => p.self ? (p.mut ? 'mut self' : 'self') : p.name + ': ' + typeAst(p.type)).join(', ');
       const ret = m.ret ? ' -> ' + typeAst(m.ret) : '';
       this.line(`fn ${m.name}(${params})${ret};`, m.span.line);
@@ -507,6 +517,14 @@ export function expr(e, minPrec = 0) {
     case 'PostQ': return `${expr(e.expr, PREC.postfix)}?`;
     case 'Call': return `${expr(e.callee, PREC.postfix)}(${e.args.map(a => expr(a)).join(', ')})`;
     case 'Unary': return `${e.op}${expr(e.expr, PREC.unary)}`;
+    // v1.20.0(plan §16.3 / ADR-029 §4.1):`await` = 前缀一元,操作数是完整一元→后缀链。
+    // 修复前落 default → `fmt 不支持表达式节点 Await`(exit 1, fail-closed 但不支持)。
+    // 与 `-`/`!` 同款:操作数按 PREC.unary 递归,故
+    //   Await(Field(Call(f,[x]),len)) → `await f(x).len()`(后缀紧贴,不加括号);
+    //   Field(Await(f),len)(源码 `(await f).len`) → expr(base, PREC.postfix) 触发括号 →
+    //   `(await f).len()`,与 parser 的优先级(`await` 低于后缀)一致,往返无损。
+    // 操作数若是二元/`as`/lambda 等更松的节点(只可能来自源码括号),同样按 wrap 加回括号。
+    case 'Await': return wrap(e, PREC.unary, minPrec, `await ${expr(e.expr, PREC.unary)}`);
     case 'As': return wrap(e, PREC.as, minPrec, `${expr(e.expr, PREC.as + 1)} as ${typeAst(e.type)}`);
     case 'Binary': {
       const p = PREC[e.op] ?? 10;

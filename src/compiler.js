@@ -392,6 +392,20 @@ class BytecodeCompiler {
     this.patch(st, jSkip, st.code.length);
   }
 
+  // v1.20.0(plan §16.1.1,R1 运行时擦除):函数**载荷**返回类型判别(目前只有 `?` 消费)。
+  // async fn 的 sig.ret 是**调用类型** Future[U],运行时值却是 U —— 任何按 ret.k 分支的
+  // 编译期判定都必须穿透 future 取 el.k,否则判定落在 'future' 上:
+  //   · `?` 会按 "非 opt ⇒ Ok" 去匹配 Option 值(实测:async fn 里 `let x = v.get(0)?`
+  //     恒走早退并原样返回整个 Option,VM 打 41 / tree 打 141 = 双引擎分歧);
+  //   · 本地 async fn 的子帧 sig 是编译器现造的({ret: checked.ret} = Future),同样穿透。
+  // 非 async 函数返回值不变(r 不是 future ⇒ 原 `.k` 路径逐字)。
+  retKind(st) {
+    const sig = st.entry?.sig;
+    const r = sig?.asyncRet ?? sig?.ret;
+    if (r?.k === 'future') return r.el?.k ?? null;
+    return r?.k ?? null;
+  }
+
   here(st) { return st.code.length; }
   patch(st, at, a) { st.code[at][1] = a; }
 
@@ -580,6 +594,11 @@ class BytecodeCompiler {
     const localFsAuth = localAuths.fsAuth;
     this.functions[idx] = {
       name: d.name, modFile: st.mod.file, nParams: d.params.length, nLocals: sub.nLocals, code: sub.code, local: true,
+      // v1.20.0(plan §16.1.3,R2):本地 async fn 的帧标记——本地函数的 entry.decl 是最小
+      // 声明({name, span},无 async 键),VM 的 enterFrame 无法从 decl 判 async,故在记录上
+      // 单独携带。**仅 async 本地函数写该键**:非 async 程序的编译产物逐字节不变(产物
+      // sha256 门禁);AOT wire 不带本字段(artifact.js 归 wire 批,见 plan §16 遗留)。
+      ...(d.async ? { async: true } : {}),
       ...(localFsAuth !== undefined ? { fsAuth: localFsAuth } : {}),
       // v1.11.0(ADR-022 batch 3):net/exec 域同形态随产物携带(三态同 fsAuth)。
       ...(localAuths.netAuth !== undefined ? { netAuth: localAuths.netAuth } : {}),
@@ -1062,6 +1081,15 @@ class BytecodeCompiler {
         this.emit(st, OP.INDEX, 0, 0, e.span);
         return;
       }
+      case 'Await': {
+        // v1.20.0(plan §16.1.1 / ADR-029 §2.2 + §3.2,R1 运行时擦除):v1 **没有真实挂起
+        // 源**,`Future[T]` 在运行时 ≡ 其载荷值(与 Untrusted[T] 的擦除同先例)。故
+        // `await e` 的运行期动作 = 求值 e 并原样得到其值:**不加 opcode、不发射任何指令**,
+        // 编译结果与同构同步程序里那个表达式逐字节相同 → 无 async 程序的字节码产物
+        // sha256 不受本版影响。
+        this.compileExpr(e.expr, st, want);
+        return;
+      }
       case 'Unary': {
         this.compileExpr(e.expr, st);
         this.emit(st, OP.UN, e.op === '-' ? 1 : 2, 0, e.span);
@@ -1113,7 +1141,10 @@ class BytecodeCompiler {
       }
       case 'PostQ': {
         // v0.51:? 早退也是返回出口——展开为 match 形字节码,早退前执行 ensures
-        const retK = st.entry?.sig?.ret?.k;
+        // v1.20.0(R1 运行时擦除):判别用**载荷**返回 kind(见 retKind 注)——
+        // async fn 的 sig.ret 是 Future[U],直读 `.k` 会得到 'future' → 误用 Ok 模式
+        // 去匹配 Option 值(`?` 恒走早退、原样返回整个 Option;tree/VM 分歧)。
+        const retK = this.retKind(st);
         const pat = { nt: 'PEnum', enumName: null, variant: retK === 'opt' ? 'Some' : 'Ok', args: [{ nt: 'PIdent', name: '__q', span: e.span }], span: e.span };
         this.compileExpr(e.expr, st);
         this.emit(st, OP.DUP, 0, 0, e.span);

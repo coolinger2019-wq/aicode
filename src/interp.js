@@ -682,6 +682,11 @@ export function declaredSpecOfStructDef(def, depth = 0) {
 // 形参经 fn(ret 窄) 类型归一时打 __retSpec)。
 export function declaredSpecOfTy(t, depth = 0) {
   if (!t || typeof t !== 'object' || depth > SPEC_DEPTH_LIMIT) return null;
+  // v1.20.0(plan §16.1.1,R1 运行时擦除):Future[T] 的运行时值 ≡ T 的载荷 —— async fn 的
+  // 返回规格必须穿透包装取载荷规格,否则 `async fn f() -> Vec[u8]` 的返回边界归一
+  // (窄型元素重标 + __elemTy)会被静默跳过(tree/VM 同源). Future 不出现在形参位
+  // (用户不可标注 Future,D1),故本分支只服务 async fn 的 sig.ret。
+  if (t.k === 'future') return declaredSpecOfTy(t.el, depth + 1);
   if (t.k === 'int' && typeof t.bits === 'number' && t.bits < 64) {
     return { bits: t.bits, signed: !!t.signed };
   }
@@ -1387,6 +1392,14 @@ function cmdBaseName(cmd) {
 class BrkSig { }
 class ContSig { }
 
+// ===================== async v1 运行时参数(plan §16.1.3 / ADR-029 §5.3)=====================
+// M4018 判据 = **活跃 async 函数帧数 > 64**。量纲是"当前仍在执行中的 async 帧数"(不是
+// 递归深度、不是调用栈深),检查点 = async 帧入口(与 250 层递归判定同一位置纪律:先增后比),
+// 计数器 `this.asyncFrames` 进/出配对减。上限是**全局常量**(`with async` 无参数,ADR-029 §4.1)。
+// 消息逐字来自 plan §16.2 —— 两引擎共用本常量(tree 直接用/VM import),单一事实来源。
+export const ASYNC_FRAME_LIMIT = 64;
+export const M4018_MSG = '协程数量超过上限(>64):活跃 async 帧过多;请减少嵌套 await 或改用循环';
+
 // ===================== 解释器 =====================
 
 export class Interp {
@@ -1422,6 +1435,12 @@ export class Interp {
     this.evalDepth = opts.evalDepth ?? 0;
     this.steps = 0;
     this.depth = 0;
+    // v1.20.0(plan §16.1.3 / ADR-029 §5.3,R2):活跃 async 帧计数器 —— M4018 的判据源。
+    // 构造器初始 0;async 帧入口先增后比(>64 即抛),帧退出(正常返回/RetSig 早退/panic
+    // 展开)减。tree 腿在 callUser/callLocalFn 的 async 分支进出配对;VM 腿在
+    // enterFrame/leaveFrame 配对,并把本字段并入 unwindBase/unwindTo(panic 一次性复位,
+    // 否则一次展开后计数永久泄漏 → 后续被假 M4018 打死)。
+    this.asyncFrames = 0;
     this.callStack = []; // {name, span}
     // ADR-021(P1 6.2):参数化效果 fs 运行时强制——活跃帧授权集。
     // null = 活跃帧链无参数化 fs 帧(裸 fs/未声明 fs 帧)= 门禁短路,零检查零开销
@@ -1496,7 +1515,12 @@ export class Interp {
     }
     const retV = this.callUser(entry, mainEntry, null, args, mainEntry.decl?.span ?? null);
     let code = 0;
-    if (sig.ret && sig.ret.k === 'int' && retV.t === 'int') {
+    // v1.20.0(R1 运行时擦除):`async fn main() -> i64` 的 sig.ret 是 Future[i64],运行时值
+    // 仍是 i64 —— 退出码通道按**载荷**类型判定(main 的返回 i64 = 退出码是既有承诺;
+    // 不穿透则 async main 的返回值被静默吞成 0)。非 async main 的 sig.ret 不是 future
+    // ⇒ 本行与改动前逐字等价。
+    const retTy = sig.ret && sig.ret.k === 'future' ? sig.ret.el : sig.ret;
+    if (retTy && retTy.k === 'int' && retV.t === 'int') {
       code = Number((BigInt(retV.v) % 256n + 256n) % 256n);
     }
     return { value: retV, exitCode: code };
@@ -1555,6 +1579,20 @@ export class Interp {
       this.depth--;
       throw new Panic('M4005', `调用栈过深(>250 层递归);如需更深递归请改写为循环`, callSpan);
     }
+    // v1.20.0(plan §16.1.3 / ADR-029 §5.3,R2):M4018 协程上限——判据 = 活跃 async 帧数 > 64,
+    // 检查点是 **async 函数帧入口**(与上方 250 层递归判定同一位置纪律:先增后比)。
+    // 65 < 250,故同一递归形态下 M4018 必然先于 M4005 触发(两者不互相遮蔽)。
+    // 进出配对:正常返回与 catch(含 RetSig 早退/panic 展开)两处各减一次(见下方 );
+    // 抛出处先把刚加的 1 撤回,计数不留残值。
+    const asyncFrame = decl.async === true;
+    if (asyncFrame) {
+      this.asyncFrames++;
+      if (this.asyncFrames > ASYNC_FRAME_LIMIT) {
+        this.asyncFrames--;
+        this.depth--;
+        throw new Panic('M4018', M4018_MSG, callSpan);
+      }
+    }
     // #61:测试块帧名与编译器口径对齐(compiler.js 给 test 块的函数名即 `test <名>`,
     // VM 路径栈帧用它)——此前 tree 路径推裸 decl.name,失败栈行是 `at <名>` 而非
     // `at test <名>`,三引擎分歧。仅 kind === 'test' 受影响,常规函数帧名不变。
@@ -1583,6 +1621,7 @@ export class Interp {
       }
       const v = this.execBlock(decl.body, fenv, { fnRet: entry.sig?.ret ?? null, fnEnsures: decl.ensures ?? null, bodyBlock: true });
       this.depth--;
+      if (asyncFrame) this.asyncFrames--; // v1.20.0(R2):退出路径① 正常返回
       this.callStack.pop();
       this.ensuresStack.pop();
       this.contractEnvStack.pop();
@@ -1599,6 +1638,9 @@ export class Interp {
         e.stack = this.callStack.slice();
       }
       this.depth--;
+      // v1.20.0(R2):退出路径② RetSig 早退 / 退出路径③ panic 展开(逐层配对;tree 腿没有
+      // unwindBase 式的整体复位,靠每个函数帧自己的 catch 配对,口径与 depth/callStack 同款)
+      if (asyncFrame) this.asyncFrames--;
       this.callStack.pop();
       this.ensuresStack.pop();
       this.contractEnvStack.pop();
@@ -2112,6 +2154,13 @@ export class Interp {
         }
         throw new Panic('M4001', `内部错误:索引目标类型错误`, e.span);
       }
+      case 'Await': {
+        // v1.20.0(plan §16.1.1 / ADR-029 §2.2,R1 运行时擦除):await 在运行期是**恒等**——
+        // 求值操作数并原样得到其值。async fn 的调用点已急切求值(§3.2),future 在 v1
+        // 恒为"已就绪结果的句柄",没有挂起面需要驱动/恢复(挂起点集合是静态契约,
+        // 由 checker.collectSuspendPoints 导出,不靠运行期让出)。
+        return this.evalExpr(e.expr, env);
+      }
       case 'Unary': {
         const v = this.evalExpr(e.expr, env);
         if (e.op === '!') return V.bool(!v.v);
@@ -2403,6 +2452,17 @@ export class Interp {
     const fenv = { vars, parent: null, mod: sig.mod, localFns: sibFns ?? new Map([[sig.name, sig]]) };
     this.depth++;
     if (this.depth > 250) { this.depth--; throw new Panic('M4005', `调用栈过深(>250 层递归);如需更深递归请改写为循环`, e.span); }
+    // v1.20.0(plan §16.1.3,R2):本地 async fn 与模块函数同口径计数(块级 async fn 也是
+    // 真正的 async 帧;VM 腿在本地方记录上携带 fn.async,见 compiler.compileLocalFn)。
+    const asyncFrame = decl.async === true;
+    if (asyncFrame) {
+      this.asyncFrames++;
+      if (this.asyncFrames > ASYNC_FRAME_LIMIT) {
+        this.asyncFrames--;
+        this.depth--;
+        throw new Panic('M4018', M4018_MSG, e.span);
+      }
+    }
     this.callStack.push({ name: decl.name, span: e.span });
     // v0.59(#44):契约按模块函数(callUser)同口径——ensures 覆盖所有返回出口
     // (ensuresStack),合约名字解析基于形参帧(contractEnvStack)。
@@ -2426,7 +2486,8 @@ export class Interp {
         }
       }
       const v = this.execBlock(decl.body, fenv, { fnRet: null, bodyBlock: true });
-      this.depth--; this.callStack.pop();
+      this.depth--; if (asyncFrame) this.asyncFrames--; // v1.20.0(R2):退出路径① 正常返回
+      this.callStack.pop();
       this.ensuresStack.pop();
       this.contractEnvStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();
@@ -2439,7 +2500,9 @@ export class Interp {
       if (ex instanceof Panic && !ex.stack.length) {
         ex.stack = this.callStack.slice();
       }
-      this.depth--; this.callStack.pop();
+      // v1.20.0(R2):退出路径② RetSig 早退 / ③ panic 展开(与 callUser 同款配对)
+      this.depth--; if (asyncFrame) this.asyncFrames--;
+      this.callStack.pop();
       this.ensuresStack.pop();
       this.contractEnvStack.pop();
       if (fsAuth !== undefined) this.fsAuth = this.fsAuthSaved.pop();

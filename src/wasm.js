@@ -247,6 +247,20 @@ export function wasmLayerStatus(check, compiled) {
   if (!compiled || !Array.isArray(compiled.functions)) {
     return { status: 'fallback', eligible: 0, reason: '无编译产物' };
   }
+  // v1.20.0(plan §16.4.1 C1 / ADR-029 §6.1):async 程序必须**具名**回落。
+  // 不做这一步的后果(实测口径):async 函数的 checker sig.effects 含隐式 'async' ⇒
+  // isEligibleShape 的 effectOk 拒绝 ⇒ eligible=0 ⇒ 落到下方 'none'(reason:null);
+  // 而 bin/ming.js 只对 status === 'fallback' 打印原因并 exit 2 ⇒ 纯 async 程序在
+  // `--strict-wasm` 下 exit 0 且零原因 = ADR-027 §7.4 门槛 2(具名回落原因)**静默全绿**。
+  // 判据 = 编译产物的 AST 声明位(fn.async / decl.async),**不用 effects**:隐式 async
+  // 只在 checker sig.effects 里,decl.effects 不含。放在 eligible.size 判定**之前**:
+  // async 程序里的纯函数 helper() 仍可能 eligible(ADR-029 §6.1 边界注),阻止 strict
+  // 判定的是**状态聚合**而不是 eligible 计数,故 eligible 按契约报 0(程序级拒绝)。
+  // 边界:eval 的 'none' 路径(§72.13 锁定:效果级拒绝 → 'none' → strict exit 0)不受
+  // 影响——本判定只看 async,非 async 程序的 wasm_status 逐字段不变。
+  if ((compiled.functions ?? []).some((f) => f?.async === true || f?.entry?.decl?.async === true)) {
+    return { status: 'fallback', eligible: 0, reason: '程序含 async:wasm 不支持 async v1(ADR-027 §7.4 / ADR-029 §6)' };
+  }
   const c = new WasmCompiler(check, compiled);
   let order;
   try {

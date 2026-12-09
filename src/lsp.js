@@ -32,13 +32,24 @@ function sigType(t) {
   }
 }
 
+// v1.20.0(async v1,T5-B1 F4):`async` 是隐式效果(sig.effects 含、FnDecl.effects 不含;
+// 显式 `with async` 时 decl.effects 才含)→ 效果表渲染必须从 FnDecl.async 补齐,
+// 否则 async fn 的签名/detail/type-context 里 async 位静默缺失(与 doc 的 BUG-3 同族)。
+// 非 async 声明:返回原效果表(逐字不变)。
+function effectNames(decl) {
+  const names = (decl.effects ?? []).map(e => e.name);
+  if (decl.async && !names.includes('async')) names.unshift('async');
+  return names;
+}
+
 function itemSignature(it) {
   switch (it.nt) {
     case 'FnDecl': {
       const tps = it.tparams?.length ? `[${it.tparams.join(', ')}]` : '';
       const params = it.params.map(p => p.self ? (p.mut ? 'mut self' : 'self') : `${p.name}: ${sigType(p.type)}`).join(', ');
-      const eff = it.effects?.length ? ` with ${it.effects.map(e => e.name).join(', ')}` : '';
-      return `fn ${it.name}${tps}(${params})${it.ret ? ' -> ' + sigType(it.ret) : ''}${eff}`;
+      const names = effectNames(it);
+      const eff = names.length ? ` with ${names.join(', ')}` : '';
+      return `${it.async ? 'async ' : ''}fn ${it.name}${tps}(${params})${it.ret ? ' -> ' + sigType(it.ret) : ''}${eff}`;
     }
     case 'StructDecl': return `struct ${it.name} { ${it.fields.map(f => `${f.name}: ${sigType(f.type)}`).join(', ')} }`;
     case 'EnumDecl': return `enum ${it.name} { ${it.variants.map(v => v.name + (v.types.length ? `(${v.types.map(sigType).join(', ')})` : '')).join(', ')} }`;
@@ -327,6 +338,12 @@ function collectLocals(program, line0, col0) {
         return;
       }
       case 'LoopExpr': visitBlock(e.body); return;
+      // v1.20.0(async v1,T5-B1 F4):`Await` 显式下钻(此前靠 default 的通用子节点遍历"顺带"
+      // 走到,行为对当前 AST 恰好正确 —— 但那是**未命名**的隐式行为:Await 一旦新增非节点
+      // 字段或 default 分支收紧,await 内的标识符就会静默失去补全/跳转)。
+      // 语义与 Unary(`-`/`!`)同款:唯一子表达式,无绑定引入,直接下钻;绝不在此处返回
+      // 空列表或抛错(保守口径 = 少补,但**不阻断**外层块/绑定链)。
+      case 'Await': if (e.expr?.span && contains(e.expr.span)) visitExprFn(e.expr); return;
       case 'StructLit': for (const f of e.fields ?? []) { if (f.value?.span && contains(f.value.span)) visitExprFn(f.value); } return;
       case 'MapLit': for (const en of e.entries ?? []) { if (en.value?.span && contains(en.value.span)) visitExprFn(en.value); } return;
       default:
@@ -958,7 +975,8 @@ function agentQueryTypeContext(file, line0, col0) {
   return {
     ok: true,
     type: hit.sig,
-    effects: fnLike?.effects?.map((e) => e.name) ?? [],
+    // v1.20.0:效果表同样补隐式 async(async fn 的 decl.effects 不含它 —— 与 itemSignature 同口径)
+    effects: fnLike ? effectNames(fnLike) : [],
     fn: fnLike ? itemSignature(fnLike) : null,
     span: { line: hit.span.line, col: hit.span.col, endLine: hit.span.endLine, endCol: hit.span.endCol },
   };

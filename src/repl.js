@@ -86,6 +86,16 @@ export function startRepl() {
     // let 输入自动补分号(表达式不补——块尾值即回显内容)
     const input = (!isDecl && /^let\b/.test(input0) && !input0.endsWith(';') && !input0.endsWith('}')) ? input0 + ';' : input0;
     const fnName = '__repl_' + counter;
+    // v1.20.0(async v1,T5-B1 F5):REPL 不支持 async —— 表达式被包进
+    // `fn __repl_N() with io, time, fs, net`(上方 ALL_EFFECTS),包装函数**没有 async 效果位**,
+    // 故 `await` 必然在效果门禁/名字解析处失败;且 `async fn` 不匹配 isDecl 白名单
+    // (^(pub\s+)?(fn|struct|…)),会被当表达式包进包装函数而**不持久化**。
+    // 该形态的真实失败消息(M3001/M3029)会让人误判为缺陷,故加**具名提示**指向语言面边界;
+    // 不改 REPL 架构(ADR-029 §8「不做什么」的边界,REPL 不在 v1 async 支持面内)。
+    const probe = input0.replace(/"(?:\\.|[^"\\\n])*"/g, '""'); // 跳过字符串字面量,避免误报
+    if (/(^|[^A-Za-z0-9_])await([^A-Za-z0-9_]|$)/.test(probe) || /^(pub\s+)?async\s+fn\b/.test(probe)) {
+      process.stderr.write('提示: v1 REPL 不支持 await / async fn(REPL 包装函数没有 async 效果位;async 语言面见 ADR-029 §4,REPL 边界见 §8)\n');
+    }
     const src = isDecl
       ? decls + (decls ? '\n' : '') + input + '\n'
       : decls + (decls ? '\n' : '') + `fn ${fnName}() with ${ALL_EFFECTS} {\n${input}\n}\n`;

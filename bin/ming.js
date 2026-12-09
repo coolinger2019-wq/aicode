@@ -16,7 +16,7 @@ async function lazySpawnSync() {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const VERSION = '1.19.0';
+export const VERSION = '1.20.0';
 
 // v0.57 tools AOT(usage-audit §4 行动1)配套:Node 编译缓存 + 全惰性模块加载。
 // 实测(同窗口 A/B):全图 ESM 解析+编译 ≈ 28ms,占 ming tools 命中路径开销的大头;
@@ -70,13 +70,22 @@ async function loadCore() {
 
 // 命令特有模块按命令加载(fmt/cbackend/lsp/repl/manifest 对 tools/version/run/check/test
 // 是纯开销;emitC/lsp/repl 另需自身模块)。
-let _fmtMod = null, _manifestMod = null, _lspMod = null, _replMod = null, _cbackendMod = null, _bridgeMod = null, _proofcertMod = null;
+let _fmtMod = null, _manifestMod = null, _lspMod = null, _replMod = null, _cbackendMod = null, _bridgeMod = null, _proofcertMod = null, _docMod = null;
 async function lazyFmt() { if (!_fmtMod) _fmtMod = await import('../src/fmt.js'); return _fmtMod; }
 async function lazyManifest() { if (!_manifestMod) _manifestMod = await import('../src/manifest.js'); return _manifestMod; }
 async function lazyLsp() { if (!_lspMod) _lspMod = await import('../src/lsp.js'); return _lspMod; }
 async function lazyRepl() { if (!_replMod) _replMod = await import('../src/repl.js'); return _replMod; }
 async function lazyCbackend() { if (!_cbackendMod) _cbackendMod = await import('../src/cbackend.js'); return _cbackendMod; }
 async function lazyBridge() { if (!_bridgeMod) _bridgeMod = await import('../src/bridge.js'); return _bridgeMod; }
+// async v1(ADR-029 §4):文档项构建模块按命令惰性加载(仅 doc 命令消费)。
+// 原先 collectDocItems / sigType 内联在 bin;抽出到 src/doc.js 以承载 async 位
+// (隐式 async 效果补齐 + doc --json 的 is_async;非 async 函数输出逐字不变)。
+async function lazyDoc() {
+  if (!_docMod) {
+    _docMod = await import('../src/doc.js');
+  }
+  return _docMod;
+}
 // v1.3.0 S-3a:证书渲染模块按命令惰性加载(仅 check --proof-format cert 消费)。
 async function lazyProofcert() {
   if (!_proofcertMod) {
@@ -837,6 +846,8 @@ async function cmdDoc(files, flags) {
   //   - impl 的 name 为 `impl <trait> for <类型>`(与 LSP 文档符号口径一致);kind trait/impl 仅 --json 新增,
   //     文本输出仍只含 fn/struct/enum/const(逐字不变)。
   const { expr: exprSrc } = await lazyFmt(); // 契约表达式规范化重建(fmt expr 与 contractSuffix 同口径)
+  // async v1:collectDocItems 已抽到 src/doc.js(承载隐式 async 效果与 is_async;非 async 输出逐字不变)
+  const { collectDocItems } = await lazyDoc();
   const items = collectDocItems(program.items, exprSrc);
   if (json) {
     process.stdout.write(JSON.stringify({ ok: true, file, items }, null, 2) + '\n');
@@ -859,6 +870,7 @@ async function cmdDoc(files, flags) {
 // 读失败 → fail 的 {ok:false,error}(exit 1);解析诊断 → {ok:false,exit_code,diagnostics}(exit 1)。
 async function docIndex(files) {
   const { expr: exprSrc } = await lazyFmt();
+  const { collectDocItems } = await lazyDoc();
   const items = [];
   for (const file of files) {
     let src;
@@ -877,61 +889,6 @@ async function docIndex(files) {
   return 0;
 }
 
-// doc items 构建(单文件与 --index 共用;exprSrc 来自 fmt.js,契约表达式规范化重建)。
-function collectDocItems(programItems, exprSrc) {
-  // impl 方法签名的契约后缀(与 fmt.js contractSuffix 同序:requires 前、ensures 后;
-  // else 消息优先 msgRaw 原样(v0.56 #39 口径),字面量退化 JSON 引号;trait 方法无此类,
-  // 语法上无 effects/契约,渲染不变)。
-  const contractSuffixDoc = (m) => {
-    const parts = [];
-    const add = (kw, cl) => {
-      if (!cl) return;
-      const msg = cl.msgRaw != null ? ' else ' + cl.msgRaw : (cl.msg == null ? '' : ' else ' + JSON.stringify(cl.msg));
-      parts.push(`${kw} ${exprSrc(cl.expr)}${msg}`);
-    };
-    add('requires', m.requires);
-    add('ensures', m.ensures);
-    return parts.length ? ' ' + parts.join(' ') : '';
-  };
-  const methodSig = (m) => {
-    const ps = m.params.map(p => p.self ? (p.mut ? 'mut self' : 'self') : `${p.name}: ${sigType(p.type)}`).join(', ');
-    // v0.58(C 审查 MINOR):impl 方法补 effects 与 requires/ensures(顶层 fn 已有口径,对齐之)
-    const eff = m.effects?.length ? ` with ${m.effects.map(e => e.name).join(', ')}` : '';
-    return `fn ${m.name}(${ps})${m.ret ? ' -> ' + sigType(m.ret) : ''}${eff}${contractSuffixDoc(m)}`;
-  };
-  const items = [];
-  for (const it of programItems) {
-    if (it.nt === 'FnDecl') {
-      const tps = it.tparams.length ? `[${it.tparams.join(', ')}]` : '';
-      // v0.58:参数渲染逐字保留 v0.57 口径(顶层 fn 不含 self;self 只在 methodSig 处理)
-      const params = it.params.map(p => `${p.name}: ${sigType(p.type)}`).join(', ');
-      const eff = it.effects?.length ? ` with ${it.effects.map(e => e.name).join(', ')}` : '';
-      items.push({ kind: 'fn', name: it.name, line: it.span.line, doc: it.docs ?? [], signature: `fn ${it.name}${tps}(${params})${it.ret ? ' -> ' + sigType(it.ret) : ''}${eff}` });
-    } else if (it.nt === 'StructDecl') {
-      items.push({ kind: 'struct', name: it.name, line: it.span.line, doc: it.docs ?? [], signature: `struct ${it.name}{ ${it.fields.map(f => `${f.name}: ${sigType(f.type)}`).join(', ')} }` });
-    } else if (it.nt === 'EnumDecl') {
-      items.push({ kind: 'enum', name: it.name, line: it.span.line, doc: it.docs ?? [], signature: `enum ${it.name} { ${it.variants.map(v => v.name + (v.types.length ? `(${v.types.map(sigType).join(', ')})` : '')).join(', ')} }` });
-    } else if (it.nt === 'ConstDecl') {
-      items.push({ kind: 'const', name: it.name, line: it.span.line, doc: it.docs ?? [], signature: `const ${it.name}${it.type ? ': ' + sigType(it.type) : ''} = ...` });
-    } else if (it.nt === 'TraitDecl') {
-      items.push({ kind: 'trait', name: it.name, line: it.span.line, doc: it.docs ?? [], signature: `trait ${it.name} { ${it.methods.map(methodSig).join('; ')} }` });
-    } else if (it.nt === 'ImplDecl') {
-      const tps = it.tparams.length ? `[${it.tparams.join(', ')}]` : '';
-      const args = it.typeArgs.length ? `[${it.typeArgs.map(sigType).join(', ')}]` : '';
-      items.push({ kind: 'impl', name: `impl ${it.trait} for ${it.typeName}`, line: it.span.line, doc: it.docs ?? [], signature: `impl${tps} ${it.trait} for ${it.typeName}${args} { ${it.methods.map(methodSig).join('; ')} }` });
-    }
-  }
-  return items;
-}
-
-function sigType(t) {
-  switch (t.nt) {
-    case 'TName': return t.name + (t.args.length ? `[${t.args.map(sigType).join(', ')}]` : '');
-    case 'TTuple': return `(${t.ts.map(sigType).join(', ')})`;
-    case 'TFn': return `(${t.ps.map(sigType).join(', ')}) -> ${sigType(t.ret)}`;
-    default: return '?';
-  }
-}
 
 // ---------- bridge(S-4 契约桥 MVP,v1.2;plan §4.21/R-16;v1.6 ADR-018 --from py;v1.7 ADR-019 --from rust)----------
 // `ming bridge extract --from ts <file.ts|目录> --out <目录> [--json]`
@@ -1425,7 +1382,10 @@ function toolCacheProbe(file, flags) {
     const s = e.sig?.effects ?? e.effects;
     return s instanceof Set && s.has(eff);
   }));
-  if (hasEff('sync') || hasEff('unsafe') || hasEff('eval') || hasEff('asm') || hasEff('net')) return null;
+  // async v1(ADR-029 §6.1):AOT 产物**不能**兑现 M4018 —— artifact.js 剥离 decl、不序列化 fn.async,
+  // 产物跑在 VM 上时 65 帧 async 链会 exit 0(实测 fail-open)。在 async 的 AOT wire 字段落地前
+  // 一律回退源码模式(与 eval/asm 同纪律:失去 AOT = 诚实代价,fail-closed 优于静默漏判)。
+  if (hasEff('sync') || hasEff('unsafe') || hasEff('eval') || hasEff('asm') || hasEff('net') || hasEff('async')) return null;
   // 单模块假设:工具均为单文件(无本地 use)。产物 span 只保留 basename,
   // 多模块会有同名歧义 → 多模块工具一律回退原路径。
   if (checkResult.modules.length !== 1) return null;
@@ -1634,6 +1594,16 @@ async function cmdBuild(flags) {
         return eff instanceof Set && eff.has('asm');
       }));
       if (usesAsm) throw new Error('程序使用 with asm 内联汇编(仅 C 原生后端,部署形态 = 源码 + Node 或 ming cc)');
+      // async v1(ADR-029 §6.1):AOT 字节码产物跑在 VM 上,而 artifact.js 剥离 decl 且不序列化
+      // fn.async → 产物中的 async 函数无法被识别,M4018 协程上限**失效**(实测 65 帧 async 链 exit 0)。
+      // 在 async AOT wire 字段落地前一律回退源码模式:fail-closed 优于静默漏判(unsafe/eval/asm 先例同款)。
+      // async 程序的部署形态 = 源码 + Node,诚实声明。
+      const usesAsync = checkResult.modules.some(m => [...m.items.values()].some(e => {
+        if (e.async === true || e.decl?.async === true) return true;
+        const eff = e.sig?.effects ?? e.effects;
+        return eff instanceof Set && eff.has('async');
+      }));
+      if (usesAsync) throw new Error('程序使用 async(async v1 的 AOT wire 字段未落地,M4018 在产物中无法生效;部署形态 = 源码 + Node)');
       const compiled = compile(checkResult);
       const artifact = serializeArtifact(compiled, { baseDir: projectRoot });
       artifact.builtBy = VERSION;

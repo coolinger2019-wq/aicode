@@ -306,6 +306,8 @@ export class Parser {
         const t = this.cur();
         if (t.kind === 'eof') return;
         if (t.kind === 'kw' && ['fn', 'struct', 'enum', 'use', 'test', 'pub'].includes(t.val)) return;
+        // v1.20.0:顶层 `async fn` 也是顶层项起点(条件同语句层:仅后随 fn 时停机)
+        if (t.kind === 'kw' && t.val === 'async' && this.peek(1).kind === 'kw' && this.peek(1).val === 'fn') return;
         if (t.kind === 'op' && t.val === '}') return;
         if (t.kind === 'op' && t.val === ';') { this.next(); return; }
         this.next();
@@ -333,6 +335,9 @@ export class Parser {
       }
       if (depth === 0) {
         if (t.kind === 'kw' && ['fn', 'let', 'return', 'while', 'for', 'loop', 'if', 'match', 'unsafe'].includes(t.val)) return;
+        // v1.20.0:async 只在**后随 fn** 时才是语句起点(本地 async fn)——否则 `let async = 1;`
+        // 的恢复会在该 token 上停住、把后续 `= 1` 误当异步声明起始,级联出第二条 M2002。
+        if (t.kind === 'kw' && t.val === 'async' && this.peek(1).kind === 'kw' && this.peek(1).val === 'fn') return;
         if (t.kind === 'op' && t.val === ';') { this.next(); return; }
         // v0.71(#68):深度 0 `id(` 停机——疑似调用语句起始,抢救(见函数头终止性推演)。
         if (t.kind === 'id' && this.peek(1).kind === 'op' && this.peek(1).val === '(') return;
@@ -366,9 +371,19 @@ export class Parser {
 
   parseItem() {
     let pub = false;
-    if (this.atKw('pub')) { this.next(); pub = true; if (!this.atKw('fn', ) && !this.atKw('struct') && !this.atKw('enum') && !this.atKw('const')) {
+    if (this.atKw('pub')) { this.next(); pub = true; if (!this.atKw('fn', ) && !this.atKw('struct') && !this.atKw('enum') && !this.atKw('const') && !this.atKw('async')) {
       this.bail('M2002', `"pub" 之后必须是 fn/struct/enum/const`, this.cur().span);
     } }
+    // v1.20.0(plan §16.3,ADR-027 §7.2):async 修饰符在 fn **之前**(与 Rust 的 `async fn`
+    // 同款;Ming 既有 fn 修饰位只有 pub,unsafe 是块语句/效果名不是修饰符,故本处为唯一修饰位)。
+    // 文法:`async` 后必须紧跟 `fn`——裸 `async` 或 `async struct` → M2002 具名拒绝,
+    // 不做"上下文关键字回看"第二义。
+    if (this.atKw('async')) {
+      const aTok = this.next();
+      if (!this.atKw('fn')) this.bail('M2002', `"async" 之后必须是 fn(异步函数声明)`, this.cur().span,
+        'async 只修饰函数:async fn name(...) -> T with async { ... }。');
+      return this.parseFn(pub, false, aTok);
+    }
     if (this.atKw('fn')) return this.parseFn(pub);
     if (this.atKw('extern')) return this.parseExternFn();
     if (this.atKw('struct')) return this.parseStruct(pub);
@@ -511,7 +526,9 @@ export class Parser {
     return { names, bounds };
   }
 
-  parseFn(pub, asLocal = false) {
+  // asyncTok != null 表示本函数由 `async fn` 声明(v1.20.0):span 从 async 起算,
+  // AST 上只增 `async` 布尔(仅异步函数带该键,既有程序 AST 零字节变化)。
+  parseFn(pub, asLocal = false, asyncTok = null) {
     const start = this.expectKw('fn');
     const nameTok = this.expectId('函数名');
     const { names: tparams, bounds } = this.parseTParams();
@@ -556,7 +573,9 @@ export class Parser {
       this.next();
       for (;;) {
         // v0.54:unsafe 是关键字也可作效果名(with unsafe);其余效果名保持标识符
-        const eTok = this.atKw('unsafe') ? this.next() : this.expectId('效果名');
+        // v1.20.0(plan §16.3):async 同为关键字且是第 15 个效果名(with async,无参数;
+        // 带参形态 `async(...)` 落 validateEffectParam 的 M2008 具名拒绝)。
+        const eTok = (this.atKw('unsafe') || this.atKw('async')) ? this.next() : this.expectId('效果名');
         const effItem = { name: eTok.val, span: eTok.span };
         if (this.atOp('(')) {
           this.next();
@@ -600,7 +619,10 @@ export class Parser {
       if (kind === 'requires') requires = c; else ensures = c;
     }
     const body = this.parseBlock();
-    return { nt: 'FnDecl', name: nameTok.val, nameSpan: nameTok.span, tparams, bounds, params, ret, effects, requires, ensures, body, pub, local: asLocal, span: this.spanFrom(start) };
+    const decl = { nt: 'FnDecl', name: nameTok.val, nameSpan: nameTok.span, tparams, bounds, params, ret, effects, requires, ensures, body, pub, local: asLocal, span: this.spanFrom(asyncTok ?? start) };
+    // v1.20.0:async 声明位(仅异步函数带键;checker/引擎以 decl.async 为单一事实来源)
+    if (asyncTok) decl.async = true;
+    return decl;
   }
 
   parseStruct(pub) {
@@ -779,6 +801,15 @@ export class Parser {
         }
         case 'fn': {
           const decl = this.parseFn(false, true);
+          return { nt: 'FnStmt', decl, span: decl.span };
+        }
+        case 'async': {
+          // v1.20.0:本地 async fn——与模块级同一解析/签名路径(checker 对本地函数签名
+          // 同口径加隐式 async 效果;M3058/M3059 在体检查内同样生效)。执行面归 W2-A。
+          const aTok = this.next();
+          if (!this.atKw('fn')) this.bail('M2002', `"async" 之后必须是 fn(异步函数声明)`, this.cur().span,
+            'async 只修饰函数:async fn name(...) -> T with async { ... }。');
+          const decl = this.parseFn(false, true, aTok);
           return { nt: 'FnStmt', decl, span: decl.span };
         }
         case 'if': case 'match': {
@@ -1229,6 +1260,27 @@ export class Parser {
 
   parseUnary() {
     const t = this.cur();
+    // v1.20.0(plan §16.3):await 是前缀一元表达式。操作数取 parseUnary()——与 `-`/`!`
+    // **同一实现路径**,因此优先级口径与既有语言一致:一元只要求操作数是后缀链
+    // (成员/下标/调用/postfix `?` 全在内),低于一切二元运算。故
+    //   await f(x).len()  ⇒  Await( Field( Call(f,[x]), len ) )  = await (f(x).len())
+    // 这是既有 `-f(x).len()` 已成立的口径,不新增第二套优先级规则(选它而非
+    // `(await f(x)).len()` 的理由:两种解析都能"通过检查"时,分歧会让效果集合与挂起点
+    // 集合随实现漂移;沿用 `!`/`-` 的同一挂点即零新规则、零新歧义)。
+    if (t.kind === 'kw' && t.val === 'await') {
+      this.next();
+      // 深度守卫挂点与 `-`/`!` 同款(await 链同样是 parseUnary 直接自递归)
+      this.exprDepth++;
+      try {
+        if (this.exprDepth > PARSE_DEPTH_LIMIT) {
+          this.bail('M2001', `表达式嵌套过深(>${PARSE_DEPTH_LIMIT} 层);提示:拆分嵌套结构或引入中间绑定`, this.cur().span);
+        }
+        const e = this.parseUnary();
+        return { nt: 'Await', expr: e, span: this.spanFrom(t) };
+      } finally {
+        this.exprDepth--;
+      }
+    }
     if (t.kind === 'op' && (t.val === '-' || t.val === '!')) {
       this.next();
       // v0.73:一元链 `!!!!!…`/`-----…` 是 parseUnary 直接自递归,不经 parsePrimary——
