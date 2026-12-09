@@ -16,7 +16,7 @@ async function lazySpawnSync() {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const VERSION = '1.22.0';
+export const VERSION = '1.23.0';
 
 // v0.57 tools AOT(usage-audit §4 行动1)配套:Node 编译缓存 + 全惰性模块加载。
 // 实测(同窗口 A/B):全图 ESM 解析+编译 ≈ 28ms,占 ming tools 命中路径开销的大头;
@@ -266,23 +266,27 @@ function emitRunStats(interp) {
 }
 
 // ---------- v1.21 宿主 Future 桥驱动(plan §17.2/§17.4 W2-B;ADR-030 §6)----------
+// v1.23 多挂起点(plan §19.5):hostPendings: Map<reqId, handle> + resumeWith(value, reqId);
+// 驱动 race 所有在飞 promise,**只标记不注入**,只在被 await 的那个 reqId 上注入。
 // `ming run prog.ming --host hostmod.mjs`
 //
 // 分工(逐条对应 ADR-030 §6.1/§6.3/§6.5 与 plan §17.2 的"装载在驱动、查找在调用点"):
 //   · 装载 + 端口表构造 = **本驱动**(一次;默认导出必须是对象);
-//   · 端口查找 / M4019 / 参数与返回白名单 / 注入值归一 / M4020 / M4023 = **引擎**
+//   · 端口查找 / M4019 / 参数与返回白名单 / 注入值归一 / M4020 / M4025 / M4026 = **引擎**
 //     (在调用点,带 span 与 Ming 调用栈 —— 驱动不另造这些消息);
-//   · 派发与等待 = **驱动**:引擎同步返回 { paused:true, reason:{kind:'host-await',...} },
-//     驱动 await 宿主返回的 Promise,拿到值再 interp.resumeWith(value) 续跑。
+//   · 派发与等待 / reject → M4022 = **驱动**:引擎同步返回 { paused:true, reason:{kind:'host-await',...} },
+//     驱动 race 宿主 Promise,在被 await 的那个 reqId 上 interp.resumeWith(value, reqId) 续跑。
 //
 // **为什么"真挂起"在这里成立**:引擎是同步的(ADR-028 的 432/432 全部依赖这一点),
 // 它遇到未决宿主句柄只记录挂起原因并返回哨兵,**帧原样保留**;等待发生在驱动的
 // `await` 上。于是 runMain 在 Promise 未决期间**已经返回**,VM 已让出(不是忙等到底)。
 
-// 码名兜底(降级路径):M4022/M4023 现已登记进 src/diag.js 的 CODES,正常路径由 CODES 命名。
+// 码名兜底(降级路径):M4022 现已登记进 src/diag.js 的 CODES,正常路径由 CODES 命名。
 // 本兜底只在**极端降级**时生效(CODES 被裁剪 / 产物内 diag 版本不匹配),保证码本身与消息
 // 意义上不丢失,绝不渲染成 `M4022[unknown]`。
-const HOST_CODE_NAME_FALLBACK = { M4022: 'host-protocol-error', M4023: 'host-multi-pending' };
+// v1.23.1(独立审查 MINOR-4):M4023 已退役,故从兜底表删除 —— 给永不再发的码留降级命名路径,
+// 只会误导后来者把它当成活码。
+const HOST_CODE_NAME_FALLBACK = { M4022: 'host-protocol-error' };
 
 // `--host` 的适用面(旗标纪律,plan §17.4 W2-B):只有 run(以及与 run 共用 cmdRun 的
 // tools)执行宿主端口。这四个命令对 `--host` **具名拒绝**(不静默忽略——静默会让
@@ -337,74 +341,123 @@ export async function loadHostModule(spec) {
   return { ok: true, ports, path: abs };
 }
 
-// 驱动循环。语义(不是伪码):
-//   1. 引擎返回 paused && reason.kind==='host-await' → 取端口名
-//   2. 取 pending:引擎已派发 → 用 interp.pendingPromise;否则由驱动派发 impl(args)
-//   3. await 它(**真挂起**:VM 已返回,JS 在等 Promise)
-//   4. interp.resumeWith(value) → 回到 1 的判定;非 paused → 返回终态
-// 宿主违约(impl 抛错 / Promise reject)→ M4022;端口缺失 → M4019(引擎负责,驱动
-// fail-closed 兜底同一消息,绝不把 undefined 当值推栈)。
-// 观测面(MING_HOST_TRACE=1):每次挂起/恢复向 stderr 打一行时间戳。
-// 用途只有一个 —— **证明"真挂起"**:挂起行的时刻 = runMain/上一个 resumeWith 返回
-// 之后、驱动第一次 `await` 之前;它早于宿主 Promise 的 resolve 时刻即证明 VM 已让出
-// (不是忙等到底)。默认关闭,零输出、零耗时面变化(与 MING_STATS 同款观测纪律)。
+// 驱动循环(v1.23.0 多挂起点恢复协议,plan §19.5)。语义(不是伪码):
+//   1. 引擎返回 paused && reason.kind==='host-await' → want = reason.reqId
+//      (**当前正被 await 的那一个**挂起点,不是"最近 settle 的"那个)
+//   2. hostPendings.get(want):
+//        · 已 settled → resumeWith(value, want) 直接注入(注入只发生在"它正被 await"时)
+//        · 未 settled → Promise.race 所有在飞 promise(**零忙等**,不轮询)
+//   3. race winner **只标记不注入**:winner 的 settled/value 落盘后继续循环;
+//      若 winner 不是 want,它的值就缓存着,等它自己被 await 时由 2 注入。
+//      —— 这是本协议唯一不会把值推到错误栈位的写法(注入必须匹配当前挂起帧的栈深)。
+// 宿主 Promise reject:同样**先缓存**(state = `error` + error,由引擎在 AWAIT 侧收口 M4022),
+// 等该句柄被 await 时才按 ADR-030 §6.3 的模板发 M4022 —— 消息与 v1.21 逐字一致,
+// 不在 race 处直接抛。
+// 驱动与解释器协议不一致(hostPendings 缺失 / reqId 查无此句柄)一律 M4001 具名失败,
+// 绝不静默续跑(把 undefined 当值推栈 = plan H3 的失败形态)。
+// 端口查找/派发是**引擎**的职责(调用点才能带 span 与 Ming 调用栈):驱动不重放派发,
+// 也不清理句柄(状态归引擎)。`ports` 保留在签名里只为既有直调方零改动。
+// 观测面(MING_HOST_TRACE=1):每次暂停/恢复向 stderr 打一行时间戳,格式与 v1.21 相同。
+// 用途只有一个 —— **证明"真挂起"**:suspend 行的时刻 = runMain/上一个 resumeWith
+// 返回之后、本次 `await`(race)之前;它早于宿主 Promise 的 resolve 时刻即证明 VM 已
+// 让出(不是忙等到底)。默认关闭,零输出、零耗时面变化(与 MING_STATS 同款观测纪律)。
 function hostTraceOn() { return process.env.MING_HOST_TRACE === '1'; }
+
+function hostDriverMismatchPanic(detail, pauseReason = null) {
+  const p = new Panic('M4001',
+    `内部错误:驱动与解释器不一致:${detail}(宿主驱动要求 v1.23 多挂起点协议:hostPendings: Map<reqId, handle> + resumeWith(value, reqId))`,
+    pauseReason?.span ?? null);
+  if (Array.isArray(pauseReason?.stack)) p.stack = pauseReason.stack.slice();
+  return p;
+}
 
 export async function driveHostLoop(interp, ports, res) {
   let cur = res;
+  // 本轮暂停的观测起点(trace 关闭时为 null,零开销)。
+  let trace = null;
   while (cur?.paused) {
     if (!isHostAwait(cur)) return cur; // 探针面/其它暂停:原样上报
     const reason = cur.reason;
     const name = reason.fn;
-    // 未决对象 = 引擎同步派发时记下的 pendingPromise(ADR-030 §6.5:解释器只派发、
-    // 不 await)。驱动**不清理**它(状态归引擎,injectHostValue 自会置空),只等待。
-    let pending = interp.pendingPromise ?? null;
-    if (pending == null) {
-      // 兜底派发:引擎只记录挂起原因、把派发交给驱动的实现形态(plan §17.4 W2-B 口径)。
-      // 当前引擎走的是上面的 pendingPromise 形态,本分支是形态兼容面,不是主路径 ——
-      // 但绝不能因为形态差异把 undefined 当值推栈(plan H3)。
-      const impl = ports && Object.prototype.hasOwnProperty.call(ports, name) ? ports[name] : undefined;
-      if (typeof impl !== 'function') {
-        // 端口查找的权威在调用点(引擎发 M4019,带 span 与 Ming 调用栈);走到这里说明
-        // 引擎没拿到端口表或没做调用点判定。消息用 plan §17.2 的逐字文本,不另造说法。
-        const p = new Panic('M4019', `宿主未提供端口 ${name}:--host 模块未导出该函数(宿主端口必须在宿主侧实现)`, reason.span ?? null);
-        if (Array.isArray(reason.stack)) p.stack = reason.stack.slice();
-        throw p;
-      }
-      try {
-        pending = impl(reason.args ?? []);
-      } catch (e) {
-        throw hostProtocolPanic(name, `throw ${e?.message ?? String(e)}`, reason);
-      }
-    }
-    let value;
-    // 观测点 = runMain/上次 resumeWith 已返回、本次 await 尚未开始的那一瞬。
-    const traceOn = hostTraceOn();
-    const tSuspend = traceOn ? performance.now() : 0;
-    if (traceOn) process.stderr.write(`[host] suspend fn=${name} reqId=${reason.reqId} t=${tSuspend.toFixed(3)}\n`);
-    try {
-      // 真挂起点:非 thenable 也照常 await(恒等)。就绪判定面(thenable 与否)属引擎
-      // (ADR-030 §6.2),驱动只负责"拿到值"(含正常 resolve 与 thenable 已决两种)。
-      value = await pending;
-      if (traceOn) process.stderr.write(`[host] resumed fn=${name} reqId=${reason.reqId} waitedMs=${(performance.now() - tSuspend).toFixed(3)}\n`);
-    } catch (e) {
-      // 宿主违约(reject)。引擎提供了 rejectWith 就交给它 —— 它按 ADR-030 §6.3 发
-      // M4022(span = await 表达式 + Ming 调用栈),并把挂起态按恢复期 panic 同一份
-      // 路径展开干净;驱动不重复造消息、不改写。
-      if (typeof interp.rejectWith === 'function') interp.rejectWith(e); // 该调用必然抛出
-      throw hostProtocolPanic(name, `throw ${e?.message ?? String(e)}`, reason);
-    }
+    const want = reason.reqId;
     if (typeof interp.resumeWith !== 'function') {
       // 引擎返回了宿主挂起却没有 resumeWith = 引擎未接宿主驱动(plan §17.4 W2-A 的
       // 交付面)。fail-closed,不静默 exit 0 —— 否则"程序没跑完却报成功"。
       process.stderr.write('宿主驱动:引擎返回 host-await 挂起但未提供 resumeWith(宿主驱动接入不完整,plan §17.4 W2-A)\n');
       return { value: undefined, exitCode: 2, paused: false, driverError: true };
     }
-    cur = interp.resumeWith(value);
-    // 恢复期 panic(注入越界 M4002、挂起次数上限 M4020、嵌套 driver 禁区等)由引擎以
-    // `{ error }` **返回**而非抛出(ADR-028 §5 R3 的展开路径)。这里必须如实上报:
-    // 否则 cmdRun 会按 exitCode 0 收尾,把失败伪装成成功。
-    if (cur && cur.error) throw cur.error;
+    const pendings = interp.hostPendings;
+    if (!(pendings instanceof Map)) {
+      // v1.22 及以前的单句柄形态(hostPending/pendingPromise)无法按 reqId 恢复:
+      // 具名失败(不静默降级成"等待最近一个 promise"——那是错值恢复)。
+      throw hostDriverMismatchPanic(
+        `引擎未提供 hostPendings Map${interp.hostPending ? '(当前仍是 v1.22 单句柄 hostPending 形态)' : ''}`,
+        reason);
+    }
+    const h = pendings.get(want);
+    if (!h) {
+      // 驱动与解释器不一致(句柄已被清理 / reqId 不匹配):不静默,不拿别的句柄顶替。
+      throw hostDriverMismatchPanic(
+        `挂起请求 reqId=${want}(端口 ${name})在 hostPendings 中不存在`, reason);
+    }
+
+    // v1.23.1(自审):显式三态(pending / value / error)取代 settled + settledByReject。
+    // ① error → 引擎已在 AWAIT 侧收口(消息单一来源);驱动若到这里说明协议不一致,
+    //    具名 fail-closed 而不是自己再拼一份 M4022 文本(双路径必漂移)。
+    if (h.state === `error`) {
+      // 宿主 Promise reject → 引擎按统一模板发 M4022(消息单一来源);本调用必抛,不返回。
+      interp.raiseHostReject(want);
+      throw hostDriverMismatchPanic(`引擎未因 reject 抛出(raiseHostReject 缺失)`, reason);
+    }
+    // ② value → 此刻才是注入时机(winner 缓存的值在这里才落到正确的栈位)。
+    if (h.state === `value`) {
+      if (trace) {
+        process.stderr.write(`[host] resumed fn=${name} reqId=${want} waitedMs=${(performance.now() - trace.at).toFixed(3)}\n`);
+        trace = null;
+      }
+      cur = interp.resumeWith(h.value, want);
+      // 恢复期 panic(注入越界 M4002、挂起次数上限 M4020、嵌套 driver 禁区等)由引擎以
+      // `{ error }` **返回**而非抛出(ADR-028 §5 R3 的展开路径)。这里必须如实上报:
+      // 否则 cmdRun 会按 exitCode 0 收尾,把失败伪装成成功。
+      if (cur && cur.error) throw cur.error;
+      continue;
+    }
+
+    // ③ 未 settled → race 所有在飞 promise。只等待,不注入。已缓存 reject 的句柄不再入 race
+    //   (其 promise 已 reject,再 race 会立刻重复赢出 → 空转;它的错误等被 await 时报)。
+    const entries = [...pendings.entries()].filter(([, x]) => x && x.state === `pending`);
+    if (entries.length === 0) {
+      // 当前挂起点未 settled 却没有任何可等待的 promise = 簿记破坏;别 await 空 race
+      // (Promise.race([]) 永不 resolve → 假挂起/超时),具名失败。
+      throw hostDriverMismatchPanic(
+        `挂起请求 reqId=${want}(端口 ${name})未 settled,但 hostPendings 中没有可等待的 promise`, reason);
+    }
+    const traceOn = hostTraceOn();
+    const tSuspend = traceOn ? performance.now() : 0;
+    if (traceOn) {
+      trace = { at: tSuspend };
+      process.stderr.write(`[host] suspend fn=${name} reqId=${want} t=${tSuspend.toFixed(3)}\n`);
+    }
+    const raced = await Promise.race(entries.map(([id, x]) =>
+      Promise.resolve(x.promise).then(
+        (v) => ({ id, ok: true, v }),
+        (e) => ({ id, ok: false, e }),
+      )));
+    const tgt = pendings.get(raced.id);
+    if (!tgt) continue; // 已被判失败/清理:继续等(不注入、不改值)
+    // **只标记,不注入** —— 注入发生在下一轮 if (h.state === `value`) 分支,且只对 want 发生。
+    // **只标记,不注入**:state 是唯一事实来源,注入/报错都留到"该 reqId 正被 await"的那一轮。
+    if (raced.ok) {
+      tgt.state = `value`;
+      tgt.value = raced.v;
+    } else {
+      tgt.state = `error`;
+      tgt.error = raced.e;
+    }
+    if (traceOn && raced.id !== want) {
+      // 新增观测行(不改既有行字段):winner 不是被 await 的那个 → 值只是缓存。
+      process.stderr.write(`[host] settled fn=${tgt.name ?? name} reqId=${raced.id} ok=${raced.ok ? 1 : 0} t=${performance.now().toFixed(3)}\n`);
+    }
   }
   return cur;
 }
@@ -506,8 +559,8 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
   };
   const t0 = Date.now();
   try {
-    // v1.21 宿主驱动:引擎同步返回挂起哨兵,驱动 await 宿主 Promise 后
-    // resumeWith(value) 续跑,直到不再 paused。不带 --host 时这就是原来那一行
+    // v1.21 宿主驱动(v1.23 多挂起点):引擎同步返回挂起哨兵,驱动 race 在飞 Promise 后
+    // resumeWith(value, reqId) 续跑,直到不再 paused。不带 --host 时这就是原来那一行
     // `interp.runMain(programArgs)` 单次调用(paused 也不可能发生:无宿主端口可挂起)。
     let runRes = interp.runMain(programArgs);
     if (hostPorts && runRes?.paused) runRes = await driveHostLoop(interp, hostPorts, runRes);
@@ -597,7 +650,7 @@ function panicDiag(p, result) {
   if (mod) cacheSourceLines(mod.file, mod.src);
   const d = new Diagnostic(p.code, SEVERITY.ERROR, p.message, p.span ?? null);
   // v1.21(plan §17.2 / ADR-030 §6.3):驱动侧新增码(M4022[host-protocol-error];
-  // M4023 由引擎派发面发射,此处仅兜底命名)
+  // v1.23 起 M4023 已退役,不存在该码的构造路径)
 // 的码名以 src/diag.js CODES 为单一事实来源;CODES 未登记时用 Panic.codeName 兜底命名,
   // 绝不渲染成 `M4022[unknown]`(码本身不变,CODES 优先、本分支是降级路径)。
   // 实例自有属性遮蔽原型上的 name getter,toJson 走同一条读取,文本/JSON 两侧一致。

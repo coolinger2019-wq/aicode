@@ -1236,3 +1236,139 @@ M4021[host-vm-only]
 | 独立审查 | ✅ APPROVE(0 BLOCKER / 0 MAJOR;7 MINOR + 2 NOTE 全部处置) |
 | 审查后新增测试 | v130.11(thenable ≠ 未决)/ v130.12(`.then` getter 抛错 → M4022 两腿同码),均实证可证伪 |
 | 最终计数 | **2171 项**(§129 30 / §130 **17**) |
+
+## 19. 多挂起点(v1.23.0):解掉单未决限制
+
+> 前置:v1.22.0 已交付(tree 支持同步宿主);**2171 项全绿**
+> 授权:维护者列出「A. tree 生成器化 / B. 多挂起点」两项 → **架构师裁决顺序为 B → A**
+
+### 19.1 为什么先 B 后 A
+
+**B 会改变 A 的目标。** 多挂起点把恢复协议从「往挂起帧推一个值」变为「按 `reqId` 注入到特定挂起点」。
+若先做 A(tree 生成器化),tree 的挂起形态会按**单挂起点**设计;B 一到就得**重做**。
+先把协议稳定在 B,再让 A 按稳定协议实施 —— 否则同一块最贵的重构要做两遍。
+
+### 19.2 现状实测(不猜)
+
+| 事实 | 位置 |
+|---|---|
+| `hostPending` 是**单个**句柄(非 Map) | `src/vm.js:125` |
+| 第二个端口在未决期间被调用 → **M4023** 拒绝 | `src/vm.js:636-638`(派发前判定) |
+| 恢复入口 `resumeWith(value)` 是**单值注入**(AWAIT 已 pop 句柄) | `src/vm.js:556` → `resumeDriver(value,true,true)` |
+| 挂起理由只带一个 `reqId` | `src/vm.js:1373-1377` |
+| unwind 重置单句柄三件套 | `src/vm.js:709-718` / `1025-1027` |
+| hostfuture 已带 `settled`/`value` 字段 | `src/vm.js:671` |
+
+**关键观察**:同一时刻**只可能有一个 driver 在跑**(v1 无线程/无并发),因此仍是「一个挂起点」——
+变的只是**在飞的请求数**从 1 变成 N。
+
+### 19.3 语义裁决(预裁,不再讨论)
+
+| # | 裁决 | 理由 |
+|---|---|---|
+| **R1** | `hostPending`(单) → `hostPendings: Map<reqId, handle>` | 在飞请求 N 个 |
+| **R2** | 恢复契约改为 `resumeWith(value, reqId)`;**reqId 不符 → M4001 内部错误** | 驱动 bug 必须响,不能静默错值 |
+| **R3** | `await f` 时若 **f 已 settled** → **直接取值、不挂起** | 已解的值没有等待面 |
+| **R4** | 被 await 的那个先恢复;**其它已决值缓存**,等它被 await 时直接取 | 恢复顺序由 **await 顺序**决定,不由 settle 顺序 —— 保证**确定性** |
+| **R5** | 在飞上限 **256** → 新码 **M4025[host-pending-limit]**(派发前判定) | 无界在飞 = 资源脚枪 |
+| **R6** | `main` 返回时**仍有未决** → 新码 **M4026[host-future-abandoned]**(措辞「未消费」而非「未决」:判定是「Map 非空」,已 reject 但从未被 await 的句柄同样是抛弃 —— 说「未决」对已 settle 的对象是假话,v1.22.1 MINOR-1 同类教训) | 宿主调用已发出但结果被丢弃 = 宿主可能在你"结束"后继续改外部状态;静默抛弃不可接受 |
+| **R7** | **M4023 退役**(不再发射);码号保留不复用 | 单未决限制消失,该码失去语义 |
+| **R8** | **零重放**不变:每个端口在每次调用点**恰调一次** | v1.21 已锁;多挂起点不得退化为重放 |
+| **R9** | tree / wasm / C **零变化**:tree 仍按 thenable 具名拒绝 M4021 | 本版只动 VM 侧协议 |
+
+### 19.4 预裁消息(逐字,单一事实来源)
+
+**M4025[host-pending-limit]**
+```
+宿主未消费请求数已达上限 256:端口 <名> 的第 257 个 future 被拒绝发起(先 await 已发起的,再调用新的)
+```
+
+**M4026[host-future-abandoned]**(措辞「未消费」而非「未决」:判定是「Map 非空」,已 reject 但从未被 await 的句柄同样是抛弃 —— 说「未决」对已 settle 的对象是假话,v1.22.1 MINOR-1 同类教训)
+```
+程序结束时仍有未消费的宿主 future:端口 <名> 的结果从未被 await(宿主调用已发出,结果被丢弃);请 await 它,或改用同步端口
+```
+
+> **M4023 退役**:`src/diag.js` CODES 保留码号并标「已废弃(v1.23)」;`docs/diagnostics.md` 同步;
+> 任何文档/测试不得再断言 M4023 被发射。**不得改号复用**(AGENTS §6.2)。
+
+### 19.5 恢复协议(实现契约)
+
+```
+# 解释器侧
+HOSTCALL 端口 p:
+  ① 在飞数 >= 256 → M4025
+  ② 查端口 → 缺失 M4019;调 impl → 抛 M4022
+  ③ thenable? 否 → 就绪值返回
+     是 → h = {reqId, name, kind, spec, span, promise, state:'pending', value:null, error:null}
+          hostPendings.set(reqId, h); 返回 h
+
+AWAIT f:
+  f.state === 'value' → push f.value;继续(不挂起)
+  否则 → 记 pauseReason = {kind:'host-await', fn, reqId, ...};暂停(帧保留)
+
+resumeWith(value, reqId):
+  reqId ≠ 当前 pauseReason.reqId → M4001(内部错误:恢复的请求不是被等待的那个)
+  两层归一(V.int → normBindValue) → push;继续
+
+# 驱动侧(bin/ming.js driveHostLoop)
+while (paused) {
+  const want = pauseReason.reqId
+  if (hostPendings.get(want).state === 'value') → resumeWith(value, want)
+  else {
+    winner = await Promise.race([所有 state==='pending' 的 promise])
+    winner.state = ok ? 'value' : 'error'          # **只标记,不注入**
+    # 若 winner 不是 want → 继续循环(它的值缓存着,等被 await 时用)
+  }
+}
+main 返回后:hostPendings 非空 → M4026(取第一个未 settled 的端口名)
+```
+
+**为什么驱动只标记不注入**:注入必须发生在「那个 reqId 正被 await」的时刻,否则会推到错误的栈位。
+把「settle」与「resume」解耦,是这套协议唯一不会错值的写法。
+
+### 19.6 任务分解(2 波 × 2 agent)
+
+| 波 | 任务 | 文件所有权 | 并发 |
+|---|---|---|---|
+| **W1-A** | VM 协议:Map 化 + `resumeWith(value, reqId)` + 已决直取 + M4025/M4026 + M4023 退役 | `src/vm.js`、`src/diag.js` | 与 W1-B **不相交** |
+| **W1-B** | 驱动:`driveHostLoop` 改 race + 只标记不注入 + M4026 退出检查 | `bin/ming.js` | 同上 |
+| W2-A | 测试 §131(11 条)+ 更新 §129 v129.7(M4023 → 双未决合法) | `tests/run.mjs` | 独占 |
+| W2-B | 文档:ADR-032、GUIDE v1.23.0、diagnostics(M4025/M4026 新增 + M4023 废弃)、capabilities | `docs/*`、`GUIDE.md` | 与 W2-A 不相交 |
+
+### 19.7 验收
+
+| # | 断言 | 归属 |
+|---|---|---|
+| 1 | **两个端口同时在飞**(各有未决)-> 两个都发起成功,不报 M4023 | W2-A |
+| 2 | 按 **await 顺序**恢复,输出**确定性**;反复 100 轮输出逐字相同 | W2-A |
+| 3 | `await` 已 settled 的 future → **不挂起**直接取值(驱动只在需要时被调用) | W2-A |
+| 4 | **零重放**:每端口恰 1 次、reqId 唯一(多挂起点下不得退化) | W2-A |
+| 5 | M4025:注入上限 3 + 连发 4 个 → 第 4 个 M4025,前 3 个仍能正常 await | W2-A |
+| 6 | M4026:`main` 返回时留一个未 await → exit 101 + 逐字文本 | W2-A |
+| 7 | **M4023 不再发射**:原 v129.7 形态现在**成功** | W2-A |
+| 8 | **单挂起点形态零回归**:v129 全 30 条仍绿 | W2-A |
+| 9 | **tree/wasm/C 零变化**:tree 仍 M4021;wasm exit 2;cc 具名拒绝 | W2-A |
+| 10 | 全量回归 2171+ 全绿;fuzz 0 分歧 | 主笔 |
+| 11 | docs_check 18/18;M4023 标废弃;M4025/M4026 三处登记 | W2-B |
+
+### 19.8 执行状态
+
+| 项 | 状态 |
+|---|---|
+| §19.1 顺序裁决(B → A) | ✅ 本文 |
+| W1-A VM 协议 | ✅ 已交付(三态 + resumeWith(value,reqId) + M4025/M4026) |
+| W1-B 驱动 | ✅ 已交付(race + 只标记不注入) |
+| W2-A 测试 §131 | ✅ 已交付(11 条;审查后补至 14 条) |
+| W2-B 文档 | ✅ 已交付(ADR-032 / GUIDE v1.23.0 / diagnostics / capabilities) |
+| 独立审查 | ⚠ REQUEST_CHANGES(1 MAJOR + 5 MINOR)→ 已全部处置;见 §19.9 |
+
+### 19.9 独立审查处置(REQUEST_CHANGES:1 MAJOR + 5 MINOR,全部已修)
+
+| 编号 | 问题 | 处置 |
+|---|---|---|
+| **MAJOR-1** | `resumeDriver` 腿的 M4026 判定**没有回归锁**:删掉那行调用后,程序静默 exit 0 丢弃宿主结果,而 41 项相关断言仍全绿 | 新增 **v131.12**(程序在 await 之后才结束 + 另有一个未消费 future → 必须在**恢复路径**上也判定);已实证:删掉该调用 → v131.12 变红(13 pass / 1 fail) |
+| MINOR-1 | M4025 说「宿主**未决**请求数已达上限」,但判据是 `hostPendings.size`,**含已 settle 未被消费**的句柄 —— 与 M4026 修掉的同类措辞缺陷 | 改为「**未消费**」;§19.4 合同 + diagnostics + GUIDE + ADR-032 + capabilities 四处同步;新增 **v131.14** 复现(value 态占名额) |
+| MINOR-2 | §19.5 伪码仍写 `settled`,与实现的三态不符;§19.8 全 ⬜ | 伪码改 `state`;§19.8 回填 |
+| MINOR-3 | `pendingPromises()` 是**死代码**(驱动自建带 id 的过滤) | **删除**方法;ADR-032 与 capabilities 的相应描述同步标为「实施期删除」 |
+| MINOR-4 | `bin/ming.js` 残留 M4023 注释 + `HOST_CODE_NAME_FALLBACK` 死映射 | 注释改写 + 兜底项删除 |
+| MINOR-5 | 缺测形态:reqId 守卫 / 同一 future await 两次 / M4025 名额口径 | 新增 **v131.13**(reqId 不符与缺失均 M4001)+ v131.14(名额含 value 态) |
