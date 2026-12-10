@@ -90,12 +90,32 @@
     "write",
     "writeErr"
   ],
-  "driverMethods": [
+  "interpDrivers": [
+    "runMain"
+  ],
+  "vmOverrideDrivers": [
     "runMain",
     "runTests",
     "callUser",
     "callClosure"
   ],
+  "roles": {
+    "assignTo": "generator",
+    "callClosure": "generator",
+    "callHostPortTree": "generator",
+    "callLocalFn": "generator",
+    "callMethod": "generator",
+    "callUser": "generator",
+    "checkEnsures": "generator",
+    "evalCall": "generator",
+    "evalExpr": "generator",
+    "evalField": "generator",
+    "evalStructLit": "generator",
+    "execBlock": "generator",
+    "execStmt": "generator",
+    "runMain": "driver",
+    "vecMethodImpl": "generator"
+  },
   "vmOverrides": [
     "callClosure",
     "callUser",

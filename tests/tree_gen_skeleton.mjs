@@ -37,6 +37,10 @@ const ROOTS = ['evalExpr', 'execBlock', 'execStmt'];
 // VMInterp 覆写的携带续延方法 = **驱动器**(普通函数,内部蹦床驱动生成器),不跟着变生成器。
 // 否则 runMain 的同步 API 形状会裂(bin/tests/repl/wasm 回落/eval 内层全量破)。
 const DRIVER_METHODS = ['runMain', 'runTests', 'callUser', 'callClosure'];
+// 基类里**保持普通函数**的携带续延方法(ADR-033 §4:runMain 是驱动器,不是生成器)。
+// 与 DRIVER_METHODS 的区别:后者是 VMInterp 的**覆写面**(ADR-033 §7 保持驱动器形状)。
+// 两个清单必须分开命名 —— 混称会让「应该 function*」和「应该 pump」分不清。
+const INTERP_DRIVERS = ['runMain'];
 
 // ===================== 参数 =====================
 
@@ -280,7 +284,9 @@ function buildInventory(a) {
     roots: ROOTS,
     carrying: a.carries,
     leaves: a.leaves,
-    driverMethods: DRIVER_METHODS,
+    interpDrivers: INTERP_DRIVERS,
+    vmOverrideDrivers: DRIVER_METHODS,
+    roles: Object.fromEntries(a.carries.map((m) => [m, INTERP_DRIVERS.includes(m) ? 'driver' : 'generator'])),
     vmOverrides: a.vmOverrides,
     declaredGenerators: a.declaredGenerators,
     callSites: a.callSites.map((s) => ({
@@ -309,6 +315,8 @@ function compareInventory(decl, a) {
   eqSet('leaves', decl.leaves, actual.leaves);
   eqSet('vmOverrides', decl.vmOverrides, actual.vmOverrides);
   eqSet('declaredGenerators', decl.declaredGenerators ?? [], actual.declaredGenerators);
+  eqSet('interpDrivers', decl.interpDrivers ?? [], actual.interpDrivers);
+  eqSet('vmOverrideDrivers', decl.vmOverrideDrivers ?? (decl.driverMethods ?? []), actual.vmOverrideDrivers);
 
   if (decl.aliasRefs !== actual.aliasRefs) {
     errs.push('aliasRefs 声明 ' + decl.aliasRefs + ' ≠ 源码 ' + actual.aliasRefs

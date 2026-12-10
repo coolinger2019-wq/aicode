@@ -38591,11 +38591,19 @@ secBegin('132');
     r1.code === 0 && j1 && j1.face1 === 'PASS'
     && j1.carrying === 15 && j1.callSites === 98 && j1.callbackSites === 14 && j1.yieldStar === 0
     && inv && inv.carrying.length === 15 && inv.callSites.length === 98 && inv.aliasRefs === 0
-    && inv.leaves.length === 65 && inv.declaredGenerators.length === 1 && inv.declaredGenerators[0] === 'iterate',
+    && inv.leaves.length === 65 && inv.declaredGenerators.length === 1 && inv.declaredGenerators[0] === 'iterate'
+    // ADR-033 §4/§7:清单必须能区分「该声明成 function*(generator)」与「该保持普通函数但内部 pump(driver)」——
+    // 混称会让第二步把 runMain 也写成生成器,从而裂掉同步 API 的五个调用面。
+    && inv.interpDrivers.length === 1 && inv.interpDrivers[0] === 'runMain'
+    && Object.values(inv.roles).filter((r) => r === 'generator').length === 14
+    && Object.values(inv.roles).filter((r) => r === 'driver').length === 1
+    && inv.callSites.filter((s) => s.method === 'runMain').length === 1,
     'exit=' + r1.code + ' face1=' + (j1?.face1 ?? 'n/a') + ' carrying=' + (j1?.carrying ?? 'n/a')
     + ' sites=' + (j1?.callSites ?? 'n/a') + ' cb=' + (j1?.callbackSites ?? 'n/a')
     + ' yieldStar=' + (j1?.yieldStar ?? 'n/a')
-    + ' leaves=' + (inv?.leaves.length ?? 'n/a') + ' alias=' + (inv?.aliasRefs ?? 'n/a'));
+    + ' leaves=' + (inv?.leaves.length ?? 'n/a') + ' alias=' + (inv?.aliasRefs ?? 'n/a')
+    + ' roles=gen' + (inv ? Object.values(inv.roles).filter((r) => r === 'generator').length : '?')
+    + '/driver' + (inv ? Object.values(inv.roles).filter((r) => r === 'driver').length : '?'));
 
   // ---- v132.2 面 2 运行时泄漏探针:基线 0 违规 + 非侵入 + 非空 ----
   const r2 = runSkel(['--all']);
