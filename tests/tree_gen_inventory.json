@@ -1,0 +1,895 @@
+{
+  "schema": 1,
+  "note": "tree 生成器化静态清单锁(plan §20.4)。键 = method|callee|ordinal;行号不入键(否则无关编辑即红)。改 src/interp.js 后必须 `node tests/tree_gen_skeleton.mjs --write` 并**审阅 diff**。",
+  "roots": [
+    "evalExpr",
+    "execBlock",
+    "execStmt"
+  ],
+  "carrying": [
+    "assignTo",
+    "callClosure",
+    "callHostPortTree",
+    "callLocalFn",
+    "callMethod",
+    "callUser",
+    "checkEnsures",
+    "evalCall",
+    "evalExpr",
+    "evalField",
+    "evalStructLit",
+    "execBlock",
+    "execStmt",
+    "runMain",
+    "vecMethodImpl"
+  ],
+  "leaves": [
+    "binPack",
+    "binUnpack",
+    "bindPattern",
+    "binopValues",
+    "blockNeedsScope",
+    "boolMethodImpl",
+    "brkContGuard",
+    "cachedRe",
+    "callStd",
+    "castValue",
+    "chargeAllocBytes",
+    "checkTimeQuota",
+    "childEnv",
+    "constructVariant",
+    "constructor",
+    "declaredNarrowTy",
+    "drainAllSyncScopes",
+    "enterSyncScope",
+    "enumMethodImpl",
+    "execGate",
+    "exitSyncScope",
+    "flushCaptured",
+    "fsGate",
+    "httpOpts",
+    "httpRequest",
+    "importedHostPortEntry",
+    "intToImpl",
+    "iterate",
+    "jsonMethodImpl",
+    "jsonMethodImplInner",
+    "logEmit",
+    "lookupVar",
+    "mapMethodImpl",
+    "matchPattern",
+    "negSlow",
+    "netGate",
+    "netServe",
+    "numMethodImpl",
+    "panicInfoJson",
+    "procExec",
+    "randStep",
+    "reCompile",
+    "readLine",
+    "remainingMs",
+    "rootEnv",
+    "runTests",
+    "serveAcceptCode",
+    "sliceMethodImpl",
+    "step",
+    "strMethodImpl",
+    "strMethodImplInner",
+    "syncCancel",
+    "syncJoin",
+    "syncJoinDetailed",
+    "syncSpawn",
+    "syncSpawnAll",
+    "syncWorkerCode",
+    "toMingJson",
+    "tryEnumPattern",
+    "tryPattern",
+    "typeLevelValue",
+    "u8VecToBuf",
+    "u8VecToFile",
+    "write",
+    "writeErr"
+  ],
+  "driverMethods": [
+    "runMain",
+    "runTests",
+    "callUser",
+    "callClosure"
+  ],
+  "vmOverrides": [
+    "callClosure",
+    "callUser",
+    "runMain"
+  ],
+  "declaredGenerators": [
+    "iterate"
+  ],
+  "callSites": [
+    {
+      "key": "assignTo|evalExpr|1",
+      "method": "assignTo",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "assignTo|evalExpr|2",
+      "method": "assignTo",
+      "callee": "evalExpr",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "assignTo|evalExpr|3",
+      "method": "assignTo",
+      "callee": "evalExpr",
+      "ordinal": 3,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "assignTo|evalExpr|4",
+      "method": "assignTo",
+      "callee": "evalExpr",
+      "ordinal": 4,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callClosure|callLocalFn|1",
+      "method": "callClosure",
+      "callee": "callLocalFn",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callClosure|callUser|1",
+      "method": "callClosure",
+      "callee": "callUser",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callClosure|evalExpr|1",
+      "method": "callClosure",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callClosure|execBlock|1",
+      "method": "callClosure",
+      "callee": "execBlock",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callHostPortTree|evalExpr|1",
+      "method": "callHostPortTree",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "callLocalFn|evalExpr|1",
+      "method": "callLocalFn",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callLocalFn|execBlock|1",
+      "method": "callLocalFn",
+      "callee": "execBlock",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callMethod|callUser|1",
+      "method": "callMethod",
+      "callee": "callUser",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callMethod|callUser|2",
+      "method": "callMethod",
+      "callee": "callUser",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callMethod|evalExpr|1",
+      "method": "callMethod",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callMethod|vecMethodImpl|1",
+      "method": "callMethod",
+      "callee": "vecMethodImpl",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callUser|evalExpr|1",
+      "method": "callUser",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "callUser|execBlock|1",
+      "method": "callUser",
+      "callee": "execBlock",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "checkEnsures|evalExpr|1",
+      "method": "checkEnsures",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callClosure|1",
+      "method": "evalCall",
+      "callee": "callClosure",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callClosure|2",
+      "method": "evalCall",
+      "callee": "callClosure",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callClosure|3",
+      "method": "evalCall",
+      "callee": "callClosure",
+      "ordinal": 3,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callHostPortTree|1",
+      "method": "evalCall",
+      "callee": "callHostPortTree",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callHostPortTree|2",
+      "method": "evalCall",
+      "callee": "callHostPortTree",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callLocalFn|1",
+      "method": "evalCall",
+      "callee": "callLocalFn",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callLocalFn|2",
+      "method": "evalCall",
+      "callee": "callLocalFn",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callMethod|1",
+      "method": "evalCall",
+      "callee": "callMethod",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callMethod|2",
+      "method": "evalCall",
+      "callee": "callMethod",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|callUser|1",
+      "method": "evalCall",
+      "callee": "callUser",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|1",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|10",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 10,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|2",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 2,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|3",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 3,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|4",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 4,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|5",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 5,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|6",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 6,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|7",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 7,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|8",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 8,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalCall|evalExpr|9",
+      "method": "evalCall",
+      "callee": "evalExpr",
+      "ordinal": 9,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|checkEnsures|1",
+      "method": "evalExpr",
+      "callee": "checkEnsures",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|checkEnsures|2",
+      "method": "evalExpr",
+      "callee": "checkEnsures",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalCall|1",
+      "method": "evalExpr",
+      "callee": "evalCall",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|1",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|10",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 10,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|11",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 11,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|12",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 12,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|13",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 13,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|14",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 14,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|15",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 15,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|16",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 16,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|17",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 17,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|18",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 18,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|19",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 19,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|2",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|20",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 20,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|21",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 21,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|22",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 22,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|23",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 23,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|24",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 24,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|25",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 25,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|3",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 3,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|4",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 4,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|5",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 5,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|6",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 6,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|7",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 7,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|8",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 8,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalExpr|9",
+      "method": "evalExpr",
+      "callee": "evalExpr",
+      "ordinal": 9,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalField|1",
+      "method": "evalExpr",
+      "callee": "evalField",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|evalStructLit|1",
+      "method": "evalExpr",
+      "callee": "evalStructLit",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|execBlock|1",
+      "method": "evalExpr",
+      "callee": "execBlock",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|execBlock|2",
+      "method": "evalExpr",
+      "callee": "execBlock",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|execBlock|3",
+      "method": "evalExpr",
+      "callee": "execBlock",
+      "ordinal": 3,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalExpr|execBlock|4",
+      "method": "evalExpr",
+      "callee": "execBlock",
+      "ordinal": 4,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalField|evalExpr|1",
+      "method": "evalField",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalStructLit|evalExpr|1",
+      "method": "evalStructLit",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "evalStructLit|evalExpr|2",
+      "method": "evalStructLit",
+      "callee": "evalExpr",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execBlock|checkEnsures|1",
+      "method": "execBlock",
+      "callee": "checkEnsures",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execBlock|evalExpr|1",
+      "method": "execBlock",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execBlock|execStmt|1",
+      "method": "execBlock",
+      "callee": "execStmt",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|assignTo|1",
+      "method": "execStmt",
+      "callee": "assignTo",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|checkEnsures|1",
+      "method": "execStmt",
+      "callee": "checkEnsures",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|evalExpr|1",
+      "method": "execStmt",
+      "callee": "evalExpr",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|evalExpr|2",
+      "method": "execStmt",
+      "callee": "evalExpr",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|evalExpr|3",
+      "method": "execStmt",
+      "callee": "evalExpr",
+      "ordinal": 3,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|evalExpr|4",
+      "method": "execStmt",
+      "callee": "evalExpr",
+      "ordinal": 4,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|evalExpr|5",
+      "method": "execStmt",
+      "callee": "evalExpr",
+      "ordinal": 5,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|evalExpr|6",
+      "method": "execStmt",
+      "callee": "evalExpr",
+      "ordinal": 6,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|evalExpr|7",
+      "method": "execStmt",
+      "callee": "evalExpr",
+      "ordinal": 7,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|execBlock|1",
+      "method": "execStmt",
+      "callee": "execBlock",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|execBlock|2",
+      "method": "execStmt",
+      "callee": "execBlock",
+      "ordinal": 2,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|execBlock|3",
+      "method": "execStmt",
+      "callee": "execBlock",
+      "ordinal": 3,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|execBlock|4",
+      "method": "execStmt",
+      "callee": "execBlock",
+      "ordinal": 4,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|execBlock|5",
+      "method": "execStmt",
+      "callee": "execBlock",
+      "ordinal": 5,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "execStmt|execBlock|6",
+      "method": "execStmt",
+      "callee": "execBlock",
+      "ordinal": 6,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "runMain|callUser|1",
+      "method": "runMain",
+      "callee": "callUser",
+      "ordinal": 1,
+      "site": "direct",
+      "yieldStar": false
+    },
+    {
+      "key": "vecMethodImpl|callClosure|1",
+      "method": "vecMethodImpl",
+      "callee": "callClosure",
+      "ordinal": 1,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "vecMethodImpl|callClosure|2",
+      "method": "vecMethodImpl",
+      "callee": "callClosure",
+      "ordinal": 2,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "vecMethodImpl|callClosure|3",
+      "method": "vecMethodImpl",
+      "callee": "callClosure",
+      "ordinal": 3,
+      "site": "callback",
+      "yieldStar": false
+    },
+    {
+      "key": "vecMethodImpl|callClosure|4",
+      "method": "vecMethodImpl",
+      "callee": "callClosure",
+      "ordinal": 4,
+      "site": "direct",
+      "yieldStar": false
+    }
+  ],
+  "aliasRefs": 0,
+  "leafYieldCount": 0
+}

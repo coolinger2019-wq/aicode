@@ -210,8 +210,8 @@ if (PAR_DRY || PARALLEL) {
     ['3', '5', '9', '12', '13', '15', '19', '20', '24', '36', '47', '53', '70', '84', '85', '92'],
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
-    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131'],
+    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听);基线 269.4s
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -38535,6 +38535,155 @@ secBegin('131');
   try { fs.rmSync(dir131, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
 
+
+
+// ===================== 132. v1.24:tree 生成器化等价性骨架(plan §20)=====================
+secBegin('132');
+{
+  // 覆盖:判据骨架 tests/tree_gen_skeleton.mjs 的**基线绿 + 四条证伪**。
+  // 本步**不动 src/interp.js**(plan §20.8 #8)——§132 只验证「判据本身有效」,不验证生成器化。
+  // 四条证伪全部在 TMP 下的副本里做(--root),真工作树只读。
+  //
+  // ⚠ 反恒真假检查纪律:
+  //   · v132.1/v132.2 断言的是**基线事实**(携带续延 15 / 调用点 98 / 回调内 14 / yield* 0 / aliasRefs 0),
+  //     不是「脚本退出码是 0」这种弱断言。
+  //   · v132.4–v132.7 四条是**变异 → 必须变红**:若判据退化成恒绿,这四条会同时红。
+  const SKEL = path.join(ROOT, 'tests', 'tree_gen_skeleton.mjs');
+  const INV = path.join(ROOT, 'tests', 'tree_gen_inventory.json');
+
+  // ⚠ 副本运行时必须调用**副本内**的判据脚本:脚本用相对路径 import ../src/*,
+  //   若仍调仓库里的脚本,面 2 会在**未变异的仓库代码**上跑 —— 证伪会变成恒绿。
+  //   (这条接线 bug 由 v132.7 自己抓出来:显式红过一次,不是设计出来的。)
+  const skelFor = (root) => (root ? path.join(root, 'tests', 'tree_gen_skeleton.mjs') : SKEL);
+  const runSkel = (args, root) => spawnT(
+    process.execPath,
+    [skelFor(root), ...args, ...(root ? ['--root', root] : []), '--json'],
+    { timeout: 240000, cwd: root ?? ROOT },
+  );
+  const parseSkel = (r) => {
+    try { return JSON.parse((r.stdout || '').trim()); } catch { return null; }
+  };
+  // 副本:src + examples + 判据脚本 + 清单,全部落在 TMP(随套件清理)
+  const mkCopy = (label) => {
+    const dir = path.join(TMP, 'tregen-' + label);
+    fs.rmSync(dir, { recursive: true, force: true });
+    fs.mkdirSync(path.join(dir, 'tests'), { recursive: true });
+    fs.cpSync(path.join(ROOT, 'src'), path.join(dir, 'src'), { recursive: true });
+    fs.cpSync(path.join(ROOT, 'examples'), path.join(dir, 'examples'), { recursive: true });
+    for (const f of ['tree_gen_skeleton.mjs', 'tree_gen_inventory.json']) {
+      fs.copyFileSync(path.join(ROOT, 'tests', f), path.join(dir, 'tests', f));
+    }
+    return dir;
+  };
+  const mutateInterp = (dir, fn) => {
+    const p = path.join(dir, 'src', 'interp.js');
+    const before = fs.readFileSync(p, 'utf8');
+    const after = fn(before);
+    if (after === before) throw new Error('变异未生效(锚点未命中)');
+    fs.writeFileSync(p, after, 'utf8');
+  };
+
+  // ---- v132.1 面 1 静态清单锁:基线绿 + 数字即事实 ----
+  const r1 = runSkel(['--check']);
+  const j1 = parseSkel(r1);
+  const inv = fs.existsSync(INV) ? JSON.parse(fs.readFileSync(INV, 'utf8')) : null;
+  check('v132.1:面 1 静态清单锁基线绿 —— 判据脚本 --check 退出 0;携带续延方法 **15**、必须 yield* 的调用点 **98**(其中回调内 **14** 不可 yield*)、已有 yield* **0**、aliasRefs **0**、生成器函数声明仅既有产出型 iterate。这些数字是 v1.24 的**基线事实**,也是第二步的**作业清单**:第二步必须把 98 个键的 yieldStar 逐项翻成 true(不能多、不能少),并把 15 个方法声明成 generator function',
+    r1.code === 0 && j1 && j1.face1 === 'PASS'
+    && j1.carrying === 15 && j1.callSites === 98 && j1.callbackSites === 14 && j1.yieldStar === 0
+    && inv && inv.carrying.length === 15 && inv.callSites.length === 98 && inv.aliasRefs === 0
+    && inv.leaves.length === 65 && inv.declaredGenerators.length === 1 && inv.declaredGenerators[0] === 'iterate',
+    'exit=' + r1.code + ' face1=' + (j1?.face1 ?? 'n/a') + ' carrying=' + (j1?.carrying ?? 'n/a')
+    + ' sites=' + (j1?.callSites ?? 'n/a') + ' cb=' + (j1?.callbackSites ?? 'n/a')
+    + ' yieldStar=' + (j1?.yieldStar ?? 'n/a')
+    + ' leaves=' + (inv?.leaves.length ?? 'n/a') + ' alias=' + (inv?.aliasRefs ?? 'n/a'));
+
+  // ---- v132.2 面 2 运行时泄漏探针:基线 0 违规 + 非侵入 + 非空 ----
+  const r2 = runSkel(['--all']);
+  const j2 = parseSkel(r2);
+  check('v132.2:面 2 运行时探针基线绿 —— 包装 15 个携带续延方法 + VMInterp 4 个覆写面,跑 15 个确定性语料(10 个真实 examples + 5 个内联):generator 返回 **0** 处、被调方法 **≥12**(非空探针)、且**非侵入**(wrap 前后 stdout/exit 逐字相同)。若探针改成会改语义的包装,v132.2 必红',
+    r2.code === 0 && j2 && j2.face2 === 'PASS'
+    && j2.probe && j2.probe.violations.length === 0
+    && j2.probe.armedCount >= 12 && j2.probe.nonInvasive === true
+    && j2.probe.cases === 15 && j2.probe.notChecked.length === 0,
+    'exit=' + r2.code + ' face2=' + (j2?.face2 ?? 'n/a') + ' cases=' + (j2?.probe?.cases ?? 'n/a')
+    + ' armed=' + (j2?.probe?.armedCount ?? 'n/a') + ' violations=' + (j2?.probe?.violations?.length ?? 'n/a')
+    + ' nonInvasive=' + (j2?.probe?.nonInvasive ?? 'n/a'));
+
+  // ---- v132.3 确定性:同源两次 --check 输出逐字相同(不得靠哈希序/时间) ----
+  const r3a = runSkel(['--check']);
+  const r3b = runSkel(['--check']);
+  check('v132.3:判据输出确定性 —— 同一源码两次 --check 的 JSON 输出**逐字相同**(判据本身不得引入哈希序/时间/随机;否则清单锁会假红,CI 也会抖)',
+    r3a.code === 0 && r3b.code === 0 && r3a.stdout === r3b.stdout,
+    'same=' + (r3a.stdout === r3b.stdout) + ' len=' + (r3a.stdout || '').length);
+
+  // ---- v132.4 证伪:漏改 yield*(调用者未跟着改)必红并点名 ----
+  let m1 = { code: null, out: '' };
+  try {
+    const d1 = mkCopy('m1');
+    mutateInterp(d1, (s) => {
+      const t = s.replace('  evalStructLit(e, env) {', '  *evalStructLit(e, env) {');
+      const i = t.indexOf('  *evalStructLit(e, env) {');
+      const j = t.indexOf('this.evalExpr(', i);
+      return t.slice(0, j) + 'yield* ' + t.slice(j);
+    });
+    const r = runSkel(['--check'], d1);
+    m1 = { code: r.code, out: (r.stdout || '') + (r.stderr || '') };
+    fs.rmSync(d1, { recursive: true, force: true });
+  } catch (e) { m1 = { code: null, out: String(e) }; }
+  check('v132.4:【证伪】漏改一个 yield* 必红 —— 把 evalStructLit 生成器化、并给它的内层调用加 yield*,但**不**更新它在 evalExpr 里的调用点(这正是生成器化最真实的失误形态:合法 JS,调用方静默拿到 generator):判据必须 exit≠0 且点名 yieldStar 不符 evalExpr|evalStructLit|1。若判据退化成恒绿,本条必红',
+    m1.code !== null && m1.code !== 0
+    && m1.out.includes('yieldStar 不符') && m1.out.includes('evalStructLit|evalExpr|1'),
+    'exit=' + m1.code + ' hit=' + m1.out.includes('yieldStar 不符'));
+
+  // ---- v132.5 证伪:误把叶子生成器化必红 ----
+  let m2 = { code: null, out: '' };
+  try {
+    const d2 = mkCopy('m2');
+    mutateInterp(d2, (s) => s.replace('  lookupVar(name, env) {', '  *lookupVar(name, env) {'));
+    const r = runSkel(['--check'], d2);
+    m2 = { code: r.code, out: (r.stdout || '') + (r.stderr || '') };
+    fs.rmSync(d2, { recursive: true, force: true });
+  } catch (e) { m2 = { code: null, out: String(e) }; }
+  check('v132.5:【证伪】误生成器化叶子方法必红 —— 把 lookupVar 声明成 *lookupVar(叶子不该是 generator):判据必须 exit≠0 并点名 declaredGenerators 集合漂移。**只看 yield* 文本会漏掉这个形态**(声明成 generator 但体内无 yield*),故判据必须同时锁声明位',
+    m2.code !== null && m2.code !== 0 && m2.out.includes('declaredGenerators'),
+    'exit=' + m2.code + ' hit=' + m2.out.includes('declaredGenerators'));
+
+  // ---- v132.6 证伪:携带续延集合漂移必红 ----
+  let m3 = { code: null, out: '' };
+  try {
+    const d3 = mkCopy('m3');
+    mutateInterp(d3, (s) => s.replace('  evalField(e, env) {',
+      '  driftProbe(e, env) {\n    return this.evalExpr(e, env);\n  }\n\n  evalField(e, env) {'));
+    const r = runSkel(['--check'], d3);
+    m3 = { code: r.code, out: (r.stdout || '') + (r.stderr || '') };
+    fs.rmSync(d3, { recursive: true, force: true });
+  } catch (e) { m3 = { code: null, out: String(e) }; }
+  check('v132.6:【证伪】携带续延集合(C)漂移必红 —— 新增一个直接调用 this.evalExpr 的方法:它必须被向上闭包吸收进 C,并因清单未登记而红。**这条防的是「将来有人新增求值路径而忘了生成器化」**,也是闭包规则的活体证据',
+    m3.code !== null && m3.code !== 0 && m3.out.includes('carrying'),
+    'exit=' + m3.code + ' hit=' + m3.out.includes('carrying'));
+
+  // ---- v132.7 证伪:值位置出现 generator(面 2)必红 ----
+  let m4 = { code: null, out: '' };
+  try {
+    const d4 = mkCopy('m4');
+    mutateInterp(d4, (s) => s.replace('  evalField(e, env) {',
+      '  evalField(e, env) {\n    return (function* () {})();'));
+    const r = runSkel(['--all'], d4);
+    // --json 模式不打印文本,故判据读 violations 而不是 grep 输出(否则本条会因「找不到文本」而假红)。
+    m4 = { code: r.code, j: parseSkel(r), out: (r.stdout || '') + (r.stderr || '') };
+    fs.rmSync(d4, { recursive: true, force: true });
+  } catch (e) { m4 = { code: null, j: null, out: String(e) }; }
+  const v4 = m4.j?.probe?.violations ?? [];
+  check('v132.7:【证伪】面 2 能抓「方法返回 generator」 —— 让 evalField 直接返回一个 generator 对象(等价于「值位置出现了 generator」):探针必须 exit≠0,且 violations 里点名 evalField。这条证明面 2 不是恒绿摆设 —— 它是生成器化后「漏改 yield* 导致调用方拿到 generator」的运行时对应物',
+    m4.code !== null && m4.code !== 0
+    && v4.length > 0 && v4.some((v) => v[0] === 'evalField'),
+    'exit=' + m4.code + ' violations=' + JSON.stringify(v4));
+
+  // 用完删:副本已逐个清理,这里兜底(套件整体也会清 TMP)
+  for (const lb of ['m1', 'm2', 'm3', 'm4']) {
+    try { fs.rmSync(path.join(TMP, 'tregen-' + lb), { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+  }
+}
 
 secEndAll();
 // T2.4 并行:子进程末尾补发末节 @@SEC 与总计行(编排器聚合依据;串行模式 PAR_CHILD=false 零输出)。
