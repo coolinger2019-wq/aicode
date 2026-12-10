@@ -1,0 +1,8 @@
+host fn tick(n: i64) -> i64;
+
+async fn main() -> i64 with io, async, host {
+    let v = [1, 2, 3];
+    let r = v.map((x) => await tick(x));
+    print(str(r.len()));
+    return 0;
+}

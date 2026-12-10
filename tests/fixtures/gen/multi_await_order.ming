@@ -1,0 +1,13 @@
+host fn now(n: i64) -> i64;
+host fn later(n: i64) -> i64;
+host fn text(s: str) -> str;
+
+async fn main() -> i64 with io, async, host {
+    let a = await now(1);
+    let b = await later(2);
+    let c = await text("ok");
+    print(str(a));
+    print(str(b));
+    print(c);
+    return 0;
+}

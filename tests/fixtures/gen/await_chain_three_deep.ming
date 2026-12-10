@@ -1,0 +1,15 @@
+host fn later(n: i64) -> i64;
+
+fn g(n: i64) -> i64 with async, host {
+    return await later(n);
+}
+
+fn f(n: i64) -> i64 with async, host {
+    return g(n) * 2;
+}
+
+async fn main() -> i64 with io, async, host {
+    let v = f(6);
+    print(str(v));
+    return 0;
+}

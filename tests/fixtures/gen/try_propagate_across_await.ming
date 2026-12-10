@@ -1,0 +1,26 @@
+host fn count(n: i64) -> i64;
+
+fn half_even(n: i64) -> Result[i64, str] {
+    if n % 2 != 0 {
+        return Err("odd");
+    }
+    return Ok(n / 2);
+}
+
+fn gate(n: i64) -> Result[i64, str] with async, host {
+    let v = await count(n);
+    let h = half_even(v)?;
+    return Ok(h * 10);
+}
+
+async fn main() -> i64 with io, async, host {
+    match gate(4) {
+        Ok(v) => print(str(v)),
+        Err(m) => print(m),
+    }
+    match gate(7) {
+        Ok(v) => print(str(v)),
+        Err(m) => print(m),
+    }
+    return 0;
+}

@@ -1,0 +1,21 @@
+host fn tick(n: i64) -> i64;
+
+trait S {
+    fn scale(self) -> i64;
+}
+
+struct Cell {
+    x: i64,
+}
+
+impl S for Cell {
+    fn scale(self) -> i64 with async, host {
+        return await tick(self.x);
+    }
+}
+
+fn main() -> i64 with io, async, host {
+    let c = Cell { x: 1 };
+    print(str(c.scale()));
+    return 0;
+}

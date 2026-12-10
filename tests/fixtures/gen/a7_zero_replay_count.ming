@@ -1,0 +1,8 @@
+host fn count(n: i64) -> i64;
+
+async fn main() -> i64 with io, async, host {
+    let a = await count(5);
+    let b = await count(6);
+    print(str(a + b));
+    return 0;
+}

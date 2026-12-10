@@ -1,0 +1,25 @@
+host fn tick(n: i64) -> i64;
+
+trait D {
+    fn d(self) -> i64;
+}
+
+struct P {
+    x: i64,
+}
+
+impl D for P {
+    fn d(self) -> i64 with async, host {
+        return helper(self.x);
+    }
+}
+
+fn helper(n: i64) -> i64 with async, host {
+    return await tick(n);
+}
+
+fn main() -> i64 with io, async, host {
+    let p = P { x: 1 };
+    print(str(p.d()));
+    return 0;
+}

@@ -38591,7 +38591,10 @@ secBegin('132');
     r1.code === 0 && j1 && j1.face1 === 'PASS'
     && j1.carrying === 15 && j1.callSites === 98 && j1.callbackSites === 14 && j1.yieldStar === 0
     && inv && inv.carrying.length === 15 && inv.callSites.length === 98 && inv.aliasRefs === 0
-    && inv.leaves.length === 65 && inv.declaredGenerators.length === 1 && inv.declaredGenerators[0] === 'iterate'
+    // v1.26 起 leaves 由 65 变 **69**:宿主 Future 核心下沉把 4 个方法加进 class Interp
+    // (hostReadyValue / checkAbandonedHostFutures / hostPendingLimit / hostReservePending)。
+    // 这是**结构性漂移**,不是行为变化 —— 2192 项行为断言零校准。原始 65 见 v1.24.0。
+    && inv.leaves.length === 69 && inv.declaredGenerators.length === 1 && inv.declaredGenerators[0] === 'iterate'
     // ADR-033 §4/§7:清单必须能区分「该声明成 function*(generator)」与「该保持普通函数但内部 pump(driver)」——
     // 混称会让第二步把 runMain 也写成生成器,从而裂掉同步 API 的五个调用面。
     && inv.interpDrivers.length === 1 && inv.interpDrivers[0] === 'runMain'
@@ -38686,6 +38689,35 @@ secBegin('132');
     m4.code !== null && m4.code !== 0
     && v4.length > 0 && v4.some((v) => v[0] === 'evalField'),
     'exit=' + m4.code + ' violations=' + JSON.stringify(v4));
+
+  // ---- v132.8 / v132.9:锁住 ADR-033 §5.1 所依赖的 VM driver 不变量 ----
+  // 独立审查的「最脆弱的一点」:§5.1 的等式(pausedDriverDepth>1 ⟺ 嵌套 callCompiled)只靠一个
+  // **没有守卫的实现细节** —— ① driverBaseStack 只在 execLoop 里 push;② 字节码用户函数调用走
+  // OP.CALL 蹦床化、不经 callCompiled。任一条被改掉,tree 侧 dispatchDepth 的边界就**静默打偏**,
+  // 而 M4024 的分歧只会红在一条语料上。故做成源码级静态断言,与清单同一种机器可查的锁。
+  const vmSrc132 = fs.readFileSync(path.join(ROOT, 'src', 'vm.js'), 'utf8');
+  const cnt132 = (re) => (vmSrc132.match(re) || []).length;
+  const push132 = cnt132(/driverBaseStack\.push\(/g);
+  const loopCall132 = cnt132(/this\.execLoop\(/g);
+  check('v132.8:【静态锁】VM driver 入栈点唯一 —— driverBaseStack.push( 全文件**恰好 1 处**,且 this.execLoop( 调用点**恰好 2 处**(callCompiled 入口 + resumeDriver 续跑)。ADR-033 §5.1 的「pausedDriverDepth = 1 + 嵌套 callCompiled 数」全靠这条;若哪天有人从别处 push(例如为「多挂起点」另开一层),tree 的 dispatchDepth 边界会静默打偏',
+    push132 === 1 && loopCall132 === 2,
+    'push=' + push132 + ' execLoopCalls=' + loopCall132);
+
+  // execLoopCore 体内不得调用 callCompiled(OP.CALL 必须蹦床化)
+  const coreA132 = vmSrc132.indexOf('  execLoopCore(');
+  let coreB132 = -1;
+  if (coreA132 >= 0) {
+    let d132 = 0, st132 = false;
+    for (let i = coreA132; i < vmSrc132.length; i++) {
+      const ch = vmSrc132[i];
+      if (ch === '{') { d132++; st132 = true; } else if (ch === '}') { d132--; if (st132 && d132 === 0) { coreB132 = i; break; } }
+    }
+  }
+  const coreBody132 = coreB132 > coreA132 ? vmSrc132.slice(coreA132, coreB132) : '';
+  const coreCall132 = (coreBody132.match(/this\.callCompiled\(/g) || []).length;
+  check('v132.9:【静态锁】字节码用户函数调用**不得**走 callCompiled —— execLoopCore 体内对 this.callCompiled( 的引用必须为 **0**(OP.CALL 走 enterFrame + continue 的蹦床化)。这正是 await_chain_three_deep(main→f→g)在 VM 上 driver 深度为 1 的原因,也是 tree 侧「普通函数链不进边界、不得判 M4024」的唯一依据;若它破了,tree 的边界判定就与 §5.1 不一致',
+    coreBody132.length > 0 && coreCall132 === 0,
+    'coreLen=' + coreBody132.length + ' coreCallCompiled=' + coreCall132);
 
   // 用完删:副本已逐个清理,这里兜底(套件整体也会清 TMP)
   for (const lb of ['m1', 'm2', 'm3', 'm4']) {

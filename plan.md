@@ -1558,8 +1558,9 @@ main 返回后:hostPendings 非空 → M4026(取第一个未 settled 的端口�
 | **S1** | 挂起请求 = VM `pauseReason` **逐字同构**(同一字段名 / 同一 `kind` / 同一 `stack` 形状) | 驱动零改动;`Interp.callStack` 已存在且元素同形(`{name, span}`,interp.js:1465) | 两腿 `JSON.stringify(reason)` 相等 |
 | **S2** | 归一化留在**引擎侧**(`resumeWith` 内),生成器**只见 Ming 值** | 归一只能一个事实来源 | 生成器内不得出现原始 JS 值 |
 | **S3** | `runMain` 保持**普通函数**,内部 pump;`resumeWith` 是唯一注入入口 | 五个调用面按 `{value, exitCode}` 读 | R1–R7(ADR §4)逐条锁 |
-| **S4** | **禁区口径不变**:`M4024` 同码同文同位置;`callbackDepth > 0` → 拒绝 | 差分是语义合同,单方面更宽 = 该区不可测 | 删 `callbackDepth` → 变红 |
-| **S5** | 14 处回调**分两类**:11 处参数求值(改写循环,**非禁区**)/ 3 处真 HOF(循环 + `callbackDepth` 守卫) | 参数求值也算禁区会让 `f(g(), h())` 假 M4024 | 清单 `site` 恰好 14 处翻转;3 处带 `guard` |
+| **S2b** | 拒绝经 **`gen.throw`** 注入,让 `M4022` 在 `await` 处抛出(不用哨兵值) | 与 VM 的 AWAIT `error` 分支同源(同 `hostRejectMessage` + 同 `h.span`);哨兵法会把错误通道写进值通道 | 两腿 M4022 同码同文同位置 |
+| **S4** | **禁区口径不变**:`M4024` 同码同文同位置;**`dispatchDepth > 0`** → 拒绝(边界 = 方法派发 B-a + HOF 回调 B-b,**不是所有闭包**) | 差分是语义合同,单方面更宽 = 该区不可测 | 删 `dispatchDepth` → 变红(ADR §5.1 有实测映射) |
+| **S5** | 14 处回调**分两类**:11 处参数求值(改写循环,**非禁区**)/ **4 处**真 HOF 回调(`sort_by/map/filter/fold`;实测是 4 不是 3,改写循环但**不单独加守卫**——由 B-a 覆盖)。守卫**只有 `callMethod` 一处** | 参数求值也算禁区会让 `f(g(), h())`、`await_chain_three_deep` 假 M4024(**实测确认**) | 清单 `site` 恰好 14 处翻转;3 处带 `guard`;A5/A5′ |
 | **S6** | `VMInterp` 四个覆写**保持驱动器形状**;tree 腿委派挂起 → `M4024` | 一个方法不能既是生成器又普通;该三处本就是 ADR-028 §3.3 禁区 | 白盒:A9 |
 | **S7** | **`M4021` 退役**(码号保留不复用) | tree 能让出 → 该码语义消失 | `grep` 零发射 + `--tree --host` 真挂起 |
 | **S8** | 面 2 **单臂 → 双臂**:旧「0 generator」断言**搬迁**为历史臂;新增**值消费点**断言 | 值位置出现 generator 是唯一的静默失败形态 | A3(4 类消费点正/负例) |
@@ -1599,10 +1600,11 @@ main 返回后:hostPendings 非空 → M4026(取第一个未 settled 的端口�
 | # | 断言 | 判据 |
 |---|---|---|
 | A1 | 清单逐项翻真:97 键 `yieldStar=true`、`runMain｜callUser｜1` 保持 `false`;`declaredGenerators` = 14 + `iterate`;`interpDrivers=['runMain']`;`roles` = 14/1;`leaves` 仍 65 无 `yield*` | §132 v132.1 改臂 |
-| A2 | 14 个 `callback` 键**恰好**翻 `direct`;3 处 HOF 带 `callbackDepth` 守卫(清单加 `guard` 标记) | 清单 diff + §132 |
+| A2 | 14 个 `callback` 键**恰好**翻 `direct`;**守卫位只有 `callMethod` 一处**(清单加 `guard` 标记;`vecMethodImpl` 的 4 处回调只翻 `site`,**不加** `guard`) | 清单 diff + §132 |
 | A3 | 面 2 实现臂:值消费点无 generator(算符操作数 / print 实参 / 赋值右值 / return 值 / `yield` 接收处,各 1 正 1 负) | 新 check |
 | A4 | `M4021` 退役:含 host 程序 `--tree` **真挂起**;`M4021` 零发射 | 新 check + grep |
-| A5 | 禁区等式:`await` 在 `v.map(...)` 回调 → tree/VM 同码同文同位置 `M4024`;删 `callbackDepth` → 变红 | 证伪锁 |
+| A5 | 禁区等式(**B-a 方法派发,可达**):`a5_nested_method_await.ming` tree/VM **同码同文同位置** `M4024`;删 `dispatchDepth` → 变红 | `tests/fixtures/gen/a5_nested_method_await.ming` |
+| A5′ | 禁区等式(**B-b HOF,语言面不可达**):白盒直调 `vecMethodImpl` 的 HOF 路径挂起 → `M4024`;同时语料 `a5_hof_callback_await.ming` **必须停在 check 期 M3002** | 白盒 + 语料 |
 | A6 | 零可见变化(除 A4):非 host 程序 tree/VM/C 三腿逐字;模糊双种子 0 分歧 | §132 + fuzz |
 | A7 | 零重放:每端口调用次数恰 1(含挂起后再挂起) | 计数断言 |
 | A8 | 抛弃判定在 `runMain` 与 `resumeWith` **两条腿**都生效 | 两条腿各 1 负例 |
@@ -1631,3 +1633,154 @@ HOF 回调内挂起(能力扩张,独立 ADR)· `select`/`join`/`race` · 改 VM 
 | 实现(14 方法 + 97 键 + 14 回调 + 驱动器) | ⬜ **v1.26.0** |
 | 判据换臂(A1–A3)+ 面 3 | ⬜ v1.26.0 |
 | `M4021` 退役(A4) | ⬜ v1.26.0 |
+
+## 22. 第二步执行计划:两阶段(下沉 → 原子生成器化)+ 分派记录
+
+> 前置:ADR-033(v1.25.0,设计落盘)· `plan.md` §21(S1–S8 合同)
+> 可行性结论:**可行**,但**不能一步做完** —— 先有一个**行为中性**的下沉阶段,否则第二步会撞 ESM 循环。
+
+### 22.1 可行性评估:真正的拦路石不是 97 个 `yield*`
+
+〔实测,2026-12-10〕宿主 Future 的核心机制**全在 `src/vm.js`**,而 tree 腿在 `src/interp.js`:
+
+| 机制 | 现在在哪 | tree 是否也需要 | 若照搬会怎样 |
+|---|---|---|---|
+| `hostRejectMessage` | `vm.js:35`(模块函数) | **是**(M4022 消息模板) | `interp.js → vm.js` 反向 import = **ESM 循环**(ADR-005 §9 已踩过) |
+| `hostPendings` / `maxHostPendings` | `vm.js:141`(构造器) | **是**(按 `reqId` 注入) | 同上 |
+| `hostReadyValue` | `vm.js:747`(VMInterp 方法) | **是**(S2 归一)** | 复制一份 = 归一逻辑两个事实来源(ADR-028 §5 R9 病根) |
+| `checkAbandonedHostFutures` | `vm.js:821` | **是**(R4 两条腿都查) | 复制 = `M4026` 措辞两处漂移 |
+| 在飞上限判定 `M4025` | `vm.js:687`(`hostDispatch` 内) | **是** | tree 自己写一份 = 上限口径分歧 |
+| `hostArgToJs` / `hostResultToMing` | **已在 `interp.js`** ✅ | — | 方向正确,无需动 |
+
+→ **必须先把这个核心下沉到基类 `Interp`**,让 `vm.js` 继续 import(方向合法:`vm.js → interp.js` 已存在)。
+**下沉是行为中性的**,可以独立验证(2192 项必须逐字绿),这一步本身就是低风险。
+
+〔实测〕`hostRejectMessage` 的引用面只有 `vm.js` 自己(35 定义 / 796 / 1484 使用),**无外部 importer** → 移动的爆炸半径 = 1 文件。
+`hostPendings` 的快照/展开逻辑(`unwindBase` / `unwindTo`,vm.js:1106/1142)是 **VM 蹦床专属**,留在 vm.js 不动。
+
+### 22.2 一处必须在动刀前补的裁决:拒绝怎么注入 tree 的挂起点(S2b)
+
+ADR-033 §3 定了「归一化留引擎侧」,但**没有**定「拒绝路径」。若不定,实现期必有人发明一个哨兵值。
+
+**裁决 S2b**:tree 的 `raiseHostReject(reqId)` 用 **`gen.throw(panic)`** 注入 —— 让 `M4022`
+**在 `await` 处抛出**(而不是在驱动里抛出后回填)。
+
+- **与 VM 逐字对齐**:VM 的 AWAIT `error` 分支也是用 `hostRejectMessage(h.name, h.error)` + `h.span` 构造 `M4022`
+  (`vm.js:796`)。`gen.throw` 把同一个 Panic 对象投到生成器正在 `yield` 的位置,`span`/消息/退出码全部同源。
+- **替代方案(哨兵值)否决**:哨兵法要求每个挂起点都检查"这是值还是拒绝标记",等于把错误通道写进值通道 ——
+  违反 Ming 的"无 null、无真值化"立场,并且会让 `yield` 的接收类型变成 union。
+- **前提**:`gen.throw` 只在生成器处于 `yield`(挂起)时合法;`resumeWith`/`raiseHostReject` 都只在**挂起态**被调用(R6),前提成立。
+  若在非挂起态被调用 → **M4001**(R2 的复用保护)。
+
+> 这条并入 §21.2 的 S 表,编号 **S2b**;不新开 ADR 章节,因为它是 S2 的**同一决策域**(注入语义)。
+
+### 22.3 阶段一:宿主核心下沉(行为中性,可独立验收)
+
+| # | 动作 | 归属文件 |
+|---|---|---|
+| P1-1 | `hostRejectMessage` 移到 `interp.js`(模块级导出);`vm.js` 改为 import | interp.js / vm.js |
+| P1-2 | `hostPendings` / `maxHostPendings` / `pauseReason` / `pendingPromise` 初始化下沉到基类构造器 | interp.js / vm.js |
+| P1-3 | `hostReadyValue(r, name, span, hr)` 下沉为基类方法(VMInterp 的删除,改调 `this.hostReadyValue`) | interp.js / vm.js |
+| P1-4 | `checkAbandonedHostFutures()` 下沉为基类方法 | interp.js / vm.js |
+| P1-5 | 抽出 `hostReservePending(name, args, promise, span, reqId, hr)`(实现在原拟 6 参上**加 `reqId`** —— 领号位必须在 `fn(args)` 之后且与是否 thenable 无关,见 §22.8 · `hr` 聚合 `kind/spec`,**默认值在方法内部**,调用点不得再算):`M4025` 上限判定 + 句柄构造 + `hostPendings.set` —— **VM 的 `hostDispatch` 与将来的 tree `callHostPortTree` 共用** | interp.js / vm.js |
+
+**验收**:2192 项**逐字**全绿(零校准)· fuzz 双种子 0 分歧 · `tests/tree_gen_inventory.json` **变化必须解释清楚**
+(下沉会把 4 个方法加进 `class Interp` → `leaves` 65 → 69,这是**预期漂移**,必须 `--write` 并在提交信息里点名)。
+
+### 22.4 阶段二:原子生成器化(不可分割,§21.4)
+
+一次 diff 内完成:14 方法签名 + 97 `yield*` + 14 回调改循环 + `runMain` 改驱动器 + tree `resumeWith`/`raiseHostReject`
+(S2b)+ **`dispatchDepth` 守卫(唯一守卫位 = `callMethod`)** + `M4021` 退役 + 清单翻转 + §133。
+
+**顺序纪律**:每改一个方法签名立刻 `node tests/tree_gen_skeleton.mjs --check`(静态比对不需要代码可运行);
+全部翻完 → `--check` 绿 → **再**跑套件。**先清单后行为,不能反。**
+
+### 22.5 subagent 分派记录(每个任务:实现者 → 新 code-reviewer → 修复 → 提交)
+
+**波次 1(并发,文件不相交 → 干扰为零)**
+
+| 任务 | Agent | 独占文件 | 内容 | 验收 |
+|---|---|---|---|---|
+| **W1-A** 宿主核心下沉 | `host-core` | `src/interp.js` `src/vm.js` | §22.3 P1-1…P1-5 | 2192 逐字绿 + fuzz 0 + 清单漂移解释 |
+| **W1-B** §133 语料 | `gen-fixtures` | `tests/fixtures/gen/**`(新目录) | 按 ADR §12 A1–A10 写 `.ming` 程序 + 宿主端口模块 + README 映射表 | 每个 `ming check` 干净;宿主模块能 `import()` 且有 `protocol` |
+
+> 为什么这两件能并发:W1-A 只碰 `src/`;W1-B 只碰新目录,不碰 `tests/run.mjs`、不碰清单。**零共享文件。**
+
+**波次 1 之后**:各派一个**新** code-reviewer(不共享上下文)独立审查 → 有问题就地修 → 提交。
+**波次 2**:阶段二(单 agent,独占 `src/` 与清单与 §133),因为它是原子 diff。
+
+### 22.6 状态
+
+| 阶段 | 状态 |
+|---|---|
+| ADR-033 + §21 合同 | ✅ v1.25.0 |
+| S2b 裁决(`gen.throw` 注入) | ✅ 本版落盘 |
+| 阶段一(W1-A 宿主核心下沉) | ✅ 已交付(审查 REQUEST_CHANGES → 修复轮已落实) |
+| 阶段一语料(W1-B) | ✅ 已交付(15 文件;实测见 §22.7) |
+| 阶段二(原子生成器化) | ⬜ **波次 2**;合同已按两轮审查校准(§22.8) |
+### 22.7 W1-B 语料的实测发现(两条**推翻原稿**的事实,已回填 ADR)
+
+〔实测 2026-12-10,15 个文件落 `tests/fixtures/gen/`〕
+
+| # | 发现 | 影响 |
+|---|---|---|
+| 1 | **HOF 回调内 `await` 在 check 期即 `M3002`**(lambda 的 fn 类型不带效果:「map 需要 (T) -> U 函数,实际 (i64) -> i64 with host, async」) | A5 的**字面形态语言面不可达** → 改成 A5(B-a 可达)+ A5′(白盒 B-b)。ADR §5.2 已登记 |
+| 2 | **`M4024` 的真实可达形态是「方法体」**:`main → 方法 d → helper → await` 在 VM 上确实抛 M4024 | tree 若照连续 `yield*` 链实现会**成功挂起** → 与 VM **分歧**。原稿 `callbackDepth`(所有闭包)堵不住这一半,且会把 `await_chain_three_deep`(main→f→g,VM 正常)判成**假 M4024** → 机制改为 `dispatchDepth`(ADR §5.1) |
+
+其余实测口径(供第二步写断言时直接用,**不要重算**):
+
+- **VM 腿黄金值**:`a4_await_macrotask`→`5`;`a4_await_microtask`→`6`;`a3_value_positions`→`21\n10` + **exit 11**;
+  `await_chain_three_deep`→`14`;`multi_await_order`→`10\n3\nok!`;`try_propagate_across_await`→`20\nodd`;
+  `early_return_result_await`→`neg\n3`;`a8_consumed_out_of_order`→`2\n3`;`ctrl_sync_port_golden`→`neg\n30`。
+- **零重放计数**:`MING_GEN_HOST_COUNT=1` 时 `a7_zero_replay_count` 的 stderr 是
+  `gen-host: calls ... count=2`(VM 实测)。**tree 今天 = 1**(第一个 `await` 即 M4021),生成器化后必须变 **2** —— 这是 A7 的现成判据。
+- **`M4026` / `M4022` 逐字**:`a8_abandoned_future` 与 `s2b_reject_port` 在 VM 上已产出逐字消息,可直接当黄金。
+- **`W3101` 伴随**:未消费 future 的形态必然带 `W3101[unused-variable]`(exit 仍 0)→ 断言要**按 `M4026` 行定位**,别取 stderr 首行。
+
+### 22.8 波次 1 结果与审查处置
+
+**两个实现 agent + 两个独立 reviewer + 两个修复 agent**（全部 fresh context,审查者不参与实现）。
+
+| 任务 | Agent | 交付 | 独立审查 | 处置 |
+|---|---|---|---|---|
+| W1-A 宿主核心下沉 | `host-core` | `src/interp.js` +113 / `src/vm.js` −99;5 项 P1-1…P1-5;清单 leaves 65→69 | `reviewer-w1a`:**REQUEST_CHANGES**(0 BLOCKER / **2 MAJOR** / 7 MINOR) | `host-core-fix` 修 MAJOR-2 + 2 MINOR;合同文本由架构师改 |
+| W1-B §133 语料 | `gen-fixtures` | 15 文件(`tests/fixtures/gen/`) | `reviewer-w1b`:**REQUEST_CHANGES**(0 BLOCKER / **1 MAJOR** / 4 MINOR) | `fixtures-fix` 全修 |
+
+#### W1-A 审查结论的关键几条(已独立复核)
+
+| 项 | 结论 |
+|---|---|
+| 行为中性 | **成立**:全量 `2192 通过,0 失败`;`hostRejectMessage` 逐字节相同;`hostReadyValue`/`checkAbandonedHostFutures` sha 相同;句柄字段名/默认值/顺序逐字一致 |
+| `reqId` 领号位 | **原地未动**(实测 `now(1)` 同步 + `await later(2)` ⇒ `reqId=2`,证明同步端口也吃号 —— 搬进 reserve 就会前移,`v129.1/v131.1/v129.4` 全部以该数字为锚) |
+| `M4025` 仍在派发前 | **成立**(注入 limit=2、三次派发 ⇒ 宿主调用计数=2,第 3 个未派发) |
+| `hostReservePending` 内第二次判定 | **现行协议下不可达(死门)**,但**保留**:它只防表溢出,**不恢复**"宿主未收到第 N+1 个请求"的副作用纪律。注释已改成事实描述 |
+| **ADR §5.1 的映射** | **成立**(关键票:`chain` 的 `pausedDriverDepth=1`、`method` 的 `=2`;`OP.CALL` 乃蹦床化,不经 `callCompiled`) |
+
+#### W1-B 审查推翻的一条(重要)
+
+`main → 方法体 → await`(**无中间普通函数**)在 **VM 腿**上得到的是 tree 的 **`M4021`** —— 因为
+`impl` 方法体不进字节码,`callMethod → callUser` 的 `indexOfEntry` 未命中 → **回落 `super.callUser`**。
+于是 §7 的委派源是**四处**(原稿三处),且第二步会把该形态从 `M4021` **翻成 `M4024`** ——
+已作为 **§8.1** 写入 ADR,并由 `a5_method_direct_await.ming` 钉住。
+
+#### 处置表(全部落实,无遗留 BLOCKER/MAJOR)
+
+| 编号 | 内容 | 处置 |
+|---|---|---|
+| MAJOR-1(W1-B) | §7 委派源漏第 4 处;`M4021→M4024` 码变化未登记 | ✅ ADR §7 补表 + 新增 **§8.1** + 新语料 `a5_method_direct_await.ming` |
+| MAJOR-1(W1-A) | B-b 边界清单与源码不符(`sort` 无回调;真实 4 处 = `sort_by/map/filter/fold`),且与 B-a 冗余 | ✅ §5.1 改为**唯一守卫位 = `callMethod`**,4 处只作静态改写工作量;§6 判据同步 |
+| MAJOR-2(W1-A) | `hostReservePending` 不收 `hr`,`kind/spec` 默认值留在调用点 → 第三份事实(漏传 `spec` 会静默丢窄型归一) | ✅ `host-core-fix`:签名收 `hr`,默认值进内部;补 `u8` 越界 → `M4002` 白盒证据 |
+| MINOR(W1-A) 1/2 | §5.1 行号漂移、"两处派发"不严谨、`pausedDriverDepth` 量纲差 1 | ✅ 改引**符号名**;补第 3 条通道(`callValue` wasm 回落);写明 `= 1 + 嵌套数` |
+| MINOR(W1-A) 3 | 第二次判定注释过强 | ✅ 改事实描述(见上表) |
+| MINOR(W1-A) 4 | 4 份"违反宿主协议"文本 + tree ⑤⑥ 归一仍是第二份 | ⚠ **部分修**:tree 同步 throw 改用 `hostRejectMessage`;⑤⑥ **不统一**(裁:统一会改变语义 —— tree 用 `declaredSpecOfTy` 算 `decl` 做 64 位宽度校验,VM 句柄不存 `decl` 故不做,属**既有分歧**,登记见 §22.9) |
+| MINOR(W1-B) 1–4 | `--tree` 的 `count` 值、待裁决缺现状、树腿码分布不准、`a5_hof` 3 条诊断 | ✅ README 全部改写 |
+
+### 22.9 已知项登记(本轮**故意不修**,防"顺手")
+
+| # | 项 | 为什么不做 |
+|---|---|---|
+| 1 | tree 的 `callHostPortTree` ⑤⑥ 归一与基类 `hostReadyValue` **不等价**(tree 做 64 位宽度校验,VM 注入路径不做) | 统一会**改变语义**(某类端口返回会从 Ok 变 `M4002` 或反之)。属既有分歧,需独立 ADR 裁决"哪边对" |
+| 2 | `M4022` 的四条文本仍在 `interp.js` 分散(`throw` / 读 `.then` / 协议不符 / 越界) | 只有 `throw` 一条与 `hostRejectMessage` 逐字相同(已收编);其余**文本本来就不同**,合并会改消息 |
+| 3 | `hostPorts` 默认值仍两处(`interp.js` 与 `vm.js`,都是 `?? null`) | 值相同、无分歧;合并只是整洁,不带来安全 |
+| 4 | `hostReqSeq` 仍 VM 专属(未下沉基类) | tree 侧领号在下一步才需要;现在下沉会扩大改动面 |
+| 5 | A9 的"CLI 触达性" | 已按审查修正:方法体委派 CLI 可达,另三源(`eval`/wasm/`sync`)才是白盒 |

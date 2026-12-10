@@ -1,0 +1,11 @@
+host fn later(n: i64) -> i64;
+
+async fn main() -> i64 with io, async, host {
+    let f = later(1);
+    let g = later(2);
+    let a = await f;
+    let b = await g;
+    print(str(a));
+    print(str(b));
+    return 0;
+}

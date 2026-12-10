@@ -1,0 +1,21 @@
+host fn count(n: i64) -> i64;
+
+fn clamp_positive(n: i64) -> Result[i64, str] with async, host {
+    let v = await count(n);
+    if v < 0 {
+        return Err("neg");
+    }
+    return Ok(v);
+}
+
+async fn main() -> i64 with io, async, host {
+    match clamp_positive(-1) {
+        Ok(v) => print(str(v)),
+        Err(m) => print(m),
+    }
+    match clamp_positive(3) {
+        Ok(v) => print(str(v)),
+        Err(m) => print(m),
+    }
+    return 0;
+}

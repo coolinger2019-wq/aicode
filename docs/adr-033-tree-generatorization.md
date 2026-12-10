@@ -159,11 +159,69 @@ resumeWith(value, reqId) {
 2. **能力扩张应独立 ADR**。放宽 HOF 挂起 = 新的语义面(嵌套挂起下的恢复顺序、`hostPendings` 生命周期、panic 栈形状全要重答)。它不是"顺手打开"的开关。
 3. **单向门**。现在拒绝,将来放宽是**纯增量**;反过来先宽松再收紧是**破坏性变更**,要走 `docs/stability-contract.md` §4 弃用流程(≥1 minor 警告)。
 
-**实现机制(契约级)**:实例字段 `callbackDepth`。
+**实现机制(契约级)**:实例字段 `dispatchDepth`(原稿叫 `callbackDepth`,v1.25.0 期间被实测推翻,见 §5.1)。
 
-- 进入**用户回调**(S5 的 3 处 HOF)时 `+1`,`finally` 中 `-1`(必须 `finally`,否则 panic 穿透后计数泄漏,后续正常挂起会假 M4024)。
-- **挂起点**判定:`callbackDepth > 0` → M4024(消息/位置逐字抄 VM)。
-- 判据(第二步的锁):把某程序里 `await` 放进 `v.map(...)` 回调 → tree 与 VM **同码同文同位置**;删掉 `callbackDepth` 判定 → 该断言必须变红。
+- 进入**派发边界**时 `+1`,`finally` 中 `-1`(必须 `finally`,否则 panic 穿透后计数泄漏,后续正常挂起会假 M4024)。
+- **挂起点**判定:`dispatchDepth > 0` → M4024(消息/位置逐字抄 VM)。
+- 判据(第二步的锁):`a5_nested_method_await.ming` 的 tree 与 VM **同码同文同位置**;删掉该判定 → 该断言必须变红。
+
+### 5.1 「派发边界」到底在哪(实测校准,原稿打偏了)
+
+〔源码确认〕VM 的 driver 只有一个入栈点:**`execLoop(baseFrame)` 里的 `driverBaseStack.push`**
+(全文件仅此一处,`try/finally` 外壳)。`execLoop` 的调用点也只有两个:**`callCompiled`**(新程序入口/嵌套回落)
+与 **`resumeDriver`**(续跑,并把栈深压回 1)。
+
+**量纲**:`pausedDriverDepth = 1 + 嵌套 `callCompiled` 的次数`(根 `callCompiled` 记 1,故 `> 1` ⟺ 发生了嵌套)。
+〔实测校准〕`main → f → g`,`await` 在 g ⇒ `pausedDriverDepth = 1`;`main → 方法 d → helper → await` ⇒ `= 2`。
+
+`callCompiled` 的**嵌套来源**(全部经三条通道):
+
+| VM 路径 | 是否新 driver | 依据(符号名,不引行号) |
+|---|---|---|
+| `runMain` → `callCompiled(main)` | **第 1 层**(允许挂起) | `VMInterp.runMain` |
+| 字节码用户函数/闭包值调用 | **否**——帧内 `OP.CALL` **蹦床化**(`enterFrame` + `continue`) | `execLoopCore` 的 `OP.CALL` 分支 |
+| `callMethod` → 方法实现 → `callUser` → `callCompiled` | **第 2 层**(→ M4024) | `VMInterp.callUser` |
+| `vecMethodImpl`(HOF) → `callClosure` → `callCompiled` | **第 2 层**(→ M4024) | `VMInterp.callClosure` |
+| wasm 编组回落 → `callValue` → `callCompiled` | 第 2 层(tree 无 wasm,不适用) | `callValue` 的 `vclose`/`fnref` 分支 |
+
+> 原稿把第三条通道漏写成"两处派发",并把 `callValue` 的两行误记为 `callClosure` —— 这两条已在审查中纠正。
+> **但结论不变**:嵌套的真实来源是「**宿主 JS 帧回调进字节码**」,而不是"任何函数调用"。
+
+→ **tree 的对应物 = 与这些派发一一对应的位置**,不是"所有闭包回调"。原稿的 `callbackDepth`
+把 `evalCall` 里按 `OP.CALL` 语义的普通函数调用也算作边界 —— **那样会让 `await_chain_three_deep`
+(main → f → g,VM 上深度 1、正常 exit 0)在 tree 上假 M4024**。这正是"判据打偏"的形态:不是漏红,是**假红**。
+
+**定案的边界清单(tree)**:
+
+| 边界 | 位置 | 对应 VM | 守卫位 |
+|---|---|---|---|
+| **B-a 方法派发**(**主守卫,唯一一处**) | `callMethod` 进入用户方法实现 / `vecMethodImpl` 的整段派发 | `callUser` → 第 2 层 | `callMethod` 进出各 `±1` |
+| **B-b HOF 回调**(B-a 的**子集**,不单独加守卫) | `vecMethodImpl` 的 **4** 处 `callClosure`(`sort_by` / `map` / `filter` / `fold`) | `callClosure` → 第 2 层 | 由 B-a 覆盖(调用方已在边界内) |
+
+> **为什么不给 B-b 单独加守卫**:`vecMethodImpl` 只从 `callMethod` 进入,B-a 的计数在整段派发期间都是 `> 0`,
+> 已覆盖其内的 4 处回调。**加第二处守卫只增加漏加的风险,不增加覆盖面**(审查 MAJOR-1)。
+> 但 **4 处回调仍必须改写为 `for` 循环**(`yield*` 写不进回调体)—— 那是 §6 的静态改写工作量,不是守卫。
+
+**不在边界内**(对应 VM 同 driver,必须能正常挂起):`evalCall` 的 `callUser`/`callClosure`(`OP.CALL` 语义)、
+`callLocalFn`、`callHostPortTree` → `evalExpr`、`execBlock`/`execStmt` 链。
+
+### 5.2 一条推翻原稿的实测:HOF 回调内 `await` 在**语言面不可达**
+
+〔实测,W1-B 语料,2026-12-10〕`v.map((x) => await tick(x))` 在 **check 期**就报
+`M3002[mismatched-types]: map 需要 (T) -> U 函数,实际 (i64) -> i64 with host, async` ——
+**lambda 的 fn 类型不带效果**,所以带 `host`/`async` 的闭包不能当 HOF 回调。
+
+后果,必须写清:
+
+1. **B-b(HOF 回调)今天不可达** —— 没有任何能过 check 的形态会走进 HOF 回调并挂起。
+   因此 **A5 的证伪锁不能只靠 `.ming` 语料**,必须白盒直调(进程内构造 HOF 路径)。
+2. **可达的一半是 B-a(方法派发)** —— `main → 方法 d → helper → await` 在 VM 上确实抛 M4024
+   (实测 `a5_nested_method_await.ming`),而 tree 若照连续 `yield*` 链实现会**成功挂起** → **分歧**。
+   这正是 §5 要堵的口子,也是原稿 `callbackDepth` **堵不住**的那一半。
+3. **B-b 不需要单独守卫,但 4 处回调仍必须改写**:B-a 的计数在 `vecMethodImpl` 整段派发期间已 `> 0`,
+   覆盖其内的 `sort_by/map/filter/fold` 4 处闭包点 —— 所以守卫**只有 `callMethod` 一处**(§5.1)。
+   而那 4 处 `.map/.filter/.sort/.fold` 回调**必须改成 `for` 循环**(语法层面写不进 `yield*`),
+   否则语言面将来放宽(允许 lambda 带效果)时,这 4 处就是第一批漏网。
 
 > **诚实边界**:生成器化**确实**让 tree 有能力放宽这件事。我们不启用,是**故意**的,不是做不到。这句话要留在文档里,否则将来有人会以为"tree 挂起受限是因为技术做不到"。
 
@@ -176,11 +234,12 @@ resumeWith(value, reqId) {
 | 类别 | 处数 | 位置 | 改写方式 | 是否禁区 |
 |---|---|---|---|---|
 | **参数/元素求值** | **11** | `evalCall`×8、`evalExpr`×2、`callHostPortTree`×1 | 改写为 `for` 循环,**顺序求值** | **否** |
-| **真 HOF 用户回调** | **3** | `vecMethodImpl` 的 `sort` / `map` / `filter` | 改写为 `for` + `callbackDepth` 守卫 | **是** |
+| **真 HOF 用户回调** | **3** | `vecMethodImpl` 的 `sort_by` / `map` / `filter`(**注:实测共 4 处闭包点**,另含 `fold`) | 改写为 `for`;**守卫由 B-a 覆盖** | **是**(但 `await` 语言面不可达,见 §5.2) |
+| **方法派发**(独立边界,含上面的 HOF 派发) | — | `callMethod` → 方法实现;`vecMethodImpl` 整段 | **B-a 派发守卫(唯一守卫位)** | **是**(可达形态,VM 实测 M4024) |
 
 **为什么必须分开**:11 处里 `e.args.map(a => this.evalExpr(a, env))` 是**实参求值**,不是用户回调 —— 若把它也算禁区,`f(g(), h())` 这种最常见的形态会假 M4024,而 VM 在同一程序上完全正常。这是**假红**的一种,比漏红更伤(会让人怀疑判据)。
 
-**判据**:§132 的 `site` 字段(`callback` → `direct`)在第二步必须**恰好 14 处翻转**,且翻转后 `vecMethodImpl` 的 3 处仍带 `callbackDepth` 守卫(清单里加 `guard` 标记,与 `site` 分开记)。
+**判据**:§132 的 `site` 字段(`callback` → `direct`)在第二步必须**恰好 14 处翻转**;守卫位**只有 `callMethod` 一处**(清单里加 `guard` 标记,与 `site` 分开记;`vecMethodImpl` 的 4 处回调只翻转 `site`,**不加** `guard`)。
 
 ---
 
@@ -199,7 +258,19 @@ resumeWith(value, reqId) {
 
 **决策**:`VMInterp` 的四个覆写**保持普通函数(驱动器)**;tree 腿委派路径上若发生挂起 → **M4024**。
 
-**理由**:`this.tree` 只出现在 `eval()` 内层 / wasm 编组回落 / `sync` worker —— **这三处本来就是 ADR-028 §3.3 的 B1/B3 禁区**(`eval` 内层另有"内层不继承 `hostPorts`"的既有登记)。因此这条决策**不新增任何能力、不新增任何形状**,只是把既有禁区口径延续到生成器化之后。
+**理由**:`this.tree` 出现在**四个**委派源 —— 原稿只列了三处,审查实测补出**第四处**:
+
+| # | 委派源 | 触达方式 | 原稿是否列出 |
+|---|---|---|---|
+| 1 | `eval()` 内层 | 内层另建实例(且不继承 `hostPorts`) | ✅ |
+| 2 | wasm 编组回落 | VM 专属,tree 无 | ✅(不适用) |
+| 3 | `sync` worker | 子 worker 内独立实例 | ✅ |
+| 4 | **方法体回调** | **CLI 可直接触达**:`impl` 方法体不进字节码 → `callMethod` → `callUser` 的 `indexOfEntry` 未命中 → **回落 `super.callUser`** | ❌ **漏了** |
+
+第四处的**实测证据**(`tests/fixtures/gen/a5_method_direct_await.ming`,`main → 方法体直接 await`):
+> 不带 `--tree` 时 **VM 腿也走 tree 路径**,得到的是 tree 的 `M4021`(与 `--tree` 腿 **stderr 逐字节相同**)。
+
+这四处**都属于 ADR-028 §3.3 的 B1/B3 禁区**,所以本决策**不新增任何能力、不新增任何形状**,只是把既有禁区口径延续到生成器化之后。
 
 > **若不做这条裁决会怎样**:第二步会在 `vm.js` 撞上一句"这里必须 `yield*` 但不是生成器",然后**即兴发明**一个"半生成器"形状(比如让 `callUser` 返回 `{gen}` 包装、由调用方逐个 `.next()`)—— 那就等于给同一份协议加第二个事实来源,正是 S1 要避免的。
 
@@ -225,6 +296,22 @@ resumeWith(value, reqId) {
 | `GUIDE.md` | 修订记录登记**可观察行为变化**:`ming run --tree --host` 从 M4021 变成真挂起 |
 
 **这是本 ADR 唯一的用户可见行为改变**,必须显式登记 —— 不是"内部整理"。
+
+### 8.1 同一次改动会**顺带**翻掉一条码(审查 MAJOR-1,必须预先登记)
+
+「方法体直接 `await`」(`main → 方法体 → await`,中间无普通函数)**今天在 VM 腿也走 tree 委派**(§7 第四源),
+所以它现在报的是 **`M4021`**。第二步按 §7 落地后,该路径会**变成 `M4024`**(嵌套 driver)。
+
+- **这是改进,不是回归**:`M4021` 说"tree 不能挂起,请用 VM"—— 而 tree 马上就能挂起,这句提示自相矛盾;
+  `M4024` 说的是真实原因(嵌套 driver 不可恢复)。
+- **但它是可观察的码变化**,不能算"内部整理"。必须:
+  1. 在 `GUIDE.md` 修订记录里与 tree 侧退役**分列**登记(两条变化,不是一个);
+  2. 由 `tests/fixtures/gen/a5_method_direct_await.ming` 钉住 —— 今天两腿都是 `M4021 @ 13:26`,
+     第二步后**两腿都应变 `M4024`**;
+  3. `docs/diagnostics.md` 的 `M4021` 行要写明"退役前最后一版的行为"与"退役后该形态改报 `M4024`"。
+
+> 若不做 1/2,这次翻转会**静默发生**:现有语料里没有任何文件钉「方法体直接 await」,
+> 而 `a5_nested_method_await`(方法体 → helper → await)只覆盖了更深的链。
 
 ---
 
@@ -298,7 +385,8 @@ VM 用**蹦床**(ADR-028:帧数组 + `execLoop`),tree 用**生成器**(本 ADR)�
 | **A2** | 14 个 `callback` 键**恰好**翻成 `direct`;**3 处 HOF** 带 `callbackDepth` 守卫(清单加 `guard` 标记) | 清单 diff + §132 |
 | **A3** | 面 2 **实现臂**:值消费点无 generator(4 类消费点各 1 条正/负例) | 新 check |
 | **A4** | **M4021 退役**:含 host 的程序在 `--tree` 下**真挂起**(不再 exit 101);`M4021` 零发射 | 新 check + `grep` 发射点 |
-| **A5** | **禁区等式**:`await` 在 `v.map(...)` 回调 → tree/VM 同码同文同位置 M4024;删 `callbackDepth` 判定 → 变红 | 证伪锁 |
+| **A5** | **禁区等式(B-a,可达)**:`a5_nested_method_await.ming` 在 tree/VM **同码同文同位置** M4024;删 `dispatchDepth` 判定 → 变红 | `tests/fixtures/gen/a5_nested_method_await.ming` |
+| **A5′** | **禁区等式(B-b,语言面不可达)**:白盒直调 `vecMethodImpl` 的 HOF 路径并在回调里挂起 → M4024(证明守卫位存在);同时 `.ming` 语料 `a5_hof_callback_await.ming` **必须停在 check 期 M3002**(钉住"不可达"是语言面事实,不是实现遗漏) | 白盒 + 语料 |
 | **A6** | **零可见变化**(除 A4):非 host 程序 tree/VM/C 三腿逐字;模糊器双种子 0 分歧 | §132 + fuzz |
 | **A7** | **零重放**:每端口调用次数恰 1(含挂起后再挂起) | 计数断言 |
 | **A8** | **抛弃判定**在 `runMain` 与 `resumeWith` **两条腿**都生效 | 两条腿各 1 条负例 |

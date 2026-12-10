@@ -6,7 +6,7 @@
 // 栈布局:操作数在 valueStack;每帧 {fn, ip, locals[], captures[]}。
 // 值语义:ST/SET/BIND/调用实参/集合构造全部 deepCopy;mut self 的 self 不拷贝。
 
-import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, hostArgToJs, hostResultToMing } from './interp.js';
+import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, hostArgToJs, hostRejectMessage } from './interp.js';
 import { compile, OP, BIN } from './compiler.js';
 import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './checker.js';
 import { MATH_IMPORTS } from './wasm.js';
@@ -29,12 +29,9 @@ function localEntryDeclaresEffect(entry, domain) {
   return false;
 }
 
-// v1.23.1(自审):M4022「宿主 Promise reject」的**唯一**消息模板 —— 引擎 AWAIT 的 `error` 分支
-// 与 raiseHostReject(驱动在被 await 的句柄已 reject 时调用)共用。与 v1.21 驱动侧文本逐字相同,
-// 改这里 = 改全仓(ADR-028 §5 R9:双路径必漂移)。
-export function hostRejectMessage(name, err) {
-  return `宿主端口 ${name} 违反宿主协议:throw ${err?.message ?? String(err)}(宿主实现必须在 --host 模块内按协议返回值)`;
-}
+// v1.25.1(plan §22.3 P1-1):M4022「宿主 Promise reject」的消息模板已**下沉**到 src/interp.js
+// (模块级 export function hostRejectMessage) —— tree 与 VM 两条腿共用一份文本(ADR-028 §5 R9:
+// 双路径必漂移),而 interp.js → vm.js 的反向 import 会造 ESM 循环(ADR-005 §9)。此处改为 import。
 
 export function resolveConst(c) {
   if (c && c.__tag === 'str') {
@@ -129,22 +126,10 @@ export class VMInterp extends Interp {
     // "每次都 resolve 的小上限"构造(§10.2)。
     this.maxHostSuspends = opts.maxHostSuspends ?? 100000;
     this.hostSuspendCount = 0;   // 累计挂起次数(H2 量纲 = 累计,不是并发数)
-    // v1.23(plan §19.3 R1 / §19.5):在飞宿主请求从**单个**变为**多个**,按 reqId 索引。
-    // 句柄 {t:'hostfuture', name, reqId, args, promise, kind, spec, span,
-    //        state:'pending'|'value'|'error', value, error, valueIsMing}。
-    // state 是**唯一事实来源**(取代 settled/settledByReject 双布尔旁标):pending = 在飞;
-    // value = 已解出(值可能仍是宿主原值,等被 await 时归一);error = 宿主 reject(等被
-    // await 时由引擎发 M4022)。
-    // **句柄离开本 Map = "该请求的结局被消费"**:① 注入(injectHostValue ← resumeWith);
-    // ② AWAIT 直取已决值(settledHostValue);③ AWAIT / 驱动收口 reject(raiseHostReject)。
-    // 提前删 = 漏 M4026;不删 = 正常 await 过的程序在 main 返回时被假 M4026 打死。
-    this.hostPendings = new Map();
-    // v1.23(plan §19.3 R5):在飞上限,**派发之前**判定(超限时宿主不得收到第 N+1 个请求,
-    // 否则宿主已执行而语言层丢弃结果 = 副作用泄漏)。可注入(测试面);M4025 消息里的
-    // 两个数字都用**生效值**,不硬编码 256。
-    this.maxHostPendings = opts.maxHostPendings ?? 256;
-    this.pauseReason = null;     // {kind:'host-await', fn, reqId, args}(runMain/resume 返回)
-    this.pendingPromise = null;  // 驱动 await 的对象 = **当前被 await 的那个**句柄的 promise
+    // v1.25.1(plan §22.3 P1-2):hostPendings / maxHostPendings / pauseReason / pendingPromise
+    // 的初始化已**下沉**到基类构造器(src/interp.js 的 class Interp,与 hostPorts 相邻)——
+    // tree 腿要用同一份机制与同一套默认值,两处各写一份 = 静默默认分歧(M4025 消息里的
+    // 生效值就取自 maxHostPendings)。此处不再重复初始化;super(checkResult, opts) 已就位。
     this.hostReqSeq = 0;         // reqId 单调递增(§5.3「同一 reqId 只出现一次」判据源)
     // ADR-028 §5 R4:暂停时记录 driver 的 baseFrame,resumePause 用它续跑。
     // 不记则 `frames.length > undefined` 恒 false → 弹一帧就返回,外层帧永久悬空。
@@ -684,11 +669,9 @@ export class VMInterp extends Interp {
     //    超限时宿主不得收到第 N+1 个请求 —— 否则宿主已执行、语言层丢弃结果 = 副作用
     //    泄漏且无法撤销(与 v1.21 M4023 同一纪律)。上限可注入;消息里的数字用生效值:
     //    "第 <size+1> 个 future" 即本次被拒调用。
-    if (this.hostPendings.size >= this.maxHostPendings) {
-      throw new Panic('M4025',
-        `宿主未消费请求数已达上限 ${this.maxHostPendings}:端口 ${name} 的第 ${this.hostPendings.size + 1} 个 future 被拒绝发起(先 await 已发起的,再调用新的)`,
-        span);
-    }
+    //    v1.25.1(plan §22.3 P1-5):判定体与消息**下沉**到基类 hostPendingLimit(单一事实来源,
+    //    tree 的挂起点将用同一份);这里的调用位置不变 = 仍是**派发之前**。
+    this.hostPendingLimit(name, span);
     // ② 端口查找**在调用点**(plan §17.2 R6:装载在驱动、查找在调用点——否则 M4019
     //    没有 span 与 Ming 调用栈,与有 span 的 M4022 诊断质量不一致)。
     // W3(审查):**必须用 own property 判定** —— 直接下标会沿原型链命中
@@ -725,40 +708,19 @@ export class VMInterp extends Interp {
         `宿主端口 ${name} 违反宿主协议:读取 .then 时抛出 ${err?.message ?? String(err)}(宿主实现必须在 --host 模块内按协议返回值)`, span);
     }
     if (isThenable) {
-      const h = {
-        t: 'hostfuture', name, reqId, args, promise: r,
-        kind: hr?.kind ?? 'int', spec: hr?.spec ?? null, span,
-        // v1.23.1(自审):**显式三态**取代 settled + settledByReject 两个布尔 ——
-        // 布尔 + 旁标编码三态(未决/有值/有错)是"判据与措辞对不上"的温床
-        // (v1.22.1 MINOR-1 的同类)。state 也直接决定 AWAIT 走哪条支。
-        state: `pending`, value: null, error: null, valueIsMing: false,
-      };
-      // v1.23(plan §19.3 R1):多未决 —— 以 reqId 入表,**不覆盖**已有句柄。
-      // pendingPromise 不在此写:它必须指向"当前被 await 的那个"(AWAIT 挂起时写),
-      // 写在这里会让驱动在多个在飞请求下拿到"最后派发的",而不是"正在等的"。
-      this.hostPendings.set(reqId, h);
-      return h;
+      // v1.25.1(plan §22.3 P1-5):句柄构造 + 入表下沉到基类(VM 与 tree 共用一份字段序)。
+      // reqId 仍在**此处**领取(上一行,派发后、thenable 判定前)—— 领号位是 §5.3 的顺序判据,
+      // 不随下沉移动;hostReservePending 只负责入表,故 reqId 显式传入。
+      // v1.26.1(独立审查 MAJOR-1):kind/spec 的默认值**不在本调用点算** —— `hr` 原样传入,
+      // 默认只在基类内部取一份(否则同一机制出现两套约定,漏传 spec = 静默丢窄型归一)。
+      return this.hostReservePending(name, args, r, span, reqId, hr);
     }
     return this.hostReadyValue(r, name, span, hr);
   }
 
-  // 就绪值:入向编组 + **两层归一**(R4 / §5.5,顺序固定 —— 顺序颠倒会让窄型检查
-  // 看到错误的位宽:① V.int 表示归一 ② normBindValue 窄型归一,越界 M4002)。
-  hostReadyValue(r, name, span, hr) {
-    const m = hostResultToMing(r, hr?.kind ?? 'int', hr?.decl ?? null);
-    if (!m.ok) {
-      // W1(审查):宽度/符号越界与窄型归一**同码同量纲**(M4002),不混进 M4022 ——
-      // M4022 是"载体/协议不符"(宿主 bug),M4002 是"值超出声明范围"(数据问题),
-      // 责任方不同,合并会让用户按错方向排查。
-      if (m.rangeFail) {
-        throw new Panic('M4002',
-          `整数溢出:${m.raw} 超出 i${m.bits}${m.signed ? '' : 'u'} 范围(宿主端口返回)`, span);
-      }
-      throw new Panic('M4022',
-        `宿主端口 ${name} 违反宿主协议:${m.reason}(宿主实现必须在 --host 模块内按协议返回值)`, span);
-    }
-    return hr?.spec ? normBindValue(m.v, hr.spec, span) : m.v;
-  }
+  // 就绪值 / 抛弃判定 / 在飞上限:已下沉基类 `Interp`(plan §22.3 P1-3/P1-4/P1-5,见
+  // src/interp.js 的 hostReadyValue / hostPendingLimit / hostReservePending /
+  // checkAbandonedHostFutures)。VM 侧调用点一行不变(继承解析到基类实现),不再重复定义。
 
   // 注入(§5.1 步骤 1–4):把宿主解析值落成 Ming 值并清未决态。
   // v1.23(plan §19.3 R2 / §19.5):按 **reqId** 定位句柄;注入 = 该请求的值被消费 →
@@ -811,26 +773,9 @@ export class VMInterp extends Interp {
     return v;
   }
 
-  // v1.23(plan §19.3 R6 / §19.5):main 正常返回后的抛弃判定。
-  // **判定 = hostPendings 非空**,不是"存在 pending 态" —— 已 value 态但从未 await 的
-  // 同样是抛弃(宿主调用已发出、结果被丢弃,与句柄处于哪一态无关)。句柄在值被消费时
-  // 已从表里删除(injectHostValue / AWAIT 直取 / raiseHostReject),所以"正常 await 过"
-  // 不会留在这里。
-  // 端口名取**第一个 pending 态**的(plan §19.5);若全部已 value/error(全被丢弃)则取
-  // 第一个句柄(诊断仍要点名)。
-  checkAbandonedHostFutures() {
-    if (this.hostPendings.size === 0) return;
-    let h = null;
-    for (const cand of this.hostPendings.values()) {
-      if (cand.state === `pending`) { h = cand; break; }
-    }
-    if (!h) { for (const cand of this.hostPendings.values()) { h = cand; break; } }
-    throw new Panic('M4026',
-      // 消息是 plan §19.4 的**预裁逐字文本**(单一事实来源):不得为了"覆盖三态"改写
-      // "未决"这一措辞 —— 合同文本与 code 字面是测试锚点,措辞漂移 = 合同漂移。
-      `程序结束时仍有未消费的宿主 future:端口 ${h.name} 的结果从未被 await(宿主调用已发出,结果被丢弃);请 await 它,或改用同步端口`,
-      h.span ?? null);
-  }
+  // v1.25.1(plan §22.3 P1-4):checkAbandonedHostFutures 已下沉基类 —— 本类不再定义;
+  // 两条 main 返回路径(vm.js 的 runMain 与 resumeWith 收口)仍调 `this.checkAbandonedHostFutures()`,
+  // 继承解析到 src/interp.js 的同一实现(M4026 措辞单一事实来源)。
 
   // 挂起记录(单一实现:探针暂停与宿主挂起共用,ADR-028 §5 R4/X2 的四件簿记)。
   suspendHere(baseFrame) {
