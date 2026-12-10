@@ -68,10 +68,12 @@
     "numMethodImpl",
     "panicInfoJson",
     "procExec",
+    "raiseHostReject",
     "randStep",
     "reCompile",
     "readLine",
     "remainingMs",
+    "resumeWith",
     "rootEnv",
     "runTests",
     "serveAcceptCode",
@@ -126,7 +128,21 @@
     "runMain"
   ],
   "declaredGenerators": [
-    "iterate"
+    "assignTo",
+    "callClosure",
+    "callHostPortTree",
+    "callLocalFn",
+    "callMethod",
+    "callUser",
+    "checkEnsures",
+    "evalCall",
+    "evalExpr",
+    "evalField",
+    "evalStructLit",
+    "execBlock",
+    "execStmt",
+    "iterate",
+    "vecMethodImpl"
   ],
   "callSites": [
     {
@@ -135,7 +151,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "assignTo|evalExpr|2",
@@ -143,7 +159,7 @@
       "callee": "evalExpr",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "assignTo|evalExpr|3",
@@ -151,7 +167,7 @@
       "callee": "evalExpr",
       "ordinal": 3,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "assignTo|evalExpr|4",
@@ -159,7 +175,7 @@
       "callee": "evalExpr",
       "ordinal": 4,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callClosure|callLocalFn|1",
@@ -167,7 +183,7 @@
       "callee": "callLocalFn",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callClosure|callUser|1",
@@ -175,7 +191,7 @@
       "callee": "callUser",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callClosure|evalExpr|1",
@@ -183,7 +199,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callClosure|execBlock|1",
@@ -191,15 +207,15 @@
       "callee": "execBlock",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callHostPortTree|evalExpr|1",
       "method": "callHostPortTree",
       "callee": "evalExpr",
       "ordinal": 1,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "callLocalFn|evalExpr|1",
@@ -207,7 +223,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callLocalFn|execBlock|1",
@@ -215,7 +231,7 @@
       "callee": "execBlock",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callMethod|callUser|1",
@@ -223,7 +239,7 @@
       "callee": "callUser",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callMethod|callUser|2",
@@ -231,7 +247,7 @@
       "callee": "callUser",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callMethod|evalExpr|1",
@@ -239,7 +255,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callMethod|vecMethodImpl|1",
@@ -247,7 +263,7 @@
       "callee": "vecMethodImpl",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callUser|evalExpr|1",
@@ -255,7 +271,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "callUser|execBlock|1",
@@ -263,7 +279,7 @@
       "callee": "execBlock",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "checkEnsures|evalExpr|1",
@@ -271,7 +287,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callClosure|1",
@@ -279,7 +295,7 @@
       "callee": "callClosure",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callClosure|2",
@@ -287,7 +303,7 @@
       "callee": "callClosure",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callClosure|3",
@@ -295,7 +311,7 @@
       "callee": "callClosure",
       "ordinal": 3,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callHostPortTree|1",
@@ -303,7 +319,7 @@
       "callee": "callHostPortTree",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callHostPortTree|2",
@@ -311,7 +327,7 @@
       "callee": "callHostPortTree",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callLocalFn|1",
@@ -319,7 +335,7 @@
       "callee": "callLocalFn",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callLocalFn|2",
@@ -327,7 +343,7 @@
       "callee": "callLocalFn",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callMethod|1",
@@ -335,7 +351,7 @@
       "callee": "callMethod",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callMethod|2",
@@ -343,7 +359,7 @@
       "callee": "callMethod",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|callUser|1",
@@ -351,63 +367,63 @@
       "callee": "callUser",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|1",
       "method": "evalCall",
       "callee": "evalExpr",
       "ordinal": 1,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|10",
       "method": "evalCall",
       "callee": "evalExpr",
       "ordinal": 10,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|2",
       "method": "evalCall",
       "callee": "evalExpr",
       "ordinal": 2,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|3",
       "method": "evalCall",
       "callee": "evalExpr",
       "ordinal": 3,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|4",
       "method": "evalCall",
       "callee": "evalExpr",
       "ordinal": 4,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|5",
       "method": "evalCall",
       "callee": "evalExpr",
       "ordinal": 5,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|6",
       "method": "evalCall",
       "callee": "evalExpr",
       "ordinal": 6,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|7",
@@ -415,15 +431,15 @@
       "callee": "evalExpr",
       "ordinal": 7,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|8",
       "method": "evalCall",
       "callee": "evalExpr",
       "ordinal": 8,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalCall|evalExpr|9",
@@ -431,7 +447,7 @@
       "callee": "evalExpr",
       "ordinal": 9,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|checkEnsures|1",
@@ -439,7 +455,7 @@
       "callee": "checkEnsures",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|checkEnsures|2",
@@ -447,7 +463,7 @@
       "callee": "checkEnsures",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalCall|1",
@@ -455,7 +471,7 @@
       "callee": "evalCall",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|1",
@@ -463,7 +479,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|10",
@@ -471,7 +487,7 @@
       "callee": "evalExpr",
       "ordinal": 10,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|11",
@@ -479,7 +495,7 @@
       "callee": "evalExpr",
       "ordinal": 11,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|12",
@@ -487,7 +503,7 @@
       "callee": "evalExpr",
       "ordinal": 12,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|13",
@@ -495,7 +511,7 @@
       "callee": "evalExpr",
       "ordinal": 13,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|14",
@@ -503,7 +519,7 @@
       "callee": "evalExpr",
       "ordinal": 14,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|15",
@@ -511,7 +527,7 @@
       "callee": "evalExpr",
       "ordinal": 15,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|16",
@@ -519,7 +535,7 @@
       "callee": "evalExpr",
       "ordinal": 16,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|17",
@@ -527,7 +543,7 @@
       "callee": "evalExpr",
       "ordinal": 17,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|18",
@@ -535,7 +551,7 @@
       "callee": "evalExpr",
       "ordinal": 18,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|19",
@@ -543,7 +559,7 @@
       "callee": "evalExpr",
       "ordinal": 19,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|2",
@@ -551,7 +567,7 @@
       "callee": "evalExpr",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|20",
@@ -559,7 +575,7 @@
       "callee": "evalExpr",
       "ordinal": 20,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|21",
@@ -567,15 +583,15 @@
       "callee": "evalExpr",
       "ordinal": 21,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|22",
       "method": "evalExpr",
       "callee": "evalExpr",
       "ordinal": 22,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|23",
@@ -583,7 +599,7 @@
       "callee": "evalExpr",
       "ordinal": 23,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|24",
@@ -591,15 +607,15 @@
       "callee": "evalExpr",
       "ordinal": 24,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|25",
       "method": "evalExpr",
       "callee": "evalExpr",
       "ordinal": 25,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|3",
@@ -607,7 +623,7 @@
       "callee": "evalExpr",
       "ordinal": 3,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|4",
@@ -615,7 +631,7 @@
       "callee": "evalExpr",
       "ordinal": 4,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|5",
@@ -623,7 +639,7 @@
       "callee": "evalExpr",
       "ordinal": 5,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|6",
@@ -631,7 +647,7 @@
       "callee": "evalExpr",
       "ordinal": 6,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|7",
@@ -639,7 +655,7 @@
       "callee": "evalExpr",
       "ordinal": 7,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|8",
@@ -647,7 +663,7 @@
       "callee": "evalExpr",
       "ordinal": 8,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalExpr|9",
@@ -655,7 +671,7 @@
       "callee": "evalExpr",
       "ordinal": 9,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalField|1",
@@ -663,7 +679,7 @@
       "callee": "evalField",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|evalStructLit|1",
@@ -671,7 +687,7 @@
       "callee": "evalStructLit",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|execBlock|1",
@@ -679,7 +695,7 @@
       "callee": "execBlock",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|execBlock|2",
@@ -687,7 +703,7 @@
       "callee": "execBlock",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|execBlock|3",
@@ -695,7 +711,7 @@
       "callee": "execBlock",
       "ordinal": 3,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalExpr|execBlock|4",
@@ -703,7 +719,7 @@
       "callee": "execBlock",
       "ordinal": 4,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalField|evalExpr|1",
@@ -711,7 +727,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalStructLit|evalExpr|1",
@@ -719,7 +735,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "evalStructLit|evalExpr|2",
@@ -727,7 +743,7 @@
       "callee": "evalExpr",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execBlock|checkEnsures|1",
@@ -735,7 +751,7 @@
       "callee": "checkEnsures",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execBlock|evalExpr|1",
@@ -743,7 +759,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execBlock|execStmt|1",
@@ -751,7 +767,7 @@
       "callee": "execStmt",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|assignTo|1",
@@ -759,7 +775,7 @@
       "callee": "assignTo",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|checkEnsures|1",
@@ -767,7 +783,7 @@
       "callee": "checkEnsures",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|evalExpr|1",
@@ -775,7 +791,7 @@
       "callee": "evalExpr",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|evalExpr|2",
@@ -783,7 +799,7 @@
       "callee": "evalExpr",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|evalExpr|3",
@@ -791,7 +807,7 @@
       "callee": "evalExpr",
       "ordinal": 3,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|evalExpr|4",
@@ -799,7 +815,7 @@
       "callee": "evalExpr",
       "ordinal": 4,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|evalExpr|5",
@@ -807,7 +823,7 @@
       "callee": "evalExpr",
       "ordinal": 5,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|evalExpr|6",
@@ -815,7 +831,7 @@
       "callee": "evalExpr",
       "ordinal": 6,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|evalExpr|7",
@@ -823,7 +839,7 @@
       "callee": "evalExpr",
       "ordinal": 7,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|execBlock|1",
@@ -831,7 +847,7 @@
       "callee": "execBlock",
       "ordinal": 1,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|execBlock|2",
@@ -839,7 +855,7 @@
       "callee": "execBlock",
       "ordinal": 2,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|execBlock|3",
@@ -847,7 +863,7 @@
       "callee": "execBlock",
       "ordinal": 3,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|execBlock|4",
@@ -855,7 +871,7 @@
       "callee": "execBlock",
       "ordinal": 4,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|execBlock|5",
@@ -863,7 +879,7 @@
       "callee": "execBlock",
       "ordinal": 5,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "execStmt|execBlock|6",
@@ -871,7 +887,7 @@
       "callee": "execBlock",
       "ordinal": 6,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     },
     {
       "key": "runMain|callUser|1",
@@ -886,24 +902,24 @@
       "method": "vecMethodImpl",
       "callee": "callClosure",
       "ordinal": 1,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "vecMethodImpl|callClosure|2",
       "method": "vecMethodImpl",
       "callee": "callClosure",
       "ordinal": 2,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "vecMethodImpl|callClosure|3",
       "method": "vecMethodImpl",
       "callee": "callClosure",
       "ordinal": 3,
-      "site": "callback",
-      "yieldStar": false
+      "site": "direct",
+      "yieldStar": true
     },
     {
       "key": "vecMethodImpl|callClosure|4",
@@ -911,7 +927,7 @@
       "callee": "callClosure",
       "ordinal": 4,
       "site": "direct",
-      "yieldStar": false
+      "yieldStar": true
     }
   ],
   "aliasRefs": 0,

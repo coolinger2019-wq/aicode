@@ -150,6 +150,11 @@ export function deepCopy(v) {
       return { ...v, captures: v.captures.map(deepCopy) };
     }
     case 'fnref': return v;
+    // v1.26.1(ADR-032 模型):宿主 future 句柄**按身份放行**(原样返回,与 VM 既有行为一致 ——
+    // VM 侧一直走 default 恒等,此处显式化以钉住不变量)。理由:句柄的 state/value/error
+    // 由驱动按 hostPendings 里的**同一个对象**更新;复制一份 = 变量持有的副本永远停在
+    // pending,而表里那个已经 value → await 永远等不到(静默挂死)。
+    case 'hostfuture': return v;
     default: return v;
   }
 }
@@ -1399,21 +1404,59 @@ class ContSig { }
 // 消息逐字来自 plan §16.2 —— 两引擎共用本常量(tree 直接用/VM import),单一事实来源。
 export const ASYNC_FRAME_LIMIT = 64;
 export const M4018_MSG = '协程数量超过上限(>64):活跃 async 帧过多;请减少嵌套 await 或改用循环';
-// v1.22(plan §18.4 / §18.3):tree 腿的 M4021 文本 —— 判据从 v1.21 的**声明位**
-// (程序里有 `host fn` 就拒绝)窄化为**真正的挂起点**(端口实际返回未决 Promise)。
-// 单一事实来源:引擎抛 Panic 用本函数(不得在调用点各写一份)。文本逐字按 plan §18.4
-// (两段用句中中文分号连接成**单行** —— 与其它 M4 消息同形态,不插入换行):
-//   宿主端口 <名> 返回了未决 Promise:tree 引擎无法让出(求值现场在 JS 调用栈上);
-//   请让该端口在宿主侧同步返回,或改用 VM 引擎(去掉 --tree)
-// 码号不变(同一族:本引擎不能挂起);旧文本「宿主端口需要真正的挂起/恢复:tree 引擎
-// 无法让出;请用 VM 引擎」描述的是已废弃的声明位判据。
-export function M4021_MSG_TREE(name) {
-  // v1.22.1(独立审查 MINOR-1):判据是 **thenable**,不是"未决"。
-  // `Promise.resolve(42)` / `Promise.reject(...)` / 以及"返回未决 Promise 但从不 await"
-  // 都会触发本码(实测),而旧文本一律称"未决 Promise" = **对已决对象说假话**。
-  // 且 tree 拒绝的真正理由是"**无法同步取值**"(Promise 在 tree 里无法表示为 Ming 值),
-  // 与对象是否已决无关 —— 文本按此改写。
-  return `宿主端口 ${name} 返回了 Promise(thenable):tree 引擎无法同步取值(求值现场在 JS 调用栈上);请让该端口在宿主侧直接返回结果,或改用 VM 引擎(去掉 --tree)`;
+// v1.26.0(ADR-033 §8 / plan §21.2 S7):**M4021 退役**。v1.22 的
+// `M4021_MSG_TREE(name)` 与 callHostPortTree 的 thenable 拒绝分支已删除 —— tree 生成器化后
+// 能真挂起,「tree 引擎无法让出」这一语义消失(码号 M4021 保留、不复用,同 M4023 先例)。
+// 该形态的现行去向:① 普通调用链上的 await → **真挂起/恢复**;② 方法体/HOF 回调等
+// 嵌套 driver 内的 await → **M4024**(ADR-033 §8.1 登记的码变化,由
+// `tests/fixtures/gen/a5_method_direct_await.ming` 钉住)。
+
+// ── ADR-033 §5(S4)/§7.1(S6b):M4024 的**单一来源**─────────────────────────────
+// 文本**逐字**来自 `src/vm.js` 的原内联字面量(ADR-028 §3.3 B1/B3 禁区,不得改一个字)。
+// 生成器化后有三处要发同一条消息,三处各写一份 = 措辞漂移:
+//   ① callMethod 的 dispatchDepth 守卫(唯一守卫位,§5.1 B-a);
+//   ② driveTreeGen(VM 字节码面驱动树链时遇到挂起,§7.1);
+//   ③ vm.js 的 resumeDriver(X7 嵌套 driver 判定,v1.26 起改引本常量)。
+// ── M4020 的**单一来源**(v1.26.2,独立审查 MAJOR-1)─────────────────────────────
+// 文本**逐字**抄自 vm.js 的原内联字面量(带插值 ⇒ 是函数不是常量):两腿(treeNode 的
+// `Await` 挂起点 / VM 的 OP.AWAIT)与将来的第三处都必须引它,三处各写一份 = 措辞漂移。
+export function M4020_MSG(limit) {
+  return `挂起次数超过上限(>${limit}):宿主端口未解析 future;请检查宿主实现是否总会 resolve`;
+}
+
+export const M4024_MSG =
+  '宿主挂起发生在嵌套 driver 内:await 位于 HOF 回调/方法体/wasm 编组回落等 ADR-028 §3.3 禁区,v1 不可恢复;请把 await 移到普通调用链上';
+
+// v1.26.0(ADR-033 §4 / 契约 R1):tree 侧的挂起哨兵 —— **本文件自己的 Symbol**。
+// 不得从 vm.js 导入:① `PROBE_PAUSE` 在 vm.js 未导出;② `interp.js → vm.js` 会造成 ESM
+// 循环导入(ADR-005 §9 已踩过)。驱动只按 `paused === true && reason.kind === 'host-await'`
+// 分流(bin/ming.js 的 isHostAwait),**不认哨兵身份** —— 所以"同语义不同实例"是安全的。
+const PROBE_PAUSE_TREE = Symbol('ming.tree.probe.pause');
+
+// ── ADR-033 §7.1(S6b):两种形状相遇处的两个**模块级**适配器 ────────────────────────
+// 为什么必须在模块级(不进 `class Interp`):它们不是求值路径方法,进了类就会被静态清单
+// 当成"求值路径方法"(leaves 漂移),而且类体内的方法只能二选一(生成器 / 普通函数)。
+//
+// `genOfValue` —— **值 → 生成器**:VM 腿把字节码返回值交给树生成器链时用。树上 `yield*`
+// 只认生成器(实测 `yield*` 一个 Ming 值 → TypeError: object is not iterable)。
+// thunk 在 `next()` 时才执行(惰性 = 与"直接调用"同一求值时刻,不多也不少一次)。
+export function* genOfValue(thunk) { return thunk(); }
+
+// `driveTreeGen` —— **生成器 → 值**:VM 字节码面(期望**值**)把树生成器驱动到完成。
+// 挂起 = 嵌套 driver 禁区 → M4024(同码同文,span 取挂起请求的调用点)。
+// ⚠ 抛之前**必须先 `gen.return()`** 关掉生成器(ADR-033 §7.1 细节 1):否则它悬挂的
+// `finally`(尤其 `callMethod` 的 `dispatchDepth--`)**永不执行**,长命实例(`ming test` 的
+// 子实例 / `eval` 内层)会残留 `dispatchDepth > 0`,之后**每一次**挂起都假 M4024。
+export function driveTreeGen(interp, gen) {
+  const r = gen.next();
+  if (r.done) return r.value;
+  const reason = r.value;   // 形状 = pauseReason(S1)
+  // 该请求的结局被丢弃(等价于 VM 的 unwindTo 整表回滚):不删则实例复用后假 M4026。
+  if (reason && reason.reqId !== undefined && interp.hostPendings) {
+    interp.hostPendings.delete(reason.reqId);
+  }
+  try { gen.return(undefined); } catch { /* 生成器已关闭 / 内部 finally 抛错:清理尽力而为 */ }
+  throw new Panic('M4024', M4024_MSG, reason?.span ?? null);
 }
 
 // ===================== 解释器 =====================
@@ -1468,8 +1511,34 @@ export class Interp {
     // 否则宿主已执行而语言层丢弃结果 = 副作用泄漏)。可注入(测试面);M4025 消息里的
     // 两个数字都用**生效值**,不硬编码 256。
     this.maxHostPendings = opts.maxHostPendings ?? 256;
+    // v1.26.0(ADR-033 §5 / plan §22.10 潜伏项):reqId 领号序列**下沉基类**。
+    // 原先只在 vm.js 构造器里初始化,而 vm.js 在 `if (this.tree) { … return; }` 早退时
+    // **跳过了那一行** → `new VMInterp(…, { tree: true })` 的 hostReqSeq 是 undefined,
+    // 生成器化后 tree 侧第一次挂起就 `++undefined = NaN`(实测确认)。故在基类初始化一次。
+    this.hostReqSeq = 0;
+    // ── v1.26.2(独立审查 MAJOR-1:tree 腿缺 M4020 = fail-open)──────────────────────
+    // R8:挂起次数上限**可注入**(默认 100000)。注入是测试面,不是用户旗标 ——
+    // 「宿主永不 resolve」不可达(挂起后不再执行,没有第二次挂起可计数),M4020 只能靠
+    // "每次都 resolve 的小上限"构造。
+    // **量纲 = 累计挂起次数,不是并发数**(H2),且 panic 路径**不回滚**(与 VM 的 unwindTo
+    // 明确不回滚本计数同口径):回滚会让"活锁"重新变成无限挂起。
+    // 字段下沉基类的原因与 hostPendings 同款:tree 腿要用同一份机制与同一套默认值。
+    this.maxHostSuspends = opts.maxHostSuspends ?? 100000;
+    this.hostSuspendCount = 0;
     this.pauseReason = null;     // {kind:'host-await', fn, reqId, args}(runMain/resume 返回)
     this.pendingPromise = null;  // 驱动 await 的对象 = **当前被 await 的那个**句柄的 promise
+    // ── v1.26.0(ADR-033 §4/§5.1):tree 侧生成器化后的两条驱动态 ──────────────────
+    // driverGen = tree 的**主求值体生成器**;§4 R2:只活在本字段,done 后置 null(对已完成
+    // 实例再 resumeWith → M4001,不得静默返回 undefined)。仅由 runMain / runTests 创建。
+    this.driverGen = null;
+    this.driverSig = null;       // main 的 sig(退出码通道判定用;runTests 面为 null)
+    // dispatchDepth = ADR-033 §5.1 的**唯一守卫位**计数器(B-a 方法派发):callMethod 进
+    // `+1` / finally `-1`。挂起点判 `> 0` → M4024(嵌套 driver 禁区)。**必须 finally**,
+    // 否则 panic 穿透后计数泄漏,后续正常挂起会假 M4024。B-b(HOF 回调)由 B-a 覆盖,不另加。
+    this.dispatchDepth = 0;
+    // v1.26.0(ADR-033 §2 S1):当前求值中的 await 表达式 span(null = 不在 await 内)。
+    // 宿主挂起/拒绝的 span 必须与 VM 的 OP.AWAIT 同源 = **await 关键字位置**(见 evalExpr 的 Await 分支)。
+    this.awaitSpan = null;
     // v0.69(审查 MAJOR-1):eval 嵌套深度跨层累积——内层 Interp 构造时从 host 传入
     // (每层 eval 是新 Interp 实例,实例字段无法跨层累积;不传则 0)。守卫使 M4005 触发
     // 深度确定性化(64 层,与机器栈大小无关;RangeError 兜底见 BUILTIN_IMPLS.eval)。
@@ -1542,7 +1611,7 @@ export class Interp {
   // `hostPortDecls()` 均已于 v1.22 **删除**:判据从「程序声明了 host fn」(静态位)
   // 窄化为「端口实际返回 thenable」(动态挂起点,plan §18.3/§18.4)。tree 现在**真实执行**
   // 同步宿主程序,能力边界只在真的无法同步取值时具名暴露 —— 见 importedHostPortEntry /
-  // callHostPortTree。**不要因"M4021 仍存在"而把 blanket 拒绝加回来**:那会让同步宿主程序
+  // callHostPortTree。**不要把 blanket 拒绝加回来**(v1.26 起连 M4021 也已退役,ADR-033 §8):那会让同步宿主程序
   // 无法在 tree 上运行/差分,与 plan §18.1 第一步的目的相反。
   // v1.22.1(独立审查 MINOR-5):`hostPortDecls()` 当时被注释称为"wasm/C 资格与驱动
   // 诊断的判据源",实则**零调用方**(wasm/C 用 `compiled.functions[].entry.host`)
@@ -1664,24 +1733,38 @@ export class Interp {
       h.span ?? null);
   }
 
-  // v1.22(plan §18.4 / §18.2 第一步):tree 引擎的宿主端口派发 —— 同步宿主**真实执行**,
-  // 只有"端口返回未决 Promise"时具名拒绝(M4021)。六步语义顺序 = **单一事实来源**
-  // (与 VM `hostDispatch`(src/vm.js)/ `hostReadyValue`(src/interp.js,本文件基类),逐步对齐;
-  // 顺序本身是判据):
+  // v1.26.0(ADR-033 §2/§3/§22.2 S2/S2b):tree 引擎的宿主端口派发 —— 同步宿主**真实执行**,
+  // thenable 宿主**真挂起**(不再拒绝;M4021 已退役,ADR §8)。六步语义顺序 = **单一事实来源**
+  // (与 VM `hostDispatch`(src/vm.js)逐步对齐;顺序本身是判据):
   //   ① 求值实参 → hostArgToJs 出向编组(ADR-030 §6.4)
+  //   ①b 在飞上限(派发**之前**,与 VM 同序同码:超限时宿主不得收到第 N+1 个请求)
   //   ② 端口查找在**调用点**、判据 = **own property** → 缺失 = M4019(span = 调用点)
-  //   ③ 调 impl;同步 throw = M4022(宿主违约)
-  //   ④ 返回 thenable = M4021(新文本:tree 无法让出 —— 求值现场在 JS 调用栈上)
-  //   ⑤ 就绪值 → hostResultToMing(入向编组 + 第一层 V.int 归一);rangeFail = M4002;
-  //      !ok = M4022
+  //   ③ 调 impl;同步 throw = M4022(宿主违约);领号位 = 派发之后、thenable 判定之前
+  //      (与"是否 thenable"无关的**每次派发**都领号 —— §5.3「同一 reqId 只出现一次」判据源)
+  //   ④ thenable → **挂起点**:入表 → 判 M4024 禁区 → `yield`(挂起请求对象 = VM pauseReason 的
+  //      逐字同构,S1)。恢复的值由 resumeWith 归一成 Ming 值后注入;拒绝由 raiseHostReject
+  //      经 `gen.throw` 在 await 处抛 M4022(S2b)。
+  //   ⑤ 就绪值 → hostResultToMing(入向编组 + 第一层 V.int 归一);rangeFail = M4002;!ok = M4022
   //   ⑥ normBindValue(载荷规格) 收口 —— 第二层窄型归一,**顺序不可颠倒**(§5.5:
   //      先归一窄型再进算术,否则 `await f() + 100u8` 的 fits 门按 64 位判定、溢出静默)
-  // 与 VM 的**唯一**语义差:VM 在 ④ 处挂起并在驱动 resumeWith 后注入,树在此处具名拒绝
-  // (没有可让出的续延面)。相同的宿主实现,相同的编组/归一/诊断 —— 差分测试因此可用。
-  callHostPortTree(entry, e, env) {
+  // 与 VM 的**唯一**语义差(plan §22.9 #1 登记,**故意不统一**):⑤⑥ 的 tree 版本带
+  // **声明宽度/符号**校验(declaredSpecOfTy 对 bits=64 返回 null,只传 kind 会让 64 位两型
+  // 完全不校验),VM 的注入路径没有这一层。统一它会改变语义 ⇒ 需独立 ADR 裁决。
+  *callHostPortTree(entry, e, env) {
     const name = entry.decl.name;
-    // ① 实参求值 + 出向编组(值语义:实参深拷贝后再编组,与其它调用路径同纪律)
-    const args = e.args.map((a) => hostArgToJs(deepCopy(this.evalExpr(a, env))));
+    // v1.26.0(ADR-033 §2 S1):**挂起/拒绝路径**的 span = 外层 await 表达式的 span(与 VM 的
+    // OP.AWAIT 同源,见 evalExpr 的 Await 分支);直接调用(未 await、把 future 存值)回落
+    // 调用点 span —— VM 对"从未被 await 的句柄"也正是 HOSTCALL 的 span(h.span 未被覆盖)。
+    // 同步就绪路径(M4019 与 ⑤⑥ 的 M4002/M4022)仍用调用点 e.span:VM 的 hostDispatch 取
+    // HOSTCALL 指令的 span = 调用点(与 AWAIT 的覆盖点不同,这是 VM 既有口径,不改)。
+    const hostSpan = this.awaitSpan ?? e.span;
+    // ① 实参求值 + 出向编组(值语义:实参深拷贝后再编组,与其它调用路径同纪律)。
+    // v1.26.0(ADR-033 §6):箭头 `e.args.map(a => …)` 改写为显式 for —— `yield*` 写不进
+    // 回调体;语义不变:左到右逐个、每个恰求值一次、deepCopy 的位置不变。
+    const args = [];
+    for (const a of e.args) args.push(hostArgToJs(deepCopy(yield* this.evalExpr(a, env))));
+    // ①b 在飞上限:**派发之前**(与 VM hostDispatch 的第一句同序、同码、同文)。
+    this.hostPendingLimit(name, e.span);
     // ② 端口查找:**own property** —— 直接下标会沿原型链命中 Object.prototype.toString
     //    /constructor 等,把"宿主没提供这个端口"变成"调到了 JS 内置方法"并接受其返回值
     //    = 信任边界 fail-open(M4019 判据失效)。与 VM hostDispatch 及驱动侧同口径。
@@ -1691,7 +1774,7 @@ export class Interp {
       throw new Panic('M4019',
         `宿主未提供端口 ${name}:--host 模块未导出该函数(宿主端口必须在宿主侧实现)`, e.span);
     }
-    // ③ 派发(每个调用点恰好一次;树无挂起/恢复,故不存在重放面)
+    // ③ 派发(每个调用点**恰好一次** —— 零重放的判据锚在这里;挂起点在 yield 之后,不重放)
     let r;
     try {
       r = impl(args);
@@ -1700,8 +1783,9 @@ export class Interp {
       // 与 vm.js 的 hostDispatch / raiseHostReject 共用一份,不再手抄第二份字面量。
       throw new Panic('M4022', hostRejectMessage(name, err), e.span);
     }
-    // ④ 就绪判定(§6.2):thenable 与否。tree 无法让出 → 具名拒绝(span 在**调用点**,
-    //    不是声明位 —— 用户要改的是宿主的这条实现/这个调用)。
+    // 领号位与 VM hostDispatch 逐字同序:派发之后、thenable 判定之前。
+    const reqId = ++this.hostReqSeq;
+    // ④ 就绪判定(§6.2):thenable 与否。**判据 = thenable**,不是"未决"。
     // v1.22.1(独立审查 MINOR-6):读 `.then` 本身可能抛(恶意/畸形宿主的 getter)。
     // 那属于**宿主违约**,必须 M4022;漏出去会变成"内部错误(Ming 工具链的 bug)"exit 2 —— 归错责任方。
     let isThenable = false;
@@ -1712,16 +1796,27 @@ export class Interp {
         `宿主端口 ${name} 违反宿主协议:读取 .then 时抛出 ${err?.message ?? String(err)}(宿主实现必须在 --host 模块内按协议返回值)`, e.span);
     }
     if (isThenable) {
-      throw new Panic('M4021', M4021_MSG_TREE(name), e.span);
+      // v1.26.1(ADR-032 模型 / ADR-033 §2):**调用处只建句柄,挂起点在 `await`** ——
+      // tree 腿与 VM 腿同形(VM 的 `hostDispatch` 也是"返回句柄、AWAIT 才挂起")。
+      // 返回值 = 句柄本身({t:'hostfuture', …},deepCopy 原样放行故身份不变),可被
+      // `let f = port()` 绑定、被传参、**稍后再 await**;未 await 即抛弃 → M4026。
+      // 句柄载荷 = {kind, spec}(与 VM 句柄同形;窄型归一在注入/直取时由 hostReadyValue 用
+      // spec 收口。**不存 decl** —— decl 只是 tree 同步路径的加严面,见上方 §22.9 #1 注)。
+      const retTy = entry.sig?.asyncRet
+        ?? (entry.sig?.ret?.k === 'future' ? entry.sig.ret.el : entry.sig?.ret);
+      const hr = { kind: retTy?.k ?? 'int', spec: declaredSpecOfTy(retTy) };
+      // M4024 禁区判定**不在这里**(判定点跟着挂起点走 = Await 分支);§7.1 细节 3 的
+      // "先派发再判"在此自然成立:宿主已被调用、句柄已入表,拒绝发生在 await 处。
+      return this.hostReservePending(name, args, r, hostSpan, reqId, hr);
     }
     // ⑤ 入向编组 + 第一层归一。kind/decl 来源与 VM 的 `hr` 同构:载荷类型 = 端口声明的
     //    返回值(Future[T] 的载荷);int 载荷必须带**声明宽度/符号**(declaredSpecOfTy 对
     //    bits=64 返回 null,只传 kind 会让 64 位两型的宽度/符号完全不校验)。
-    const retTy = entry.sig?.asyncRet
+    const retTy2 = entry.sig?.asyncRet
       ?? (entry.sig?.ret?.k === 'future' ? entry.sig.ret.el : entry.sig?.ret);
-    const kind = retTy?.k ?? 'int';
-    const decl = kind === 'int' && typeof retTy?.bits === 'number'
-      ? { bits: retTy.bits, signed: !!retTy.signed }
+    const kind = retTy2?.k ?? 'int';
+    const decl = kind === 'int' && typeof retTy2?.bits === 'number'
+      ? { bits: retTy2.bits, signed: !!retTy2.signed }
       : null;
     const m = hostResultToMing(r, kind, decl);
     if (!m.ok) {
@@ -1735,14 +1830,22 @@ export class Interp {
         `宿主端口 ${name} 违反宿主协议:${m.reason}(宿主实现必须在 --host 模块内按协议返回值)`, e.span);
     }
     // ⑥ 第二层归一:载荷规格收口(§5.5)。span = 调用点(与 VM 注入路径的 h.span 同位置)
-    const spec = declaredSpecOfTy(retTy);
+    const spec = declaredSpecOfTy(retTy2);
     return spec ? normBindValue(m.v, spec, e.span) : m.v;
   }
 
+  // ── v1.26.0(ADR-033 §4 / 契约 R1–R7):tree 的**驱动器**───────────────────────────
+  // runMain 是**同步 API 的边界**:bin/ming.js、tests/run.mjs、repl、wasm 编组回落、eval()
+  // 内层、sync worker 全按 `{ value, exitCode }` 读它。所以它保持**普通函数**、签名与返回
+  // 形状不变(§4 R1):建生成器 → pump 到「完成」或「挂起」。
+  // ⚠ 主求值体生成器 = `this.callUser(...)` 那一个(它的帧链**就是** main 的帧链)——
+  // 不另包一层 `*mainGen`:① 多包的生成器会让 `declaredGenerators` 变 16(§12 A1 锁 15);
+  // ② 把 `yield* this.callUser(...)` 搬进包装体,静态清单的 `runMain|callUser|1` 键会
+  // **消失**(98/97 全崩)。ADR §4 的 `#mainGen` 是伪码,裁决见 plan §22.10。
   runMain(argv = []) {
     // v1.22(plan §18.3/§18.4):**不再**做声明位 blanket 拒绝(v1.21 的
-    // rejectHostPortsOnTree 已删除)。含 host fn 的程序在 tree 上真实执行;若某次端口
-    // 调用返回未决 Promise,该调用点抛 M4021(带端口名 + 调用点 span)。
+    // rejectHostPortsOnTree 已删除)。含 host fn 的程序在 tree 上真实执行;V1.26 起端口返回
+    // thenable 时 tree **真挂起**(M4021 退役,ADR §8),由调用方的 driveHostLoop 恢复。
     const entry = this.entry;
     const mainEntry = entry.items.get('main');
     if (!mainEntry || mainEntry.kind !== 'fn') {
@@ -1754,29 +1857,108 @@ export class Interp {
       args.push(V.vec(argv.map(a => V.str(a))));
     }
     if (sig.params.length > 1) {
-      // v0.82(ADR-008):消息随 main 合法带参形态翻转(args: Vec[Untrusted[str]],元素级污点);
+      // v0.82(ADR-008):消息随 main 合法带参形态翻转(args: Vec<Untrusted[str]],元素级污点);
       // 本码只在形参个数 >1 时发射,污点载体是编译期标签,运行时值交付路径不变。
       throw new Panic('M3023', 'main 最多接受一个参数:args: Vec[Untrusted[str]]');
     }
-    const retV = this.callUser(entry, mainEntry, null, args, mainEntry.decl?.span ?? null);
-    let code = 0;
-    // v1.20.0(R1 运行时擦除):`async fn main() -> i64` 的 sig.ret 是 Future[i64],运行时值
-    // 仍是 i64 —— 退出码通道按**载荷**类型判定(main 的返回 i64 = 退出码是既有承诺;
-    // 不穿透则 async main 的返回值被静默吞成 0)。非 async main 的 sig.ret 不是 future
-    // ⇒ 本行与改动前逐字等价。
-    const retTy = sig.ret && sig.ret.k === 'future' ? sig.ret.el : sig.ret;
-    if (retTy && retTy.k === 'int' && retV.t === 'int') {
-      code = Number((BigInt(retV.v) % 256n + 256n) % 256n);
+    this.driverSig = sig;
+    this.driverGen = this.callUser(entry, mainEntry, null, args, mainEntry.decl?.span ?? null);
+    return this.#pump('start');
+  }
+
+  // ── v1.26.0(ADR-033 §3/§22.2 S2):恢复入口 —— **唯一注入入口** ────────────────────
+  // 先按与 VM 同一份 `hostReadyValue` 归一再 `gen.next(norm)` ⇒ 生成器里 `yield` 的接收值
+  // 恒为 Ming 值,永远见不到原始 JS 值(归一只能有一个事实来源,ADR-030 §6.5/ADR-032 §9)。
+  // R5:reqId 不匹配 / 句柄缺失 / 生成器已结束 → M4001(**不**降级成"注入最近一个值")。
+  resumeWith(value, reqId) {
+    const h = this.#resumeHandle(reqId, '恢复');
+    const norm = this.hostReadyValue(value, h.name, h.span, { kind: h.kind, spec: h.spec });
+    // 句柄离开 hostPendings = 该请求的结局被消费(与 VM injectHostValue 同口径):
+    // 不删则正常 await 过的请求会在 main 返回时被假 M4026 打死。
+    h.state = 'value';
+    h.value = norm;
+    h.valueIsMing = true;
+    this.hostPendings.delete(reqId);
+    return this.#pump('inject', norm);
+  }
+
+  // ── v1.26.0(plan §22.2 S2b):拒绝经 `gen.throw` 注入 ─────────────────────────────
+  // 让 M4022 **在 await 处**抛出(不用哨兵值):与 VM 的 AWAIT `error` 分支同源
+  // (同 hostRejectMessage + 同 h.span)。哨兵法会把错误通道写进值通道,违反"无 null /
+  // 无真值化"立场,并让 `yield` 的接收类型变成 union。
+  raiseHostReject(reqId) {
+    const h = this.#resumeHandle(reqId, '拒绝');
+    const stack = Array.isArray(this.pauseReason?.stack) ? this.pauseReason.stack.slice() : [];
+    const span = h.span ?? this.pauseReason?.span ?? null;
+    this.hostPendings.delete(reqId);
+    const p = new Panic('M4022', hostRejectMessage(h.name, h.error), span);
+    // 本方法在被驱动的生成器之外构造 Panic,各层 catch 的 `!e.stack.length` 判断会代填
+    // 当前 callStack —— 那不是挂起点的栈。故显式拷挂起时快照(pauseReason.stack),与
+    // VM raiseHostReject 同款(否则"M4022 无 Ming 调用栈")。
+    if (stack.length) p.stack = stack;
+    return this.#pump('reject', p);
+  }
+
+  // R2/R5 的共用守卫(私有:不进静态清单,也不许外部调)。
+  #resumeHandle(reqId, what) {
+    if (!this.driverGen) {
+      // R2:生成器 done 后已置 null;复用 = 静默把 undefined 当值(ADR-032 §3 同类故障)
+      throw new Panic('M4001',
+        `内部错误:${what}时 tree 生成器已结束(driverGen 已置 null;驱动与解释器不一致)`, null);
     }
-    return { value: retV, exitCode: code };
+    const want = this.pauseReason?.reqId;
+    if (reqId === undefined || reqId !== want) {
+      throw new Panic('M4001',
+        '内部错误:恢复的请求不是当前被等待的那个(驱动与解释器不一致)',
+        this.pauseReason?.span ?? null);
+    }
+    const h = this.hostPendings.get(reqId);
+    if (!h) throw new Panic('M4001', '内部错误:恢复注入时缺少未决宿主句柄', this.pauseReason?.span ?? null);
+    return h;
+  }
+
+  // ── v1.26.0(ADR-033 §4):驱动器泵(私有)─────────────────────────────────────────
+  // kind: 'start'(首次)/ 'inject'(resumeWith 的 Ming 值)/ 'reject'(raiseHostReject 的 Panic)
+  // R3:Panic **原样穿透** —— 本泵不 catch、不改写、不重抛;R7:**禁止**在 catch 里二次 pump
+  // (二次 pump = 重放一段已执行的求值 → 零重放承诺破)。
+  #pump(kind, payload) {
+    const gen = this.driverGen;
+    const r = kind === 'inject' ? gen.next(payload)
+      : kind === 'reject' ? gen.throw(payload)
+        : gen.next();
+    if (!r.done) {
+      // 挂起(S1):reason 直接就是 VM pauseReason 的逐字同构对象;R6 —— 它必须留在**实例**上
+      // (bin 读 res.reason 拿 reqId),不能只活局部变量。
+      this.pauseReason = r.value;
+      this.pendingPromise = this.hostPendings.get(r.value?.reqId)?.promise ?? null;
+      return { value: PROBE_PAUSE_TREE, exitCode: 0, paused: true, reason: r.value };
+    }
+    // 完成:生成器一次性(R2),再 resumeWith → M4001。
+    this.driverGen = null;
+    this.pauseReason = null;
+    this.pendingPromise = null;
+    // R4:完成路径**必须**查抛弃 —— 两条腿(runMain 首跑 / resumeWith 续跑收口)都经本泵,
+    // 故两条腿都查。ADR-032 §9 实测过只查一条会漏 `let f = port(); let x = await g();`。
+    this.checkAbandonedHostFutures();
+    let code = 0;
+    // R1 退出码通道,与 v1.20 起的旧 runMain 尾逐字等价:`async fn main() -> i64` 的 sig.ret
+    // 是 Future[i64],运行时值仍是 i64 —— 按**载荷**类型判定(否则 async main 的返回值被
+    // 静默吞成 0);非 async main 的 sig.ret 不是 future ⇒ 逐字等价。
+    const sig = this.driverSig;
+    const retTy = sig && sig.ret && sig.ret.k === 'future' ? sig.ret.el : sig?.ret;
+    if (retTy && retTy.k === 'int' && r.value && r.value.t === 'int') {
+      code = Number((BigInt(r.value.v) % 256n + 256n) % 256n);
+    }
+    return { value: r.value, exitCode: code };
   }
 
   runTests(filter = null) {
     // v1.22(plan §18.3/§18.4):**不再**对含 `host fn` 的程序预先给一条具名失败行
     // (v1.21 的声明位 blanket 拒绝已删除)。新语义 = test 体**真的跑**;哪个 test 里
-    // 的端口调用返回未决 Promise,就在那次调用点抛 M4021,按**与其它 panic 完全相同**
+    // 的端口调用出事,就按**与其它 panic 完全相同**
     // 的结果通道呈现(下面 catch 分支:`M40xx[消息]` + Ming 调用栈 + 失败计数 → exit 1),
-    // 呈现形态零退化(比旧的单行文案还多出调用栈与调用点 span)。
+    // 呈现形态零退化(比旧的单行文案还多出调用栈与调用点 span)。v1.26 起 thenable 不再被拒
+    // (M4021 退役,ADR-033 §8);test 面若真挂起(不可达 —— 本方法不装端口表),由泵 fail-closed 成 M4024。
     // 附带如实登记:`ming test` 不装宿主端口表(--host 只对 run 有效,bin 侧具名拒绝),
     // 故 test 体内调用端口在 test 模式下得到的是 M4019(未提供端口)——与 `run` 不带
     // --host、以及 VM 腿完全同码同文。可执行性判据在 test 模式下始终由"端口表是否存在"
@@ -1795,7 +1977,13 @@ export class Interp {
         // #61(v0.71 任务 4):callSpan 传测试块声明位置——此前传 null,失败诊断栈行
         // 显示 `at test <名> (undefined:undefined:undefined)`。只影响失败栈行的位置,
         // 通过路径行为/输出不变。N-60.4(test 模式 M4011 栈行 undefined)同源一并解决。
-        sub.callUser(this.entry, entry, null, [], entry.decl.span ?? null);
+        // v1.26.0(ADR-033 §4 R1):callUser 已是生成器 —— test 体必须**驱动到完成**,
+        // 否则 body 一次都不执行而 `r.ok` 恒真(静默假绿)。test 面不装端口表
+        // (bin 侧 --host 对 test 具名拒绝),故挂起不可达;真挂到就按 §5 禁区 fail-closed。
+        sub.driverSig = null;
+        sub.driverGen = sub.callUser(this.entry, entry, null, [], entry.decl.span ?? null);
+        const pr = sub.#pump('start');
+        if (pr.paused) throw new Panic('M4024', M4024_MSG, pr.reason?.span ?? null);
         r.ok = true;
       } catch (e) {
         if (e instanceof Panic) {
@@ -1810,7 +1998,7 @@ export class Interp {
   }
 
   // ---------- 函数调用 ----------
-  callUser(mod, entry, env, args, callSpan, noCopySelf = false) {
+  *callUser(mod, entry, env, args, callSpan, noCopySelf = false) {
     const decl = entry.decl;
     const vars = new Map();
     const params = entry.sig?.params ?? [];
@@ -1868,12 +2056,12 @@ export class Interp {
     try {
       this.step();
       if (decl.requires) {
-        const rv = this.evalExpr(decl.requires.expr, fenv);
+        const rv = yield* this.evalExpr(decl.requires.expr, fenv);
         if (!(rv.t === 'bool' && rv.v)) {
           throw new Panic('M4015', decl.requires.msg ? `契约违反: ${decl.requires.msg} (实际: false)` : '契约违反: requires (实际: false)', decl.requires.span ?? callSpan);
         }
       }
-      const v = this.execBlock(decl.body, fenv, { fnRet: entry.sig?.ret ?? null, fnEnsures: decl.ensures ?? null, bodyBlock: true });
+      const v = yield* this.execBlock(decl.body, fenv, { fnRet: entry.sig?.ret ?? null, fnEnsures: decl.ensures ?? null, bodyBlock: true });
       this.depth--;
       if (asyncFrame) this.asyncFrames--; // v1.20.0(R2):退出路径① 正常返回
       this.callStack.pop();
@@ -1907,7 +2095,7 @@ export class Interp {
   }
 
   // v0.51:在所有返回出口检查 ensures(?/嵌套 return 不再漏检);闭包/普通函数均以 null 隔离
-  checkEnsures(env, tv, span) {
+  *checkEnsures(env, tv, span) {
     const ens = this.ensuresStack[this.ensuresStack.length - 1];
     if (!ens) return;
     // v0.56(A1):契约名字解析只基于合约环境(形参帧),不接受 body 当前块环境——
@@ -1916,7 +2104,7 @@ export class Interp {
     const base = this.contractEnvStack.length ? this.contractEnvStack[this.contractEnvStack.length - 1] : env;
     const renv = this.childEnv(base);
     renv.vars.set('result', deepCopy(tv ?? UNIT));
-    const rv = this.evalExpr(ens.expr, renv);
+    const rv = yield* this.evalExpr(ens.expr, renv);
     if (!(rv.t === 'bool' && rv.v)) {
       throw new Panic('M4015', ens.msg ? `契约违反: ${ens.msg} (实际: ${debugStr(tv ?? UNIT)})` : `契约违反: ensures (实际: ${debugStr(tv ?? UNIT)})`, ens.span ?? span);
     }
@@ -1936,14 +2124,14 @@ export class Interp {
     return e;
   }
 
-  callClosure(clo, args, callSpan) {
+  *callClosure(clo, args, callSpan) {
     if (clo.t === 'fnref') {
-      return this.callUser(clo.mod, clo.entry, null, args, callSpan);
+      return yield* this.callUser(clo.mod, clo.entry, null, args, callSpan);
     }
     // v0.59(#44):本地函数作值(tree 形态 {t:'localfn'})——直接调用路径此前缺失
     // (callClosure 只有 fnref/closure 分支,HOF/存值调用会 TypeError),现路由 callLocalFn。
     if (clo.t === 'localfn') {
-      return this.callLocalFn(clo.sig, args, { span: callSpan });
+      return yield* this.callLocalFn(clo.sig, args, { span: callSpan });
     }
     const vars = new Map();
     // v0.87(§4.13.7)/v0.88(§4.13.7 四边界):lambda 形参归一——优先级:checker 类型
@@ -1981,8 +2169,8 @@ export class Interp {
     try {
       this.step();
       let v;
-      if (clo.body.nt === 'BlockExpr') v = this.execBlock(clo.body.block, fenv, { fnRet: fnType?.ret ?? null });
-      else v = this.evalExpr(clo.body, fenv);
+      if (clo.body.nt === 'BlockExpr') v = yield* this.execBlock(clo.body.block, fenv, { fnRet: fnType?.ret ?? null });
+      else v = yield* this.evalExpr(clo.body, fenv);
       this.depth--;
       this.callStack.pop();
       this.ensuresStack.pop();
@@ -2014,7 +2202,7 @@ export class Interp {
   }
 
   // ---------- 语句 ----------
-  execBlock(block, env, ctx) {
+  *execBlock(block, env, ctx) {
     // v0.56(#28):块体在子环境执行——let 只写本块;块尾表达式/return/ensures 亦在子环境
     // 求值(沿 parent 可见外层变量)。if/match 臂/unsafe/sync scope/BlockExpr/循环体/函数体
     // 全部经此入口,自动获得词法块作用域;无绑定块复用父环境(blockNeedsScope)。
@@ -2032,20 +2220,20 @@ export class Interp {
         benv.localFns.set(s.decl.name, { name: s.decl.name, decl: s.decl, mod: benv.mod, env: benv });
       }
     }
-    for (const s of block.stmts) this.execStmt(s, benv, innerCtx);
+    for (const s of block.stmts) yield* this.execStmt(s, benv, innerCtx);
     if (block.tail) {
-      const tv = this.evalExpr(block.tail, benv);
-      if (isBody) this.checkEnsures(benv, tv, block.tail.span);
+      const tv = yield* this.evalExpr(block.tail, benv);
+      if (isBody) yield* this.checkEnsures(benv, tv, block.tail.span);
       return tv;
     }
     return UNIT;
   }
 
-  execStmt(s, env, ctx) {
+  *execStmt(s, env, ctx) {
     switch (s.nt) {
       case 'Let': {
         if (s.init) {
-          const v = this.evalExpr(s.init, env);
+          const v = yield* this.evalExpr(s.init, env);
           // v0.87(§4.13.7)/v0.88(§4.13.7 四边界):按"模式位置 × 声明标注"构建规格树
           // 并归一——PIdent 叶(沿用 v0.87)/Vec[窄] 标注({el},元素逐个归一 + 值打
           // __elemTy)/元组标注(PTuple × TTuple 逐分量)。env.tys 登记移入 bindPattern
@@ -2062,13 +2250,13 @@ export class Interp {
         return;
       }
       case 'Assign': {
-        const val = this.evalExpr(s.value, env);
-        this.assignTo(s.target, s.op, val, env);
+        const val = yield* this.evalExpr(s.value, env);
+        yield* this.assignTo(s.target, s.op, val, env);
         return;
       }
       case 'Return': {
-        const v = s.value ? deepCopy(this.evalExpr(s.value, env)) : UNIT;
-        this.checkEnsures(env, v, s.span);
+        const v = s.value ? deepCopy(yield* this.evalExpr(s.value, env)) : UNIT;
+        yield* this.checkEnsures(env, v, s.span);
         throw new RetSig(v);
       }
       case 'Break': throw new BrkSig();
@@ -2076,9 +2264,9 @@ export class Interp {
       case 'While': {
         for (;;) {
           this.step();
-          const c = this.evalExpr(s.cond, env);
+          const c = yield* this.evalExpr(s.cond, env);
           if (!c.v) break;
-          try { this.execBlock(s.body, env, ctx); }
+          try { yield* this.execBlock(s.body, env, ctx); }
           catch (e) { if (e instanceof BrkSig) break; if (e instanceof ContSig) continue; throw e; }
         }
         return;
@@ -2086,27 +2274,27 @@ export class Interp {
       case 'WhileLet': {
         for (;;) {
           this.step();
-          const v = this.evalExpr(s.expr, env);
+          const v = yield* this.evalExpr(s.expr, env);
           const binds = this.matchPattern(s.pat, v);
           if (!binds) break;
           // v0.56(#23):模式变量绑定到本次迭代的子环境,循环结束不外泄;
           // 循环体 execBlock 在其下再建一层,沿 parent 链可见。
           const ienv = this.childEnv(env);
           for (const [k, val] of binds) ienv.vars.set(k, deepCopy(val));
-          try { this.execBlock(s.body, ienv, ctx); }
+          try { yield* this.execBlock(s.body, ienv, ctx); }
           catch (e) { if (e instanceof BrkSig) break; if (e instanceof ContSig) continue; throw e; }
         }
         return;
       }
       case 'For': {
-        const it = this.evalExpr(s.iter, env);
+        const it = yield* this.evalExpr(s.iter, env);
         for (const item of this.iterate(it, s.iter.span)) {
           this.step();
           // v0.56(#23):循环变量每迭代为内层绑定(与 VM/compiler 的 pushScope 一致),
           // 外层同名变量不被改写,循环结束不泄漏末次迭代值。
           const ienv = this.childEnv(env);
           this.bindPattern(s.pat, item, ienv);
-          try { this.execBlock(s.body, ienv, ctx); }
+          try { yield* this.execBlock(s.body, ienv, ctx); }
           catch (e) { if (e instanceof BrkSig) break; if (e instanceof ContSig) continue; throw e; }
         }
         return;
@@ -2114,7 +2302,7 @@ export class Interp {
       case 'Loop': {
         for (;;) {
           this.step();
-          try { this.execBlock(s.body, env, ctx); }
+          try { yield* this.execBlock(s.body, env, ctx); }
           catch (e) { if (e instanceof BrkSig) break; if (e instanceof ContSig) continue; throw e; }
         }
         return;
@@ -2122,7 +2310,7 @@ export class Interp {
       case 'UnsafeBlock': {
         // v0.54:语义 = 普通块;tree/VM 的真实拒绝发生在 std.mem / Ptr 方法(M4016)。
         // 若块内没有指针操作,树引擎照常执行(与 VM 编译结果一致)
-        this.execBlock(s.body, env, ctx);
+        yield* this.execBlock(s.body, env, ctx);
         return;
       }
       case 'AsmBlock': {
@@ -2134,7 +2322,7 @@ export class Interp {
         this.enterSyncScope();
         let unwinding = null;
         try {
-          this.execBlock(s.body, env, ctx);
+          yield* this.execBlock(s.body, env, ctx);
         } catch (e) {
           unwinding = e;
           throw e;
@@ -2145,7 +2333,7 @@ export class Interp {
         if (!unwinding) this.exitSyncScope(false, s.span);
         return;
       }
-      case 'ExprStmt': this.evalExpr(s.expr, env); return;
+      case 'ExprStmt': yield* this.evalExpr(s.expr, env); return;
       case 'FnStmt': {
         // 本地函数注册到当前 env(v0.59 #44:execBlock 已提升登记,此处幂等兜底;
         // env 字段供 callLocalFn 构建同块兄弟可见的帧,支持递归/互递归)
@@ -2181,10 +2369,10 @@ export class Interp {
     return null;
   }
 
-  assignTo(target, op, val, env) {
+  *assignTo(target, op, val, env) {
     let finalVal = deepCopy(val); // 值语义:任何存储都先拷贝,消除别名
     if (op !== '=') {
-      const cur = this.evalExpr(target, env);
+      const cur = yield* this.evalExpr(target, env);
       finalVal = this.binopValues(op[0], cur, val, target.span);
     }
     switch (target.nt) {
@@ -2199,7 +2387,7 @@ export class Interp {
         return;
       }
       case 'Field': {
-        const base = this.evalExpr(target.base, env);
+        const base = yield* this.evalExpr(target.base, env);
         if (base.t !== 'struct') throw new Panic('M4001', `内部错误:字段赋值目标不是结构体`, target.span);
         // v0.88(§4.13.7 四边界):字段写归一——按结构体值携带的字段规格(__spec,
         // ctor/绑定/传参归一时打标)重标;规格外字段不归一(与 ctor 口径一致)。
@@ -2209,8 +2397,8 @@ export class Interp {
         return;
       }
       case 'Index': {
-        const base = this.evalExpr(target.base, env);
-        const idx = this.evalExpr(target.index, env);
+        const base = yield* this.evalExpr(target.base, env);
+        const idx = yield* this.evalExpr(target.index, env);
         if (base.t === 'vec') {
           const i = Number(idx.v);
           if (!Number.isInteger(i) || i < 0 || i >= base.a.length) {
@@ -2351,7 +2539,7 @@ export class Interp {
   }
 
   // ---------- 表达式 ----------
-  evalExpr(e, env) {
+  *evalExpr(e, env) {
     this.step();
     switch (e.nt) {
       case 'IntLit': return V.int(e.v, e.bits, e.signed);
@@ -2363,7 +2551,7 @@ export class Interp {
         for (const p of e.parts) {
           if ('lit' in p) s += p.lit;
           else {
-            const v = this.evalExpr(p.expr, env);
+            const v = yield* this.evalExpr(p.expr, env);
             s += displayStr(v);
           }
         }
@@ -2380,18 +2568,18 @@ export class Interp {
         const entry = env.mod.items.get(e.name);
         if (entry?.kind === 'const') {
           if (entry.cvalue === undefined) {
-            entry.cvalue = this.evalExpr(entry.decl.init, { vars: new Map(), parent: null, mod: env.mod });
+            entry.cvalue = yield* this.evalExpr(entry.decl.init, { vars: new Map(), parent: null, mod: env.mod });
           }
           return entry.cvalue;
         }
         if (entry?.kind === 'fn') return V.fnref(env.mod, entry);
         throw new Panic('M4001', `内部错误:名字 ${e.name} 未在运行时解析`, e.span);
       }
-      case 'Field': return this.evalField(e, env);
-      case 'Call': return this.evalCall(e, env);
+      case 'Field': return yield* this.evalField(e, env);
+      case 'Call': return yield* this.evalCall(e, env);
       case 'Index': {
-        const base = this.evalExpr(e.base, env);
-        const idx = this.evalExpr(e.index, env);
+        const base = yield* this.evalExpr(e.base, env);
+        const idx = yield* this.evalExpr(e.index, env);
         if (base.t === 'vec') {
           const i = Number(idx.v);
           if (!Number.isInteger(i) || i < 0 || i >= base.a.length) {
@@ -2413,10 +2601,62 @@ export class Interp {
         // 求值操作数并原样得到其值。async fn 的调用点已急切求值(§3.2),future 在 v1
         // 恒为"已就绪结果的句柄",没有挂起面需要驱动/恢复(挂起点集合是静态契约,
         // 由 checker.collectSuspendPoints 导出,不靠运行期让出)。
-        return this.evalExpr(e.expr, env);
+        // v1.26.0(ADR-033 §2 S1 对齐):宿主挂起/拒绝的 span 与 VM 同源 = **await 表达式**
+        // 的位置。VM 在 OP.AWAIT 处把 `h.span` 覆盖成该指令的 span(compiler 以 Await 节点
+        // 发射),pauseReason.span 也取它;tree 侧必须在求值操作数时把同一个 span 暴露出来,
+        // 否则两腿的 reason/M4022/M4024 位置会差一个"调用点 vs await"的列差(A5/S2b 的
+        // "同位置"判据)。save/restore 支持嵌套 await(await f(await g()))。
+        const prevAwait = this.awaitSpan;
+        const awSpan = e.span ?? prevAwait;
+        this.awaitSpan = awSpan;
+        let av;
+        try {
+          av = yield* this.evalExpr(e.expr, env);
+        } finally {
+          this.awaitSpan = prevAwait;
+        }
+        // 非宿主句柄 = v1.20 的恒等语义(用户 async fn 的 future 在 v1 恒为已就绪载荷值)
+        if (!av || av.t !== 'hostfuture') return av;
+        // 与 VM 的 OP.AWAIT 逐字同口径:h.span 覆盖成 **await 表达式**的位置
+        // (M4002/M4022/M4024 的报错位置 = await,不是调用点 —— A5/S2b 的"同位置"判据)。
+        if (e.span) av.span = e.span;
+        if (av.state === 'error') {
+          // 宿主 Promise reject → 引擎按统一模板发 M4022(消息单一来源);句柄被消费。
+          this.hostPendings.delete(av.reqId);
+          throw new Panic('M4022', hostRejectMessage(av.name, av.error), av.span ?? awSpan);
+        }
+        if (av.state === 'value') {
+          // 已 settled(驱动 race 赢家只标记不注入)→ 不挂起、直取;值被消费 → 出表。
+          this.hostPendings.delete(av.reqId);
+          if (av.valueIsMing) return av.value;
+          const norm = this.hostReadyValue(av.value, av.name, av.span, { kind: av.kind, spec: av.spec });
+          av.value = norm;
+          av.valueIsMing = true;
+          return norm;
+        }
+        // pending → **挂起点**(ADR-033 §5.1 B-a 的判定点;计数仍只由 callMethod 维护)。
+        if (this.dispatchDepth > 0) {
+          // 方法派发 / 其内 HOF 回调里的 await = 嵌套 driver 禁区。
+          // 句柄出表 = VM 的 unwindTo 整表回滚(保 MING_GEN_HOST_COUNT 与 VM 一致)。
+          this.hostPendings.delete(av.reqId);
+          throw new Panic('M4024', M4024_MSG, av.span ?? awSpan);
+        }
+        // R8 / H2:累计挂起次数上限(活锁护栏),与 VM 的 OP.AWAIT 逐字同序同文 ——
+        // 在 yield **之前**判;panic 路径**不回滚**本计数(累计量;VM unwindTo 亦不复位)。
+        if (++this.hostSuspendCount > this.maxHostSuspends) {
+          this.hostPendings.delete(av.reqId);
+          throw new Panic('M4020', M4020_MSG(this.maxHostSuspends), av.span ?? awSpan);
+        }
+        // S1:yield 出来的对象**就是** VM 的 pauseReason(同字段名 / 同 kind / 同 stack 形状),
+        // 驱动(bin/ming.js 的 driveHostLoop)零改动地按它分流。stack 复用 Interp.callStack。
+        // S2:恢复值由 resumeWith 归一成 Ming 值后注入;此处**不得**再做任何编组/拷贝。
+        return yield {
+          kind: 'host-await', fn: av.name, reqId: av.reqId, args: av.args,
+          span: av.span ?? awSpan, stack: this.callStack.slice(),
+        };
       }
       case 'Unary': {
-        const v = this.evalExpr(e.expr, env);
+        const v = yield* this.evalExpr(e.expr, env);
         if (e.op === '!') return V.bool(!v.v);
         if (v.t === 'int') {
           if (typeof v.v === 'number') {
@@ -2433,39 +2673,39 @@ export class Interp {
       }
       case 'Binary': {
         if (e.op === '&&') {
-          const l = this.evalExpr(e.l, env);
+          const l = yield* this.evalExpr(e.l, env);
           if (!l.v) return V.bool(false);
-          return V.bool(this.evalExpr(e.r, env).v);
+          return V.bool((yield* this.evalExpr(e.r, env)).v);
         }
         if (e.op === '||') {
-          const l = this.evalExpr(e.l, env);
+          const l = yield* this.evalExpr(e.l, env);
           if (l.v) return V.bool(true);
-          return V.bool(this.evalExpr(e.r, env).v);
+          return V.bool((yield* this.evalExpr(e.r, env)).v);
         }
-        const l = this.evalExpr(e.l, env);
-        const r = this.evalExpr(e.r, env);
+        const l = yield* this.evalExpr(e.l, env);
+        const r = yield* this.evalExpr(e.r, env);
         return this.binopValues(e.op, l, r, e.span);
       }
       case 'Range': {
-        const lo = this.evalExpr(e.lo, env);
-        const hi = this.evalExpr(e.hi, env);
+        const lo = yield* this.evalExpr(e.lo, env);
+        const hi = yield* this.evalExpr(e.hi, env);
         return V.range(lo, hi);
       }
       case 'As': {
-        const v = this.evalExpr(e.expr, env);
+        const v = yield* this.evalExpr(e.expr, env);
         return this.castValue(v, e.type, e.span); // v0.33 修复:字段名是 type(与解析器/VM 一致);asType 恒为 undefined,树引擎一切 as 必崩
       }
       case 'PostQ': {
-        const v = this.evalExpr(e.expr, env);
+        const v = yield* this.evalExpr(e.expr, env);
         if (v.t === 'enum') {
           if (v.def === 'builtin-opt' && v.tag === 'None') {
             const rv = V.enumv('builtin-opt', 'None', []);
-            this.checkEnsures(env, rv, e.span);
+            yield* this.checkEnsures(env, rv, e.span);
             throw new RetSig(rv);
           }
           if (v.def === 'builtin-res' && v.tag === 'Err') {
             const rv = V.enumv('builtin-res', 'Err', v.vals);
-            this.checkEnsures(env, rv, e.span);
+            yield* this.checkEnsures(env, rv, e.span);
             throw new RetSig(rv);
           }
           return v.vals[0];
@@ -2473,33 +2713,35 @@ export class Interp {
         throw new Panic('M4001', '内部错误:"?" 目标不是 Option/Result', e.span);
       }
       case 'If': {
-        const c = this.evalExpr(e.cond, env);
-        if (c.v) return this.execBlock(e.then, env, {});
+        const c = yield* this.evalExpr(e.cond, env);
+        if (c.v) return yield* this.execBlock(e.then, env, {});
         if (e.els) {
-          return e.els.nt === 'If' ? this.evalExpr(e.els, env) : this.execBlock(e.els, env, {});
+          return e.els.nt === 'If' ? yield* this.evalExpr(e.els, env) : yield* this.execBlock(e.els, env, {});
         }
         return UNIT;
       }
       case 'Match': {
-        const v = this.evalExpr(e.scrutinee, env);
+        const v = yield* this.evalExpr(e.scrutinee, env);
         for (const arm of e.arms) {
           const binds = this.matchPattern(arm.pat, v);
           if (!binds) continue;
           if (arm.guard) {
             const genv = { vars: binds, parent: env, mod: env.mod };
-            if (!this.evalExpr(arm.guard, genv).v) continue;
+            if (!(yield* this.evalExpr(arm.guard, genv)).v) continue;
           }
           // 值语义:分支绑定是 scrutinee 子值的拷贝
           const avars = new Map();
           for (const [k, val] of binds) avars.set(k, deepCopy(val));
           const aenv = { vars: avars, parent: env, mod: env.mod };
-          return this.evalExpr(arm.expr, aenv);
+          return yield* this.evalExpr(arm.expr, aenv);
         }
         throw new Panic('M4001', '内部错误:match 无分支命中(检查器应已拦截)', e.span);
       }
       case 'VecLit': {
         this.chargeAllocBytes(e.elems.length, e.span);
-        const items = e.elems.map(x => deepCopy(this.evalExpr(x, env)));
+        // v1.26.0(ADR-033 §6):箭头 → 显式 for(元素左到右、每个恰一次、deepCopy 位置不变)
+        const items = [];
+        for (const x of e.elems) items.push(deepCopy(yield* this.evalExpr(x, env)));
         // v0.89(§4.13.7 M1b):推断容器值标签驱动打标——元素统一窄标签 → __elemTy
         // (push/元素写归一生效;有标注 let 随后按声明规格归一,幂等)。
         const vspec = uniformNarrowSpec(items);
@@ -2510,8 +2752,8 @@ export class Interp {
         const m = new Map();
         const vals = [];
         for (const en of e.entries) {
-          const k = this.evalExpr(en.k, env);
-          const v = deepCopy(this.evalExpr(en.v, env));
+          const k = yield* this.evalExpr(en.k, env);
+          const v = deepCopy(yield* this.evalExpr(en.v, env));
           vals.push(v);
           m.set(normKey(k), v);
         }
@@ -2520,8 +2762,14 @@ export class Interp {
         const vspec = uniformNarrowSpec(vals);
         return vspec ? { t: 'map', m, __valTy: vspec } : V.map(m);
       }
-      case 'TupleLit': return e.elems.length === 0 ? UNIT : V.tuple(e.elems.map(x => deepCopy(this.evalExpr(x, env))));
-      case 'StructLit': return this.evalStructLit(e, env);
+      case 'TupleLit': {
+        // v1.26.0(ADR-033 §6):箭头 → 显式 for(同上:顺序/次数/deepCopy 位置不变)
+        if (e.elems.length === 0) return UNIT;
+        const telems = [];
+        for (const x of e.elems) telems.push(deepCopy(yield* this.evalExpr(x, env)));
+        return V.tuple(telems);
+      }
+      case 'StructLit': return yield* this.evalStructLit(e, env);
       case 'Lambda': {
         // 值语义:创建闭包时快照可见环境,捕获后与外部脱钩
         // ADR-011 P1(#82):快照改为自由变量过滤化(captureEnvFor)——只拷 body 按
@@ -2533,11 +2781,11 @@ export class Interp {
         // 优先级链第二位;深拷贝闭包分支同步保留)。
         return V.closure(e.params, e.body, captureEnvFor(e.body, e.params, env), e.fnTypeHint ?? null, e.narrowParamTypes ?? null, e.narrowRetSpec ?? null);
       }
-      case 'BlockExpr': return this.execBlock(e.block, env, {});
+      case 'BlockExpr': return yield* this.execBlock(e.block, env, {});
       case 'LoopExpr': {
         for (;;) {
           this.step();
-          try { this.execBlock(e.body, env, {}); }
+          try { yield* this.execBlock(e.body, env, {}); }
           catch (ex) { if (ex instanceof BrkSig) return UNIT; if (ex instanceof ContSig) continue; throw ex; }
         }
       }
@@ -2546,7 +2794,7 @@ export class Interp {
     }
   }
 
-  evalField(e, env) {
+  *evalField(e, env) {
     // 类型级:Option.Some / Result.Ok / 用户枚举变体 / 模块函数
     if (e.base.nt === 'Ident') {
       const n = e.base.name;
@@ -2578,7 +2826,7 @@ export class Interp {
         }
       }
     }
-    const base = this.evalExpr(e.base, env);
+    const base = yield* this.evalExpr(e.base, env);
     if (base.t === 'struct' && base.fields.has(e.name)) {
       return base.fields.get(e.name);
     }
@@ -2586,7 +2834,7 @@ export class Interp {
     return { t: 'methrecv', base, name: e.name };
   }
 
-  evalStructLit(e, env) {
+  *evalStructLit(e, env) {
     // 解析结构体定义
     let def = null;
     if (e.path.length === 1) {
@@ -2602,12 +2850,12 @@ export class Interp {
     if (!def) throw new Panic('M4001', `内部错误:结构体 ${e.path.join('.')} 未找到`, e.span);
     const fields = new Map();
     for (const f of e.fields) {
-      fields.set(f.name, deepCopy(this.evalExpr(f.value, env)));
+      fields.set(f.name, deepCopy(yield* this.evalExpr(f.value, env)));
     }
     if (def.invariants && def.invariants.length) {
       const invEnv = { vars: new Map(fields), parent: env, mod: env.mod };
       for (const inv of def.invariants) {
-        const rv = this.evalExpr(inv.expr, invEnv);
+        const rv = yield* this.evalExpr(inv.expr, invEnv);
         if (!(rv.t === 'bool' && rv.v)) {
           throw new Panic('M4015', '契约违反: invariant (实际: false)', inv.span ?? e.span);
         }
@@ -2621,16 +2869,21 @@ export class Interp {
     return spec ? normBindValue(sv, spec, e.span) : sv;
   }
 
-  evalCall(e, env) {
+  *evalCall(e, env) {
+    // v1.26.0(ADR-033 §6):本方法内 8 处「实参 map + 箭头」形态全部改写为显式 for 循环 ——
+    // `yield*` 写不进箭头回调体。语义逐条不变:实参**左到右逐个**求值、每个**恰好一次**、
+    // `deepCopy` 的位置不变(求值后立刻拷贝,与改前同一时刻)。
+    // (注:静态清单扫描器是**词法**的,注释里不要写 `this.<方法>(` 形态,否则会被计为调用点。)
     const callee = e.callee;
     if (callee.nt === 'Ident') {
       const name = callee.name;
       const found = this.lookupVar(name, env);
       if (found?.kind === 'var') {
         const f = found.v;
-        const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
+        const args = [];
+        for (const a of e.args) args.push(deepCopy(yield* this.evalExpr(a, env)));
         // v0.59(#44):localfn 形态(本地函数作值 let g = twice; g(3))加入可调用集
-        if (f.t === 'closure' || f.t === 'fnref' || f.t === 'localfn') return this.callClosure(f, args, e.span);
+        if (f.t === 'closure' || f.t === 'fnref' || f.t === 'localfn') return yield* this.callClosure(f, args, e.span);
         // v0.90(引擎一致性第三波):枚举构造器值作可调用(let c = E.A; c(250))——
         // checker 按 ctor 类型合法化(callCtor 位数检查),VM 经 callValue 'ctor' 正常
         // 构造;tree 曾漏分发误报 M4001 "不是函数"(双引擎分歧)。与 VM callValue 同构。
@@ -2638,25 +2891,36 @@ export class Interp {
         throw new Panic('M4001', `${name} 不是函数`, e.span);
       }
       if (found?.kind === 'localfn') {
-        const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
-        return this.callLocalFn(found.sig, args, e);
+        const args = [];
+        for (const a of e.args) args.push(deepCopy(yield* this.evalExpr(a, env)));
+        return yield* this.callLocalFn(found.sig, args, e);
       }
       // 模块项(本模块)。v1.22:宿主端口的**裸名形态**在此派发 —— 位置与 VM 同序
       // (compileCall 的第一句就是 resolveHostPortEntry,先于 prelude 变体分支与普通 fn
       // 调用)。走到这里已排除本地名遮蔽(上面两个分支:变量/形参优先),与 VM 编译器的
       // `!resolveLocalName` 判据同口径;此处复用手上这个 entry,不再重复查表。
       const entry = env.mod.items.get(name);
-      if (entry?.kind === 'fn' && entry.host === true) return this.callHostPortTree(entry, e, env);
+      if (entry?.kind === 'fn' && entry.host === true) return yield* this.callHostPortTree(entry, e, env);
       // prelude 变体构造
-      if (name === 'Some') return V.enumv('builtin-opt', 'Some', e.args.map(a => deepCopy(this.evalExpr(a, env))));
-      if (name === 'Ok' || name === 'Err') return V.enumv('builtin-res', name, e.args.map(a => deepCopy(this.evalExpr(a, env))));
+      if (name === 'Some') {
+        const someArgs = [];
+        for (const a of e.args) someArgs.push(deepCopy(yield* this.evalExpr(a, env)));
+        return V.enumv('builtin-opt', 'Some', someArgs);
+      }
+      if (name === 'Ok' || name === 'Err') {
+        const resArgs = [];
+        for (const a of e.args) resArgs.push(deepCopy(yield* this.evalExpr(a, env)));
+        return V.enumv('builtin-res', name, resArgs);
+      }
       // 模块级函数
       if (entry?.kind === 'fn') {
-        const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
-        return this.callUser(env.mod, entry, env, args, e.span);
+        const args = [];
+        for (const a of e.args) args.push(deepCopy(yield* this.evalExpr(a, env)));
+        return yield* this.callUser(env.mod, entry, env, args, e.span);
       }
       if (BUILTIN_IMPLS[name]) {
-        const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
+        const args = [];
+        for (const a of e.args) args.push(deepCopy(yield* this.evalExpr(a, env)));
         return BUILTIN_IMPLS[name](this, args, e.span);
       }
       throw new Panic('M4001', `内部错误:调用目标 ${name} 未解析`, e.span);
@@ -2666,14 +2930,15 @@ export class Interp {
       // resolveHostPortEntry 第二支同口径(基名未被本地名遮蔽 + imports.local 里 host=true)。
       // 判据放在求值 callee 之前(VM 在编译期就分派;求值成 fnref 后会落到合成桩)。
       const hport = this.importedHostPortEntry(callee, env);
-      if (hport) return this.callHostPortTree(hport, e, env);
-      const f = this.evalExpr(callee, env);
-      const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
+      if (hport) return yield* this.callHostPortTree(hport, e, env);
+      const f = yield* this.evalExpr(callee, env);
+      const args = [];
+      for (const a of e.args) args.push(deepCopy(yield* this.evalExpr(a, env)));
       if (f.t === 'ctor') return this.constructVariant(f, args, e.span);
       if (f.t === 'stdmod') return this.callStd(f.name, callee.name, args, e.span);
       if (f.t === 'stdfn') return this.callStd(f.mod, f.name, args, e.span);
-      if (f.t === 'closure' || f.t === 'fnref') return this.callClosure(f, args, e.span);
-      if (f.t === 'localfn') return this.callLocalFn(f.sig, args, e);
+      if (f.t === 'closure' || f.t === 'fnref') return yield* this.callClosure(f, args, e.span);
+      if (f.t === 'localfn') return yield* this.callLocalFn(f.sig, args, e);
       if (f.t === 'typeobj') return this.typeLevelValue(f.prim, callee.name, e.span);
       if (f.t === 'methrecv') {
         // 嵌套路径:std.math.pi() / geom.Shape.Circle(r)
@@ -2681,22 +2946,23 @@ export class Interp {
         if (f.base.t === 'ctor' && f.base.variant === f.base.def?.name) {
           return this.constructVariant({ def: f.base.def, variant: f.name }, args, e.span);
         }
-        return this.callMethod(f.base, f.name, args, callee, e, env);
+        return yield* this.callMethod(f.base, f.name, args, callee, e, env);
       }
       // 方法调用
-      return this.callMethod(f, callee.name, args, callee, e, env);
+      return yield* this.callMethod(f, callee.name, args, callee, e, env);
     }
     // 其他:先求值再调用
-    const f = this.evalExpr(callee, env);
-    const args = e.args.map(a => deepCopy(this.evalExpr(a, env)));
-    if (f.t === 'closure' || f.t === 'fnref' || f.t === 'localfn') return this.callClosure(f, args, e.span);
+    const f = yield* this.evalExpr(callee, env);
+    const args = [];
+    for (const a of e.args) args.push(deepCopy(yield* this.evalExpr(a, env)));
+    if (f.t === 'closure' || f.t === 'fnref' || f.t === 'localfn') return yield* this.callClosure(f, args, e.span);
     // v0.90(引擎一致性第三波):ctor 值经表达式形态到达(如 ctor 存入 Vec 后 v[0](250))
     // ——VM callValue 'ctor' 同构;非可调目标维持既有 M4001 消息(与 VM default 逐字一致)。
     if (f.t === 'ctor') return this.constructVariant(f, args, e.span);
     throw new Panic('M4001', '内部错误:调用目标不是函数', e.span);
   }
 
-  callLocalFn(sig, args, e) {
+  *callLocalFn(sig, args, e) {
     const decl = sig.decl;
     const vars = new Map();
     // v0.87(§4.13.7)/v0.88(规格树):本地函数传参/返回归一(与模块函数 callUser 同
@@ -2744,12 +3010,12 @@ export class Interp {
     try {
       this.step();
       if (decl.requires) {
-        const rv = this.evalExpr(decl.requires.expr, fenv);
+        const rv = yield* this.evalExpr(decl.requires.expr, fenv);
         if (!(rv.t === 'bool' && rv.v)) {
           throw new Panic('M4015', decl.requires.msg ? `契约违反: ${decl.requires.msg} (实际: false)` : '契约违反: requires (实际: false)', decl.requires.span ?? e.span);
         }
       }
-      const v = this.execBlock(decl.body, fenv, { fnRet: null, bodyBlock: true });
+      const v = yield* this.execBlock(decl.body, fenv, { fnRet: null, bodyBlock: true });
       this.depth--; if (asyncFrame) this.asyncFrames--; // v1.20.0(R2):退出路径① 正常返回
       this.callStack.pop();
       this.ensuresStack.pop();
@@ -3907,7 +4173,7 @@ export class Interp {
       'try {',
       "  const { Checker } = await import(workerData.checkerUrl);",
       "  const { VMInterp } = await import(workerData.vmUrl);",
-      "  const { wireToV, vToWire } = await import(workerData.interpUrl);",
+      "  const { wireToV, vToWire, driveTreeGen } = await import(workerData.interpUrl);",
       "  const src = nodeFs.readFileSync(workerData.entryPath, 'utf8');",
       "  const checker = new Checker(workerData.entryPath, () => src);",
       '  const result = checker.run();',
@@ -3928,7 +4194,9 @@ export class Interp {
       "  if (!target) throw new Error('子任务找不到函数 ' + workerData.fnName);",
       '  const interp = new VMInterp(result, { capture: true, maxSteps: workerData.maxSteps, maxAlloc: workerData.maxAlloc, maxMs: workerData.maxMs });',
       '  const argv = JSON.parse(workerData.argWire).map(wireToV);',
-      '  const ret = interp.callUser(target.m, target.e, null, argv, target.e.decl?.span ?? null);',
+      // v1.26.0(ADR-033):基类 callUser 已是**生成器** —— 子任务里必须驱动到完成
+      // (子任务不装宿主端口表,故不会挂起;真挂起 = M4024 由 driveTreeGen 具名抛出)。
+      '  const ret = driveTreeGen(interp, interp.callUser(target.m, target.e, null, argv, target.e.decl?.span ?? null));',
       "  const out = JSON.stringify({ ok: true, value: vToWire(ret) });",
       '  flush(workerData, out);',
       '} catch (e) {',
@@ -4711,46 +4979,61 @@ export class Interp {
   }
 
   // ---------- 方法 ----------
-  callMethod(recv, name, args, fieldCallee, callNode, env) {
+  *callMethod(recv, name, args, fieldCallee, callNode, env) {
     const span = callNode.span;
-    switch (recv.t) {
-      case 'vec': return this.vecMethodImpl(recv, name, args, span);
-      // v0.87(ADR-009 S2):Slice 只读视图(tree/VM 共享本分派;VM CALLMETHOD 直接落到这里)
-      case 'slice': return this.sliceMethodImpl(recv, name, args, span);
-      case 'map': return this.mapMethodImpl(recv, name, args, span);
-      case 'str': return this.strMethodImpl(recv, name, args, span);
-      case 'json': return this.jsonMethodImpl(recv, name, args, span);
-      case 'enum': {
-        // 用户方法(trait impl):self 直接传入(mut self 的修改要生效)
-        const mEntry = this.methodImpls?.get(recv.def)?.get(name);
-        if (mEntry) return this.callUser(mEntry.mod, mEntry, null, [recv, ...args], span, true);
-        return this.enumMethodImpl(recv, name, args, span);
-      }
-      case 'struct': {
-        const mEntry = this.methodImpls?.get(recv.def)?.get(name);
-        if (mEntry) {
-          const ret = this.callUser(mEntry.mod, mEntry, null, [recv, ...args], span, true);
-          // v0.47:mut self 原地修改接收者 → 返回后重查 invariant(树/VM 一致)
-          if (recv.t === 'struct' && recv.def?.invariants?.length && mEntry.decl?.params?.[0]?.self && mEntry.decl.params[0].mut) {
-            const invEnv = { vars: new Map(recv.fields), parent: null, mod: mEntry.mod };
-            for (const inv of recv.def.invariants) {
-              const rv = this.evalExpr(inv.expr, invEnv);
-              if (!(rv.t === 'bool' && rv.v)) {
-                throw new Panic('M4015', '契约违反: invariant (实际: false)', inv.span ?? span);
+    // ── ADR-033 §5.1(S4):**唯一守卫位**(B-a 方法派发)──────────────────────────────
+    // 对应 VM 的 `callUser → callCompiled`(第 2 层 driver):方法体 / 其内的 HOF 回调里挂起
+    // = 嵌套 driver = ADR-028 §3.3 禁区 ⇒ 挂起点(callHostPortTree)判 `dispatchDepth > 0`
+    // 抛 M4024(同码同文同位置)。**必须 finally**:panic 穿透后若漏减,计数永久泄漏,之后
+    // 每次正常挂起都会假 M4024(长命实例尤其致命)。
+    // B-b(`vecMethodImpl` 的 4 处 callClosure)**不单独加守卫** —— 它们只在 B-a 的派发期间
+    // 可达,此处计数已 > 0;加第二处只增加漏加风险,不增加覆盖面(审查 MAJOR-1)。
+    // **不在边界内**(与 VM 同 driver,必须能正常挂起):evalCall 的 callUser/callClosure、
+    // callLocalFn、callHostPortTree → evalExpr、execBlock/execStmt —— 给它们加守卫会让
+    // await_chain_three_deep(main→f→g,VM 上深度 1)在 tree 上**假 M4024**。
+    this.dispatchDepth++;
+    try {
+      switch (recv.t) {
+        case 'vec': return yield* this.vecMethodImpl(recv, name, args, span);
+        // v0.87(ADR-009 S2):Slice 只读视图(tree/VM 共享本分派;VM CALLMETHOD 直接落到这里)
+        case 'slice': return this.sliceMethodImpl(recv, name, args, span);
+        case 'map': return this.mapMethodImpl(recv, name, args, span);
+        case 'str': return this.strMethodImpl(recv, name, args, span);
+        case 'json': return this.jsonMethodImpl(recv, name, args, span);
+        case 'enum': {
+          // 用户方法(trait impl):self 直接传入(mut self 的修改要生效)
+          const mEntry = this.methodImpls?.get(recv.def)?.get(name);
+          if (mEntry) return yield* this.callUser(mEntry.mod, mEntry, null, [recv, ...args], span, true);
+          return this.enumMethodImpl(recv, name, args, span);
+        }
+        case 'struct': {
+          const mEntry = this.methodImpls?.get(recv.def)?.get(name);
+          if (mEntry) {
+            const ret = yield* this.callUser(mEntry.mod, mEntry, null, [recv, ...args], span, true);
+            // v0.47:mut self 原地修改接收者 → 返回后重查 invariant(树/VM 一致)
+            if (recv.t === 'struct' && recv.def?.invariants?.length && mEntry.decl?.params?.[0]?.self && mEntry.decl.params[0].mut) {
+              const invEnv = { vars: new Map(recv.fields), parent: null, mod: mEntry.mod };
+              for (const inv of recv.def.invariants) {
+                const rv = yield* this.evalExpr(inv.expr, invEnv);
+                if (!(rv.t === 'bool' && rv.v)) {
+                  throw new Panic('M4015', '契约违反: invariant (实际: false)', inv.span ?? span);
+                }
               }
             }
+            return ret;
           }
-          return ret;
+          throw new Panic('M4001', `内部错误:${recv.name} 没有方法 .${name}`, span);
         }
-        throw new Panic('M4001', `内部错误:${recv.name} 没有方法 .${name}`, span);
+        case 'bool': return this.boolMethodImpl(recv, name, args, span);
+        // v0.54 审查 M1:Ptr 只可能在非 C 后端被观察到(正常路径在 std.mem/Ptr 方法处已 M4016)。
+        // 防御:C 侧语义之外的方法调用不得落到 "内部错误:<t> 没有方法" M4001,统一按原生限定拒绝。
+        case 'ptr': throw new Panic('M4016', 'unsafe 指针操作仅在 C 原生后端可用', span);
+        case 'int': case 'float': return this.numMethodImpl(recv, name, args, span);
+        default:
+          throw new Panic('M4001', `内部错误:${recv.t} 没有方法 .${name}`, span);
       }
-      case 'bool': return this.boolMethodImpl(recv, name, args, span);
-      // v0.54 审查 M1:Ptr 只可能在非 C 后端被观察到(正常路径在 std.mem/Ptr 方法处已 M4016)。
-      // 防御:C 侧语义之外的方法调用不得落到 "内部错误:<t> 没有方法" M4001,统一按原生限定拒绝。
-      case 'ptr': throw new Panic('M4016', 'unsafe 指针操作仅在 C 原生后端可用', span);
-      case 'int': case 'float': return this.numMethodImpl(recv, name, args, span);
-      default:
-        throw new Panic('M4001', `内部错误:${recv.t} 没有方法 .${name}`, span);
+    } finally {
+      this.dispatchDepth--;
     }
   }
 
@@ -4779,7 +5062,7 @@ export class Interp {
     }
   }
 
-  vecMethodImpl(recv, name, args, span) {
+  *vecMethodImpl(recv, name, args, span) {
     const a = recv.a;
     switch (name) {
       // v0.87(ADR-009 S2):view(start, len) —— 零拷贝只读视图构造。界检查运行时:
@@ -4857,25 +5140,54 @@ export class Interp {
       }
       case 'sort_by': {
         const cmp = args[0];
-        a.sort((x, y) => Number(this.callClosure(cmp, [x, y], span).v));
+        // v1.26.0(ADR-033 §6 / §5.2 B-b):比较器回调改写为显式循环 —— `yield*` 写不进
+        // `Array#sort` 的比较器(HOF 回调体)。实现 = **稳定**自底向上归并:
+        //   · 元素序与 `Array#sort` 的**稳定**结果一致(相等键保持原相对序:比较结果 <= 0 取左);
+        //   · 元素**不重新求值、不拷贝**(原地排序,与 `a.sort` 同址语义);
+        //   · 比较**次数与次序**与 TimSort 不同 —— 只有带副作用或非一致性的比较器才可能观察到
+        //     (语言面上带效果的闭包不能当 HOF 回调,见 ADR §5.2),如实登记于此。
+        const n = a.length;
+        let src = a.slice();
+        let dst = new Array(n);
+        for (let width = 1; width < n; width *= 2) {
+          for (let lo = 0; lo < n; lo += 2 * width) {
+            const mid = Math.min(lo + width, n);
+            const hi = Math.min(lo + 2 * width, n);
+            let i = lo, j = mid, k = lo;
+            while (i < mid && j < hi) {
+              const c = Number((yield* this.callClosure(cmp, [src[i], src[j]], span)).v);
+              if (c <= 0) { dst[k++] = src[i++]; } else { dst[k++] = src[j++]; }
+            }
+            while (i < mid) dst[k++] = src[i++];
+            while (j < hi) dst[k++] = src[j++];
+          }
+          const tmp = src; src = dst; dst = tmp;
+        }
+        for (let i = 0; i < n; i++) a[i] = src[i];
         return UNIT;
       }
       case 'map': {
         const f = args[0];
-        const out = a.map(x => this.callClosure(f, [x], span));
+        // v1.26.0(ADR-033 §6):`a.map(x => …)` → 显式 for(元素恰一次、结果序不变)
+        const out = [];
+        for (const x of a) out.push(yield* this.callClosure(f, [x], span));
         this.chargeAllocBytes(out.length, span);
         return V.vec(out);
       }
       case 'filter': {
         const f = args[0];
-        const out = a.filter(x => this.callClosure(f, [x], span).v);
+        // v1.26.0(ADR-033 §6):`a.filter(x => …)` → 显式 for(元素恰一次、保序)
+        const out = [];
+        for (const x of a) {
+          if ((yield* this.callClosure(f, [x], span)).v) out.push(x);
+        }
         this.chargeAllocBytes(out.length, span);
         return V.vec(out);
       }
       case 'fold': {
         let acc = args[0];
         const f = args[1];
-        for (const x of a) acc = this.callClosure(f, [acc, x], span);
+        for (const x of a) acc = yield* this.callClosure(f, [acc, x], span);
         return acc;
       }
       case 'join': {

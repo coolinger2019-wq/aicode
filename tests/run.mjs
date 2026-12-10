@@ -210,8 +210,8 @@ if (PAR_DRY || PARALLEL) {
     ['3', '5', '9', '12', '13', '15', '19', '20', '24', '36', '47', '53', '70', '84', '85', '92'],
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
-    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132'],
+    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听);基线 269.4s
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -371,6 +371,15 @@ function parFail(code, msg, hint = true) {
   if (hint) parErr(`  Fix: 检查 tests/run.mjs 文件头的组布局注释(PAR_GROUPS),使分组恰好覆盖全部分节。\n`);
   process.exit(code);
 }
+
+// v1.26.0(ADR-033 §12 A1):tree 的 14 个求值方法**已是生成器**(`*evalExpr` / `*callUser` /
+// `*vecMethodImpl` …)。**白盒直调**必须先驱动 —— 直接把它当返回值用,拿到的是 generator。
+// 本助手只服务测试写法(不挂起形态):驱动到完成取值;意外挂起即报错(该形态本不该挂起)。
+const driveOnce = (gen) => {
+  const r = gen.next();
+  if (!r || r.done !== true) throw new Error('白盒直调意外挂起(该形态不应挂起;ADR-033 §4 生成器化)');
+  return r.value;
+};
 
 // ===================== 1. 示例黄金输出 =====================
 secBegin('1');
@@ -1577,7 +1586,7 @@ secBegin('32');
       const e = m.items.get('fib');
       if (e?.kind === 'fn') { fe = e; mod = m; break; }
     }
-    const v = vm.callUser(mod, fe, null, [{ t: 'int', v: 25n, bits: 64, signed: true }], null);
+    const v = driveOnce(vm.callUser(mod, fe, null, [{ t: 'int', v: 25n, bits: 64, signed: true }], null));
     check('v32:wasm 导出金标准(fib(25)=75025,经 wasm 导出)', v?.t === 'int' && (v?.v === 75025n || v?.v === 75025), 'got=' + String(v?.v) + ' type=' + (v?.t ?? '?'));
   }
 
@@ -18978,12 +18987,12 @@ secBegin('86');
       body: { nt: 'BlockExpr', block: { stmts: [bodyNode] } },
       env: { vars: new Map(), parent: null, mod: null }, fnType: null,
     };
-    try { interp.callClosure(clo, [{ t: 'int', v: 1n }], null); return null; } catch (e) { return e; }
+    try { driveOnce(interp.callClosure(clo, [{ t: 'int', v: 1n }], null)); return null; } catch (e) { return e; }
   };
   const callLocalFn86 = (bodyNode) => {
     const interp = wb86();
     const sig = { decl: { params: [], body: { stmts: [bodyNode] }, ensures: null, requires: null, name: 'lf' }, env: null, mod: null, name: 'lf' };
-    try { interp.callLocalFn(sig, [], { span: null }); return null; } catch (e) { return e; }
+    try { driveOnce(interp.callLocalFn(sig, [], { span: null })); return null; } catch (e) { return e; }
   };
 
   // v86.1–v86.3 ContSig/BrkSig 白盒:守卫具名 M4001,消息逐字
@@ -20323,7 +20332,7 @@ secBegin('91');
       env: { vars: new Map(), parent: null, mod: null }, fnType: null,
     };
     let e8 = null;
-    try { interp8.callClosure(clo8, [{ t: 'int', v: 1n }], null); } catch (err) { e8 = err; }
+    try { driveOnce(interp8.callClosure(clo8, [{ t: 'int', v: 1n }], null)); } catch (err) { e8 = err; }
     check('v91.8:§86 brkContGuard 白盒零回归锚——合成闭包体裸 continue 具名 Panic M4001 消息逐字(不再穿透)',
       e8 !== null && e8.code === 'M4001'
       && e8.message === '内部错误(树引擎):lambda/本地函数体内的 break/continue 穿透了函数调用帧(checker 已拦截,不应到达)',
@@ -21512,11 +21521,11 @@ secBegin('96');
     const interp = new VMInterp(cr, { capture: true, tree: true });
     const span = { file: probe, line: 1, col: 1 };
     const vec = V.vec([V.int(10), V.int(20), V.int(30), V.int(40)]);
-    const s = interp.vecMethodImpl(vec, 'view', [V.int(1), V.int(2)], span);
+    const s = driveOnce(interp.vecMethodImpl(vec, 'view', [V.int(1), V.int(2)], span));
     const s2 = deepCopy(s);
     const big = V.vec(Array.from({ length: 10000000 }, (_, i) => V.int(i % 256)));
     const t0 = Date.now();
-    const sb = interp.vecMethodImpl(big, 'view', [V.int(0), V.int(10000000)], span);
+    const sb = driveOnce(interp.vecMethodImpl(big, 'view', [V.int(0), V.int(10000000)], span));
     const dt = Date.now() - t0;
     const ok = s.t === 'slice' && s.base === vec && s.base.a === vec.a && s.off === 1 && s.len === 2
       && s2 !== s && s2.base === vec && s2.off === 1 && s2.len === 2
@@ -36700,7 +36709,7 @@ secBegin('129');
   // loadCore() 把 Panic/CODES 等绑定就绪(driveHostLoop 的 M4022 构造依赖它们)。
   const { driveHostLoop, loadCore } = await import('../bin/ming.js');
   await loadCore();
-  const { Panic } = await import('../src/interp.js');
+  const { Panic, Interp } = await import('../src/interp.js');
   const HOST_FIXTURE129 = path.join(ROOT, 'tests', 'fixtures', 'host_basic.mjs');
   const hostMod129 = await import('./fixtures/host_basic.mjs');
   const hostBasic129 = hostMod129.default;
@@ -37209,35 +37218,62 @@ secBegin('129');
     + ' | vm code=' + r14v.code + ' out=' + JSON.stringify(r14v.stdout)
     + ' | treeErr=' + JSON.stringify(errLines129(r14t)[0] ?? ''));
 
-  // ---- v129.14b tree 遇未决宿主 → M4021(判据在调用点,不在声明位)----
-  // HOST_FIXTURE129 的 tick 返回**永不 resolve** 的 Promise → tree 无法让出 → M4021
-  // 新文本(端口名 tick),span = `await tick(1)` 调用点;旧文本(描述声明位判据)作废。
-  // ⚠ 与 v129.14 同一条能力线回归锁:若回退成 blanket 拒绝,声明位 span + 旧文本会让
-  // 本条的调用点/新文本断言变红。
-  const r14b = runMing(['run', pTickOne129, '--tree', '--host', HOST_FIXTURE129]);
-  const lines14b = fs.readFileSync(pTickOne129, 'utf8').split(/\r?\n/);
-  const callIdx14b = lines14b.findIndex((l) => l.includes('await tick('));
-  // parser 的 Call 节点 span 起点 = 调用括号记号(parsePostfix 的 spanFrom('('));
-  // 行 = 调用所在行 —— 与声明行(第 1 行)必须不同。
-  const span14b = callIdx14b < 0 ? null : {
-    line: callIdx14b + 1,
-    col: lines14b[callIdx14b].indexOf('(', lines14b[callIdx14b].indexOf('await tick(')) + 1,
-  };
-  const declIdx14b = lines14b.findIndex((l) => l.includes('host fn tick'));
-  const m14b = /^(.+):(\d+):(\d+): error (M\d+)\[([^\]]+)\]: (.*)$/.exec(errLines129(r14b)[0] ?? '');
-  const span14bOk = m14b && span14b
-    && Number(m14b[2]) === span14b.line && Number(m14b[3]) === span14b.col
-    && Number(m14b[2]) !== declIdx14b + 1;
-  check('v129.14b:tree 遇**thenable 宿主**(这里是永不 resolve 的 Promise) → M4021(能力线判据从声明位变调用点) —— pTickOne129(tick 返回未决 Promise)在 `--tree` 下 exit 101、M4021[host-vm-only]、**新文本逐字**(端口名 tick 代入)、span 指向 `await tick(1)` **调用点**(≠ `host fn tick` 声明行);旧文本「宿主端口需要真正的挂起/恢复」不得出现。⚠ 与 v129.14 同一条能力线回归锁',
-    r14b.code === 101
-    && m14b && m14b[4] === 'M4021' && m14b[5] === 'host-vm-only'
-    && m14b[6] === '宿主端口 tick 返回了 Promise(thenable):tree 引擎无法同步取值(求值现场在 JS 调用栈上);请让该端口在宿主侧直接返回结果,或改用 VM 引擎(去掉 --tree)'
-    && span14bOk
-    && !r14b.stderr.includes('宿主端口需要真正的挂起/恢复:tree 引擎无法让出'),
-    'code=' + r14b.code + ' line=' + JSON.stringify(errLines129(r14b)[0] ?? '')
-    + ' span=' + (m14b ? m14b[2] + ':' + m14b[3] : 'n/a')
-    + ' expect=' + (span14b ? span14b.line + ':' + span14b.col : 'n/a')
-    + ' declLine=' + (declIdx14b + 1));
+  // ---- v129.14b tree 遇 thenable → **真挂起**(v1.26.0:ADR-033 §8,M4021 退役)----
+  // 能力线**翻转**:v1.22–v1.25 的 tree 在端口返回 thenable 时具名拒绝 M4021(exit 101);
+  // v1.26.0 生成器化后 tree **真挂起**,把挂起请求交给驱动 —— 形状与 VM 的 pauseReason
+  // 逐字同构(ADR-033 §2 S1:同字段名 / 同 kind / 同 stack)。
+  // ⚠ 断言口径换成**引擎内**(不经 CLI):永不 resolve 的端口跑 CLI 在 tree 上等于"无诊断
+  // 挂起"(与 VM 同一语义:--max-ms 在挂起期不推进),子进程会挂到超时,断言永远看不见东西。
+  // 故这里直调 `new Interp(...)`:先断言 paused + reason 四件套 + 帧保留,再注入 40 收尾。
+  {
+    const chk14b = runCheck129(pTickOne129);
+    const calls14b = [];
+    let resolve14b = null;
+    const ports14b = {
+      tick: (a) => { calls14b.push(a.slice()); return new Promise((r) => { resolve14b = r; }); },
+    };
+    const it14b = new Interp(chk14b, { capture: true, maxMs: Infinity, maxSteps: Infinity, hostPorts: ports14b });
+    const r14b0 = it14b.runMain([]);
+    const reason14b = r14b0?.reason ?? null;
+    const reasonOk14b = !!(r14b0 && r14b0.paused === true && reason14b
+      && reason14b.kind === 'host-await' && reason14b.fn === 'tick'
+      && typeof reason14b.reqId === 'number' && reason14b.reqId >= 1
+      && JSON.stringify(reason14b.args) === '[1]'
+      && reason14b.span && Number.isFinite(reason14b.span.line) && Number.isFinite(reason14b.span.col)
+      && Array.isArray(reason14b.stack) && reason14b.stack.some((f) => f.name === 'main'));
+    resolve14b(40);
+    const r14b1 = it14b.resumeWith(40, reason14b?.reqId);
+    const out14b = it14b.flushCaptured();
+    check('v129.14b:tree 遇 **thenable 宿主** → **真挂起**(v1.26.0 ADR-033 §8:M4021 退役) —— pTickOne129(tick 返回未决 Promise)在 tree 上:runMain **已返回**(不是忙等)且 paused=true、reason 四件套齐备(kind=host-await / fn=tick / reqId≥1 / args=[1] / span 指向 await / stack 含 main 帧)、宿主被调用**恰 1 次**;驱动注入 40 后 main 完成、输出 "40\\n"、exit 0。**M4021 不得出现**;CLI 面(spawn)由 **v129.14c** 单独钉住。⚠ 这条与 v129.14/v129.14c 一起构成能力线回归锁:若回退成 M4021/blanket 拒绝,本断言必红',
+      reasonOk14b
+      && calls14b.length === 1
+      && r14b1 && r14b1.paused !== true && r14b1.exitCode === 0
+      && out14b === '40\n'
+      && it14b.callStack.length === 0,
+      'paused=' + JSON.stringify(r14b0?.paused) + ' reason=' + JSON.stringify(reason14b && {
+        kind: reason14b.kind, fn: reason14b.fn, reqId: reason14b.reqId, args: reason14b.args,
+        span: reason14b.span && (reason14b.span.line + ':' + reason14b.span.col),
+        stack: (reason14b.stack ?? []).map((f) => f.name),
+      }) + ' calls=' + calls14b.length
+      + ' resume=' + JSON.stringify({ paused: r14b1?.paused, exit: r14b1?.exitCode })
+      + ' out=' + JSON.stringify(out14b));
+  }
+
+  // ---- v129.14c CLI 面(spawn):同一程序 `--tree` 真挂起,不再 exit 101 ----
+  // v1.26.0 生成器化最直接的**端到端**证据:走 CLI(bin 的 driveHostLoop 零改动)+ 一个
+  // 会 resolve 的宿主端口 → tree 腿 exit 0、stdout "40\\n"、stderr 空、无 M4021。
+  {
+    const hResolve129 = path.join(dir129, 'host_tick_resolve.mjs');
+    fs.writeFileSync(hResolve129, 'export default { tick: (a) => Promise.resolve(a[0] * 40) };\n', 'utf8');
+    const r14c = runMing(['run', pTickOne129, '--tree', '--host', hResolve129]);
+    const r14cVm = runMing(['run', pTickOne129, '--host', hResolve129]);
+    check('v129.14c:【CLI 面 · 真挂起】同一程序(\`await tick(1)\`)经 CLI 在 tree 上**真挂起并恢复**:exit 0、stdout "40\\n"、stderr 空,且与默认(VM)腿逐字相同;**不得**出现 M4021 / exit 101。这条补上 v129.14b 标题原先声称却未断言的 spawn 面(独立审查 MINOR-4)',
+      r14c.code === 0 && r14c.stdout === '40\n' && r14c.stderr === ''
+      && !r14c.stderr.includes('M4021')
+      && r14cVm.code === 0 && r14cVm.stdout === r14c.stdout,
+      'tree=' + r14c.code + '/' + JSON.stringify(r14c.stdout) + '/err=' + JSON.stringify(errLines129(r14c)[0] ?? '')
+      + ' vm=' + r14cVm.code + '/' + JSON.stringify(r14cVm.stdout));
+  }
 
   // ---- v129.15 wasm:含 host 即 strict exit 2(含"只声明不 await"形态)+ eval 回归 ----
   const r15a = runMing(['run', pTickOne129, '--strict-wasm', '--host', HOST_FIXTURE129]);
@@ -37438,6 +37474,9 @@ secBegin('130');
   const w130 = (n, lines) => { const f = p130(n); fs.writeFileSync(f, lines.join('\n'), 'utf8'); return f; };
   const hw130 = (n, src) => { const f = p130(n); fs.writeFileSync(f, src, 'utf8'); return f; };
   const errLines130 = (r) => (r.stderr || '').split('\n').filter((l) => l.trim());
+  // v1.26.0(ADR-033 §8):tree 腿的宿主管腔现在**真挂起** —— 不可恢复的形态(永不 settle)
+  // 只能用引擎内断言观测(CLI 会挂到超时),故本节要能直建树引擎实例。
+  const { Interp: Interp130 } = await import('../src/interp.js');
   const head130 = (r) => {
     const m = /^(.+):(\d+):(\d+): error (M\d+)\[([^\]]+)\]: (.*)$/.exec(errLines130(r)[0] ?? '');
     return m ? { file: m[1], line: Number(m[2]), col: Number(m[3]), code: m[4], name: m[5], message: m[6] } : null;
@@ -37546,7 +37585,6 @@ secBegin('130');
     typesSame130 && typeLine130(3) === '{"ok":true,"n":7,"s":"x","arr":[1,2]}',
     'tree="' + typeLine130(3) + '" same=' + typesSame130);
 
-  // ---- v130.3 未决 Promise → M4021(新文本逐字 + span = 调用点)----
   const pPending130 = w130('pending.mjs', [
     'host fn tick(n: i64) -> i64;',
     '',
@@ -37557,25 +37595,43 @@ secBegin('130');
     '}',
     '',
   ]);
-  const hPending130 = hw130('host_pending.mjs', 'export default { tick: () => new Promise(() => {}) };\n');
-  const rPend130 = runMing(['run', pPending130, '--tree', '--host', hPending130]);
-  const hp130 = head130(rPend130);
-  const spanPend130 = spanOf130(pPending130, 'await tick(');
-  const declPend130 = declLineOf130(pPending130, 'host fn tick');
-  const M4021_NEW_130 = '宿主端口 tick 返回了 Promise(thenable):tree 引擎无法同步取值(求值现场在 JS 调用栈上);请让该端口在宿主侧直接返回结果,或改用 VM 引擎(去掉 --tree)';
-  check('v130.3:thenable(Promise)→ M4021 **新文本逐字** + span = 调用点 —— 宿主返回 `new Promise(() => {})`:`--tree` exit 101、stdout 空、M4021[host-vm-only]、消息逐字等于 plan §18.4 新文本(端口名 tick 代入);span 行:列 = `await tick(1)` 的调用点且 **≠ `host fn` 声明行**;旧文本(声明位判据)不得出现',
-    rPend130.code === 101 && rPend130.stdout === ''
-    && hp130 && hp130.code === 'M4021' && hp130.name === 'host-vm-only'
-    && hp130.message === M4021_NEW_130
-    && spanPend130 && hp130.line === spanPend130.line && hp130.col === spanPend130.col
-    && hp130.line !== declPend130
-    && !rPend130.stderr.includes('宿主端口需要真正的挂起/恢复')
-    && rPend130.stderr.includes('let a = await tick(1);'),
-    'exit=' + rPend130.code + ' out=' + JSON.stringify(rPend130.stdout)
-    + ' span=' + (hp130 ? hp130.line + ':' + hp130.col : 'n/a')
-    + ' expect=' + (spanPend130 ? spanPend130.line + ':' + spanPend130.col : 'n/a')
-    + ' declLine=' + declPend130
-    + ' msg=' + JSON.stringify(hp130?.message ?? errLines130(rPend130)[0] ?? ''));
+  // ---- v130.3 thenable → **真挂起**(v1.26.0:ADR-033 §8,M4021 退役;挂起 span = await 表达式)----
+  // 旧断言(M4021 新文本逐字 + span = 调用括号)随 M4021 退役作废,但**同一条判据**必须仍被钉住:
+  //   ① thenable(Promise)是**挂起点**(不是"同步取值失败");② span 指向 `await`,不是 `host fn` 声明行。
+  // 口径换成**引擎内**:永不 resolve 的端口跑 CLI 在 tree 上等于"无诊断挂起"(与 VM 同一语义 ——
+  // `--max-ms` 在挂起期不推进),子进程只会挂到超时;直调 `new Interp` 才能看见 reason 的形状。
+  {
+    const chk130p = new Checker(pPending130).run();
+    const it130p = new Interp130(chk130p, {
+      capture: true, maxMs: Infinity, maxSteps: Infinity,
+      hostPorts: { tick: () => new Promise(() => {}) },
+    });
+    const r130p = it130p.runMain([]);
+    const reason130p = r130p?.reason ?? null;
+    const linesPend130 = fs.readFileSync(pPending130, 'utf8').split(/\r?\n/);
+    const callLine130 = linesPend130.findIndex((l) => l.includes('await tick(')) + 1;
+    const awaitCol130 = callLine130 > 0 ? linesPend130[callLine130 - 1].indexOf('await ') + 1 : -1;
+    const spanPend130 = spanOf130(pPending130, 'await tick(');
+    const declPend130b = declLineOf130(pPending130, 'host fn tick');
+    check('v130.3:thenable(Promise)→ tree **真挂起**(M4021 退役)—— 宿主返回 `new Promise(() => {})`:tree 引擎 runMain 返回 paused=true、reason.kind=host-await、fn=tick、reqId≥1、args=[1]、**span 指向 `await` 关键字**(行 = 调用行、列 = await 列,**≠ `host fn tick` 声明行**)、stack 含 main 帧;全程不抛 Panic。⚠ 若有人把 thenable 又当"同步取值失败"拒绝(恢复 M4021),本断言必红',
+      r130p && r130p.paused === true && reason130p
+      && reason130p.kind === 'host-await' && reason130p.fn === 'tick'
+      && typeof reason130p.reqId === 'number' && reason130p.reqId >= 1
+      && JSON.stringify(reason130p.args) === '[1]'
+      && reason130p.span && reason130p.span.line === callLine130 && reason130p.span.col === awaitCol130
+      && reason130p.span.line !== declPend130b
+      && Array.isArray(reason130p.stack) && reason130p.stack.some((f) => f.name === 'main'),
+      'paused=' + JSON.stringify(r130p?.paused)
+      + ' reason=' + JSON.stringify(reason130p && {
+        kind: reason130p.kind, fn: reason130p.fn, reqId: reason130p.reqId, args: reason130p.args,
+        span: reason130p.span && (reason130p.span.line + ':' + reason130p.span.col),
+        stack: (reason130p.stack ?? []).map((f) => f.name),
+      })
+      + ' expect=' + callLine130 + ':' + awaitCol130
+      + ' callParen=' + (spanPend130 ? spanPend130.line + ':' + spanPend130.col : 'n/a')
+      + ' declLine=' + declPend130b);
+  }
+
 
   // ---- v130.4 M4019 / M4022 / M4002:tree 与 VM 整段 stderr 逐字同(路径前缀归一)----
   const pMissing130 = w130('missing.mjs', [
@@ -37820,14 +37876,11 @@ secBegin('130');
   const rResTree130 = runMing(['run', pResolved130, '--tree', '--host', hResolved130]);
   const rResVm130 = runMing(['run', pResolved130, '--host', hResolved130]);
   const hResTree130 = head130(rResTree130);
-  check('v130.11:thenable ≠ 未决 —— 宿主返回**已 resolve** 的 Promise.resolve(42):--tree 仍 exit 101 + M4021(文本说的是「Promise(thenable)」与「无法同步取值」,**不得**说"未决"),而 VM 正常执行输出 42。本条锁死"判据 = thenable"这一事实与消息措辞的一致性:若把消息改回"未决 Promise",本断言必须变红',
-    rResTree130.code === 101
-    && hResTree130 && hResTree130.code === 'M4021'
-    && hResTree130.message.includes('Promise(thenable)')
-    && hResTree130.message.includes('无法同步取值')
-    && !hResTree130.message.includes('未决')
-    && rResTree130.stdout === ''
-    && rResVm130.code === 0 && rResVm130.stdout === '42\n',
+  check('v130.11:thenable ≠ 未决 —— 宿主返回**已 resolve** 的 Promise.resolve(42):tree 也**真挂起并恢复**,输出 "42\\n"、exit 0,与 VM **逐字相同**(v1.26.0 前这里是 M4021 exit 101)。本条锁死两件事:① 判据仍是「thenable」而非"未决"(已 resolve 的 Promise 同样走挂起/恢复);② M4021 确实退役 —— 若有人把 thenable 当"同步取值失败"拒绝,本断言必红',
+    rResTree130.code === 0 && rResTree130.stdout === '42\n' && rResTree130.stderr === ''
+    && !rResTree130.stderr.includes('M4021')
+    && rResVm130.code === 0 && rResVm130.stdout === '42\n'
+    && rResTree130.stdout === rResVm130.stdout,
     'tree=' + rResTree130.code + '/out=' + JSON.stringify(rResTree130.stdout)
     + ' msg=' + JSON.stringify(hResTree130?.message ?? '')
     + ' vm=' + rResVm130.code + '/out=' + JSON.stringify(rResVm130.stdout));
@@ -38301,8 +38354,9 @@ secBegin('131');
     + ' calls=' + hostMod131.callCount('slow')
     + ' errA=' + JSON.stringify(firstErr131(rSingleAsync131)) + ' errS=' + JSON.stringify(firstErr131(rSingleSync131)));
 
-  // ---- v131.9 tree/wasm/C 零变化:tree 仍 M4021、strict-wasm 仍 exit 2、cc 仍具名拒绝 ----
-  // 本节只动 VM 侧恢复协议(plan §19.3 R9);另三腿的程序形态与消息必须逐字沿用 v1.22。
+  // ---- v131.9 tree **真挂起** + wasm/C 零变化 ----
+  // v1.26.0(ADR-033 §8):tree 的 M4021 退役 —— 同一程序在 tree 上真挂起/真恢复(输出 42);
+  // wasm(`--strict-wasm` exit 2 具名)与 C(`cc` exit 1 具名)两条腿零变化(它们不接受 host 面)。
   const pTreePending131 = w131('multi_tree_pending.ming', [
     'host fn tick(x: i64) -> i64;',
     '',
@@ -38314,18 +38368,22 @@ secBegin('131');
     '',
   ]);
   const hTreePending131 = hw131('host_tree_pending.mjs', 'export default { tick: () => new Promise(() => {}) };\n');
-  const rTree131 = runMing(['run', pTreePending131, '--tree', '--host', hTreePending131]);
+  const hTreeResolve131 = hw131('host_tree_resolve.mjs', 'export default { tick: () => Promise.resolve(42) };\n');
+  const rTree131 = runMing(['run', pTreePending131, '--tree', '--host', hTreeResolve131]);
+  const rTreeVm131 = runMing(['run', pTreePending131, '--host', hTreeResolve131]);
   const mTree131 = /\berror (M\d+)\[([^\]]+)\]: ([^\r\n]+)/.exec(rTree131.stderr || '');
-  const M4021_TEXT131 = '宿主端口 tick 返回了 Promise(thenable):tree 引擎无法同步取值(求值现场在 JS 调用栈上);请让该端口在宿主侧直接返回结果,或改用 VM 引擎(去掉 --tree)';
   const rStrict131 = runMing(['run', pTreePending131, '--strict-wasm', '--host', hTreePending131]);
   const rCc131 = runMing(['cc', pTreePending131, '--no-run']);
-  check('v131.9:**tree/wasm/C 零变化** —— 含 pending 端口的程序:「--tree」 仍 exit 101 + M4021[host-vm-only]、消息逐字「' + M4021_TEXT131 + '」;「--strict-wasm」 仍 exit 2 且 stderr 含「程序含 host fn:wasm 不支持宿主端口挂起(ADR-030 §7)」;「cc」 仍 exit 1 且首行逐字「C1 不支持该程序形态: host fn」',
-    rTree131.code === 101 && !!mTree131 && mTree131[1] === 'M4021' && mTree131[2] === 'host-vm-only'
-    && mTree131[3] === M4021_TEXT131
+  check('v131.9:**tree 真挂起 + wasm/C 零变化** —— v1.26.0 前「--tree」对 thenable 宿主 exit 101 + M4021[host-vm-only];ADR-033 §8 退役该码后:同一程序(tree 腿、宿主 `Promise.resolve(42)`)exit 0、stdout "42\\n"、stderr 空,与默认(VM)腿**逐字相同**,且**不得**出现 M4021;「--strict-wasm」仍 exit 2 且 stderr 含「程序含 host fn:wasm 不支持宿主端口挂起(ADR-030 §7)」;「cc」仍 exit 1 且首行逐字「C1 不支持该程序形态: host fn」',
+    rTree131.code === 0 && rTree131.stdout === '42\n' && rTree131.stderr === ''
+    && !mTree131 && !rTree131.stderr.includes('M4021')
+    && rTreeVm131.code === 0 && rTreeVm131.stdout === rTree131.stdout
     && rStrict131.code === 2
     && rStrict131.stderr.includes('程序含 host fn:wasm 不支持宿主端口挂起(ADR-030 §7)')
     && rCc131.code === 1 && firstErr131(rCc131) === 'C1 不支持该程序形态: host fn',
-    'tree=' + rTree131.code + '/' + JSON.stringify(mTree131 ? mTree131[1] + ' ' + mTree131[3] : firstErr131(rTree131))
+    'tree=' + rTree131.code + '/out=' + JSON.stringify(rTree131.stdout)
+    + '/err=' + JSON.stringify(firstErr131(rTree131))
+    + ' vm=' + rTreeVm131.code + '/out=' + JSON.stringify(rTreeVm131.stdout)
     + ' strict=' + rStrict131.code + '/' + JSON.stringify(firstErr131(rStrict131))
     + ' cc=' + rCc131.code + '/' + JSON.stringify(firstErr131(rCc131)));
 
@@ -38540,8 +38598,9 @@ secBegin('131');
 // ===================== 132. v1.24:tree 生成器化等价性骨架(plan §20)=====================
 secBegin('132');
 {
-  // 覆盖:判据骨架 tests/tree_gen_skeleton.mjs 的**基线绿 + 四条证伪**。
-  // 本步**不动 src/interp.js**(plan §20.8 #8)——§132 只验证「判据本身有效」,不验证生成器化。
+  // 覆盖:判据骨架 tests/tree_gen_skeleton.mjs 的**实现臂 + 四条证伪**。
+  // v1.24 时本节验证「判据本身有效」(不动 src/interp.js);v1.26.0 生成器化落地后,面 1 的数字
+  // 翻成实现臂(97/1/15/0/71),面 2 按 ADR-033 §9 从单臂改双臂(见 v132.1/v132.2 的注释)。
   // 四条证伪全部在 TMP 下的副本里做(--root),真工作树只读。
   //
   // ⚠ 反恒真假检查纪律:
@@ -38583,18 +38642,31 @@ secBegin('132');
     fs.writeFileSync(p, after, 'utf8');
   };
 
-  // ---- v132.1 面 1 静态清单锁:基线绿 + 数字即事实 ----
+  // ---- v132.1 面 1 静态清单锁:**实现臂**(v1.26.0)----
+  // v1.24 的基线数字(回调内 14 / yieldStar 0 / declaredGenerators 仅 iterate)是**作业清单**;
+  // v1.26.0 完成后翻成实现后的目标值。判据列不改写(ADR-033 §12 A1),两臂的对应:
+  //   基线 → 实现:callback 14 → **0**(改写为 for 循环)/ yieldStar 0 → **97**(98 键减驱动器那一处)
+  //   / declaredGenerators 1 → **15**(14 个生成器 + 既有产出型 iterate)。
   const r1 = runSkel(['--check']);
   const j1 = parseSkel(r1);
   const inv = fs.existsSync(INV) ? JSON.parse(fs.readFileSync(INV, 'utf8')) : null;
-  check('v132.1:面 1 静态清单锁基线绿 —— 判据脚本 --check 退出 0;携带续延方法 **15**、必须 yield* 的调用点 **98**(其中回调内 **14** 不可 yield*)、已有 yield* **0**、aliasRefs **0**、生成器函数声明仅既有产出型 iterate。这些数字是 v1.24 的**基线事实**,也是第二步的**作业清单**:第二步必须把 98 个键的 yieldStar 逐项翻成 true(不能多、不能少),并把 15 个方法声明成 generator function',
+  check('v132.1:面 1 静态清单锁 —— **实现臂**(v1.26.0 生成器化后):--check 退出 0;携带续延方法仍 **15**、调用点仍 **98**、回调内 **0**(14 处箭头已改写为显式循环)、已有 yield* **97**、唯一**不带** yield* 的键必须是 `runMain|callUser|1`(它在驱动器里 pump)、aliasRefs **0**;`declaredGenerators` = **15**(14 个生成器 + 既有产出型 iterate);`leaves` = **71**;`interpDrivers = [runMain]`、`roles` = 14 generator / 1 driver',
     r1.code === 0 && j1 && j1.face1 === 'PASS'
-    && j1.carrying === 15 && j1.callSites === 98 && j1.callbackSites === 14 && j1.yieldStar === 0
+    && j1.carrying === 15 && j1.callSites === 98 && j1.callbackSites === 0 && j1.yieldStar === 97
+    && j1.declaredGenerators === 15
     && inv && inv.carrying.length === 15 && inv.callSites.length === 98 && inv.aliasRefs === 0
-    // v1.26 起 leaves 由 65 变 **69**:宿主 Future 核心下沉把 4 个方法加进 class Interp
-    // (hostReadyValue / checkAbandonedHostFutures / hostPendingLimit / hostReservePending)。
-    // 这是**结构性漂移**,不是行为变化 —— 2192 项行为断言零校准。原始 65 见 v1.24.0。
-    && inv.leaves.length === 69 && inv.declaredGenerators.length === 1 && inv.declaredGenerators[0] === 'iterate'
+    // v1.26 起 leaves 69 → **71**:tree 侧驱动 API 必须挂 `class Interp`(bin 的 --tree 建的是
+    // `new Interp`),resumeWith / raiseHostReject 两个公开方法进类 ⇒ 结构性漂移,非行为变化。
+    // 原始 65 见 v1.24.0;69 见 v1.25.1(宿主核心下沉)。
+    && inv.leaves.length === 71
+    && inv.declaredGenerators.length === 15
+    && inv.declaredGenerators.filter((n) => n !== 'iterate').length === 14
+    && inv.declaredGenerators.includes('iterate')
+    && inv.declaredGenerators.every((n) => inv.carrying.includes(n) || n === 'iterate')
+    // 唯一不带 yield* 的键 = 驱动器里的那一次 callUser(ADR-033 §4 R1:runMain 保持普通函数)
+    && inv.callSites.filter((s) => !s.yieldStar).length === 1
+    && inv.callSites.filter((s) => !s.yieldStar)[0].key === 'runMain|callUser|1'
+    && inv.callSites.filter((s) => s.site === 'callback').length === 0
     // ADR-033 §4/§7:清单必须能区分「该声明成 function*(generator)」与「该保持普通函数但内部 pump(driver)」——
     // 混称会让第二步把 runMain 也写成生成器,从而裂掉同步 API 的五个调用面。
     && inv.interpDrivers.length === 1 && inv.interpDrivers[0] === 'runMain'
@@ -38603,21 +38675,36 @@ secBegin('132');
     && inv.callSites.filter((s) => s.method === 'runMain').length === 1,
     'exit=' + r1.code + ' face1=' + (j1?.face1 ?? 'n/a') + ' carrying=' + (j1?.carrying ?? 'n/a')
     + ' sites=' + (j1?.callSites ?? 'n/a') + ' cb=' + (j1?.callbackSites ?? 'n/a')
-    + ' yieldStar=' + (j1?.yieldStar ?? 'n/a')
+    + ' yieldStar=' + (j1?.yieldStar ?? 'n/a') + ' gen=' + (j1?.declaredGenerators ?? 'n/a')
     + ' leaves=' + (inv?.leaves.length ?? 'n/a') + ' alias=' + (inv?.aliasRefs ?? 'n/a')
+    + ' noYield=' + JSON.stringify((inv?.callSites ?? []).filter((s) => !s.yieldStar).map((s) => s.key))
     + ' roles=gen' + (inv ? Object.values(inv.roles).filter((r) => r === 'generator').length : '?')
     + '/driver' + (inv ? Object.values(inv.roles).filter((r) => r === 'driver').length : '?'));
 
-  // ---- v132.2 面 2 运行时泄漏探针:基线 0 违规 + 非侵入 + 非空 ----
+  // ---- v132.2 面 2 运行时泄漏探针(**双臂**,ADR-033 §9 S8)----
+  // **历史臂**(不再作断言,搬迁为事实记录):v1.24 的"15 个方法返回 0 个 generator"。
+  // 生成器化后它必然为假(callUser 等本身是生成器函数,返回 generator 是正常中间态),
+  // 故本节的判据换成两条更强的等式:
+  //   ① **非侵入**(wrap 前后 stdout/exit 逐字相同)+ 探针真被武装(≥12 个方法被调用);
+  //   ② **实现臂**:返回 generator 的方法**必须全部**是那 14 个生成器方法;
+  //      驱动器(`runMain`)与 VMInterp 的普通函数覆写面**一个都不得**返回 generator
+  //      —— 那正是"漏改 yield* / 半生成器"的静默失败形态。
   const r2 = runSkel(['--all']);
   const j2 = parseSkel(r2);
-  check('v132.2:面 2 运行时探针基线绿 —— 包装 15 个携带续延方法 + VMInterp 4 个覆写面,跑 15 个确定性语料(10 个真实 examples + 5 个内联):generator 返回 **0** 处、被调方法 **≥12**(非空探针)、且**非侵入**(wrap 前后 stdout/exit 逐字相同)。若探针改成会改语义的包装,v132.2 必红',
-    r2.code === 0 && j2 && j2.face2 === 'PASS'
-    && j2.probe && j2.probe.violations.length === 0
-    && j2.probe.armedCount >= 12 && j2.probe.nonInvasive === true
-    && j2.probe.cases === 15 && j2.probe.notChecked.length === 0,
+  const GEN132 = ['evalExpr', 'execBlock', 'execStmt', 'evalCall', 'evalField', 'evalStructLit',
+    'callUser', 'callClosure', 'callLocalFn', 'callMethod', 'vecMethodImpl', 'assignTo',
+    'checkEnsures', 'callHostPortTree'];
+  const viol132 = j2?.probe?.violations ?? [];
+  const badViol132 = viol132.filter(([n]) => !GEN132.includes(n));
+  check('v132.2:面 2 运行时探针 —— **实现臂**(ADR-033 §9 S8 单臂 → 双臂):跑 15 个确定性语料(10 个真实 examples + 5 个内联),探针包装 15 个携带续延方法 + VMInterp 4 个覆写面:① **非侵入**(wrap 前后 stdout/exit 逐字相同)、被调方法 ≥12(探针真武装)、语料全通过 check;② 返回 generator 的方法**全部**属于那 14 个生成器方法 —— `runMain`(驱动器)与 `VM:*` 覆写面**零** generator 返回。历史臂「0 generator 返回」按 ADR §9 已搬迁为事实记录(生成器化后恒假),不再作为断言',
+    j2 && j2.probe && j2.probe.nonInvasive === true
+    && j2.probe.armedCount >= 12 && j2.probe.cases === 15 && j2.probe.notChecked.length === 0
+    && j2.probe.diffs.length === 0
+    && badViol132.length === 0
+    && viol132.length >= 12,
     'exit=' + r2.code + ' face2=' + (j2?.face2 ?? 'n/a') + ' cases=' + (j2?.probe?.cases ?? 'n/a')
-    + ' armed=' + (j2?.probe?.armedCount ?? 'n/a') + ' violations=' + (j2?.probe?.violations?.length ?? 'n/a')
+    + ' armed=' + (j2?.probe?.armedCount ?? 'n/a') + ' violations=' + JSON.stringify(viol132)
+    + ' bad=' + JSON.stringify(badViol132)
     + ' nonInvasive=' + (j2?.probe?.nonInvasive ?? 'n/a'));
 
   // ---- v132.3 确定性:同源两次 --check 输出逐字相同(不得靠哈希序/时间) ----
@@ -38632,10 +38719,10 @@ secBegin('132');
   try {
     const d1 = mkCopy('m1');
     mutateInterp(d1, (s) => {
-      const t = s.replace('  evalStructLit(e, env) {', '  *evalStructLit(e, env) {');
-      const i = t.indexOf('  *evalStructLit(e, env) {');
-      const j = t.indexOf('this.evalExpr(', i);
-      return t.slice(0, j) + 'yield* ' + t.slice(j);
+      // 形态 = **漏改调用点**:方法已是生成器,把 `yield* this.evalStructLit(` 的 yield* 去掉
+      const j = s.indexOf('yield* this.evalStructLit(');
+      if (j < 0) return s;
+      return s.slice(0, j) + 'this.evalStructLit(' + s.slice(j + 'yield* this.evalStructLit('.length);
     });
     const r = runSkel(['--check'], d1);
     m1 = { code: r.code, out: (r.stdout || '') + (r.stderr || '') };
@@ -38643,7 +38730,7 @@ secBegin('132');
   } catch (e) { m1 = { code: null, out: String(e) }; }
   check('v132.4:【证伪】漏改一个 yield* 必红 —— 把 evalStructLit 生成器化、并给它的内层调用加 yield*,但**不**更新它在 evalExpr 里的调用点(这正是生成器化最真实的失误形态:合法 JS,调用方静默拿到 generator):判据必须 exit≠0 且点名 yieldStar 不符 evalExpr|evalStructLit|1。若判据退化成恒绿,本条必红',
     m1.code !== null && m1.code !== 0
-    && m1.out.includes('yieldStar 不符') && m1.out.includes('evalStructLit|evalExpr|1'),
+    && m1.out.includes('yieldStar 不符') && m1.out.includes('evalExpr|evalStructLit|1'),
     'exit=' + m1.code + ' hit=' + m1.out.includes('yieldStar 不符'));
 
   // ---- v132.5 证伪:误把叶子生成器化必红 ----
@@ -38663,8 +38750,8 @@ secBegin('132');
   let m3 = { code: null, out: '' };
   try {
     const d3 = mkCopy('m3');
-    mutateInterp(d3, (s) => s.replace('  evalField(e, env) {',
-      '  driftProbe(e, env) {\n    return this.evalExpr(e, env);\n  }\n\n  evalField(e, env) {'));
+    mutateInterp(d3, (s) => s.replace('  *evalField(e, env) {',
+      '  driftProbe(e, env) {\n    return this.evalExpr(e, env);\n  }\n\n  *evalField(e, env) {'));
     const r = runSkel(['--check'], d3);
     m3 = { code: r.code, out: (r.stdout || '') + (r.stderr || '') };
     fs.rmSync(d3, { recursive: true, force: true });
@@ -38673,21 +38760,24 @@ secBegin('132');
     m3.code !== null && m3.code !== 0 && m3.out.includes('carrying'),
     'exit=' + m3.code + ' hit=' + m3.out.includes('carrying'));
 
-  // ---- v132.7 证伪:值位置出现 generator(面 2)必红 ----
+  // ---- v132.7 证伪:驱动器返回 generator → 面 2 必红 ----
+  // v1.26.0 起 evalField 本身就是生成器,「让它返回 generator」不再是变异(那是它的正常态)。
+  // 证伪目标搬到**唯一仍必须返回值的面**:`runMain` 是驱动器(ADR-033 §4 R1),一旦它返回
+  // generator,同步 API 的五个调用面全裂 —— 这正是面 2 实现臂要抓的形态。
   let m4 = { code: null, out: '' };
   try {
     const d4 = mkCopy('m4');
-    mutateInterp(d4, (s) => s.replace('  evalField(e, env) {',
-      '  evalField(e, env) {\n    return (function* () {})();'));
+    mutateInterp(d4, (s) => s.replace('  runMain(argv = []) {',
+      '  runMain(argv = []) {\n    if (true) return (function* () {})();'));
     const r = runSkel(['--all'], d4);
     // --json 模式不打印文本,故判据读 violations 而不是 grep 输出(否则本条会因「找不到文本」而假红)。
     m4 = { code: r.code, j: parseSkel(r), out: (r.stdout || '') + (r.stderr || '') };
     fs.rmSync(d4, { recursive: true, force: true });
   } catch (e) { m4 = { code: null, j: null, out: String(e) }; }
   const v4 = m4.j?.probe?.violations ?? [];
-  check('v132.7:【证伪】面 2 能抓「方法返回 generator」 —— 让 evalField 直接返回一个 generator 对象(等价于「值位置出现了 generator」):探针必须 exit≠0,且 violations 里点名 evalField。这条证明面 2 不是恒绿摆设 —— 它是生成器化后「漏改 yield* 导致调用方拿到 generator」的运行时对应物',
+  check('v132.7:【证伪】面 2 能抓「值消费点拿到 generator」 —— 让**驱动器** `runMain` 直接返回一个 generator 对象(等价于「同步 API 边界收到 generator」):探针必须 exit≠0,且 violations 里点名 runMain。这条证明面 2 不是恒绿摆设 —— 生成器化后「漏改 yield* / 把驱动器写成生成器」的运行时对应物就是它',
     m4.code !== null && m4.code !== 0
-    && v4.length > 0 && v4.some((v) => v[0] === 'evalField'),
+    && v4.length > 0 && v4.some((v) => v[0] === 'runMain'),
     'exit=' + m4.code + ' violations=' + JSON.stringify(v4));
 
   // ---- v132.8 / v132.9:锁住 ADR-033 §5.1 所依赖的 VM driver 不变量 ----
@@ -38722,6 +38812,530 @@ secBegin('132');
   // 用完删:副本已逐个清理,这里兜底(套件整体也会清 TMP)
   for (const lb of ['m1', 'm2', 'm3', 'm4']) {
     try { fs.rmSync(path.join(TMP, 'tregen-' + lb), { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+  }
+}
+
+
+// ===================== 133. v1.26:tree 生成器化验收(ADR-033 §12 A1–A11)=====================
+secBegin('133');
+{
+  // 覆盖(一次性 CLI 子进程 + 进程内解释器,无端口/无监听 → PAR_GROUPS 组3):
+  //   tree 生成器化(v1.26.0)的**行为**合同 —— 语料来自 `tests/fixtures/gen/`(W1-B 交付,
+  //   README 里逐条给了期望值与黄金)。本节只做行为面;静态面在 §132 + 清单。
+  //   逐条对应: A4 真挂起/M4021 退役 · A5 禁区等式(M4024 可达形态)· A7 零重放 ·
+  //   A8 抛弃判定(两腿)· S2b 拒绝经 gen.throw · A6 同步端口对照 · A11 边界适配器穷举 ·
+  //   ADR-033 §7.1 三条细节(driveTreeGen 清理 / M4024 单一来源 / 判定在宿主调用之后)。
+  const GEN_DIR = path.join(ROOT, 'tests', 'fixtures', 'gen');
+  const GHOST = path.join(GEN_DIR, 'host_gen.mjs');
+  const genProg = (n) => path.join(GEN_DIR, n + '.ming');
+  const runGen = (n, leg, extra = {}) => {
+    const args = ['run', genProg(n), '--host', GHOST];
+    if (leg === 'tree') args.push('--tree');
+    return runMing(args, { timeout: 120000, ...extra });
+  };
+  // stderr 里第一条 `M####[code]` 诊断(行:列: error Mxxxx[name]: message)
+  const genDiag = (r) => /^(.*):(\d+):(\d+): error (M\d+)\[([^\]]+)\]: (.*)$/m.exec(r.stderr || '');
+  const genBoth = (n) => ({ t: runGen(n, 'tree'), v: runGen(n, 'vm') });
+
+  // ---- v133.1 A4 真挂起的黄金表:7 个语料,tree 与 VM **逐字**相同 ----
+  // 每个元组 = [文件, stdout 黄金, exit]。README 的期望值原样搬来,不现场推算。
+  const A4_GOLD = [
+    ['a4_await_macrotask', '5\n', 0],        // 宏任务就绪(setTimeout 0)
+    ['a4_await_microtask', '6\n', 0],        // 微任务就绪(queueMicrotask)
+    ['await_chain_three_deep', '14\n', 0],   // main→f→g:yield* 穿两层普通函数
+    ['multi_await_order', '10\n3\nok!\n', 0],// 恢复顺序 = await 顺序(非 settle 顺序)
+    ['early_return_result_await', 'neg\n3\n', 0], // await 之后的 return Err / return Ok
+    ['try_propagate_across_await', '20\nodd\n', 0], // await 之后的 `?` 提前返回
+    ['a3_value_positions', '21\n10\n', 11],  // 四类值消费点 + 退出码通道 awaited 值
+  ];
+  for (const [name, wantOut, wantExit] of A4_GOLD) {
+    const { t, v } = genBoth(name);
+    check(`v133.1:【A4 真挂起】${name} —— tree 与 VM 两腿 stdout 逐字 = ${JSON.stringify(wantOut)}、exit = ${wantExit};两腿 stdout/stderr/exit **完全一致**(含退出码通道:async main 的返回值经 await 后仍决定退出码);**不得**出现 M4021。若 tree 仍在挂起点拒绝、或值位置出现 generator、或退出码通道被吞成 0,本断言必红`,
+      t.code === wantExit && t.stdout === wantOut
+      && v.code === wantExit && v.stdout === wantOut
+      && t.stdout === v.stdout && t.code === v.code && t.stderr === v.stderr
+      && !t.stderr.includes('M4021'),
+      'tree=' + t.code + '/' + JSON.stringify(t.stdout) + '/err=' + JSON.stringify((t.stderr || '').slice(0, 120))
+      + ' vm=' + v.code + '/' + JSON.stringify(v.stdout)
+      + ' want=' + wantExit + '/' + JSON.stringify(wantOut));
+  }
+  check('v133.1b:【A6 对照 · 同步端口永不挂起】ctrl_sync_port_golden —— 与 early_return_result_await 逐字同形,只把端口换成**同步就绪**的 now:_「不挂起路径零可见变化」的锚:两腿 exit 0、stdout "neg\\n30\\n"、stderr 空,且 runMain **一次都不 paused**(进程内断言见 v133.9)',
+    (() => { const { t, v } = genBoth('ctrl_sync_port_golden'); return t.code === 0 && t.stdout === 'neg\n30\n' && t.stderr === '' && v.code === 0 && v.stdout === t.stdout; })(),
+    (() => { const { t, v } = genBoth('ctrl_sync_port_golden'); return 'tree=' + t.code + '/' + JSON.stringify(t.stdout) + ' vm=' + v.code + '/' + JSON.stringify(v.stdout); })());
+
+  // ---- v133.2 A7 零重放:每端口调用次数恰 1(同一端口两处 await ⇒ 2)----
+  const a7t = runGen('a7_zero_replay_count', 'tree', { env: { MING_GEN_HOST_COUNT: '1' } });
+  const a7v = runGen('a7_zero_replay_count', 'vm', { env: { MING_GEN_HOST_COUNT: '1' } });
+  const a7count = (r) => /count=(\d+)/.exec(r.stderr || '')?.[1] ?? 'n/a';
+  check('v133.2:【A7 零重放】a7_zero_replay_count —— 同一端口 `count` 被 await **两次**:`MING_GEN_HOST_COUNT=1` 时 stderr 的计数行必须是 `count=2`(**tree 今天=1 是 v1.25 的口径**,生成器化后必须变 2;4 = 挂起点被回退重放)。两腿都必须 =2,且 stdout "11\\n"、exit 0 逐字相同',
+    a7t.code === 0 && a7t.stdout === '11\n' && a7count(a7t) === '2'
+    && a7v.code === 0 && a7v.stdout === '11\n' && a7count(a7v) === '2'
+    && a7t.stdout === a7v.stdout,
+    'tree=' + a7t.code + '/' + JSON.stringify(a7t.stdout) + ' count=' + a7count(a7t)
+    + ' vm=' + a7v.code + '/' + JSON.stringify(a7v.stdout) + ' count=' + a7count(a7v));
+
+  // ---- v133.3 A5 禁区等式(B-a 方法派发,可达):两腿同码同文同位置 ----
+  const A5_MSG = '宿主挂起发生在嵌套 driver 内:await 位于 HOF 回调/方法体/wasm 编组回落等 ADR-028 §3.3 禁区,v1 不可恢复;请把 await 移到普通调用链上';
+  const a5n = genBoth('a5_nested_method_await');
+  const a5nD = { t: genDiag(a5n.t), v: genDiag(a5n.v) };
+  check('v133.3:【A5 禁区等式 · 可达形态】a5_nested_method_await —— `main → 方法 d → helper → await`:`dispatchDepth > 0` 时不得挂起。**两腿同码同文同位置**:exit 均 101、M4024[host-nested-suspend]、消息逐字 `' + A5_MSG + '`、span 行:列 **相同**(= `await tick(n)` 的 await 关键字,不是方法声明行)。⚠ 删掉 `callMethod` 的 dispatchDepth 守卫 → tree 会"成功挂起" → 本条必红(差分合同)',
+    a5n.t.code === 101 && a5n.v.code === 101
+    && a5nD.t && a5nD.v && a5nD.t[4] === 'M4024' && a5nD.v[4] === 'M4024'
+    && a5nD.t[6] === A5_MSG && a5nD.v[6] === A5_MSG
+    && a5nD.t[2] === a5nD.v[2] && a5nD.t[3] === a5nD.v[3]
+    && a5n.t.stdout === a5n.v.stdout,
+    'tree=' + a5n.t.code + '/' + JSON.stringify(a5nD.t && [a5nD.t[4], a5nD.t[2] + ':' + a5nD.t[3]])
+    + ' vm=' + a5n.v.code + '/' + JSON.stringify(a5nD.v && [a5nD.v[4], a5nD.v[2] + ':' + a5nD.v[3]]));
+  // ADR-033 §8.1 登记的**码变化**:方法体直接 await 从 M4021 翻成 M4024(两腿)。
+  const a5d = genBoth('a5_method_direct_await');
+  const a5dD = { t: genDiag(a5d.t), v: genDiag(a5d.v) };
+  check('v133.3b:【A5 · ADR §8.1 的码变化】a5_method_direct_await —— `main → 方法体 → await`(中间无普通函数):v1.25 今天两腿都是 `M4021 @ 13:26`;生成器化后两腿都必须是 **M4024**(嵌套 driver = 真实原因)且同文同位置、exit 101。这条钉住"退役 M4021 顺带翻掉的一条码",否则它会**静默**变化',
+    a5d.t.code === 101 && a5d.v.code === 101
+    && a5dD.t && a5dD.v && a5dD.t[4] === 'M4024' && a5dD.v[4] === 'M4024'
+    && a5dD.t[6] === A5_MSG && a5dD.v[6] === A5_MSG
+    && a5dD.t[2] === a5dD.v[2] && a5dD.t[3] === a5dD.v[3],
+    'tree=' + a5d.t.code + '/' + JSON.stringify(a5dD.t && [a5dD.t[4], a5dD.t[2] + ':' + a5dD.t[3]])
+    + ' vm=' + a5d.v.code + '/' + JSON.stringify(a5dD.v && [a5dD.v[4], a5dD.v[2] + ':' + a5dD.v[3]]));
+
+  // ---- v133.4 S2b:拒绝经 gen.throw 注入,让 M4022 在 await 处抛出 ----
+  const s2b = genBoth('s2b_reject_port');
+  const s2bD = { t: genDiag(s2b.t), v: genDiag(s2b.v) };
+  const S2B_MSG = '宿主端口 reject_port 违反宿主协议:throw gen-host:reject:port-always-rejects(宿主实现必须在 --host 模块内按协议返回值)';
+  check('v133.4:【S2b】拒绝经 `gen.throw` 注入 —— s2b_reject_port:宿主 Promise reject → 引擎按统一模板发 M4022,**在 await 处抛出**(不是驱动侧代发、不是 exit 0)。两腿 exit 101、M4022[host-protocol-error]、消息逐字 `' + S2B_MSG + '`、span 同位置;stdout 空(拒绝发生在 print 之前)',
+    s2b.t.code === 101 && s2b.t.stdout === '' && s2bD.t && s2bD.t[4] === 'M4022' && s2bD.t[6] === S2B_MSG
+    && s2b.v.code === 101 && s2b.v.stdout === '' && s2bD.v && s2bD.v[4] === 'M4022' && s2bD.v[6] === S2B_MSG
+    && s2bD.t[2] === s2bD.v[2] && s2bD.t[3] === s2bD.v[3],
+    'tree=' + s2b.t.code + '/' + JSON.stringify(s2bD.t && [s2bD.t[4], s2bD.t[6]?.slice(0, 40), s2bD.t[2] + ':' + s2bD.t[3]])
+    + ' vm=' + s2b.v.code + '/' + JSON.stringify(s2bD.v && [s2bD.v[4], s2bD.v[6]?.slice(0, 40)]));
+
+  // ---- v133.5 A8 抛弃判定(M4026)—— **两腿都生效**,且永不 settle 的端口有界失败 ----
+  // v1.26.1(ADR-032 模型):挂起点在 `await`(调用处只建句柄)⇒ `let f = port()` 不再"当场被
+  // 消费",未 await 的 future 会留在 `hostPendings` 里 → 程序结束时 M4026。这是 (B) 的
+  // **核心价值**:永不 settle 的端口从"挂死到 --max-ms(挂起期不推进 ⇒ 实际永不返回)"变成
+  // **有界失败**(3 行输出之后立刻具名 panic)。
+  const abT = runGen('a8_abandoned_future', 'tree');
+  const abV = runGen('a8_abandoned_future', 'vm');
+  const abLine = (r) => (r.stderr || '').split('\n').find((l) => l.includes('M4026')) ?? '';
+  const ABANDON_MSG = '程序结束时仍有未消费的宿主 future:端口 hold 的结果从未被 await(宿主调用已发出,结果被丢弃);请 await 它,或改用同步端口';
+  check('v133.5:【A8 抛弃判定 · **两条腿**】a8_abandoned_future(永不 settle 的 `hold`)—— `let f = hold(1); let x = await later(2);`:两腿 stdout "3\\n"、exit 101、stderr 含 `M4026[host-future-abandoned]` 且正文逐字 =「' + ABANDON_MSG + '」;判据按 **M4026 行**定位(该形态必然伴随 W3101 警告,不得取首行)。v1.26.0 时 tree 腿**不可能**产生 M4026(挂起点在调用处 = 每次调用都被消费),本改动把它拉回与 VM 同模型',
+    abT.code === 101 && abT.stdout === '3\n'
+    && abLine(abT).includes('M4026[host-future-abandoned]') && abLine(abT).includes(ABANDON_MSG)
+    && abV.code === 101 && abV.stdout === '3\n'
+    && abLine(abV).includes('M4026[host-future-abandoned]') && abLine(abV).includes(ABANDON_MSG)
+    && abT.stdout === abV.stdout,
+    'tree=' + abT.code + '/' + JSON.stringify(abT.stdout) + '/' + JSON.stringify(abLine(abT).slice(0, 130))
+    + ' vm=' + abV.code + '/' + JSON.stringify(abV.stdout));
+  // **有界**性单列:该形态在 v1.26.0 会挂到子进程超时(挂起期 --max-ms 不推进)。
+  {
+    const t0 = Date.now();
+    const r = runGen('a8_abandoned_future', 'tree');
+    const dt = Date.now() - t0;
+    check('v133.5b:【A8 · 有界失败】tree 腿跑 a8_abandoned_future(端口**永不 settle**)必须**有限时间**返回 —— 本改动前该形态在 tree 上无诊断挂起(驱动永远等那个 promise,`--max-ms` 在挂起期不推进 ⇒ 实际不返回);现在 stdout 先出 "3\\n" 再 M4026 exit 101,整条子进程 < 60s(spawn 超时是 120s,本条必须远早于它)',
+      r.code === 101 && r.stdout === '3\n' && dt < 60000 && abLine(r).includes('M4026'),
+      'code=' + r.code + ' ms=' + dt + ' out=' + JSON.stringify(r.stdout));
+  }
+  // 零重放:`hold` 建了句柄、**从未 await** ⇒ 宿主调用次数恰 1(不是 0/2);两腿同。
+  {
+    const cnt = (r) => /hold=(\d+)/.exec(r.stderr || '')?.[1] ?? 'n/a';
+    const t = runGen('a8_abandoned_future', 'tree', { env: { MING_GEN_HOST_COUNT: '1' } });
+    const v = runGen('a8_abandoned_future', 'vm', { env: { MING_GEN_HOST_COUNT: '1' } });
+    check('v133.5c:【A7 零重放 · 抛弃形态】`MING_GEN_HOST_COUNT=1` 跑 a8_abandoned_future:`hold` 的宿主调用次数两腿都是 **1**(建了句柄、从未 await —— 0 表示没派发、2 表示挂起点重放),`later` 也是 **1**(它被 await 过恰好一次);两腿计数行逐字一致',
+      cnt(t) === '1' && cnt(v) === '1'
+      && /later=1/.test(t.stderr || '') && /later=1/.test(v.stderr || ''),
+      'tree hold=' + cnt(t) + ' vm hold=' + cnt(v)
+      + ' treeLine=' + JSON.stringify(((t.stderr || '').split('\n').find((l) => l.includes('calls ')) ?? '').slice(0, 120)));
+  }
+  // **证伪**:把泵完成路径的 `checkAbandonedHostFutures()` 删掉,上面的正例必须变红。
+  {
+    let mut = null;
+    try {
+      const dir = path.join(TMP, 'v133_mut');
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.cpSync(path.join(ROOT, 'src'), path.join(dir, 'src'), { recursive: true });
+      fs.cpSync(path.join(ROOT, 'bin'), path.join(dir, 'bin'), { recursive: true });
+      const ip = path.join(dir, 'src', 'interp.js');
+      const before = fs.readFileSync(ip, 'utf8');
+      const after = before.replace('    this.checkAbandonedHostFutures();',
+        '    /* 变异:删除抛弃判定(R4) */');
+      if (after === before) throw new Error('变异未生效(锚点未命中)');
+      fs.writeFileSync(ip, after, 'utf8');
+      const r = spawnT(process.execPath,
+        [path.join(dir, 'bin', 'ming.js'), 'run', genProg('a8_abandoned_future'), '--host', GHOST, '--tree'],
+        { timeout: 120000, cwd: dir });
+      mut = { code: r.code, out: (r.stdout || '') + (r.stderr || '') };
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (e) { mut = { code: null, out: String(e) }; }
+    check('v133.5d:【证伪】删掉泵完成路径的 `checkAbandonedHostFutures()` → 抛弃判定必红 —— 在 TMP 副本里删掉 `#pump` 完成路径上的那一句(变异),同一程序在 tree 上必须变为 **exit 0 且无 M4026**(= 宿主调用被静默丢弃)。这条证明 v133.5 的绿不是摆设:R4「完成路径必须查抛弃、两条腿都查」是**可证伪**的',
+      mut.code !== null && mut.code === 0 && !mut.out.includes('M4026'),
+      'exit=' + mut.code + ' hasM4026=' + mut.out.includes('M4026')
+      + ' out=' + JSON.stringify(mut.out.slice(0, 120)));
+  }
+  // 负例(消费过就不许误报)+ 多挂起点不乱序
+  check('v133.5e:【A8 负例 + 多挂起点不乱序】a8_consumed_out_of_order —— `let f = later(1); let g = later(2); await f; await g;`:两个 future **都**被消费 ⇒ 两腿 stdout "2\\n3\\n"、exit 0、**不得**出现 M4026;行序 2→3 锁住"恢复顺序 = await 顺序"(不是 settle 顺序)',
+    (() => { const { t, v } = genBoth('a8_consumed_out_of_order'); return t.code === 0 && t.stdout === '2\n3\n' && !t.stderr.includes('M4026') && v.code === 0 && v.stdout === '2\n3\n' && !v.stderr.includes('M4026'); })(),
+    (() => { const { t, v } = genBoth('a8_consumed_out_of_order'); return 'tree=' + t.code + '/' + JSON.stringify(t.stdout) + ' vm=' + v.code + '/' + JSON.stringify(v.stdout); })());
+
+  // ---- v133.6 M4021 退役的**静态**面:零发射 + 码号保留 ----
+  {
+    const srcDir = path.join(ROOT, 'src');
+    const srcFiles = fs.readdirSync(srcDir).filter((f) => f.endsWith('.js'));
+    const emit4021 = [];
+    for (const f of srcFiles) {
+      const txt = fs.readFileSync(path.join(srcDir, f), 'utf8');
+      // 只看**非注释行**:注释里保留"已退役/旧函数名"字样是文档,不是发射点。
+      const codeLines4021 = txt.split('\n').filter((l) => {
+        const c = l.replace(/^\s+/, '');
+        return !(c.startsWith('//') || c.startsWith('*') || c.startsWith('/*'));
+      });
+      if (codeLines4021.some((l) => /Panic\(\s*'M4021'/.test(l) || /M4021_MSG_TREE/.test(l))) emit4021.push(f);
+    }
+    const diagSrc = fs.readFileSync(path.join(srcDir, 'diag.js'), 'utf8');
+    check('v133.6:【A4 · M4021 退役】`src/` 里 M4021 **零发射**:不得再有 `Panic(\'M4021\'…)` 发射点、不得再导出 `M4021_MSG_TREE`(v1.22–v1.25 的 tree 拒绝面已删除);但 `src/diag.js` 的 CODES **保留** M4021[host-vm-only](码号保留、不复用 —— AGENTS §6.2)并标注已废弃',
+      emit4021.length === 0 && /M4021:\s*'host-vm-only'/.test(diagSrc),
+      'emit=' + JSON.stringify(emit4021) + ' codesKept=' + /M4021:\s*'host-vm-only'/.test(diagSrc));
+  }
+
+  // ---- v133.7 A5′ 语言面不可达钉死:HOF 回调内 await 在 check 期就 M3002 ----
+  {
+    const chkHof = runMing(['check', genProg('a5_hof_callback_await')], { timeout: 120000 });
+    const first = (chkHof.stderr || '').split('\n').find((l) => l.includes('M3002')) ?? '';
+    check('v133.7:【A5′ 不可达钉死】a5_hof_callback_await —— `v.map((x) => await tick(x))` 在 **check 期**即拒:exit 1、首条 M3002 消息逐字含「map 需要 (T) -> U 函数,实际 (i64) -> i64 with host, async」。本语料的价值 = 把"lambda 不能当带效果的 HOF 回调"钉成**语言面事实**:若哪天悄悄放开,HOF 回调内挂起就成了新能力,本文件的 check 会变绿 —— 那正是能力扩张的信号',
+      chkHof.code === 1 && first.includes('map 需要 (T) -> U 函数,实际 (i64) -> i64 with host, async')
+      && !(chkHof.stdout || '').includes('ok'),
+      'exit=' + chkHof.code + ' first=' + JSON.stringify(first.slice(0, 160)));
+  }
+
+  // ---- v133.8 S1 挂起对象逐字同构 + 零重放 + R2/R5 的驱动侧失败面(进程内)----
+  {
+    const { Interp, Panic } = await import('../src/interp.js');
+    const { VMInterp } = await import('../src/vm.js');
+    const { Checker } = await import('../src/checker.js');
+    const chkA4 = new Checker(genProg('a4_await_macrotask')).run();
+    const mkManual = () => {
+      const st = { calls: [], resolves: [] };
+      const ports = {
+        later: (a) => { st.calls.push(a.slice()); return new Promise((r) => { st.resolves.push(r); }); },
+      };
+      return { st, ports };
+    };
+    const mT = mkManual();
+    const mV = mkManual();
+    const itT = new Interp(chkA4, { capture: true, maxMs: Infinity, maxSteps: Infinity, hostPorts: mT.ports });
+    const itV = new VMInterp(chkA4, { capture: true, noWasm: true, maxMs: Infinity, maxSteps: Infinity, hostPorts: mV.ports });
+    const pT = itT.runMain([]);
+    const pV = itV.runMain([]);
+    const shapeOf = (r) => r?.reason ? JSON.stringify({
+      kind: r.reason.kind, fn: r.reason.fn, reqId: r.reason.reqId, args: r.reason.args,
+      span: r.reason.span && { line: r.reason.span.line, col: r.reason.span.col },
+      stack: (r.reason.stack ?? []).map((f) => f.name),
+    }) : null;
+    const sT = shapeOf(pT); const sV = shapeOf(pV);
+    // R5:reqId 不匹配 → M4001(不降级成"注入最近一个值")
+    let mismatch = null;
+    try { itT.resumeWith(5, 9999); } catch (e) { mismatch = e; }
+    // 正常注入(twice? 每腿各一次)→ 完成
+    mT.st.resolves[0](5);
+    const fT = itT.resumeWith(5, pT.reason.reqId);
+    // R2:完成后再 resume → M4001(复用已结束的生成器 = 静默 undefined 当值)
+    let reuse = null;
+    try { itT.resumeWith(5, 1); } catch (e) { reuse = e; }
+    mV.st.resolves[0](5);
+    const fV = itV.resumeWith(5, pV.reason.reqId);
+    check('v133.8:【S1 逐字同构 + R2/R5 + 零重放】a4_await_macrotask(进程内,手动 resolve)—— ① 两腿 `pauseReason` 的 {kind, fn, reqId, args, span(line:col), stack(帧名)} **JSON 逐字相同**;② 宿主端口**恰被调用 1 次**、注入后两腿 exitCode 0 且输出 "5\\n";③ `resumeWith` 传错 reqId → **M4001**(不是静默注入);④ 完成后再次 `resumeWith` → **M4001**(R2:生成器已置 null)',
+      !!sT && sT === sV
+      && mT.st.calls.length === 1 && mV.st.calls.length === 1
+      && fT && fT.exitCode === 0 && itT.flushCaptured() === '5\n'
+      && fV && fV.exitCode === 0 && itV.flushCaptured() === '5\n'
+      && mismatch instanceof Panic && mismatch.code === 'M4001'
+      && reuse instanceof Panic && reuse.code === 'M4001',
+      'shapeT=' + sT + ' shapeV=' + sV + ' callsT=' + mT.st.calls.length + ' callsV=' + mV.st.calls.length
+      + ' mismatch=' + (mismatch?.code ?? 'none') + ' reuse=' + (reuse?.code ?? 'none'));
+  }
+
+  // ---- v133.9 A6 对照:同步端口 → runMain 一次都不 paused ----
+  {
+    const { Interp } = await import('../src/interp.js');
+    const { Checker } = await import('../src/checker.js');
+    const chkC = new Checker(genProg('ctrl_sync_port_golden')).run();
+    let pauses = 0, calls = 0;
+    const itC = new Interp(chkC, {
+      capture: true, maxMs: Infinity, maxSteps: Infinity,
+      hostPorts: { now: (a) => { calls++; return a[0] * 10; } },
+    });
+    const rc = itC.runMain([]);
+    if (rc && rc.paused) pauses++;
+    check('v133.9:【A6 同步端口对照】同一程序换成**同步就绪**端口:`runMain` **一次都不 paused**、端口被调用 2 次(两次 clamp_positive)、exit 0、输出 "neg\\n30\\n"。这条防"把同步端口也当挂起点"的假挂起(那会让不挂起路径出现可见变化)',
+      pauses === 0 && calls === 2 && rc && rc.exitCode === 0 && itC.flushCaptured() === 'neg\n30\n',
+      'pauses=' + pauses + ' calls=' + calls + ' exit=' + (rc?.exitCode ?? 'n/a') + ' out=' + JSON.stringify(itC.flushCaptured()));
+  }
+
+  // ---- v133.10 §7.1 细节 1:driveTreeGen 抛 M4024 前**先 gen.return()** ----
+  // 直接白盒:构造一个带 finally 的生成器,模拟"被驱动的树链在挂起时被拒" —— 若实现漏了
+  // gen.return(),finally 不会跑,长命实例会残留 dispatchDepth > 0 → 之后**每次**挂起都假 M4024。
+  {
+    const { driveTreeGen, Panic } = await import('../src/interp.js');
+    let cleaned = false;
+    const fakeInterp = { hostPendings: new Map() };
+    const gen = (function* () {
+      try {
+        yield { kind: 'host-await', fn: 'tick', reqId: 7, args: [], span: { line: 1, col: 1 }, stack: [] };
+      } finally { cleaned = true; }
+    })();
+    let thrown = null;
+    try { driveTreeGen(fakeInterp, gen); } catch (e) { thrown = e; }
+    check('v133.10:【ADR-033 §7.1 细节 1】`driveTreeGen` 抛 M4024 前必须**先 `gen.return()`** —— 白盒:让被驱动的生成器在 yield 处挂起并带 `finally`;`driveTreeGen` 必须以 M4024 拒绝(exit-语义)且 **finally 已执行**(cleaned=true)。漏了 gen.return() ⇒ 悬挂的 finally(尤其 `dispatchDepth--`)永不执行 ⇒ 长命实例(ming test 子实例 / eval 内层)残留 dispatchDepth > 0,之后每次挂起都假 M4024',
+      thrown instanceof Panic && thrown.code === 'M4024' && thrown.message === A5_MSG && cleaned === true,
+      'code=' + (thrown?.code ?? 'n/a') + ' cleaned=' + cleaned);
+  }
+
+  // ---- v133.11 A11 边界适配器穷举锁(ADR-033 §12 A11 / §7.1,落点①–⑥)**扫全仓库 + 锚定**----
+  // 「字节码/普通函数面 → 树生成器」的每一个调用点都必须被**左侧紧邻**的适配前缀包住:
+  //   · `driveTreeGen(`   = 消费面要**值**(驱动到完成;挂起 = M4024)
+  //   · `genOfValue(`     = 生产面把**值**包成一次性生成器(树链 `yield*` 用)
+  //   · `yield*`          = 树链内部
+  //   · `super.`          = VMInterp 的**覆写委派**(合法:上游是树链,交回生成器)
+  // ⚠ v1.26.2(独立审查 MINOR-5):判据从「整行含关键词」改为**锚定调用表达式左侧**的前缀 ——
+  // 行尾注释里写一句 `// super.` 不再能放行一个裸调用(见 v133.11b/c 的变异)。
+  // 扫描面 = `src/**` + `bin/**` 里除 `interp.js` 之外的全部 `.js`;**例外名单显式为空**。
+  const A11_NAMES = 'evalExpr|execBlock|execStmt|evalCall|evalField|evalStructLit|callUser|callClosure|callLocalFn|callMethod|vecMethodImpl|assignTo|checkEnsures|callHostPortTree';
+  const A11_CALL = new RegExp('(\\bthis\\.|\\.)(' + A11_NAMES + ')\\(', 'g');
+  // 左侧前缀(到调用点为止)必须**以**适配器结尾 —— 四处锚,不许行内任意位置命中。
+  const A11_ANCHORS = [
+    /driveTreeGen\([^;{}()]*,\s*$/,                                   // driveTreeGen(<interp>, this.<call>)
+    /driveTreeGen\([^;{}()]*,\s*[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/,   // driveTreeGen(<interp>, <recv>.<call>)
+    /genOfValue\(\(\s*\)\s*=>\s*$/,            // genOfValue(() => <call>)
+    /yield\s*\*\s*$/,                          // yield* <call>
+    /super$/,                                  // super.<call>
+  ];
+  const scanA11 = (rootDir) => {
+    const hits = []; const bare = [];
+    for (const dir of ['src', 'bin']) {
+      const abs = path.join(rootDir, dir);
+      if (!fs.existsSync(abs)) continue;
+      for (const f of fs.readdirSync(abs)) {
+        if (!f.endsWith('.js')) continue;
+        const rel = dir + '/' + f;
+        if (rel === 'src/interp.js') continue;   // 生成器本体:调用点全在生成器体内
+        fs.readFileSync(path.join(abs, f), 'utf8').split('\n').forEach((l, i) => {
+          const code = l.replace(/^\s+/, '');
+          if (code.startsWith('//') || code.startsWith('*')) return;   // 整行注释不算调用点
+          A11_CALL.lastIndex = 0;
+          let m;
+          while ((m = A11_CALL.exec(l)) !== null) {
+            // 调用表达式左侧前缀(去掉代码前的整行注释后仍按原列定位 —— 行内 `//` 之后不算代码)
+            const slash = l.indexOf('//');
+            if (slash >= 0 && m.index > slash) break;      // 行尾注释里的方法名不产生调用
+            const prefix = l.slice(0, m.index);
+            hits.push(rel);
+            if (!A11_ANCHORS.some((re) => re.test(prefix))) {
+              bare.push(rel + ':' + (i + 1) + ': ' + l.trim().slice(0, 100));
+            }
+          }
+        });
+      }
+    }
+    const per = hits.reduce((mm, f) => ({ ...mm, [f]: (mm[f] ?? 0) + 1 }), {});
+    return { hits, bare, per };
+  };
+  {
+    const sc = scanA11(ROOT);
+    check('v133.11:【A11 边界适配器穷举锁 · 全仓库 + 锚定】`src/**` + `bin/**`(除 `interp.js`)里每一个 `this.<生成器方法>(` / `.<生成器方法>(` 调用点,其**左侧紧邻前缀**必须以 `driveTreeGen(` / `genOfValue(() =>` / `yield*` / `super` 结尾(**行尾注释里的关键词不算**);例外名单显式为空。当前应恰好 **8** 处:vm.js 6(2 处 `driveTreeGen` + 4 处 `super.callUser/callClosure` 委派)· compiler.js 1(编译期常量求值)· repl.js 1(REPL 求值行),裸调用 **0**',
+      sc.bare.length === 0
+      && sc.hits.length === 8
+      && (sc.per['src/vm.js'] ?? 0) === 6
+      && (sc.per['src/compiler.js'] ?? 0) === 1
+      && (sc.per['src/repl.js'] ?? 0) === 1,
+      'bare=' + JSON.stringify(sc.bare) + ' per=' + JSON.stringify(sc.per));
+  }
+  // ---- v133.11b/c 证伪:裸调用必红;裸调用 + 行尾 `// super.` 注释**也**必红 ----
+  {
+    const mkMutA11 = (label, mutate) => {
+      const dir = path.join(TMP, 'v133_a11_' + label);
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.cpSync(path.join(ROOT, 'src'), path.join(dir, 'src'), { recursive: true });
+      fs.cpSync(path.join(ROOT, 'bin'), path.join(dir, 'bin'), { recursive: true });
+      const vmPath = path.join(dir, 'src', 'vm.js');
+      const before = fs.readFileSync(vmPath, 'utf8');
+      const after = mutate(before);
+      if (after === before) throw new Error('变异未生效(锚点未命中)');
+      fs.writeFileSync(vmPath, after, 'utf8');
+      const sc = scanA11(dir);
+      fs.rmSync(dir, { recursive: true, force: true });
+      return sc;
+    };
+    let mT1 = null, mCmt = null;
+    try {
+      mT1 = mkMutA11('t1', (s) => s.replace(
+        'stack.push(driveTreeGen(this, this.callMethod(recv, name, args, null, { span: this.spanOf(frame, ins) }, null)));',
+        'stack.push(this.callMethod(recv, name, args, null, { span: this.spanOf(frame, ins) }, null));'));
+    } catch (e) { mT1 = { bare: [String(e)] }; }
+    try {
+      mCmt = mkMutA11('cmt', (s) => s.replace(
+        'stack.push(driveTreeGen(this, this.callMethod(recv, name, args, null, { span: this.spanOf(frame, ins) }, null)));',
+        'stack.push(this.callMethod(recv, name, args, null, { span: this.spanOf(frame, ins) }, null)); // super.'));
+    } catch (e) { mCmt = { bare: [String(e)] }; }
+    check('v133.11b:【证伪 · 裸调用】把 `OP.CALLMETHOD` 的 `driveTreeGen(this, …)` 拆掉(T1 变异)→ 扫描必须报**裸调用**(bare ≥ 1)。这条防"适配器被顺手删掉"',
+      !!mT1 && Array.isArray(mT1.bare) && mT1.bare.length >= 1,
+      'bare=' + JSON.stringify(mT1?.bare ?? null));
+    check('v133.11c:【证伪 · 行尾注释不得放行】同一处裸调用,但行尾加 `// super.` 注释 → 扫描**仍须**报裸调用(锚定判据只看调用表达式左侧前缀,不看整行)。这条正是 MINOR-5 的验收:旧的整行正则会被这行注释骗过',
+      !!mCmt && Array.isArray(mCmt.bare) && mCmt.bare.length >= 1,
+      'bare=' + JSON.stringify(mCmt?.bare ?? null));
+  }
+  // ---- v133.12 §7.1 细节 2/3 的静态锁 ----
+  {
+    const interpSrc = fs.readFileSync(path.join(ROOT, 'src', 'interp.js'), 'utf8');
+    const vmSrc2 = fs.readFileSync(path.join(ROOT, 'src', 'vm.js'), 'utf8');
+    const litCount = (vmSrc2.match(/宿主挂起发生在嵌套 driver 内/g) || []).length;
+    const incCount = (interpSrc.match(/this\.dispatchDepth\+\+/g) || []).length;
+    const decCount = (interpSrc.match(/this\.dispatchDepth--/g) || []).length;
+    const msgExport = /export const M4024_MSG\s*=/.test(interpSrc);
+    check('v133.12:【ADR-033 §7.1 细节 2/3 静态锁】① M4024 消息**单一来源**:`interp.js` 导出 `M4024_MSG`,而 `vm.js` 里该字面量出现 **0** 次(改引常量;三处各写一份 = 措辞漂移);② 守卫**唯一位**:`this.dispatchDepth++` 恰 **1** 处、`this.dispatchDepth--` 恰 **1** 处(都在 `callMethod`)—— 多一处守卫只增加漏加风险,不增加覆盖面(审查 MAJOR-1);③ 判定在**宿主调用之后**:`callHostPortTree` 里 `hostReservePending(` 必须出现在 `dispatchDepth > 0` 之前(保 MING_GEN_HOST_COUNT 与 VM 一致)',
+      litCount === 0 && incCount === 1 && decCount === 1 && msgExport
+      && (() => {
+        const i = interpSrc.indexOf('*callHostPortTree(');
+        const j = interpSrc.indexOf('hostReservePending(name, args, r, hostSpan', i);
+        const k = interpSrc.indexOf('this.dispatchDepth > 0', i);
+        return i >= 0 && j > i && k > j;
+      })(),
+      'vmLiteral=' + litCount + ' inc=' + incCount + ' dec=' + decCount + ' msgExport=' + msgExport);
+  }
+  // ---- v133.13 `sort_by` 改写的**元素序等价**(ADR-033 §6 的 3 处 HOF 回调之一)----
+  // 改写 = 稳定自底向上归并(`yield*` 写不进 `Array#sort` 的比较器)。可观察面必须等价:
+  // 元素**序**与 `Array#sort` 的**稳定**结果逐元素相同(相等键保持原相对序)。
+  // 比较**次数/次序**与 TimSort 不同 —— 只有带副作用或非一致性的比较器才可能观察到,已登记。
+  {
+    const pSort = path.join(TMP, 'v133_sort_by.ming');
+    const KEYS = [3, 1, 2, 3, 1, 2, 3, 1, 2, 3, 1, 2];   // 12 元素 + 重复键(3 组各 4 个)
+    fs.writeFileSync(pSort, [
+      'struct P { k: i64, v: i64 }',
+      '',
+      'fn main() -> i64 with io {',
+      '    let mut xs: Vec[P] = [];',
+      '    let ks = [' + KEYS.map((k) => String(k)).join(', ') + '];',
+      '    let mut i = 0;',
+      '    for k in ks {',
+      '        xs.push(P { k: k, v: i });',
+      '        i += 1;',
+      '    }',
+      '    xs.sort_by((a: P, b: P) => a.k - b.k);',
+      '    let mut s = "";',
+      '    for p in xs {',
+      '        s += str(p.v) + ",";',
+      '    }',
+      '    print(s);',
+      '    return 0;',
+      '}',
+      '',
+    ].join('\n'), 'utf8');
+    const runSort = (leg) => {
+      const args = ['run', pSort];
+      if (leg === 'tree') args.push('--tree');
+      return runMing(args, { timeout: 120000 });
+    };
+    const expect = KEYS.map((k, i) => ({ k, v: i })).sort((a, b) => a.k - b.k).map((x) => x.v + ',').join('') + '\n';
+    const st = runSort('tree'); const sv = runSort('vm');
+    check('v133.13:【A6 等价 · `sort_by` 稳定归并】12 个元素、键 `[3,1,2,3,1,2,3,1,2,3,1,2]`(3 组重复键,用 `v` 记录原始下标)—— 两腿输出必须**逐元素**等于 `Array#sort` 的**稳定**结果 `' + expect.trim() + '`(相等键保持原相对序),且两腿逐字相同、exit 0。改写把比较器回调换成显式归并(`yield*` 写不进 `Array#sort`);本条锁"元素序不变"(比较次数/次序与 TimSort 不同,已登记为非可观察面)',
+      st.code === 0 && st.stdout === expect && sv.code === 0 && sv.stdout === expect && st.stdout === sv.stdout,
+      'tree=' + st.code + '/' + JSON.stringify(st.stdout) + ' vm=' + sv.code + '/' + JSON.stringify(sv.stdout)
+      + ' expect=' + JSON.stringify(expect));
+  }
+  // ---- v133.14 M4020(挂起次数上限)—— 两腿同码同文(独立审查 MAJOR-1)----
+  // tree 从"第一个 thenable 就 M4021"变成"能真挂起"之后,**活锁护栏**必须与 VM 同口径:
+  // 否则「宿主每次都 resolve、但程序无限 await」在 tree 上会静默跑到 --max-ms(挂起期不推进
+  // ⇒ 实际不返回),而 VM 在 100000 次时具名失败 —— 那是放宽,不是改进。
+  {
+    const { Interp: InterpM4020, Panic: PanicM4020 } = await import('../src/interp.js');
+    const { VMInterp: VMInterpM4020 } = await import('../src/vm.js');
+    const { Checker: CheckerM4020 } = await import('../src/checker.js');
+    const prog4020 = path.join(TMP, 'v133_m4020.ming');
+    fs.writeFileSync(prog4020, [
+      'host fn later(n: i64) -> i64;',
+      '',
+      'async fn main() -> i64 with io, async, host {',
+      '    let a = await later(1);',
+      '    let b = await later(2);',
+      '    let c = await later(3);',
+      '    print(str(a + b + c));',
+      '    return 0;',
+      '}',
+      '',
+    ].join('\n'), 'utf8');
+    const chk4020 = new CheckerM4020(prog4020).run();
+    const mkPorts4020 = () => {
+      const st = { pending: [], calls: 0 };
+      const ports = { later: () => { st.calls++; return new Promise((r) => { st.pending.push(r); }); } };
+      return { st, ports };
+    };
+    const drive4020 = (it, st) => {
+      let r = it.runMain([]); const trace = [];
+      try {
+        while (r && r.paused) {
+          trace.push(r.reason.reqId);
+          const res = st.pending.shift();
+          if (res) res(42);
+          r = it.resumeWith(42, r.reason.reqId);
+        }
+        return { ok: true, r, trace };
+      } catch (e) { return { ok: false, err: e, trace }; }
+    };
+    const mk = (Cls) => {
+      const { st, ports } = mkPorts4020();
+      const it = new Cls(chk4020, {
+        capture: true, maxMs: Infinity, maxSteps: Infinity, noWasm: true,
+        hostPorts: ports, maxHostSuspends: 2,      // 注入小上限(测试面,非用户旗标)
+      });
+      return drive4020(it, st);
+    };
+    const rT = mk(InterpM4020);
+    const rV = mk(VMInterpM4020);
+    check('v133.14:【MAJOR-1 · M4020 两腿同码同文】注入 `maxHostSuspends: 2`,程序连发 **3** 次 `await`(端口每次都 resolve):两腿都在**第 3 次挂起**处具名失败 —— `M4020[host-suspend-limit]`、消息逐字 `挂起次数超过上限(>2):宿主端口未解析 future;请检查宿主实现是否总会 resolve`、前两次挂起**正常恢复**(trace 长度 = 2)。tree 侧这是**新增**护栏:没有它 = 活锁在 tree 上静默跑到超时(fail-open)',
+      rT.ok === false && rT.err instanceof PanicM4020 && rT.err.code === 'M4020'
+      && rV.ok === false && rV.err instanceof PanicM4020 && rV.err.code === 'M4020'
+      && rT.err.message === rV.err.message
+      && rT.err.message === '挂起次数超过上限(>2):宿主端口未解析 future;请检查宿主实现是否总会 resolve'
+      && rT.trace.length === 2 && rV.trace.length === 2,
+      'tree=' + (rT.ok ? 'ok' : rT.err.code + ':' + JSON.stringify(rT.err.message)) + ' trace=' + JSON.stringify(rT.trace)
+      + ' | vm=' + (rV.ok ? 'ok' : rV.err.code + ':' + JSON.stringify(rV.err.message)) + ' trace=' + JSON.stringify(rV.trace));
+    // ---- v133.15 证伪:删掉 tree 的 M4020 判定 → tree 变绿,VM 仍红 ----
+    let mut4020 = null;
+    try {
+      const { pathToFileURL } = await import('node:url');
+      const dir = path.join(TMP, 'v133_mut4020');
+      fs.rmSync(dir, { recursive: true, force: true });
+      fs.cpSync(path.join(ROOT, 'src'), path.join(dir, 'src'), { recursive: true });
+      const ip = path.join(dir, 'src', 'interp.js');
+      const before = fs.readFileSync(ip, 'utf8');
+      const after = before.replace(
+        '        if (++this.hostSuspendCount > this.maxHostSuspends) {\n'
+        + '          this.hostPendings.delete(av.reqId);\n'
+        + "          throw new Panic('M4020', M4020_MSG(this.maxHostSuspends), av.span ?? awSpan);\n"
+        + '        }',
+        '        /* 变异:删除 M4020 判定(活锁护栏) */');
+      if (after === before) throw new Error('变异未生效(锚点未命中)');
+      fs.writeFileSync(ip, after, 'utf8');
+      const u = pathToFileURL(dir).href;
+      const { Interp: InterpMut } = await import(u + '/src/interp.js');
+      const { VMInterp: VMInterpMut } = await import(u + '/src/vm.js');
+      const { Checker: CheckerMut } = await import(u + '/src/checker.js');
+      const chkMut = new CheckerMut(prog4020).run();
+      const mkMut = (Cls) => {
+        const { st, ports } = mkPorts4020();
+        const it = new Cls(chkMut, {
+          capture: true, maxMs: Infinity, maxSteps: Infinity, noWasm: true,
+          hostPorts: ports, maxHostSuspends: 2,
+        });
+        return drive4020(it, st);
+      };
+      const t = mkMut(InterpMut); const v = mkMut(VMInterpMut);
+      mut4020 = { t, v };
+      fs.rmSync(dir, { recursive: true, force: true });
+    } catch (e) { mut4020 = { err: String(e) }; }
+    check('v133.15:【证伪】删掉 tree 的 M4020 判定 → 该腿必绿(VM 仍红)—— TMP 副本里删掉 `Await` 挂起点的 `++hostSuspendCount > maxHostSuspends` 判定:同一程序同一注入上限下,变异后的 tree **跑完 exit 0**(3 次挂起全部成功 = 活锁无护栏),而同一副本的 VM **仍 M4020**(它的计数在 vm.js 的 OP.AWAIT,不随本变异改变)。这条证明 v133.14 的绿是承重的',
+      !!mut4020 && !!mut4020.t && !!mut4020.v
+      && mut4020.t.ok === true
+      && mut4020.v.ok === false && mut4020.v.err && mut4020.v.err.code === 'M4020',
+      mut4020 && mut4020.err ? 'mutErr=' + mut4020.err
+        : ('treeMut=' + (mut4020?.t?.ok ? 'ok(无护栏)' : 'unexpected') + ' vmMut=' + (mut4020?.v?.ok ? 'ok' : mut4020?.v?.err?.code)));
   }
 }
 

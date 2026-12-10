@@ -1562,6 +1562,7 @@ main 返回后:hostPendings 非空 → M4026(取第一个未 settled 的端口�
 | **S4** | **禁区口径不变**:`M4024` 同码同文同位置;**`dispatchDepth > 0`** → 拒绝(边界 = 方法派发 B-a + HOF 回调 B-b,**不是所有闭包**) | 差分是语义合同,单方面更宽 = 该区不可测 | 删 `dispatchDepth` → 变红(ADR §5.1 有实测映射) |
 | **S5** | 14 处回调**分两类**:11 处参数求值(改写循环,**非禁区**)/ **4 处**真 HOF 回调(`sort_by/map/filter/fold`;实测是 4 不是 3,改写循环但**不单独加守卫**——由 B-a 覆盖)。守卫**只有 `callMethod` 一处** | 参数求值也算禁区会让 `f(g(), h())`、`await_chain_three_deep` 假 M4024(**实测确认**) | 清单 `site` 恰好 14 处翻转;3 处带 `guard`;A5/A5′ |
 | **S6** | `VMInterp` 四个覆写**保持驱动器形状**;tree 腿委派挂起 → `M4024` | 一个方法不能既是生成器又普通;该三处本就是 ADR-028 §3.3 禁区 | 白盒:A9 |
+| **S6b** | **边界适配器**:`genOfValue(thunk)`(值→生成器)+ `driveTreeGen(interp,gen)`(生成器→值,挂起即 `M4024` 且先 `gen.return()` 清理);落点**穷举 6 处、跨 3 文件**(`vm.js` 的 `OP.CALLMETHOD`/`callValue·fnref`/`VMInterp.callUser`/`VMInterp.callClosure` + **`compiler.js` 编译期常量求值** + **`repl.js` 的 REPL 求值**) | 字节码**直接**调 `callMethod`/`callUser` 并期望值(实测 `stack.push(generator)`);反向树链 `yield*` 拿到值 → `TypeError` | A11 穷举锁 + A9 |
 | **S7** | **`M4021` 退役**(码号保留不复用) | tree 能让出 → 该码语义消失 | `grep` 零发射 + `--tree --host` 真挂起 |
 | **S8** | 面 2 **单臂 → 双臂**:旧「0 generator」断言**搬迁**为历史臂;新增**值消费点**断言 | 值位置出现 generator 是唯一的静默失败形态 | A3(4 类消费点正/负例) |
 
@@ -1574,7 +1575,7 @@ main 返回后:hostPendings 非空 → M4026(取第一个未 settled 的端口�
 | 应翻 `yieldStar: true` 的键 | **97** | = 98 − `runMain｜callUser｜1`(它在驱动器里 pump,**不** `yield*`) |
 | 保持 `yieldStar: false` 的键 | **1** | `runMain｜callUser｜1` |
 | `site` 由 `callback` 翻 `direct` | **14** | 11 处参数求值 + 3 处 HOF |
-| 叶子方法 | **65** | **不得**出现 `yield*`;不得声明成生成器 |
+| 叶子方法 | **71** | **不得**出现 `yield*`;不得声明成生成器。基线:v1.24.0 = 65 → v1.25.1 下沉 = **69** → 本步 +`resumeWith`/`raiseHostReject` = **71** |
 | 既有产出型生成器 | **1** | `iterate`(不是续延型,判据已分开) |
 
 > 这张表就是 v1.26.0 的 diff 驱动源。`--check` 会逐键报「声明 vs 源码」不符,**漏一个就红并点名行号**。
@@ -1630,9 +1631,9 @@ HOF 回调内挂起(能力扩张,独立 ADR)· `select`/`join`/`race` · 改 VM 
 | ADR-033 决策落盘(S1–S8) | ✅ v1.25.0 |
 | 清单 schema 精化(`interpDrivers` / `vmOverrideDrivers` / `roles`) | ✅ v1.25.0 |
 | 判据被清单自查纠错(15/98 → 14/97)+ §16 记录 | ✅ v1.25.0 |
-| 实现(14 方法 + 97 键 + 14 回调 + 驱动器) | ⬜ **v1.26.0** |
-| 判据换臂(A1–A3)+ 面 3 | ⬜ v1.26.0 |
-| `M4021` 退役(A4) | ⬜ v1.26.0 |
+| 实现(14 方法 + 97 键 + 14 回调 + 驱动器) | ✅ **v1.26.0 已交付**(+ `vm.js` 4 / `compiler.js` 1 / `repl.js` 1 边界适配) |
+| 判据换臂(A1–A3)+ 面 3 | ✅ v1.26.0(§132 双臂 + §133 面 3) |
+| `M4021` 退役(A4) | ✅ v1.26.0(零发射 + 码号保留) |
 
 ## 22. 第二步执行计划:两阶段(下沉 → 原子生成器化)+ 分派记录
 
@@ -1689,7 +1690,7 @@ ADR-033 §3 定了「归一化留引擎侧」,但**没有**定「拒绝路径」
 
 ### 22.4 阶段二:原子生成器化(不可分割,§21.4)
 
-一次 diff 内完成:14 方法签名 + 97 `yield*` + 14 回调改循环 + `runMain` 改驱动器 + tree `resumeWith`/`raiseHostReject`
+一次 diff 内完成:14 方法签名 + 97 `yield*` + 14 回调改循环 + `runMain` 改驱动器 + tree `resumeWith`/`raiseHostReject` + **`vm.js` 4 处边界适配(S6b,ADR §7.1)**
 (S2b)+ **`dispatchDepth` 守卫(唯一守卫位 = `callMethod`)** + `M4021` 退役 + 清单翻转 + §133。
 
 **顺序纪律**:每改一个方法签名立刻 `node tests/tree_gen_skeleton.mjs --check`(静态比对不需要代码可运行);
@@ -1714,10 +1715,10 @@ ADR-033 §3 定了「归一化留引擎侧」,但**没有**定「拒绝路径」
 | 阶段 | 状态 |
 |---|---|
 | ADR-033 + §21 合同 | ✅ v1.25.0 |
-| S2b 裁决(`gen.throw` 注入) | ✅ 本版落盘 |
+| S2b 裁决(`gen.throw` 注入) | ✅ 已落盘;**v1.26.0 实施期发现更优解**(挂起点在 `Await`,`raiseHostReject` 用 `gen.throw`,自然满足) |
 | 阶段一(W1-A 宿主核心下沉) | ✅ 已交付(审查 REQUEST_CHANGES → 修复轮已落实) |
 | 阶段一语料(W1-B) | ✅ 已交付(15 文件;实测见 §22.7) |
-| 阶段二(原子生成器化) | ⬜ **波次 2**;合同已按两轮审查校准(§22.8) |
+| 阶段二(原子生成器化) | ✅ **已交付 v1.26.0**(审查 REQUEST_CHANGES → M4020/5 MINOR 全部落实) |
 ### 22.7 W1-B 语料的实测发现(两条**推翻原稿**的事实,已回填 ADR)
 
 〔实测 2026-12-10,15 个文件落 `tests/fixtures/gen/`〕
@@ -1782,5 +1783,69 @@ ADR-033 §3 定了「归一化留引擎侧」,但**没有**定「拒绝路径」
 | 1 | tree 的 `callHostPortTree` ⑤⑥ 归一与基类 `hostReadyValue` **不等价**(tree 做 64 位宽度校验,VM 注入路径不做) | 统一会**改变语义**(某类端口返回会从 Ok 变 `M4002` 或反之)。属既有分歧,需独立 ADR 裁决"哪边对" |
 | 2 | `M4022` 的四条文本仍在 `interp.js` 分散(`throw` / 读 `.then` / 协议不符 / 越界) | 只有 `throw` 一条与 `hostRejectMessage` 逐字相同(已收编);其余**文本本来就不同**,合并会改消息 |
 | 3 | `hostPorts` 默认值仍两处(`interp.js` 与 `vm.js`,都是 `?? null`) | 值相同、无分歧;合并只是整洁,不带来安全 |
-| 4 | `hostReqSeq` 仍 VM 专属(未下沉基类) | tree 侧领号在下一步才需要;现在下沉会扩大改动面 |
+| 4 | ~~`hostReqSeq` 仍 VM 专属~~ **已下沉基类**(v1.26.0:实测 `tree:true` 时原为 `undefined`,`++undefined = NaN` —— 生成器化后立刻是 NaN `reqId`,故必须下沉) | 已在波次 2 修掉,不再是已知项 |
 | 5 | A9 的"CLI 触达性" | 已按审查修正:方法体委派 CLI 可达,另三源(`eval`/wasm/`sync`)才是白盒 |
+
+### 22.10 实施期第一发现:§7 的空白(已裁决 O1,ADR §7.1)
+
+**`gen-impl` 的第一件事就撞上了合同空白,并且它拒绝自己签一个字 —— 这是对的。**
+
+**发现(架构师已复核源码)**:VM 字节码会**直接**调用即将生成器化的方法,期望**值**:
+
+| 位置 | 代码 | 生成器化后 |
+|---|---|---|
+| `execLoopCore` · `OP.CALLMETHOD` | `stack.push(this.callMethod(...))` | 操作数栈被 push 一个 generator |
+| `callValue` · `fnref` 防御支 | `return this.callUser(...)` | 返回值变成 generator |
+
+反向同样炸:树生成器链 `yield* this.callClosure(...)`,而 `VMInterp.callClosure` 返回**值** ⇒
+`TypeError: object is not iterable`(实测)。且 VM 腿上 `v.map`/`v.len`/`impl` 方法体**确实**进入基类
+`callMethod`/`callUser`(实测 `tree entries hit: [...]`)。
+
+**裁决 O1(已写入 ADR §7.1 S6b)**:在两种形状相遇的边界放两个**模块级**适配器
+(`genOfValue` / `driveTreeGen`),落点**穷举 6 处、跨 3 文件**(`vm.js` 4 + `compiler.js` 1 + `repl.js` 1)。
+
+**三条实施期必须遵守的细节**(写进 ADR §7.1,否则静默故障):
+
+1. `driveTreeGen` 抛 `M4024` 前**先 `gen.return()`** —— 否则悬挂的 `finally`(尤其 `dispatchDepth--`)
+   永不执行,`ming test` 的子实例/`eval` 内层会残留 `dispatchDepth > 0`,之后**每次**挂起都假 M4024。
+2. `M4024_MSG` 单一来源(`interp.js` 导出,三处引)。
+3. `M4024` 判定在**宿主调用之后**(先派发 → reserve → 判 → `delete` 再抛),保 `MING_GEN_HOST_COUNT` 与 VM 一致。
+
+**被否决的两条路(记录在案)**:
+
+| 备选 | 否决理由 |
+|---|---|
+| 14 个方法做成 `*#私有生成器` + 公开普通驱动器 | `declaredGenerators` 14≠15;`this.#callUser(` 不被扫描 → 清单键**消失** → 98/97 全崩 |
+| 让 VM 腿不再进树代码(impl 方法体编进字节码) | 独立 ADR + 独立版本;§5.1/§7 不允许顺手做 |
+
+**顺带查出的潜伏项(已确认)**:`tree:true` 时 `hostReqSeq = undefined`(vm.js 构造器 `tree` 早退),
+`++undefined = NaN` —— 今天 tree 不挂起所以从未暴露,生成器化后立刻是 NaN `reqId`。
+**必须**在基类构造器初始化(与 §22.3 P1-2 同批)。
+
+**数字口径更新**:`resumeWith`/`raiseHostReject` 必须挂在 `class Interp`(`bin/ming.js` 的 `--tree` 是 `new Interp`)
+⇒ `leaves 69 → 71`;§132 v132.1 的目标数字 = **71 / 97 / 1 / 15 / 0**。
+
+### 22.11 波次 2 结果:tree 真挂起已交付(v1.26.0)
+
+| 项 | 结果 |
+|---|---|
+| 14 方法 → `function*` | ✅ |
+| 97 个 `yield*` | ✅ 清单 `yieldStar 97 / false 1`(唯一 false = `runMain｜callUser｜1`) |
+| 14 处回调 → 显式 `for` | ✅ `callback 剩余 0` |
+| `runMain` 驱动器 | ✅ `#pump` 私有;主求值体生成器 = 它里面那一个 `callUser`(R1 形状不变) |
+| 挂起形状 | ✅ **ADR-032 模型**(调用处建句柄 / `Await` 挂起),非原指令的"调用处挂起" |
+| 边界适配器 | ✅ **6 处 / 3 文件**(vm 4 + compiler 1 + repl 1) |
+| `M4021` 退役 | ✅ 零发射;码号保留不复用 |
+| `M4020` 补 tree 腿 | ✅ 审查 MAJOR-1(fail-open)修掉 |
+| §133 | ✅ **29 条** |
+| 全量 | ✅ **2224 / 0** |
+
+**实施期的三条方法论收获(值得留在纸上)**:
+
+1. **架构师的"穷举"不可信**:§7.1 我写「4 处」,实施者撞出 ⑤(`compiler.js`),我复扫又找出 ⑥(`repl.js`)。
+   结论已写进 ADR §7.1:**A11 的锁必须扫全仓库**,不能只锁我以为的那一个文件。
+2. **我自己 spec 写错过一次**:我要求挂起点放在 `callHostPortTree`,导致 tree 里「未消费 future」**结构性不可达**、
+   永不 settle 的端口会**挂死**。实施者如实报告,我按 ADR-032 模型纠正 —— 这是"agent 拒绝顺从"救回来的。
+3. **机械改动必须机器验证**:实施者用脚本插 97 个 `yield*`,行号基准搞错(0 基 vs 1 基),96 个全部错位一行,
+   产生**语法合法但语义错**的形态(`returnyield* this.evalField(…)` 静默丢一层求值)。靠 `node --check` +
+   清单「调用点 99 / 回调 1」发现并恢复。**教训:大规模机械插入必须有"插入点前置断言"**,不能只靠事后检查。

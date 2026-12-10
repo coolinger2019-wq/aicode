@@ -9,7 +9,7 @@
 //
 // 指令编码:[op, a, b, spanIdx](数组);操作码见 OP。
 
-import { V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, declaredSpecOfTyAst, declaredSpecOfPatAst, declaredSpecOfTy, fsFrameAuth, netFrameAuth, execFrameAuth } from './interp.js';
+import { V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, declaredSpecOfTyAst, declaredSpecOfPatAst, declaredSpecOfTy, fsFrameAuth, netFrameAuth, execFrameAuth, driveTreeGen } from './interp.js';
 import { Interp } from './interp.js';
 import { resolveT, typeStr } from './checker.js';
 import { tryCompileWasm } from './wasm.js';
@@ -184,7 +184,9 @@ class BytecodeCompiler {
     for (const mod of this.check.modules) {
       for (const [, entry] of mod.items) {
         if (entry.kind !== 'const') continue;
-        const v = this.constEval.evalExpr(entry.decl.init, { vars: new Map(), parent: null, mod });
+        // v1.26.0(ADR-033 生成器化):树求值方法已是**生成器** —— 编译期常量求值必须驱动到完成
+        // (const 的 init 不含 await/宿主端口,故不会挂起;真挂起 = M4024 由 driveTreeGen 具名抛出)。
+        const v = driveTreeGen(this.constEval, this.constEval.evalExpr(entry.decl.init, { vars: new Map(), parent: null, mod }));
         constVals.set(entry, this.poolAdd(v));
       }
     }

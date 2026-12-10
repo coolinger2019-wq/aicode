@@ -16,7 +16,7 @@ async function lazySpawnSync() {
 }
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-export const VERSION = '1.25.1';
+export const VERSION = '1.26.0';
 
 // v0.57 tools AOT(usage-audit §4 行动1)配套:Node 编译缓存 + 全惰性模块加载。
 // 实测(同窗口 A/B):全图 ESM 解析+编译 ≈ 28ms,占 ming tools 命中路径开销的大头;
@@ -124,7 +124,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * bridge:--from 支持 ts(JSDoc)、py(PEP 484 注解 + docstring 数学不等式,Google Args:/Returns: 分节优先、散行兜底;ADR-018)与 rust(顶层 fn/pub fn 类型映射 + /// doc 注释数学不等式,散行兜底;ADR-019);生成物确定性(无时间戳);规范见 docs/bridge-protocol.md;check --stub 对同名 extern fn 做签名核对(失配 M3052),并对调用点字面量实参做桩 requires 满足性检查(违反 M3053;不可判只计数 contracts)
   * 副作用必须显式声明:fn main() with io { ... };v0.4 无文件系统/网络能力(io/time 之外)
   * 顶层声明:fn / struct / enum / use / test / const / trait / impl
-  * host fn(宿主端口,v1.21):声明 "host fn 名(...) -> T;",实现由 run --host <模块.mjs> 的默认导出对象按键提供(键 = 端口名);调用方须 with host 并 await。VM 真挂起;tree 执行同步宿主、遇 thenable 具名拒绝 M4021
+  * host fn(宿主端口,v1.21):声明 "host fn 名(...) -> T;",实现由 run --host <模块.mjs> 的默认导出对象按键提供(键 = 端口名);调用方须 with host 并 await。VM 与 tree **均真挂起/恢复**(树引擎 v1.26.0 起;调用处只建句柄、await 处挂起);M4021 已退役,嵌套 driver 内挂起(HOF 回调/方法体/wasm 编组回落)→ M4024,挂起次数超上限 → M4020
   * --host 只对 run 有效(check/test/build/cc 具名拒绝);宿主模块加载失败 exit 1,默认导出不是对象 = M4022 宿主违约 exit 101
   * 项目模式:run/check/test/build 不带文件参数时,自动向上查找 ming.toml
 `.trim();

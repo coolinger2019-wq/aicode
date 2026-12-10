@@ -274,6 +274,65 @@ resumeWith(value, reqId) {
 
 > **若不做这条裁决会怎样**:第二步会在 `vm.js` 撞上一句"这里必须 `yield*` 但不是生成器",然后**即兴发明**一个"半生成器"形状(比如让 `callUser` 返回 `{gen}` 包装、由调用方逐个 `.next()`)—— 那就等于给同一份协议加第二个事实来源,正是 S1 要避免的。
 
+### 7.1 边界适配器(S6b)—— §7 的空白,实施期第一件事就撞上了
+
+〔实测 2026-12-10,`gen-impl` 实施期,架构师已复核源码〕§7 只裁了「四个覆写保持驱动器」,
+**没裁**「被驱动的树链内部遇到字节码返回值怎么办」。这一半不是文字细节,它决定 `vm.js` 必须改。
+
+**两条实测事实**:
+
+1. **VM 字节码会直接调用即将生成器化的方法**(两处,穷举):
+   - `execLoopCore` 的 `OP.CALLMETHOD`:`stack.push(this.callMethod(...))` —— 期望**值**;
+   - `callValue` 的 `fnref` 防御支:`return this.callUser(...)` —— 期望**值**。
+   生成器化后它们会拿到 generator,`stack.push(generator)` = 操作数栈被污染。
+2. **反向也成立**:树生成器链里 `yield* this.callClosure(...)`,而 `VMInterp.callClosure` 返回**值**
+   ⇒ `TypeError: object is not iterable`(实测)。
+   且这不是理论:VM 腿上 `v.map` / `v.len` / `impl` 方法体**确实**进入基类 `callMethod`/`callUser`
+   (实测 `tree entries hit: ["tree.callMethod:area","tree.callUser:area","tree.callMethod:map","tree.callMethod:len"]`)。
+
+**决策 S6b**:在**两种形状相遇的边界**放两个**模块级**适配器(不进 `class Interp`,故不动 `leaves`):
+
+| 适配器 | 方向 | 语义 |
+|---|---|---|
+| `genOfValue(thunk)` | 值 → 生成器 | 一次性生成器,`next()` 时才执行 `thunk`;供树链 `yield*` 消费 VM 的返回值 |
+| `driveTreeGen(interp, gen)` | 生成器 → 值 | 把树生成器驱动到完成;若挂起 ⇒ **M4024**(嵌套 driver 禁区),并先 `gen.return()` 清理其 `finally` 栈 |
+
+**落点(穷举,共 6 处,跨 3 个文件)** —— 原稿只列了 `vm.js` 的 4 处,实施期与架构师复扫各补出 1 处:
+
+| # | 文件 | 位置 | 改法 |
+|---|---|---|---|
+| ① | `vm.js` | `execLoopCore` · `OP.CALLMETHOD` | `stack.push(driveTreeGen(this, this.callMethod(...)))` |
+| ② | `vm.js` | `callValue` · `fnref` 防御支 | `return driveTreeGen(this, this.callUser(...))` |
+| ③ | `vm.js` | `VMInterp.callUser` 非 tree 支 | 返回 `genOfValue(() => this.callCompiled(...))` |
+| ④ | `vm.js` | `VMInterp.callClosure` 的 `vclose` 支 | 同上 |
+| ⑤ | **`compiler.js`** | **编译期常量求值** `constEval.evalExpr(entry.decl.init, …)` | `driveTreeGen(this.constEval, …)`(const init 不含 await,不会挂起) |
+| ⑥ | **`repl.js`** | **REPL 求值** `interp.callUser(result.entry, entry, null, [], null)` | `driveTreeGen(interp, …)`(REPL 无 `hostPorts`,挂起不可达) |
+
+> **⑤⑥ 是"架构师穷举不全"的实证**:写 §7.1 时我只扫了 `vm.js`;实施者撞出 ⑤(编译期常量求值),
+> 架构师复扫 `src/**` + `bin/**` 才找出 ⑥(REPL)。**所以 A11 的静态锁必须扫全仓库,不能只锁 `vm.js`** ——
+> 否则下一个新增的跨界调用点会静默泄漏 generator。
+
+**三条必须遵守的细节**(错一条就是静默故障):
+
+1. **`gen.return()` 清理**:`driveTreeGen` 抛 M4024 前**必须先关掉**被驱动的生成器 —— 否则它悬挂的
+   `finally`(尤其 `dispatchDepth--`)**永不执行**;长命实例(`ming test` 的子实例、`eval` 内层)会残留
+   `dispatchDepth > 0`,导致之后**每一次**挂起都假 M4024。
+2. **`M4024` 消息单一来源**:`M4024_MSG` 定义在 `interp.js` 并导出;`callMethod` 守卫、`driveTreeGen`、
+   以及 `vm.js` 原有那条(现在是内联字面量)都引它。
+3. **`M4024` 的判定在宿主调用**之后**(保 parity):VM 是先派发宿主、再在 resume 时拒。tree 若在 `impl(args)`
+   之前就拒,`MING_GEN_HOST_COUNT` 会与 VM 不一致。故顺序 = 派发 → `hostReservePending` → 判 `dispatchDepth`
+   → 若 `> 0` 则 `hostPendings.delete(reqId)` 再抛(等价于 VM 的 `unwindTo` 整表回滚)。
+
+**为什么这不算"能力扩张"**:适配器把「两种形状」显式摆在边界上,并**不**让 tree 获得新能力
+(`driveTreeGen` 一遇挂起就 M4024);它换掉的是"§7 的空白被实现者即兴填掉"这一风险。
+
+**为什么否决另外两条路**:
+
+| 备选 | 否决理由 |
+|---|---|
+| 把 14 个方法做成 `*#私有生成器` + 公开普通驱动器 | `declaredGenerators` 少一个(14≠15);且 `this.#callUser(` 不被扫描 → `evalCall｜callUser｜1` 等键从清单**消失** → 98/97 全崩 |
+| 让 VM 腿不再进树代码(impl 方法体编进字节码) | 那是独立 ADR + 独立版本;§5.1/§7 明确不允许顺手做 |
+
 ---
 
 ## 8. 决策 S7:`M4021` 退役
@@ -339,7 +398,7 @@ resumeWith(value, reqId) {
 | 1 | 挂起对象 | `{kind:'host-await', fn, reqId, args, span, stack}` | **逐字同** | 两腿 `JSON.stringify(reason)` 相等 |
 | 2 | 归一化位置 | 引擎侧(`injectHostValue`) | 引擎侧(`resumeWith`) | 生成器内不得出现原始 JS 值 |
 | 3 | 挂起触发 | AWAIT 遇到未决句柄 | AWAIT 遇到未决句柄 | 同一程序两腿挂起次数相等 |
-| 4 | 禁区 | `pausedDriverDepth > 1` → M4024 | `callbackDepth > 0` → M4024 | 消息/位置逐字 |
+| 4 | 禁区 | `pausedDriverDepth > 1` → M4024 | **`dispatchDepth > 0`** → M4024(唯一守卫位 `callMethod`,判定点在 `Await`) | 消息/位置逐字 |
 | 5 | 零重放 | `ip` 越过 AWAIT | `yield` 挂起点越过 | 端口调用计数恰 1 |
 | 6 | 在飞上限 | `M4025`(cap 256,injectable) | **同** | 同码同文 |
 | 7 | 抛弃判定 | `M4026`(两条腿都查) | **同**(`runMain` + `resumeWith`) | 同码同文 |
@@ -371,6 +430,26 @@ resumeWith(value, reqId) {
 
 VM 用**蹦床**(ADR-028:帧数组 + `execLoop`),tree 用**生成器**(本 ADR)。**这是刻意的**:蹦床是为字节码的显式栈设计的,生成器是为 JS 的自然递归设计的。统一它们会同时牺牲两边的可读性,收益为零。
 
+### 11.6 `sort_by` 改写为**稳定归并**:元素序等价,比较次数/次序不等
+
+`yield*` 写不进 `Array#sort` 的比较器,所以 `vecMethodImpl` 的 `sort_by` 改为**显式稳定自底向上归并**
+(`v133.13` 钉住:12 元素含重复键,两腿输出逐元素 = `Array#sort` 的稳定结果)。
+
+| 面 | 结论 |
+|---|---|
+| **元素序** | **等价**(相等键保持原相对序) |
+| 比较次数 / 次序 | **不等**(与 V8 TimSort 不同)。**一致比较器下不可观察** —— 观察到它需要副作用或非一致性比较器,而带效果的闭包当不了 HOF 回调(§5.2) |
+| **非一致比较器** | **元素序相对 v1.25 会变**(实测:`(a,b)=>(a.k*5+b.k*3)%4-1` 由 `0..11` 变 `3,9,2,5,8,11,1,4,7,10,0,6`)。这属"比较器违反严格弱序"的未定义面,已在 GUIDE Vec 表登记「比较器须满足严格弱序;违反时不承诺元素序」 |
+
+### 11.7 两处**不对称**必须登记(审查 MINOR-6)
+
+1. **`M4024` 的 stderr 不等长**:两腿**同码同文同位置**,但 tree 多出「调用栈(Ming 层)…」——
+   因为 VM 的 `M4024` 在 `resumeDriver` 里抛,彼时无活跃 Ming 帧。**判据只比首诊断,不比整段 stderr**
+   (`§133` 的 `genDiag` 口径)。
+2. **`hold`(永不 settle)在 VM 上是 `exit 13`**(Node unsettled top-level await,无诊断),
+   在 tree 上是 `exit 101 + M4024`(有界)。这是 **pre-existing** 事实(非本改动引入),但意味着
+   A5 的「同码同文」以**端口会 settle** 为前提。已由 `a5_nested_method_await`(会 settle)钉住。
+
 ### 11.5 本 ADR **不新增**诊断码
 
 只退役 `M4021`。若第二步发现需要新码,**先回到本 ADR 补裁决**,不在实现里顺手加。
@@ -382,7 +461,7 @@ VM 用**蹦床**(ADR-028:帧数组 + `execLoop`),tree 用**生成器**(本 ADR)�
 | # | 断言 | 判据 |
 |---|---|---|
 | **A1** | 面 1 清单**逐项翻真**:**97** 键 `yieldStar` = `true`,而 `runMain｜callUser｜1` **保持 `false`**(它在驱动器里 pump);`declaredGenerators` = **14** + `iterate` = 15;`interpDrivers` = `['runMain']`;`roles` = 14 generator / 1 driver;`leaves` 仍 65 且无 `yield*` | §132 v132.1 改臂 |
-| **A2** | 14 个 `callback` 键**恰好**翻成 `direct`;**3 处 HOF** 带 `callbackDepth` 守卫(清单加 `guard` 标记) | 清单 diff + §132 |
+| **A2** | 14 个 `callback` 键**恰好**翻成 `direct`(清单 `callback 剩余 = 0`);守卫位**只有 `callMethod` 一处**(`dispatchDepth` 的 `++`/`--` 各恰 1 处且在 `try/finally`),`vecMethodImpl` 的 4 处回调**不加**守卫(由 B-a 覆盖)。**清单无 `guard` 字段**(§5.1 已裁掉双守卫) | 清单 diff + §132 + §133 静态锁 |
 | **A3** | 面 2 **实现臂**:值消费点无 generator(4 类消费点各 1 条正/负例) | 新 check |
 | **A4** | **M4021 退役**:含 host 的程序在 `--tree` 下**真挂起**(不再 exit 101);`M4021` 零发射 | 新 check + `grep` 发射点 |
 | **A5** | **禁区等式(B-a,可达)**:`a5_nested_method_await.ming` 在 tree/VM **同码同文同位置** M4024;删 `dispatchDepth` 判定 → 变红 | `tests/fixtures/gen/a5_nested_method_await.ming` |
@@ -392,6 +471,7 @@ VM 用**蹦床**(ADR-028:帧数组 + `execLoop`),tree 用**生成器**(本 ADR)�
 | **A8** | **抛弃判定**在 `runMain` 与 `resumeWith` **两条腿**都生效 | 两条腿各 1 条负例 |
 | **A9** | `VMInterp` tree 腿委派挂起 → **M4024**(不是崩溃、不是半生成器) | 白盒 |
 | **A10** | 全量回归 2192 → 2192+**不少于 20** 条新 check 全绿;`docs_check` 18/18 | 套件 |
+| **A11** | **边界适配器穷举锁**(§7.1):**全仓库**(`src/**` + `bin/**`,除 `interp.js` 自身)对 14 个携带续延方法的每一次调用,都必须被 `driveTreeGen(` 或 `genOfValue(` 包裹(或位于 `yield*` 行内 / 是 `super.` 覆写委派)。**不得只锁 `vm.js`** —— ⑤⑥ 两个漏点就在别的文件里 | §133 源码级静态断言 |
 
 ---
 
@@ -431,7 +511,7 @@ VM 用**蹦床**(ADR-028:帧数组 + `execLoop`),tree 用**生成器**(本 ADR)�
 |---|---|
 | 实际上线 | ⬜ 待第二步 |
 | `driverGen` / `#pump` 落点 | ⬜ |
-| `callbackDepth` 守卫落点 | ⬜ |
+| `dispatchDepth` 守卫落点 | ⬜ **`callMethod` 的 `++`/`--`(try/finally);判定点在 `Await` 分支**;`M4024_MSG` 单一来源 |
 | 面 1 清单 flip(98 键) | ⬜ |
 | 面 2 双臂 | ⬜ |
 | M4021 退役执行 | ⬜ |

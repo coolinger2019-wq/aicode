@@ -9,7 +9,7 @@ import * as nodePath from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { Checker } from './checker.js';
 import { VMInterp } from './vm.js';
-import { Panic, debugStr } from './interp.js';
+import { Panic, debugStr, driveTreeGen } from './interp.js';
 import { formatDiag, cacheSourceLines } from './diag.js';
 
 const ALL_EFFECTS = 'io, time, fs, net';
@@ -119,7 +119,10 @@ export function startRepl() {
       // 求值表达式
       const entry = result.entry.items.get(fnName);
       const interp = new VMInterp(result, { capture: false, maxSteps: 50_000_000 });
-      const v = interp.callUser(result.entry, entry, null, [], null);
+      // v1.26.0(ADR-033 §7.1 落点⑥):基类 callUser 已是**生成器** —— REPL 的求值行是普通函数,
+      // 拿 generator 当值会让 `v.t` 变 undefined ⇒ **静默不打印结果**(比崩更坏)。故驱动到完成:
+      // REPL 不装 hostPorts → 挂起不可达,driveTreeGen 只会正常返回;真挂起 = M4024 具名抛出。
+      const v = driveTreeGen(interp, interp.callUser(result.entry, entry, null, [], null));
       decls = src;
       if (v && v.t !== 'unit') process.stdout.write('= ' + (v.t === 'str' ? debugRepr(v.v) : debugValue(v)) + '\n');
       // v0.67(#60,plan §4.6.7 方案 a):let 被包进临时函数执行,不入持久声明集(isDecl 白名单无 let)——

@@ -6,7 +6,7 @@
 // 栈布局:操作数在 valueStack;每帧 {fn, ip, locals[], captures[]}。
 // 值语义:ST/SET/BIND/调用实参/集合构造全部 deepCopy;mut self 的 self 不拷贝。
 
-import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, hostArgToJs, hostRejectMessage } from './interp.js';
+import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, M4024_MSG, M4020_MSG, hostArgToJs, hostRejectMessage, driveTreeGen, genOfValue } from './interp.js';
 import { compile, OP, BIN } from './compiler.js';
 import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './checker.js';
 import { MATH_IMPORTS } from './wasm.js';
@@ -599,9 +599,10 @@ export class VMInterp extends Interp {
     // 静默 exit 0(fail-open)。宿主桥的嵌套暂停用 M4001 fail-closed 收口。
     if (this.pausedDriverDepth > 1) {
       if (rethrow) {
-        throw new Panic('M4024',
-          '宿主挂起发生在嵌套 driver 内:await 位于 HOF 回调/方法体/wasm 编组回落等 ADR-028 §3.3 禁区,v1 不可恢复;请把 await 移到普通调用链上',
-          this.pauseReason?.span ?? null);
+        // v1.26.0(ADR-033 §7.1 细节 2):文本改为引 `interp.js` 的 `M4024_MSG`(单一来源)——
+        // tree 的 dispatchDepth 守卫与 driveTreeGen 也发同一条,三处各写一份 = 措辞漂移。
+        // 字面量与改前**逐字相同**(`M4024_MSG` 即由本条抽出)。
+        throw new Panic('M4024', M4024_MSG, this.pauseReason?.span ?? null);
       }
       return {
         value: undefined, exitCode: 0, paused: true, resumed: false, nested: true,
@@ -1440,9 +1441,9 @@ export class VMInterp extends Interp {
           }
           // R8 / H2:累计挂起次数上限(活锁护栏)。上限可注入(测试面,非用户旗标)。
           if (++this.hostSuspendCount > this.maxHostSuspends) {
-            throw new Panic('M4020',
-              `挂起次数超过上限(>${this.maxHostSuspends}):宿主端口未解析 future;请检查宿主实现是否总会 resolve`,
-              span);
+            // v1.26.2(审查 MAJOR-1):文本改引 `interp.js` 的 `M4020_MSG`(单一来源,
+            // tree 的 `Await` 挂起点发同一条);字面量与改前**逐字相同**。
+            throw new Panic('M4020', M4020_MSG(this.maxHostSuspends), span);
           }
           // R2 挂起原因:kind 是判别位(驱动读它分流),fn 供驱动定位端口,reqId 供
           // §5.3 的计数断言,args 是**已编组**的实参(供诊断)。span/stack 是诊断面
@@ -1526,7 +1527,11 @@ export class VMInterp extends Interp {
             // argc===0 短路避免空 map 分配。
             args = args.map(a => (a && (a.t === 'int' || a.t === 'float' || a.t === 'bool' || a.t === 'str' || a.t === 'json' || a.t === 'handle' || a.t === 'fnref')) ? a : deepCopy(a));
           }
-          stack.push(this.callMethod(recv, name, args, null, { span: this.spanOf(frame, ins) }, null));
+          // v1.26.0(ADR-033 §7.1 S6b,落点①):基类 callMethod 已是**生成器**(树生成器化),
+          // 而字节码面期望**值** ⇒ 必须经 driveTreeGen 驱动到完成;链上挂起 = 嵌套 driver 禁区
+          // → M4024(同码同文,span 取挂起请求的调用点)。不许去掉这层包裹:
+          // stack.push(generator) 会让操作数栈被污染(静默错值)。
+          stack.push(driveTreeGen(this, this.callMethod(recv, name, args, null, { span: this.spanOf(frame, ins) }, null)));
           break;
         }
         case OP.RET: {
@@ -1839,7 +1844,9 @@ export class VMInterp extends Interp {
       case 'fnref': {
         const idx = this.indexOfEntry(callee.entry);
         if (idx >= 0) return this.callCompiled(idx, args, span, false);
-        return this.callUser(callee.mod, callee.entry, null, args, span, false); // 防御
+        // v1.26.0(ADR-033 §7.1 S6b,落点②):同 OP.CALLMETHOD —— 基类 callUser 是生成器,
+        // 本点位(字节码面)期望值,必须驱动;链上挂起 → M4024。
+        return driveTreeGen(this, this.callUser(callee.mod, callee.entry, null, args, span, false)); // 防御
       }
       case 'builtin': {
         const impl = this.builtinImpl(callee.name);
@@ -1962,11 +1969,17 @@ export class VMInterp extends Interp {
   }
 
   // ---------- 引擎统一入口:树引擎的调用点在 VM 模式下走字节码 ----------
-
+  // v1.26.0(ADR-033 §7 / §7.1 S6b):基类 `callUser`/`callClosure` 已是**生成器**(树生成器化)。
+  // 本类两个覆写**保持普通函数(驱动器形状)**——一个方法不能既是生成器又是普通函数:
+  //   · 树链上的消费面(`yield*`)必须拿到**生成器** ⇒ 字节码侧的结果用 `genOfValue` 包成
+  //     一次性生成器(落点③/④),`next()` 时才真正执行 callCompiled;
+  //   · 字节码面的消费面(OP.CALLMETHOD / callValue·fnref)必须拿到**值** ⇒ 那两处用
+  //     `driveTreeGen` 驱动(落点①/②);被驱动的树链里挂起 = 嵌套 driver → M4024。
+  // 这两条正是 ADR §7 的「tree 腿委派路径挂起 → M4024」:不是崩溃,也不是半生成器。
   callUser(mod, entry, env, args, callSpan, noCopySelf = false) {
     if (this.tree) return super.callUser(mod, entry, env, args, callSpan, noCopySelf);
     const idx = this.indexOfEntry(entry);
-    if (idx >= 0) return this.callCompiled(idx, args, callSpan, noCopySelf);
+    if (idx >= 0) return genOfValue(() => this.callCompiled(idx, args, callSpan, noCopySelf));
     return super.callUser(mod, entry, env, args, callSpan, noCopySelf);
   }
 
@@ -1975,7 +1988,7 @@ export class VMInterp extends Interp {
     // v0.56(#24):HOF(vecMethodImpl 等)经此处调用闭包;必须像 OP.CALL→callValue 一样
     // 把闭包的捕获环境传给帧。此前漏传 → 帧 captures=null,闭包体 OP.LD(cap) 崩溃
     // (TypeError: Cannot read properties of null)。仅修运行时帧解析,字节码/编译器不变。
-    if (clo.t === 'vclose') return this.callCompiled(clo.fnIdx, args, callSpan, false, clo.captures ?? []);
+    if (clo.t === 'vclose') return genOfValue(() => this.callCompiled(clo.fnIdx, args, callSpan, false, clo.captures ?? []));
     return super.callClosure(clo, args, callSpan);
   }
 }
