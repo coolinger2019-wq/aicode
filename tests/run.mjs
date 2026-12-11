@@ -9450,7 +9450,7 @@ secBegin('63');
       same63(runs, '2\n') && ck.code === 0, `${fmtRuns63(runs)} check=${ck.code}`);
   }
 
-  // ---- v63.47(B1):自引用 ensures 与 tree 同行为(无限递归 → M4005,消息首行逐字) ----
+  // ---- v63.47(B1):自引用 ensures 与 tree 同行为(无限递归 → M4005,守卫形态首行逐字/平台兜底容忍) ----
   {
     const p = m63('p2r_self_ensures.ming', [
       'fn main() with io {',
@@ -9462,10 +9462,17 @@ secBegin('63');
     const runs = runAll63(p);
     const first0 = (runs[0].stderr ?? '').split('\n')[0];
     const first2 = (runs[2].stderr ?? '').split('\n')[0];
+    // v1.26.x CI 平台容忍(macos runner):tree 腿的 V8 原生栈可能先于 250 层引擎守卫耗尽 →
+    // bin RangeError 兜底出通用 M4005(无位置,消息 '调用栈过深(递归或嵌套过深);提示:改写为循环')。
+    // "守卫先于裸崩"跨机不承诺(AGENTS §9 已登记原则,parser 同族);本检查仍坚持 B1 语义面:
+    // 三腿一律 M4005 exit 101(自引用 ensures 不静默循环),仅在有腿落兜底形态时放宽首行逐字;
+    // 非兜底腿之间仍须首行逐字一致。平台容忍先例:v114.48。
+    const isFallback63 = (s) => s.includes('调用栈过深(递归或嵌套过深);提示:改写为循环');
+    const isGuarded63 = (s) => s.includes('调用栈过深(>250 层递归);如需更深递归请改写为循环');
     const ok = runs.every(r => r.code === 101 && (r.stderr ?? '').includes('M4005')
-      && (r.stderr ?? '').includes('调用栈过深(>250 层递归);如需更深递归请改写为循环'))
-      && first0 === first2;
-    check('v63.47(B1):自引用 ensures 三引擎 M4005 exit 101;default 与 --tree 首行逐字一致',
+      && (isGuarded63(r.stderr ?? '') || isFallback63(r.stderr ?? '')))
+      && (first0 === first2 || isFallback63(first0) || isFallback63(first2));
+    check('v63.47(B1):自引用 ensures 三引擎 M4005 exit 101;守卫形态下首行逐字,平台兜底形态(macos tree 原生栈先于守卫)容忍——v114.48 先例,语义面(不静默循环)不放松',
       ok, runs.map(r => `${r.code}:${JSON.stringify((r.stderr ?? '').split('\n')[0])}`).join(' | '));
   }
 
