@@ -12,7 +12,7 @@
 // 3. 自举工具数:tools/*.ming 实际文件数 vs README 状态表"**N 个**"断言
 //    (README.md / README.plain.md;README.en.md 无工具计数行、GUIDE.md 只载历史修订
 //    条目——历史条目如"共 12 个"是版本快照不是当前断言,校验会误报,故不纳入);
-// 4. 能力矩阵计数:docs/capabilities.md 判定列 ✅/🟡/❌ 行数 == 42/11/3
+// 4. 能力矩阵计数:docs/capabilities.md 判定列 ✅/🟡/❌ 行数 == 42/14/3
 //    (数字来源:2026-11-19 架构师复核,capabilities.md 尾注 2026-11-18 复算同口径;v1.2 契约桥行使 🟡 10→11;v1.9 参数化效果行使 🟡 11→12;矩阵行变更必须同步此处);
 // 5. README 版本历史表首行版本 == package.json version(README.md / README.en.md);
 // 6. AGENTS.md 头部锚定(ADR-017 §5 配套;plan §4.26 观察四"人工提醒"机制化,维护者指令 2026-11-28):
@@ -21,6 +21,10 @@
 //       「| 回归测试 | **N 项全绿**(§1–§M;每次全量运行) |」(两文件措辞不同——全角叙述 vs 表格、§1..§ vs §1–§,
 //       数字必须一致)。窄范围纪律:只校验这三处数字,不扩展到整个头部(维护者明示"范围窄、误报低");
 //       README.en.md/README.plain.md 的同义行不纳入。
+// 7. 版本链头锚定(维护者指令 2026-12-11;防"版本行升了、修订链首没升"的头部漂移):
+//    a) AGENTS.md §10 状态链首「v1.00.0 GA → vY」的 Y ↔ package.json version;
+//    b) GUIDE.md 头部「**版本:vX** · **vY …」链首第一段 Y ↔ 版本行 X ↔ package.json version
+//       (X 由第 1 项独立校验;本项锁定 X == Y == package.json,失败即头部链首未同步)。
 //
 // 明确不校验(轻量一致性边界):文档数字与实际套件数的一致(需 6 分钟套件,CI 全量回归另行保证——
 // 第 6 项只保证 AGENTS/README 两处文档互一致)、coverage/bench 数字(随复测漂移,属 T5.1 口径)、
@@ -45,6 +49,12 @@ function fail(file, line, what, expected, actual) {
   const at = line ? `${file}:${line}` : file;
   errors.push(`${at} ${what}:期望 ${expected},实际 ${actual}`);
   console.error(`  ✗ ${at} ${what}:期望 ${expected},实际 ${actual}`);
+}
+
+// 失败(自定义整句):链头类断言要求消息本身承载"链首 vY ≠ 版本行 vX/pkg vZ"三值对照
+function failRaw(msg) {
+  errors.push(msg);
+  console.error(`  ✗ ${msg}`);
 }
 
 function read(rel) {
@@ -83,6 +93,19 @@ function checkVersions(pkgVersion) {
     fail('GUIDE.md', guideM.line, '头部版本标注', `v${pkgVersion}`, `v${guideM.match[1]}`);
   } else {
     pass(`GUIDE.md 头部 = v${guideM.match[1]}`);
+  }
+  // GUIDE 头部链首第一段「**版本:vX** · **vY …」——修订记录"最新在上"约定,链首 Y 与版本行 X、
+  // package.json 三方一致(2026-12-11 维护者指令:版本行升了而修订链首没升 = 头部漂移)
+  const guideChain = firstMatch(guide, /^\*\*版本:v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.\-]+)?)\*\* · \*\*v([0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z.\-]+)?) /);
+  if (!guideChain) {
+    fail('GUIDE.md', guideM ? guideM.line : 1, '头部链首未找到(**版本:vX** · **vY …)', `**版本:v${pkgVersion}** · **v${pkgVersion} `, '行缺失或格式漂移');
+  } else {
+    const [, gx, gy] = guideChain.match;
+    if (gx !== pkgVersion || gy !== pkgVersion) {
+      failRaw(`GUIDE.md:${guideChain.line} 头部链首 v${gy} ≠ 版本行 v${gx}/package.json v${pkgVersion}`);
+    } else {
+      pass(`GUIDE.md:${guideChain.line} 头部链首 = v${gy}(版本行 v${gx},package.json 锚定)`);
+    }
   }
 }
 
@@ -225,6 +248,21 @@ function checkAgentsHeader(pkgVersion) {
   }
 }
 
+// ---------- 7. AGENTS.md §10 状态链头(维护者指令 2026-12-11) ----------
+// §10 当前状态链「v1.00.0 GA → vX」的最新段即当前版本;真值 = package.json。
+function checkAgentsStatusChain(pkgVersion) {
+  console.log('[7] AGENTS.md §10 状态链头锚定(链首「v1.00.0 GA → vX」↔ package.json)');
+  const agents = read('AGENTS.md');
+  const m = firstMatch(agents, /^- \*\*v1\.00\.0 GA → v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.\-]+)?)\*\*/m);
+  if (!m) {
+    fail('AGENTS.md', null, '§10 状态链头未找到(v1.00.0 GA → vX)', `v1.00.0 GA → v${pkgVersion}`, '行缺失或格式漂移');
+  } else if (m.match[1] !== pkgVersion) {
+    failRaw(`AGENTS.md:${m.line} §10 状态链头 v${m.match[1]} ≠ package.json v${pkgVersion}(§10 未同步)`);
+  } else {
+    pass(`AGENTS.md:${m.line} §10 状态链头 = v${m.match[1]}(package.json 锚定)`);
+  }
+}
+
 // ---------- 主流程 ----------
 const pkg = JSON.parse(read('package.json'));
 const pkgVersion = pkg.version;
@@ -239,6 +277,8 @@ console.log('');
 checkCapabilityCounts();
 console.log('');
 checkAgentsHeader(pkgVersion);
+console.log('');
+checkAgentsStatusChain(pkgVersion);
 console.log('');
 if (errors.length > 0) {
   console.log(`docs_check: ${errors.length} 处数字漂移 ✗(见上;文档数字以脚本输出为唯一事实来源,修文档而不是改脚本)`);
