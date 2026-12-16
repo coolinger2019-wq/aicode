@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // ming.js — Ming 工具链命令行入口。
-// 子命令:run / check / test / fmt / doc
+// 子命令:run / check / test / doctor / fmt / doc
 // 所有命令支持 --json:结构化输出,供 AI / 工具消费。
 
 import * as path from 'node:path';
@@ -102,8 +102,9 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
 
 用法:
   ming run   [file.ming] [--json] [--tree] [--no-wasm] [--no-opt] [--strict-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [--host <宿主模块.mjs>] [-- args...]
-  ming check [file.ming...] [--json] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
-  ming test  [file.ming...] [--json] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
+  ming check [file.ming|目录...] [--json] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
+  ming test  [file.ming|目录...] [--json] [--deny-warnings] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
+  ming doctor [--json]   (环境自检:Node 版本/Ming 版本/核心模块/WebAssembly/C 编译器/docs_check/ming.toml)
   ming build [--json] [--clean-cache] [--with-source] [--no-dist] [--no-opt]
   ming cc    <file.ming> [--emit-c] [--out 目录|-o 目录] [--json] [-- args...]
   ming tools [--list] <命令> [参数...]   (自举工具统一入口:patch/edit/diff/diag/wc/...)
@@ -127,6 +128,9 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * host fn(宿主端口,v1.21):声明 "host fn 名(...) -> T;",实现由 run --host <模块.mjs> 的默认导出对象按键提供(键 = 端口名);调用方须 with host 并 await。VM 与 tree **均真挂起/恢复**(树引擎 v1.26.0 起;调用处只建句柄、await 处挂起);M4021 已退役,嵌套 driver 内挂起(HOF 回调/方法体/wasm 编组回落)→ M4024,挂起次数超上限 → M4020
   * --host 只对 run 有效(check/test/build/cc 具名拒绝);宿主模块加载失败 exit 1,默认导出不是对象 = M4022 宿主违约 exit 101
   * 项目模式:run/check/test/build 不带文件参数时,自动向上查找 ming.toml
+  * check/test 接受目录参数:递归扫描 .ming 文件(跳过 . 与 _ 开头目录、node_modules、dist、.ming-cache、testdata);check 目录模式末尾输出每文件与汇总(文件数/错误数/警告数);目录模式诊断归一/去重(被导入模块诊断只输出一次,per-file 计数按归属文件);全部输入展开后 0 文件 → exit 1,有其它有效输入时空目录仅告警
+  * --deny-warnings(check/test):出现任意 W3xxx 警告即 exit 1(无 error 也算失败);人读模式在 stderr 给一句含警告数的提示;check --json 下 ok 反映"无 error 且无 warning",并附加 deny_warnings/warnings(目录模式另附 files/results/summary:{files,errors,warnings})
+  * ming doctor [--json]:逐项 ✓/⚠/✗;任一 ✗ → exit 1,C 编译器缺失/无 ming.toml 只告警;只接受 --json(未知旗标/位置参数/--host 具名拒绝)
 `.trim();
 
 function parseArgs(argv) {
@@ -136,7 +140,7 @@ function parseArgs(argv) {
   const dashRest = []; // v0.52:'--' 之后的程序参数,不再混入文件位置参数
   const errors = [];
   let afterDoubleDash = false;
-  const VALUE_FLAGS = new Set(['max-steps', 'max-alloc', 'max-ms', 'out', 'proof-format', 'proof-manifest', 'from', 'stub', 'host']); // 空格分隔取值的参数
+  const VALUE_FLAGS = new Set(['max-steps', 'max-alloc', 'max-ms', 'out', 'proof-format', 'proof-manifest', 'from', 'stub', 'host', 'filter']); // 空格分隔取值的参数
   const NUMERIC_FLAGS = new Set(['max-steps', 'max-alloc', 'max-ms']);
   const takeValue = (name, i) => {
     const nxt = argv[i + 1];
@@ -197,6 +201,14 @@ function sortDiags(diags) {
 async function loadAndCheck(file, { json, silent = false } = {}) {
   await loadCore();
   const checker = new Checker(file);
+  // 审查修复:返回该次检查的 (展示路径 → 绝对路径) 映射,供目录模式诊断归一/去重/归属
+  // (被 use 的模块 span.file 可能是相对展示路径,如 "lib.ming",不能单靠 path.resolve)。
+  const fileMap = new Map();
+  const collectFileMap = () => {
+    fileMap.clear();
+    for (const m of checker.modules) if (m && m.absPath) fileMap.set(m.file, m.absPath);
+    fileMap.set(file, path.resolve(file));
+  };
   let result;
   try {
     result = checker.run();
@@ -204,7 +216,8 @@ async function loadAndCheck(file, { json, silent = false } = {}) {
     if (e instanceof MingError) {
       printDiags(e.diags, json);
       if (json && !silent) process.stdout.write(JSON.stringify({ ok: false, diagnostics: diagJson(e.diags) }, null, 2) + '\n');
-      return { ok: false, result: null, diags: e.diags };
+      collectFileMap();
+      return { ok: false, result: null, diags: e.diags, fileMap };
     }
     throw e;
   }
@@ -219,7 +232,8 @@ async function loadAndCheck(file, { json, silent = false } = {}) {
       diagnostics: diagJson(diags),
     }, null, 2) + '\n');
   }
-  return { ok: errors.length === 0, result, diags };
+  collectFileMap();
+  return { ok: errors.length === 0, result, diags, fileMap };
 }
 
 // ---------- v0.53 阶段1:strict wasm(--strict-wasm / MING_WASM_STRICT=1)----------
@@ -291,7 +305,7 @@ const HOST_CODE_NAME_FALLBACK = { M4022: 'host-protocol-error' };
 // `--host` 的适用面(旗标纪律,plan §17.4 W2-B):只有 run(以及与 run 共用 cmdRun 的
 // tools)执行宿主端口。这四个命令对 `--host` **具名拒绝**(不静默忽略——静默会让
 // "为什么 check 说没问题但 run 报 M4019"变成无从查起的差异)。
-const HOST_IRRELEVANT_CMDS = new Set(['check', 'test', 'build', 'cc']);
+const HOST_IRRELEVANT_CMDS = new Set(['check', 'test', 'build', 'cc', 'doctor']);
 
 function hostProtocolMessage(portName, reason) {
   // ADR-030 §6.3 的模板逐字:`宿主端口 <名> 违反宿主协议:<原因>(宿主实现必须在
@@ -698,22 +712,63 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
   // 与 --tree/--no-wasm 互斥;非 strict 时 check 不编译,JSON 也不带 wasm_status。
   if (strictWasmConflict(flags)) return fail(STRICT_WASM_CONFLICT_MSG, json);
   if (!files.length) return fail('check 需要至少一个 .ming 文件', json);
+  // §23 Wave 1 A1/A2:--deny-warnings 与目录参数递归扫描(跳过规则见 discoverMingFiles)。
+  const denyWarnings = flags.has('deny-warnings');
+  const expanded = expandDirArgs(files);
+  const checkFiles = expanded.files;
+  const dirMode = expanded.dirMode;
+  // 审查修复:空目录仅当「全部输入展开后 0 文件」才失败;有其它有效输入时忽略并告警。
+  if (checkFiles.length === 0 && expanded.emptyDirs.length) {
+    const msg = `check: 目录中未发现 .ming 文件:${expanded.emptyDirs.join(', ')}`;
+    if (json) {
+      const out = { ok: false, error: msg, diagnostics: [] };
+      if (denyWarnings) { out.deny_warnings = true; out.warnings = 0; }
+      if (dirMode) {
+        out.files = [];
+        out.summary = { files: 0, errors: 0, warnings: 0 };
+        out.results = [];
+        if (expanded.issues.length) out.read_errors = expanded.issues;
+      }
+      process.stdout.write(JSON.stringify(out, null, 2) + '\n');
+    } else {
+      process.stderr.write(msg + '\n');
+    }
+    return 1;
+  }
+  if (expanded.emptyDirs.length) {
+    for (const d of expanded.emptyDirs) process.stderr.write(`check: 忽略空目录(未发现 .ming 文件):${d}\n`);
+  }
+  for (const it of expanded.issues) {
+    process.stderr.write(`check: 无法读取${it.file ? '文件' : '目录'} ${it.file ?? it.dir}: ${it.message}\n`);
+  }
   let allOk = true;
-  const allDiags = [];
+  const rawDiagEntries = []; // [{ diag, fileMap }] —— 目录模式统一归一/去重
   const checked = [];
-  for (const f of files) {
+  for (const f of checkFiles) {
     // proofAnnotate:仅 --proof-format smt-lib 生效时让 M3045/W3105 挂 proof_obligation_id/solver_status
     // (additive;不带新旗标时诊断对象零额外字段,既有 --json 逐字节不变)。
     // v1.3.0 S-3a:proofCert 只在 --proof-format cert 时为 true(VC 附证书数据 + vacuous 第二次求解;
     // 诊断注解面不扩展 —— 协议 §4.1 的字段口径仍只属 smt-lib)。
     const checker = new Checker(f, null, { warnUnprovenIndex, proofAnnotate: proofSmt, proofCert });
+    const collectMap = () => {
+      const fm = new Map();
+      for (const m of checker.modules) if (m && m.absPath) fm.set(m.file, m.absPath);
+      fm.set(f, path.resolve(f));
+      return fm;
+    };
     try {
       const result = checker.run();
       for (const m of result.modules) cacheSourceLines(m.file, m.src);
       checked.push(result);
-      allDiags.push(...result.diags);
+      const fm = collectMap();
+      for (const d of result.diags) rawDiagEntries.push({ diag: d, fileMap: fm });
     } catch (e) {
-      if (e instanceof MingError) { allDiags.push(...e.diags); allOk = false; continue; }
+      if (e instanceof MingError) {
+        allOk = false;
+        const fm = collectMap();
+        for (const d of e.diags) rawDiagEntries.push({ diag: d, fileMap: fm });
+        continue;
+      }
       throw e;
     }
   }
@@ -722,6 +777,9 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
   // extern(无桩零报告);不带本旗标时输出逐字节不变。桩格式见 docs/bridge-protocol.md;
   // 桩本身不可解析 = 工具输入错误(exit 1 具名,不静默跳过)。
   let bridgeSummary = null;
+  // 桥/契约诊断的归属映射(来自已检查结果的全部模块)
+  const checkedFileMap = new Map();
+  for (const r of checked) for (const m of r.modules ?? []) if (m && m.absPath) checkedFileMap.set(m.file, m.absPath);
   if (opts.stub !== undefined) {
     const bridge = await lazyBridge();
     let loaded;
@@ -735,18 +793,45 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
       return fail(`契约桩格式错误:${first.file}:${first.line}: ${first.message}(共 ${loaded.errors.length} 处)`, json);
     }
     const bridgeCheck = bridge.checkExternsAgainstStubs(checked, loaded.index, opts.stub);
-    allDiags.push(...bridgeCheck.diags);
+    for (const d of bridgeCheck.diags) rawDiagEntries.push({ diag: d, fileMap: checkedFileMap });
     bridgeSummary = bridgeCheck.summary;
     // v1.4 S-5(ADR-015,MVP = b-lite):调用点契约满足性检查——纯报告,不改语义。
     // 实参全字面量时机械求值同名桩 requires → 违反 M3053;不可判只计数(contracts)。
     // additive:stub_contract.contracts = {checked, violated, unchecked}(键序固定)。
     const contractCheck = bridge.checkContractSatisfaction(checked, loaded.index);
-    allDiags.push(...contractCheck.diags);
+    for (const d of contractCheck.diags) rawDiagEntries.push({ diag: d, fileMap: checkedFileMap });
     bridgeSummary.contracts = contractCheck.contracts;
   }
-  const diags = sortDiags(allDiags);
+  // 审查修复:目录模式对全部诊断归一(span.file → 绝对路径)并按
+  // (absPath + code + line + col + endCol + message) 去重;非目录模式逐字节保持既有排序输出。
+  let diags;
+  if (dirMode) diags = dedupeDiagsWithFileMap(rawDiagEntries);
+  else diags = sortDiags(rawDiagEntries.map(e => e.diag));
   const hasError = diags.some(d => d.severity === SEVERITY.ERROR);
   if (hasError) allOk = false;
+  // §23 Wave 1 A1:--deny-warnings —— 任意 W3xxx(severity warning)即失败(exit 1)。
+  const errorCount = diags.filter(d => d.severity === SEVERITY.ERROR).length;
+  const warningCount = diags.filter(d => d.severity === SEVERITY.WARNING).length;
+  const warningsFail = denyWarnings && warningCount > 0;
+  // 审查修复:目录模式 per-file counts 只统计「归属该文件」的诊断(absPath === path.resolve(f));
+  // 汇总(summary)计数基于去重后的集合(即上面的 errorCount/warningCount)。
+  let fileSummaries = [];
+  if (dirMode) {
+    const ownerCounts = new Map();
+    for (const d of diags) {
+      const raw = d?.span?.file;
+      if (typeof raw !== 'string' || raw.startsWith('<')) continue;
+      const k = path.resolve(raw);
+      let c = ownerCounts.get(k);
+      if (!c) { c = { errors: 0, warnings: 0 }; ownerCounts.set(k, c); }
+      if (d.severity === SEVERITY.ERROR) c.errors++;
+      else if (d.severity === SEVERITY.WARNING) c.warnings++;
+    }
+    fileSummaries = checkFiles.map(f => {
+      const c = ownerCounts.get(path.resolve(f)) ?? { errors: 0, warnings: 0 };
+      return { file: f, ok: c.errors === 0, errors: c.errors, warnings: c.warnings };
+    });
+  }
   // --proof-report:证明摘要(additive;不带旗标时 JSON 与文本输出逐字不变)。
   // 违反诊断(M3045)仍走既有诊断通道,proofs 字段与之共存不冲突。
   // v1.1 S-1:--proof-format smt-lib 生效时,义务条目额外携带 proof_obligation_id/solver_status
@@ -780,7 +865,7 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
     try {
       proofManifest = manifestMod.buildProofManifest({
         toolVersion: VERSION,
-        inputs: files,
+        inputs: checkFiles,
         checked,
         vcs,
         baseDir: projectDir,
@@ -823,7 +908,17 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
   }
   // 单一输出出口(正常路径与 strict fallback 共用;文本模式先 printDiags/proofs,再报 strict 原因)
   if (json) {
-    const out = { ok: wasmFallback ? false : allOk, diagnostics: diagJson(diags) };
+    // §23 Wave 1 A1/A2:不带新旗标/非目录模式时,JSON 与既有 golden 逐字节相同(只有 ok/diagnostics)。
+    // 带 --deny-warnings 时 ok 反映"无 error 且无 warning",并附加 deny_warnings/warnings;
+    // 目录模式附加 files/results/summary:{files,errors,warnings}(additive)。
+    const out = { ok: (wasmFallback ? false : allOk) && !warningsFail, diagnostics: diagJson(diags) };
+    if (denyWarnings) { out.deny_warnings = true; out.warnings = warningCount; }
+    if (dirMode) {
+      out.files = checkFiles;
+      out.summary = { files: checkFiles.length, errors: errorCount, warnings: warningCount };
+      out.results = fileSummaries;
+      if (expanded.issues.length) out.read_errors = expanded.issues;
+    }
     if (proofs) out.proofs = proofs;
     if (smtScript !== null) out.proof_smt = smtScript;
     if (certText !== null) out.proof_cert = certText;
@@ -838,10 +933,17 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
     if (certText !== null) process.stdout.write(certText);
     // v1.2.6 审查 n4:回执在诊断之后(诊断先于回执;stdout 仍为纯脚本)。
     if (proofManifest) process.stderr.write(`provenance manifest 已写入 ${proofManifestPath}\n`);
+    // §23 Wave 1 A2:目录模式逐文件汇总 + 总计(文件数/错误数/警告数)。
+    if (dirMode) {
+      for (const s of fileSummaries) process.stdout.write(`  ${s.file}: ${s.errors} 个错误,${s.warnings} 个警告\n`);
+      process.stdout.write(`已检查 ${checkFiles.length} 个文件:${errorCount} 个错误,${warningCount} 个警告\n`);
+    }
   }
   for (const why of strictReasons) process.stderr.write(`strict-wasm: ${why}\n`);
+  // §23 Wave 1 A1:人读模式的明确提示(含警告数);JSON 模式由 ok/deny_warnings/warnings 承载。
+  if (!json && warningsFail) process.stderr.write(`--deny-warnings: ${warningCount} 条警告导致失败(exit 1)\n`);
   if (wasmFallback) return 2;
-  return allOk ? 0 : 1;
+  return (allOk && !warningsFail) ? 0 : 1;
 }
 
 function printProofs(proofs) {
@@ -946,11 +1048,55 @@ async function cmdTest(files, flags, opts) {
   if (strictWasmOn(flags)) {
     process.stderr.write('ming test: --strict-wasm 无分层验证语义,已忽略(仅保留与 --tree/--no-wasm 的互斥仲裁)\n');
   }
-  let totalPassed = 0, totalFailed = 0;
+  // §23 Wave 1 A1/A3:--deny-warnings 与目录参数递归扫描(发现所有 .ming 并逐个跑其中的 test 块)。
+  const denyWarnings = flags.has('deny-warnings');
+  const expanded = expandDirArgs(files);
+  const dirMode = expanded.dirMode;
+  const testFiles = expanded.files;
+  // 审查修复:空目录仅当全部输入展开后 0 文件才失败(与 check 统一口径:exit 1;JSON 带 diagnostics:[])。
+  if (testFiles.length === 0 && expanded.emptyDirs.length) {
+    const msg = `test: 目录中未发现 .ming 文件:${expanded.emptyDirs.join(', ')}`;
+    if (json) {
+      const out = { ok: false, error: msg, passed: 0, failed: 0, results: [], diagnostics: [] };
+      if (denyWarnings) { out.deny_warnings = true; out.warnings = 0; }
+      if (dirMode) {
+        out.summary = { files: 0, passed: 0, failed: 0, warnings: 0 };
+        out.per_file = [];
+        if (expanded.issues.length) out.read_errors = expanded.issues;
+      }
+      process.stdout.write(JSON.stringify(out, null, 2) + '\n');
+    } else {
+      process.stderr.write(msg + '\n');
+    }
+    return 1;
+  }
+  if (expanded.emptyDirs.length) {
+    for (const d of expanded.emptyDirs) process.stderr.write(`test: 忽略空目录(未发现 .ming 文件):${d}\n`);
+  }
+  for (const it of expanded.issues) {
+    process.stderr.write(`test: 无法读取${it.file ? '文件' : '目录'} ${it.file ?? it.dir}: ${it.message}\n`);
+  }
+  let totalPassed = 0, totalFailed = 0, totalWarnings = 0;
   const allResults = [];
-  for (const f of files) {
-    const c = await loadAndCheck(f, { json: false });
-    if (!c.ok) { totalFailed++; continue; }
+  const fileStats = [];
+  const rawDiagEntries = []; // 目录模式: [{ diag, fileMap }]
+  for (const f of testFiles) {
+    const st = { file: f, passed: 0, failed: 0 };
+    fileStats.push(st);
+    // 目录模式:静默收集诊断(不让 loadAndCheck 逐文件直接打印),最后统一归一/去重/每诊断只输出一次。
+    const c = dirMode
+      ? await loadAndCheck(f, { json: true, silent: true })
+      : await loadAndCheck(f, { json: false });
+    const cdiags = c.diags ?? [];
+    if (dirMode) {
+      for (const d of cdiags) rawDiagEntries.push({ diag: d, fileMap: c.fileMap });
+    } else {
+      totalWarnings += cdiags.filter(d => d.severity === SEVERITY.WARNING).length;
+    }
+    if (!c.ok) {
+      totalFailed++; st.failed++;
+      continue;
+    }
     // v0.60(#54):资源门禁旗标透传到 test 子实例(默认与 run 相同:Infinity / 268_435_456 / 600_000);
     // 子实例消费由 interp/vm 的 runTests 承接(同批 §64-A/B),此前 --max-alloc/--max-ms 对 test 不生效。
     const testOpts = {
@@ -965,12 +1111,37 @@ async function cmdTest(files, flags, opts) {
     for (const r of results) {
       r.file = f;
       allResults.push(r);
-      if (r.ok) totalPassed++; else totalFailed++;
+      if (r.ok) { totalPassed++; st.passed++; } else { totalFailed++; st.failed++; }
     }
   }
+  let perFile = [];
+  if (dirMode) {
+    // 审查修复:去重 + 归一(显示路径 = 绝对路径);被导入模块的诊断/警告归属其自身文件。
+    const diags = dedupeDiagsWithFileMap(rawDiagEntries);
+    printDiags(diags, false); // stderr 每个诊断只输出一次(与单文件诊断输出口径一致)
+    totalWarnings = diags.filter(d => d.severity === SEVERITY.WARNING).length;
+    const ownerCounts = new Map();
+    for (const d of diags) {
+      const raw = d?.span?.file;
+      if (typeof raw !== 'string' || raw.startsWith('<')) continue;
+      const k = path.resolve(raw);
+      let c = ownerCounts.get(k);
+      if (!c) { c = { errors: 0, warnings: 0 }; ownerCounts.set(k, c); }
+      if (d.severity === SEVERITY.ERROR) c.errors++;
+      else if (d.severity === SEVERITY.WARNING) c.warnings++;
+    }
+    perFile = fileStats.map(st => {
+      const c = ownerCounts.get(path.resolve(st.file)) ?? { errors: 0, warnings: 0 };
+      return { file: st.file, passed: st.passed, failed: st.failed, errors: c.errors, warnings: c.warnings };
+    });
+  } else {
+    perFile = fileStats.map(st => ({ file: st.file, passed: st.passed, failed: st.failed, errors: 0, warnings: 0 }));
+  }
+  const warningsFail = denyWarnings && totalWarnings > 0;
   if (json) {
-    process.stdout.write(JSON.stringify({
-      ok: totalFailed === 0,
+    // §23 Wave 1 A1/A3:无新旗标/非目录时既有 JSON 结构不变;带旗标/目录时附加 additive 字段。
+    const out = {
+      ok: totalFailed === 0 && !warningsFail,
       passed: totalPassed, failed: totalFailed,
       results: allResults.map(r => ({
         file: r.file, name: r.name, ok: r.ok,
@@ -978,7 +1149,14 @@ async function cmdTest(files, flags, opts) {
         output: r.output || undefined,
         line: r.span?.line,
       })),
-    }, null, 2) + '\n');
+    };
+    if (denyWarnings) { out.deny_warnings = true; out.warnings = totalWarnings; }
+    if (dirMode) {
+      out.summary = { files: testFiles.length, passed: totalPassed, failed: totalFailed, warnings: totalWarnings };
+      out.per_file = perFile;
+      if (expanded.issues.length) out.read_errors = expanded.issues;
+    }
+    process.stdout.write(JSON.stringify(out, null, 2) + '\n');
   } else {
     for (const r of allResults) {
       const mark = r.ok ? '✓' : '✗';
@@ -990,9 +1168,20 @@ async function cmdTest(files, flags, opts) {
         process.stdout.write('    输出: ' + JSON.stringify(r.output) + '\n');
       }
     }
+    if (dirMode) {
+      process.stdout.write('按文件:\n');
+      for (const s of perFile) process.stdout.write(`  ${s.file}: ${s.passed} 通过,${s.failed} 失败\n`);
+      if (totalPassed + totalFailed === 0) {
+        // 审查修复:有 --filter 但无匹配时,不误报"未发现任何 test 块"。
+        if (filter === null) process.stderr.write(`未发现任何 test 块(共检查 ${testFiles.length} 个 .ming 文件)\n`);
+        else process.stderr.write(`无匹配 --filter "${filter}" 的 test(共检查 ${testFiles.length} 个 .ming 文件)\n`);
+      }
+    }
     process.stdout.write(`\n${totalPassed} 通过,${totalFailed} 失败\n`);
+    // §23 Wave 1 A1:人读模式的明确提示(含警告数);JSON 模式由 ok/deny_warnings/warnings 承载。
+    if (warningsFail) process.stderr.write(`--deny-warnings: ${totalWarnings} 条警告导致失败(exit 1)\n`);
   }
-  return totalFailed === 0 ? 0 : 1;
+  return (totalFailed === 0 && !warningsFail) ? 0 : 1;
 }
 
 // ---------- fmt ----------
@@ -1426,6 +1615,112 @@ function collectProjectSources(root) {
     return out;
   };
   return walk(root, '').sort();
+}
+
+// ---------- §23 Wave 1 A2/A3:目录扫描(plan §23.5)----------
+// 递归发现 .ming 文件,确定性排序(字典序)。跳过:
+//   · 任意 . 开头的条目(隐藏文件/目录,.ming-cache 等)
+//   · 目录名以 _ 开头(或不含隐藏前缀的 _tmp 之类)
+//   · node_modules / dist / .ming-cache / testdata 目录
+// 文件级的 `_` 不跳过(为未来 _test.ming 约定留出空间)。
+// 符号链接语义(审查修复,GUIDE 同文):指向普通文件的 .ming 符号链接会被收录(按链接路径显示);
+// 目录符号链接/junction 不递归(避免环);断链/不可读目录/文件记入 issues(由 cmdCheck/cmdTest 上报)。
+const SCAN_SKIP_DIRS = new Set(['node_modules', 'dist', '.ming-cache', 'testdata']);
+function discoverMingFiles(rootDir, issues = []) {
+  const out = [];
+  const walk = (d) => {
+    let entries;
+    try { entries = fs.readdirSync(d, { withFileTypes: true }); }
+    catch (e) { issues.push({ dir: d, message: e?.message ?? String(e) }); return; }
+    entries.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const p = path.join(d, e.name);
+      if (e.isDirectory()) {
+        if (e.name.startsWith('_') || SCAN_SKIP_DIRS.has(e.name)) continue;
+        walk(p);
+      } else if (e.name.endsWith('.ming')) {
+        if (e.isFile()) out.push(p);
+        else if (e.isSymbolicLink()) {
+          // 链接到普通文件 → 收录;断链/其它目标 → issues 上报(不静默丢)
+          try { if (fs.statSync(p).isFile()) out.push(p); }
+          catch (err) { issues.push({ dir: d, file: p, message: `符号链接无法解析: ${err?.message ?? err}` }); }
+        }
+      }
+      // 目录符号链接/junction: dirent.isDirectory() 对链接为 false(不递归,避免环)
+    }
+  };
+  walk(rootDir);
+  return out;
+}
+
+// 把命令行参数(file | 目录…)展开为文件列表:目录参数递归发现 .ming;
+// 不存在/非目录参数原样保留(交给既有检查路径报具名诊断,行为不变)。
+// 目录模式下按 path.resolve 去重,并把显示路径统一为绝对路径(与诊断归一一致)。
+function expandDirArgs(inputs) {
+  const dirs = [];
+  const emptyDirs = [];
+  const files = [];
+  const issues = [];
+  let dirMode = false;
+  const seen = new Set();
+  for (const inp of inputs) {
+    let st = null;
+    try { st = fs.statSync(inp); } catch { st = null; }
+    if (st && st.isDirectory()) {
+      dirMode = true;
+      dirs.push(inp);
+      const found = discoverMingFiles(inp, issues);
+      if (found.length === 0) emptyDirs.push(inp);
+      for (const f of found) files.push(f);
+    } else {
+      files.push(inp);
+    }
+  }
+  if (dirMode) {
+    // 去重(保留首次出现的显示路径;目录模式统一为绝对路径)
+    const dedup = [];
+    for (const f of files) {
+      const k = path.resolve(f);
+      if (seen.has(k)) continue;
+      seen.add(k);
+      dedup.push(k);
+    }
+    return { files: dedup, dirs, dirMode, emptyDirs, issues };
+  }
+  return { files, dirs, dirMode, emptyDirs, issues };
+}
+
+// ---------- §23 Wave 1 审查修复:目录模式诊断归一/去重/归属 ----------
+// 同一模块可能被多个入口 use:Checker.run() 返回的 diags 会带上被导入模块的诊断,
+// 且 span.file 可能是导入上下文里的相对展示路径("lib.ming")或入口路径("p/lib.ming")。
+// 用该次 checker.modules 的 (file → absPath) 映射把 span.file 归一为绝对路径;
+// 目录模式再按 (absPath + code + line + col + endCol + message) 去重,归属计数按 absPath 归属。
+function normalizeDiagFile(d, fileMap) {
+  const raw = d?.span?.file;
+  if (raw == null) return d;
+  let abs = fileMap && fileMap.get(raw);
+  if (abs == null && typeof raw === 'string' && !raw.startsWith('<')) abs = path.resolve(raw);
+  if (abs == null || abs === raw) return d;
+  const clone = Object.assign(Object.create(Object.getPrototypeOf(d)), d);
+  clone.span = { ...d.span, file: abs };
+  return clone;
+}
+function diagDedupeKey(d) {
+  return [d?.span?.file ?? '', d?.code ?? '', d?.span?.line ?? 0, d?.span?.col ?? 0, d?.span?.endCol ?? 0, d?.message ?? ''].join('\u0000');
+}
+// entries: [{ diag, fileMap }] → 归一 + 去重 + sortDiags 后的诊断列表
+function dedupeDiagsWithFileMap(entries) {
+  const seen = new Set();
+  const uniq = [];
+  for (const { diag, fileMap } of entries) {
+    const d = normalizeDiagFile(diag, fileMap);
+    const key = diagDedupeKey(d);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    uniq.push(d);
+  }
+  return sortDiags(uniq);
 }
 
 // ---------- tools:自举工具统一入口(v0.50;工具本体仍是 tools/*.ming,Ming 自写) ----------
@@ -2043,6 +2338,134 @@ async function cmdCC(file, flags, opts, programArgs) {
   return run.status ?? 1;
 }
 
+// ---------- doctor(Wave 1 A4,plan §23.5)----------
+// 环境自检:Node 版本(按 package.json engines,最低 >=18)、Ming 版本与 package.json 一致、
+// 核心模块可加载、WebAssembly 可用、C 编译器探测(找不到只告警)、tests/docs_check.mjs、
+// 当前目录 ming.toml(有则解析显示,无则告警说明)。状态:ok(✓)/warn(⚠)/fail(✗)。
+// 任一 fail → exit 1,否则 exit 0。--json 输出纯 JSON(stdout)。
+async function cmdDoctor(rest, flags) {
+  const json = flags.has('json');
+  // 审查修复:doctor 只接受 --json;未知旗标/位置参数/--host(--host 由 main 的
+  // HOST_IRRELEVANT_CMDS 具名拒绝)不再静默忽略。
+  const unknownFlags = [...flags].filter(f => f !== 'json');
+  if (rest.length) return fail(`doctor 不接受位置参数(收到 ${rest.join(' ')});doctor 只支持 --json`, json);
+  if (unknownFlags.length) return fail(`doctor 不识别旗标:${unknownFlags.map(f => '--' + f).join(' ')}(doctor 只支持 --json)`, json);
+  const ROOT = path.join(__dirname, '..');
+  const checks = [];
+  const add = (id, label, status, detail) => checks.push({ id, label, status, detail });
+
+  let pkg = null;
+  try { pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')); } catch { pkg = null; }
+
+  // 1) Node 版本(package.json engines.node 的最低主版本;缺省 >=18)
+  const needRaw = pkg?.engines?.node ?? '>=18';
+  const needMatch = String(needRaw).match(/(\d+)/);
+  const minMajor = needMatch ? Number(needMatch[1]) : 18;
+  const nodeMajor = Number(String(process.versions.node).split('.')[0]);
+  add('node', 'node', nodeMajor >= minMajor ? 'ok' : 'fail', `v${process.versions.node}(要求 ${needRaw})`);
+
+  // 2) Ming 版本(与 package.json 比对;不一致只告警)
+  if (pkg && typeof pkg.version === 'string') {
+    const same = pkg.version === VERSION;
+    add('ming', 'ming', same ? 'ok' : 'warn', `v${VERSION}(${same ? '与 package.json 一致' : `package.json 为 v${pkg.version},不一致`})`);
+  } else {
+    add('ming', 'ming', 'warn', `v${VERSION}(未读到 package.json,无法比对)`);
+  }
+
+  // 3) 核心模块加载(loadCore)
+  try {
+    await loadCore();
+    add('core', 'core', 'ok', '核心模块加载成功');
+  } catch (e) {
+    add('core', 'core', 'fail', `核心模块加载失败:${e?.message ?? e}`);
+  }
+
+  // 4) WebAssembly 可用性(存在且能编译/校验最小空模块)
+  try {
+    const ok = typeof WebAssembly === 'object' && WebAssembly !== null && typeof WebAssembly.Module === 'function'
+      && new WebAssembly.Module(new Uint8Array([0, 97, 115, 109, 1, 0, 0, 0])) instanceof WebAssembly.Module;
+    add('wasm', 'wasm', ok ? 'ok' : 'fail', ok ? 'WebAssembly 可用(空模块校验通过)' : 'WebAssembly 不可用');
+  } catch (e) {
+    add('wasm', 'wasm', 'fail', `WebAssembly 不可用:${e?.message ?? e}`);
+  }
+
+  // 5) C 编译器探测(复用 cc 的探测逻辑;找不到只告警,不算失败)
+  try {
+    const spawnSync = await lazySpawnSync();
+    const cc = detectCCompiler(json, spawnSync);
+    add('cc', 'cc', cc ? 'ok' : 'warn', cc ? `C 编译器:${cc}` : '未找到 C 编译器(gcc/clang;仅 ming cc 需要,可设 MING_CC)');
+  } catch (e) {
+    add('cc', 'cc', 'warn', `C 编译器探测失败:${e?.message ?? e}`);
+  }
+
+  // 6) docs_check(tests/docs_check.mjs 存在时运行,只显示末行结果)
+  const docsCheck = path.join(ROOT, 'tests', 'docs_check.mjs');
+  if (fs.existsSync(docsCheck)) {
+    try {
+      const spawnSync = await lazySpawnSync();
+      const r = spawnSync(process.execPath, [docsCheck], {
+        encoding: 'utf8', cwd: ROOT, timeout: 30000, maxBuffer: 16 * 1024 * 1024,
+      });
+      const out = ((r.stdout ?? '') + (r.stderr ?? '')).trim();
+      const last = out.split(/\r?\n/).filter(Boolean).slice(-1)[0] ?? '';
+      if (r.status === 0) {
+        add('docs_check', 'docs_check', 'ok', last || '通过');
+      } else {
+        // 审查修复:status === null(超时/ENOBUFS/signal 被杀)时补 r.error 具名,不只显示 "exit null"。
+        const errCode = r.error?.code ?? r.signal ?? null;
+        const errMsg = r.error?.message ?? null;
+        const suffix = [errCode, errMsg].filter(Boolean).join(': ');
+        add('docs_check', 'docs_check', 'fail', `exit ${r.status}${suffix ? ` (${suffix})` : ''}${last ? ':' + last : ''}`);
+      }
+    } catch (e) {
+      add('docs_check', 'docs_check', 'fail', `无法运行:${e?.message ?? e}`);
+    }
+  } else {
+    add('docs_check', 'docs_check', 'warn', 'tests/docs_check.mjs 不存在(跳过)');
+  }
+
+  // 7) 当前目录 ming.toml(有则解析显示;无则告警说明)
+  const manifestPath = path.join(process.cwd(), 'ming.toml');
+  if (fs.existsSync(manifestPath)) {
+    try {
+      const man = await lazyManifest();
+      const parsed = man.parseManifest(fs.readFileSync(manifestPath, 'utf8'), manifestPath);
+      if (parsed.diags.length) {
+        const d0 = parsed.diags[0];
+        add('manifest', 'manifest', 'fail', `ming.toml 解析错误 ${parsed.diags.length} 处(第 ${d0.span?.line ?? '?'} 行:${d0.message})`);
+      } else {
+        add('manifest', 'manifest', 'ok', `ming.toml:${parsed.project.name} v${parsed.project.version} entry=${parsed.project.entry}`);
+      }
+    } catch (e) {
+      add('manifest', 'manifest', 'fail', `ming.toml 读取失败:${e?.message ?? e}`);
+    }
+  } else {
+    add('manifest', 'manifest', 'warn', '当前目录无 ming.toml(非项目目录,将按单文件模式运行)');
+  }
+
+  const cnt = (s) => checks.filter(c => c.status === s).length;
+  const okAll = cnt('fail') === 0;
+  if (json) {
+    process.stdout.write(JSON.stringify({
+      ok: okAll,
+      version: VERSION,
+      node: process.version,
+      platform: `${process.platform}-${process.arch}`,
+      checks: checks.map(c => ({ id: c.id, status: c.status, detail: c.detail })),
+      summary: { ok: cnt('ok'), warn: cnt('warn'), fail: cnt('fail') },
+    }, null, 2) + '\n');
+  } else {
+    process.stdout.write(`Ming doctor — Ming v${VERSION} · Node ${process.version} · ${process.platform}-${process.arch}\n`);
+    const w = Math.max(...checks.map(c => c.label.length), 4);
+    for (const c of checks) {
+      const mark = c.status === 'ok' ? '✓' : c.status === 'warn' ? '⚠' : '✗';
+      process.stdout.write(`${mark} ${c.label.padEnd(w)}  ${c.detail}\n`);
+    }
+    process.stdout.write(`结果:${cnt('ok')} ✓,${cnt('warn')} ⚠,${cnt('fail')} ✗\n`);
+  }
+  return okAll ? 0 : 1;
+}
+
 // ---------- main ----------
 async function main() {
   const argv = process.argv.slice(2);
@@ -2085,6 +2508,7 @@ async function main() {
       return cmdTest(files, flags, opts);
     }
     case 'build': return cmdBuild(flags);
+    case 'doctor': return await cmdDoctor(rest, flags);
     case 'tools': return await cmdTools(rest, flags, opts, dashRest);
     case 'cc': {
       const { files, error } = await projectEntry('cc', rest, flags.has('json'));

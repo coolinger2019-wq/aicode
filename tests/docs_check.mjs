@@ -25,6 +25,9 @@
 //    a) AGENTS.md §10 状态链首「v1.00.0 GA → vY」的 Y ↔ package.json version;
 //    b) GUIDE.md 头部「**版本:vX** · **vY …」链首第一段 Y ↔ 版本行 X ↔ package.json version
 //       (X 由第 1 项独立校验;本项锁定 X == Y == package.json,失败即头部链首未同步)。
+// 8. 文档预算门禁(plan.md §23 Wave 1 A6):docs/quickref.md ≤400 行且必含语言骨架关键词
+//    (效果系统/match/Result/Option/std./Untrusted/诊断码/test);AGENTS.md ≤160 行。
+//    行数口径与 wc -l 一致(换行符计数);超限 fail 给出行数与上限,文件缺失单独具名。
 //
 // 明确不校验(轻量一致性边界):文档数字与实际套件数的一致(需 6 分钟套件,CI 全量回归另行保证——
 // 第 6 项只保证 AGENTS/README 两处文档互一致)、coverage/bench 数字(随复测漂移,属 T5.1 口径)、
@@ -263,6 +266,47 @@ function checkAgentsStatusChain(pkgVersion) {
   }
 }
 
+// ---------- 8. 文档预算门禁(plan.md §23 Wave 1 A6) ----------
+// 速查单文件 ≤400 行、AGENTS.md ≤160 行;速查必须覆盖语言骨架关键词(缺一节即失败)。
+const DOC_BUDGETS = [
+  { file: 'docs/quickref.md', max: 400 },
+  { file: 'AGENTS.md', max: 160 },
+];
+const QUICKREF_KEYS = ['效果系统', 'match', 'Result', 'Option', 'std.', 'Untrusted', '诊断码', 'test'];
+
+// 与 wc -l 同口径(换行符个数;无尾换行的最后一行也计 1 行)
+function lineCount(text) {
+  if (text === '') return 0;
+  const nl = (text.match(/\n/g) || []).length;
+  return text.endsWith('\n') ? nl : nl + 1;
+}
+
+function checkDocBudgets() {
+  console.log('[8] 文档预算门禁(plan.md §23 Wave 1 A6:速查 ≤400 行 / AGENTS ≤160 行 / 速查关键词)');
+  for (const { file, max } of DOC_BUDGETS) {
+    const abs = path.join(ROOT, file);
+    if (!fs.existsSync(abs)) {
+      fail(file, null, '文档预算门禁', `文件存在且 ≤${max} 行`, '文件不存在');
+      continue;
+    }
+    const text = read(file);
+    const n = lineCount(text);
+    if (n > max) {
+      fail(file, null, '行数预算', `≤ ${max} 行`, `${n} 行(超出 ${n - max} 行)`);
+    } else {
+      pass(`${file} 行数 = ${n}(≤ ${max})`);
+    }
+    if (file === 'docs/quickref.md') {
+      const missing = QUICKREF_KEYS.filter((k) => !text.includes(k));
+      if (missing.length > 0) {
+        fail(file, null, '速查关键词覆盖', `包含 ${QUICKREF_KEYS.join(' / ')}`, `缺少 ${missing.join(' / ')}`);
+      } else {
+        pass(`${file} 关键词覆盖 = ${QUICKREF_KEYS.length}/${QUICKREF_KEYS.length}`);
+      }
+    }
+  }
+}
+
 // ---------- 主流程 ----------
 const pkg = JSON.parse(read('package.json'));
 const pkgVersion = pkg.version;
@@ -279,6 +323,8 @@ console.log('');
 checkAgentsHeader(pkgVersion);
 console.log('');
 checkAgentsStatusChain(pkgVersion);
+console.log('');
+checkDocBudgets();
 console.log('');
 if (errors.length > 0) {
   console.log(`docs_check: ${errors.length} 处数字漂移 ✗(见上;文档数字以脚本输出为唯一事实来源,修文档而不是改脚本)`);

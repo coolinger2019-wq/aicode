@@ -81,6 +81,7 @@ Windows 下也可以用 `bin\ming.cmd`。
 ## 文档
 
 - **[GUIDE.md](GUIDE.md)** — 使用指南(语法、类型、标准库、工具链、AI 使用建议 + 修订记录)
+- **[docs/quickref.md](docs/quickref.md)** — 单文件完整语言速查(AI 代理与人类先读;比 GUIDE 小一个数量级)
 - **[docs/design.md](docs/design.md)** — 设计哲学与语言规范要点
 - **[docs/diagnostics.md](docs/diagnostics.md)** — 稳定诊断码表(M1xxx–M4xxx / W3xxx)
 - **[docs/plan.md](docs/plan.md)** — 实施计划(当前 **§4.14 第十二轮**;v0.90–v0.93 候选与 Backlog/已知缺陷跟踪)
