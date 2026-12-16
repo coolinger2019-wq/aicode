@@ -1969,3 +1969,59 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 | Wave 1 A1–A7 | ✅ 2026-12-16 已交付（A1–A4+A6 = `d14d74d`；A5+A7 = 后续提交；独立审查两轮/复核 APPROVE；全量 2306/0；docs_check 26/26） |
 | Wave 2 B1–B5 | ⬜ 单项 ADR |
 | Wave 3 C1–C4 | ⬜ 战略立项 |
+
+## 24. Wave 2 第一阶段: B1 调用点可见性(explain / effects / LSP hover)
+
+> §23.5 B1 的详细执行计划(架构决策 2026-12-16)。**纯静态分析,不改语言语义、不新增诊断码。**
+
+### 24.1 目标
+
+把"调用点局部真相"做成可查询:无需读实现即可知道一个调用/函数的 effects、std 的 `panics:`/`cost:`。
+不做语法变更(拒绝 Pomar 的调用点标记语法);用查询工具 + LSP hover 补足。
+
+### 24.2 新模块 `src/explain.js`(纯函数、确定性、零依赖)
+
+- `effectsOfFile(file, src)` → `{ok, functions:[{name, line, signature, effects:[...]}]}`:
+  - 列出文件顶层 `fn`(含 impl 方法可选);`effects` = 声明 effects(排序保持声明序);`signature` 用 `checker.typeStr` 渲染(与 `ming doc`/`ming api` 同口径)。
+  - 语法错误 → `{ok:false, error}`。
+- `explainAt(file, src, line, col?)` → `{ok, found, kind, callee, signature, effects:[...], panics:[...], cost, note?}`:
+  - 定位:AST 遍历所有 `Call` 节点,取 span 包含 (line,col) 的**最内层**调用(span 按排他端:endCol 不含——`f(g(x))` 中 inner 的 `)` 归 inner、outer 的 `)` 归 outer、调用后一列不属任何调用)。col 省略时按该行取最内层调用(多个并列取**源码序第一个**)。
+  - 解析:① 同文件顶层 `fn`(裸 `Ident` 被调名)→ kind `'fn'`;② std 函数(**仅** `use std.<mod>` / `use std.<mod> as 别名` 绑定,或根命名空间 `std.<mod>.<fn>`)→ kind `'std'`,数据来自 `STD_MODULES` + `src/stdmeta.js`(`renderSignature`/`effectsOf`/`panics`/`cost`);未导入的 `<mod>.<fn>` 不得隐式解析(→ unresolved + note);③ 内建(如 `print`)→ kind `'builtin'`(effects 来自 `BUILTIN_FNS` 单一事实来源);④ 宿主端口 `host fn` → kind `'hostfn'`(effects `host`/`async`,panics/cost null,note);⑤ 其他(方法调用/未知名)→ kind `'unresolved'`,note 说明。
+  - **词法遮蔽**:局部 `let`/参数/块级本地 `fn`/for 变量同名遮蔽时不得解析为 std 或 builtin(返回 unresolved + note;本地 fn 可解析则用其签名)。
+  - 同名顶层 `fn` 重复(本应 M3009)不得静默取第一个 → unresolved + note。
+  - 本地函数的 panics/cost 无静态元数据 → `panics:null,cost:null`,note 说明"用户函数无静态元数据,见源码/`ming api` 仅覆盖 std"。
+  - 位置无调用 → `{ok:true, found:false}`;line<1 / col<1(库层与 CLI 一致)→ `{ok:false,error}`。
+  - 解析/词法错误 → `{ok:false, error}`。
+
+### 24.3 CLI 契约(`bin/ming.js`)
+
+- `ming explain <file>:<line>[:<col>] [--json]`
+  - 行/列 1 基(与诊断一致);格式错误/文件不存在/无调用 → exit 1 具名错误(JSON:`{ok:false,error}`)。
+  - 文本输出:
+    ```
+    <file>:<line>:<col>  <kind> <callee>
+      signature: ...
+      effects:   io, fs            (无 → 无)
+      panics:    M3056(...), ...   (无数据 → (无静态元数据))
+      cost:      ...
+    ```
+- `ming effects <file> [--json]`
+  - 文本输出每函数一行:`<line>  <name>: <effects 或无>` 或签名+effect;`--json`: `{ok,file,functions:[{name,line,signature,effects}]}`。
+- 旗标纪律:`explain`/`effects` 加入 `HOST_IRRELEVANT_CMDS`;未知旗标/多余位置参数具名拒绝;`--json` 输出纯 JSON。
+- usage 文案更新。
+
+### 24.4 LSP hover 同步(`src/lsp.js`)
+
+- hover 位置命中 std 函数调用(解析 AST 找最内层 Call,解析规则同 explain)时,返回 signature + `effects:` + `panics:` + `cost:`(调用位置优先于外层 FnDecl);既有本地符号 hover 路径**逐字不变**(无命中时原本返回 null;新路径仅补充)。解析失败静默回退 null。
+
+### 24.5 测试与验收
+
+- `tests/run.mjs` 新分节 **§137**(`PAR_GROUPS` 组 3 登记 `'137'` + 文件头组布局注释):
+  - `ming explain` 本地函数(std 调用点?)、std 函数(`net.http_get`)、无调用位置、坏 file:line 格式、文件不存在、`--json` 结构;
+  - `ming effects` 文本/JSON(含多函数、无 effect 函数);
+  - 参数纪律(未知旗标/多余参数/--host);
+  - `src/explain.js` 直接 import 的单测(定位最内层调用、解析 std/local、错误形态)。
+  - LSP hover std:若可复用现有 LSP 测试脚手架则加断言,否则报告并登记边界。
+- 验收:`node tests/run.mjs --groups` 通过(137 节);定向 §137 通过;`node tests/run.mjs --parallel` 全量 0 失败;`node tests/docs_check.mjs` 全绿(26 项)。
+- 文档:`GUIDE.md` §19 工具链表 + usage + 修订记录 v1.26.x 条目追加 B1;不写未交付内容。
+- 硬约束:不改语言语义、不新增诊断码、不引入依赖、确定性输出。
