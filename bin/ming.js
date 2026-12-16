@@ -74,6 +74,8 @@ export async function loadCore() {
 // 是纯开销;emitC/lsp/repl 另需自身模块)。
 let _fmtMod = null, _manifestMod = null, _lspMod = null, _replMod = null, _cbackendMod = null, _bridgeMod = null, _proofcertMod = null, _docMod = null;
 async function lazyFmt() { if (!_fmtMod) _fmtMod = await import('../src/fmt.js'); return _fmtMod; }
+let _stdmetaMod = null;
+async function lazyStdmeta() { if (!_stdmetaMod) _stdmetaMod = await import('../src/stdmeta.js'); return _stdmetaMod; }
 async function lazyManifest() { if (!_manifestMod) _manifestMod = await import('../src/manifest.js'); return _manifestMod; }
 async function lazyLsp() { if (!_lspMod) _lspMod = await import('../src/lsp.js'); return _lspMod; }
 async function lazyRepl() { if (!_replMod) _replMod = await import('../src/repl.js'); return _replMod; }
@@ -105,6 +107,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   ming check [file.ming|目录...] [--json] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
   ming test  [file.ming|目录...] [--json] [--deny-warnings] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
   ming doctor [--json]   (环境自检:Node 版本/Ming 版本/核心模块/WebAssembly/C 编译器/docs_check/ming.toml)
+  ming api   [std.<模块>|<模块>] [函数名] [--json]   (std API 查询:签名/效果/panics:/cost:)
   ming build [--json] [--clean-cache] [--with-source] [--no-dist] [--no-opt]
   ming cc    <file.ming> [--emit-c] [--out 目录|-o 目录] [--json] [-- args...]
   ming tools [--list] <命令> [参数...]   (自举工具统一入口:patch/edit/diff/diag/wc/...)
@@ -131,6 +134,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * check/test 接受目录参数:递归扫描 .ming 文件(跳过 . 与 _ 开头目录、node_modules、dist、.ming-cache、testdata);check 目录模式末尾输出每文件与汇总(文件数/错误数/警告数);目录模式诊断归一/去重(被导入模块诊断只输出一次,per-file 计数按归属文件);全部输入展开后 0 文件 → exit 1,有其它有效输入时空目录仅告警
   * --deny-warnings(check/test):出现任意 W3xxx 警告即 exit 1(无 error 也算失败);人读模式在 stderr 给一句含警告数的提示;check --json 下 ok 反映"无 error 且无 warning",并附加 deny_warnings/warnings(目录模式另附 files/results/summary:{files,errors,warnings})
   * ming doctor [--json]:逐项 ✓/⚠/✗;任一 ✗ → exit 1,C 编译器缺失/无 ming.toml 只告警;只接受 --json(未知旗标/位置参数/--host 具名拒绝)
+  * ming api [模块] [函数名] [--json]:std 模块/函数 API 查询——模块名接受 std.net 或 net;签名/效果来自 src/checker.js STD_MODULES,panics:/cost: 来自 src/stdmeta.js;--json 输出 {ok,module(s),functions:[{name,signature,effects,panics,cost}]};未知模块/函数 exit 1(具名+最接近函数建议)
 `.trim();
 
 function parseArgs(argv) {
@@ -305,7 +309,7 @@ const HOST_CODE_NAME_FALLBACK = { M4022: 'host-protocol-error' };
 // `--host` 的适用面(旗标纪律,plan §17.4 W2-B):只有 run(以及与 run 共用 cmdRun 的
 // tools)执行宿主端口。这四个命令对 `--host` **具名拒绝**(不静默忽略——静默会让
 // "为什么 check 说没问题但 run 报 M4019"变成无从查起的差异)。
-const HOST_IRRELEVANT_CMDS = new Set(['check', 'test', 'build', 'cc', 'doctor']);
+const HOST_IRRELEVANT_CMDS = new Set(['check', 'test', 'build', 'cc', 'doctor', 'api']);
 
 function hostProtocolMessage(portName, reason) {
   // ADR-030 §6.3 的模板逐字:`宿主端口 <名> 违反宿主协议:<原因>(宿主实现必须在
@@ -1206,10 +1210,14 @@ async function cmdFmt(files, flags) {
     }
     // v0.56(A3):格式化失败必须显式报错并跳过落盘——先完整产出字符串,成功后才写文件
     // (绝不输出占位符丢代码,也不会 --write 半写)。
-    const { formatProgram, FmtError } = await lazyFmt();
+    const { formatProgram, FmtError, verifyRoundTrip } = await lazyFmt();
     let formatted;
     try {
       formatted = formatProgram(program.items, comments);
+      // A7(plan §23 Wave 1):fmt 写前往返守卫 —— 重新词法分析格式化结果并比对 token 流与
+      // 注释流(含块注释),不一致抛 FmtError → 下面 catch 打印并 failed++; continue:
+      // --write 不落盘、--check 返回 1;绝不静默丢 token/注释或改语义。
+      verifyRoundTrip(f, src, formatted);
     } catch (e) {
       if (e instanceof FmtError) {
         const sp = e.span;
@@ -2466,6 +2474,122 @@ async function cmdDoctor(rest, flags) {
   return okAll ? 0 : 1;
 }
 
+// ---------- api(std API 查询,plan §23 Wave 1 A5)----------
+// 签名/效果单一事实来源 = src/checker.js 的 STD_MODULES;panics/cost = src/stdmeta.js。
+function editDistance(a, b) {
+  const m = a.length, n = b.length;
+  let prev = Array.from({ length: n + 1 }, (_, j) => j);
+  for (let i = 1; i <= m; i++) {
+    const cur = [i];
+    for (let j = 1; j <= n; j++) {
+      cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+    }
+    prev = cur;
+  }
+  return prev[n];
+}
+
+function nearestName(name, names) {
+  let best = null, bd = Infinity;
+  for (const n of names) {
+    const d = editDistance(name.toLowerCase(), n.toLowerCase());
+    if (d < bd) { bd = d; best = n; }
+  }
+  if (best === null) return null;
+  return bd <= Math.max(2, Math.floor(name.length / 2)) ? best : null;
+}
+
+function formatApiFunction(it, prefix = '  ') {
+  const eff = it.effects.length ? `  [effect: ${it.effects.join(', ')}]` : '';
+  let out = `${prefix}${it.signature}${eff}\n`;
+  if (it.min !== undefined && it.max !== undefined && it.min !== it.max) {
+    out += `${prefix}(可选参数:${it.min}–${it.max} 个)\n`;
+  }
+  out += `${prefix}panics: ${it.panics}\n`;
+  out += `${prefix}cost:   ${it.cost}\n`;
+  return out;
+}
+
+async function cmdApi(rest, flags) {
+  const json = flags.has('json');
+  const unknownFlags = [...flags].filter(f => f !== 'json');
+  if (unknownFlags.length) return fail(`api 不识别旗标:${unknownFlags.map(f => '--' + f).join(' ')}(api 只支持 --json)`, json);
+  if (rest.length > 2) return fail(`api 最多接受两个位置参数:模块名 [函数名](收到 ${rest.length} 个:${rest.join(' ')})`, json);
+  const { STD_MODULES } = await import('../src/checker.js');
+  const stdmeta = await lazyStdmeta();
+  const mods = Object.keys(STD_MODULES);
+
+  if (rest.length === 0) {
+    const list = mods.map((m) => ({
+      name: m,
+      module: 'std.' + m,
+      functions: STD_MODULES[m].fns.length,
+      summary: stdmeta.STD_MODULE_DESC[m] ?? '',
+    }));
+    if (json) {
+      fs.writeSync(1, JSON.stringify({ ok: true, modules: list }, null, 2) + '\n');
+      return 0;
+    }
+    const total = list.reduce((a, m) => a + m.functions, 0);
+    process.stdout.write(`std 模块(${mods.length} 个,共 ${total} 个函数)\n`);
+    const w = Math.max(...mods.map((m) => m.length));
+    for (const m of list) {
+      process.stdout.write(`  std.${m.name.padEnd(w)}  ${String(m.functions).padStart(3)} 个函数  ${m.summary}\n`);
+    }
+    process.stdout.write('用法:ming api <模块> [函数名] [--json]   (模块名接受 std.net 或 net)\n');
+    return 0;
+  }
+
+  const rawMod = rest[0];
+  const mod = rawMod.startsWith('std.') ? rawMod.slice(4) : rawMod;
+  if (!Object.prototype.hasOwnProperty.call(STD_MODULES, mod)) {
+    const nearMod = nearestName(mod, mods);
+    const tail = nearMod ? `;最接近:${nearMod}` : '';
+    return fail(`未知标准库模块 "${rawMod}"(可用:${mods.join(', ')}${tail})`, json);
+  }
+  const fns = STD_MODULES[mod].fns;
+  const build = (f) => {
+    const meta = stdmeta.STD_META[mod]?.[f.name] ?? { panics: '(未登记)', cost: '(未登记)' };
+    const item = {
+      name: f.name,
+      signature: stdmeta.renderSignature(mod, f),
+      effects: stdmeta.effectsOf(f),
+      panics: meta.panics,
+      cost: meta.cost,
+    };
+    if (f.min !== undefined) item.min = f.min;
+    if (f.max !== undefined) item.max = f.max;
+    return item;
+  };
+
+  if (rest.length === 1) {
+    const items = fns.map(build);
+    if (json) {
+      fs.writeSync(1, JSON.stringify({ ok: true, module: 'std.' + mod, functions: items }, null, 2) + '\n');
+      return 0;
+    }
+    process.stdout.write(`std.${mod} (${fns.length} 个函数) — ${stdmeta.STD_MODULE_DESC[mod] ?? ''}\n`);
+    for (const it of items) process.stdout.write(formatApiFunction(it, '  '));
+    return 0;
+  }
+
+  const fnName = rest[1];
+  const f = fns.find((x) => x.name === fnName);
+  if (!f) {
+    const near = nearestName(fnName, fns.map((x) => x.name));
+    const tail = near ? `;最接近:${near}` : '';
+    return fail(`未知函数 std.${mod}.${fnName}(可用:${fns.map((x) => x.name).join(', ')}${tail})`, json);
+  }
+  const it = build(f);
+  if (json) {
+    fs.writeSync(1, JSON.stringify({ ok: true, module: 'std.' + mod, functions: [it] }, null, 2) + '\n');
+    return 0;
+  }
+  process.stdout.write(`std.${mod}.${fnName}\n`);
+  process.stdout.write(formatApiFunction(it, '  '));
+  return 0;
+}
+
 // ---------- main ----------
 async function main() {
   const argv = process.argv.slice(2);
@@ -2509,6 +2633,7 @@ async function main() {
     }
     case 'build': return cmdBuild(flags);
     case 'doctor': return await cmdDoctor(rest, flags);
+    case 'api': return await cmdApi(rest, flags);
     case 'tools': return await cmdTools(rest, flags, opts, dashRest);
     case 'cc': {
       const { files, error } = await projectEntry('cc', rest, flags.has('json'));

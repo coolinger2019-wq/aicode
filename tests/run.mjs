@@ -24,13 +24,15 @@
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136
 //      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
 //      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§132 = tree 生成器化等价性骨架:子进程跑判据脚本 + 临时副本,无端口/无监听 → 组3)
 //      (§133 = tree 生成器化验收:一次性 CLI 子进程 + 进程内解释器,无端口/无监听 → 组3)
 //      (§134 = plan §23 Wave 1 A1–A4:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
+//      (§135 = plan §23 Wave 1 A5:ming api 查询 + 进程内导入 checker/stdmeta 覆盖断言,无端口/无监听 → 组3)
+//      (§136 = plan §23 Wave 1 A7:fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听 → 组3)
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -213,8 +215,8 @@ if (PAR_DRY || PARALLEL) {
     ['3', '5', '9', '12', '13', '15', '19', '20', '24', '36', '47', '53', '70', '84', '85', '92'],
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
-    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134'],
+    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听;§136 fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听);基线 269.4s
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -39590,6 +39592,467 @@ secBegin('134');
   fs.rmSync(v134, { recursive: true, force: true });
 }
 
+// ===================== 135. plan §23 Wave 1 A5:ming api(std API 查询:签名/效果/panics:/cost:) ====================
+secBegin('135');
+{
+  // 覆盖断言与模块/函数计数一律从 STD_MODULES 动态推导(新增 std 函数时不漂移)。
+  const { STD_MODULES } = await import('../src/checker.js');
+  const { STD_META, renderSignature, renderType, effectsOf } = await import('../src/stdmeta.js');
+  const mods = Object.keys(STD_MODULES);
+  const MOD_COUNT = mods.length;
+  const FN_COUNT = mods.reduce((a, m) => a + STD_MODULES[m].fns.length, 0);
+
+  // ---- 模块列表 ----
+  const aList = runMing(['api']);
+  check('v135.1:api 无参人读:模块列表含 std 模块数/函数总数/std.net/std.math(动态计数)',
+    aList.code === 0 && new RegExp(`std 模块\\(${MOD_COUNT} 个,共 ${FN_COUNT} 个函数\\)`).test(aList.stdout)
+    && aList.stdout.includes('std.net') && aList.stdout.includes('std.math')
+    && aList.stdout.includes('用法:ming api'),
+    `code=${aList.code} out=${aList.stdout.slice(0, 300)} err=${aList.stderr.slice(0, 200)}`);
+  const aListJ = runMing(['api', '--json']);
+  let jList = null; try { jList = JSON.parse(aListJ.stdout); } catch { /* 断言报错 */ }
+  check('v135.2:api --json:ok:true,modules 项数/函数总数与 STD_MODULES 一致,含 std.net',
+    aListJ.code === 0 && !!jList && jList.ok === true && Array.isArray(jList.modules)
+    && jList.modules.length === MOD_COUNT
+    && jList.modules.every(m => typeof m.name === 'string' && m.module === 'std.' + m.name && Number.isInteger(m.functions) && m.functions > 0)
+    && jList.modules.some(m => m.name === 'net' && m.module === 'std.net' && m.functions === STD_MODULES.net.fns.length)
+    && jList.modules.reduce((a, m) => a + m.functions, 0) === FN_COUNT,
+    JSON.stringify(jList).slice(0, 300));
+
+  // ---- 模块详情(人读 + 等价写法) ----
+  const aNet = runMing(['api', 'std.net']);
+  const aNetShort = runMing(['api', 'net']);
+  check('v135.3:api std.net:4 函数齐备,签名/效果/panics:/cost: 行都在(http_get 含 M3056)',
+    aNet.code === 0 && ['http_get', 'http_request', 'http_request_opts', 'serve'].every(n => aNet.stdout.includes('fn ' + n + '('))
+    && aNet.stdout.includes('fn http_get(a: str) -> Result[(i64, Untrusted[str]), str]')
+    && aNet.stdout.includes('[effect: net]') && /panics: .*M3056/.test(aNet.stdout)
+    && /cost:\s+\S+/.test(aNet.stdout),
+    `code=${aNet.code} out=${aNet.stdout.slice(0, 400)} err=${aNet.stderr.slice(0, 200)}`);
+  check('v135.4:api net 与 api std.net 输出逐字等价(std. 前缀可省)',
+    aNet.code === 0 && aNetShort.code === 0 && aNet.stdout === aNetShort.stdout,
+    `eq=${aNet.stdout === aNetShort.stdout}`);
+
+  // ---- 单函数 ----
+  const aOne = runMing(['api', 'std.net', 'http_get']);
+  check('v135.5:api std.net http_get 单函数:标题/签名/panics(:M3056)/cost 齐备',
+    aOne.code === 0 && aOne.stdout.includes('std.net.http_get')
+    && aOne.stdout.includes('fn http_get(a: str) -> Result[(i64, Untrusted[str]), str]')
+    && /panics:.*M3056/.test(aOne.stdout) && /cost:\s+\S+/.test(aOne.stdout),
+    `code=${aOne.code} out=${aOne.stdout.slice(0, 300)} err=${aOne.stderr.slice(0, 200)}`);
+  const aOneJ = runMing(['api', 'net', 'http_get', '--json']);
+  let jOne = null; try { jOne = JSON.parse(aOneJ.stdout); } catch { /* 断言报错 */ }
+  check('v135.6:api net http_get --json:ok:true,module=std.net,functions 长度 1,字段齐全',
+    aOneJ.code === 0 && !!jOne && jOne.ok === true && jOne.module === 'std.net'
+    && Array.isArray(jOne.functions) && jOne.functions.length === 1
+    && jOne.functions[0].name === 'http_get'
+    && typeof jOne.functions[0].signature === 'string' && jOne.functions[0].signature.startsWith('fn http_get(')
+    && Array.isArray(jOne.functions[0].effects) && jOne.functions[0].effects.join(',') === 'net'
+    && typeof jOne.functions[0].panics === 'string' && jOne.functions[0].panics.length > 0
+    && typeof jOne.functions[0].cost === 'string' && jOne.functions[0].cost.length > 0,
+    JSON.stringify(jOne).slice(0, 300));
+  const aNetJ = runMing(['api', 'std.net', '--json']);
+  let jNet = null; try { jNet = JSON.parse(aNetJ.stdout); } catch { /* 断言报错 */ }
+  check('v135.7:api std.net --json:4 函数字段齐备;http_request 带 min=3/max=4',
+    aNetJ.code === 0 && !!jNet && jNet.ok === true && jNet.module === 'std.net' && jNet.functions.length === 4
+    && jNet.functions.every(f => f.name && typeof f.signature === 'string' && Array.isArray(f.effects) && f.panics && f.cost)
+    && jNet.functions.every(f => f.effects.join(',') === 'net')
+    && jNet.functions.find(f => f.name === 'http_request')?.min === 3
+    && jNet.functions.find(f => f.name === 'http_request')?.max === 4,
+    JSON.stringify(jNet).slice(0, 400));
+
+  // ---- sync 覆盖签名(STD_MODULES 占位形状 → GUIDE §18 权威签名) ----
+  const aSync = runMing(['api', 'sync']);
+  check('v135.8:api sync 使用覆盖签名(spawn_all/join 含 Join[R]/Vec[Result[R, str]])',
+    aSync.code === 0 && aSync.stdout.includes('fn spawn_all(f: (T) -> R, xs: Vec[T]) -> Vec[Result[R, str]]')
+    && aSync.stdout.includes('fn join(h: Join[R]) -> Result[R, str]')
+    && aSync.stdout.includes('fn spawn(f: (T1..Tn) -> R, args...) -> Join[R]'),
+    `code=${aSync.code} out=${aSync.stdout.slice(0, 400)} err=${aSync.stderr.slice(0, 200)}`);
+
+  // ---- 错误路径 ----
+  const aBadMod = runMing(['api', 'std.nope']);
+  const aBadModJ = runMing(['api', 'std.nope', '--json']);
+  let jBadMod = null; try { jBadMod = JSON.parse(aBadModJ.stdout); } catch { /* 断言报错 */ }
+  check('v135.9:未知模块 exit 1(人读具名+可用列表;JSON {ok:false,error})',
+    aBadMod.code === 1 && /未知标准库模块 "std\.nope"/.test(aBadMod.stderr) && /可用:math/.test(aBadMod.stderr)
+    && aBadModJ.code === 1 && !!jBadMod && jBadMod.ok === false && /未知标准库模块/.test(jBadMod.error),
+    `code=${aBadMod.code}/${aBadModJ.code} err=${aBadMod.stderr.slice(0, 150)} json=${JSON.stringify(jBadMod).slice(0, 150)}`);
+  const aBadFn = runMing(['api', 'net', 'http_ge']);
+  const aBadFnJ = runMing(['api', 'net', 'http_ge', '--json']);
+  let jBadFn = null; try { jBadFn = JSON.parse(aBadFnJ.stdout); } catch { /* 断言报错 */ }
+  check('v135.10:未知函数 exit 1 + 最接近建议 http_get(人读与 JSON 均含)',
+    aBadFn.code === 1 && /未知函数 std\.net\.http_ge/.test(aBadFn.stderr) && /最接近:http_get/.test(aBadFn.stderr)
+    && aBadFnJ.code === 1 && !!jBadFn && jBadFn.ok === false && /最接近:http_get/.test(jBadFn.error),
+    `code=${aBadFn.code}/${aBadFnJ.code} err=${aBadFn.stderr.slice(0, 200)} json=${JSON.stringify(jBadFn).slice(0, 200)}`);
+
+  // ---- 参数纪律 ----
+  const aFlag = runMing(['api', '--foo']);
+  const aHost = runMing(['api', '--host', 'x']);
+  const aExtra = runMing(['api', 'net', 'http_get', 'extra']);
+  check('v135.11:api 参数纪律:未知旗标/--host/过多位置参数 均 exit 1 且具名',
+    aFlag.code === 1 && /api 不识别旗标:--foo/.test(aFlag.stderr)
+    && aHost.code === 1 && /--host 只用于 ming run/.test(aHost.stderr)
+    && aExtra.code === 1 && /最多接受两个位置参数/.test(aExtra.stderr),
+    `flag=${aFlag.code}:${aFlag.stderr.slice(0, 80)} host=${aHost.code}:${aHost.stderr.slice(0, 80)} extra=${aExtra.code}:${aExtra.stderr.slice(0, 80)}`);
+
+  // ---- 覆盖断言(进程内:STD_MODULES ↔ STD_META 一一对应 + 所有函数可渲染) ----
+  const metaMods = Object.keys(STD_META);
+  const missing = mods.filter(m => !STD_META[m]);
+  const extra = metaMods.filter(m => !STD_MODULES[m]);
+  const fnMissing = [], fnExtra = [], badFields = [], badSig = [];
+  for (const m of mods) {
+    if (!STD_META[m]) continue;
+    const sFns = new Set(STD_MODULES[m].fns.map(f => f.name));
+    const mFns = new Set(Object.keys(STD_META[m]));
+    for (const n of sFns) if (!mFns.has(n)) fnMissing.push(m + '.' + n);
+    for (const n of mFns) if (!sFns.has(n)) fnExtra.push(m + '.' + n);
+    for (const f of STD_MODULES[m].fns) {
+      const e = STD_META[m]?.[f.name];
+      if (!e || typeof e.panics !== 'string' || !e.panics || typeof e.cost !== 'string' || !e.cost) badFields.push(m + '.' + f.name);
+      const sig = renderSignature(m, f);
+      if (typeof sig !== 'string' || !sig.startsWith('fn ' + f.name + '(')) badSig.push(m + '.' + f.name + ':' + sig);
+    }
+  }
+  check(`v135.12:stdmeta 与 STD_MODULES 完全对应(${MOD_COUNT} 模块/${FN_COUNT} 函数,缺/多均 0)`,
+    missing.length === 0 && extra.length === 0 && fnMissing.length === 0 && fnExtra.length === 0,
+    `missingMod=${missing.join(',')} extraMod=${extra.join(',')} missingFn=${fnMissing.slice(0, 8).join(',')} extraFn=${fnExtra.slice(0, 8).join(',')}`);
+  check(`v135.13:全部 ${FN_COUNT} 个函数 panics/cost 非空字符串,且 renderSignature 均以 fn <name>( 开头`,
+    badFields.length === 0 && badSig.length === 0,
+    `badFields=${badFields.slice(0, 8).join(',')} badSig=${badSig.slice(0, 8).join(',')}`);
+  check('v135.14:effectsOf 与 STD_MODULES.effect 一致(有 effect 的模块抽样:fs/net/time/sync/mem)',
+    (() => {
+      for (const [m, n] of [['fs', 'read_file'], ['net', 'http_get'], ['time', 'sleep'], ['sync', 'spawn'], ['mem', 'alloc']]) {
+        const f = STD_MODULES[m].fns.find(x => x.name === n);
+        const eff = effectsOf(f);
+        if (eff.join(',') !== f.effect) return false;
+      }
+      const pure = STD_MODULES.math.fns[0];
+      return effectsOf(pure).length === 0;
+    })(),
+    'effectsOf 与 STD_MODULES.effect 不一致');
+
+  // ---- CLI 全模块覆盖:每个模块逐个 api <mod> --json,全部函数字段齐备 ----
+  let allOk = true; const badMods = [];
+  for (const m of mods) {
+    const r = runMing(['api', 'std.' + m, '--json']);
+    let j = null; try { j = JSON.parse(r.stdout); } catch { /* 断言报错 */ }
+    const ok = r.code === 0 && !!j && j.ok === true && j.module === 'std.' + m
+      && Array.isArray(j.functions) && j.functions.length === STD_MODULES[m].fns.length
+      && j.functions.every(f => f.name && typeof f.signature === 'string' && Array.isArray(f.effects)
+        && typeof f.panics === 'string' && f.panics.length > 0 && typeof f.cost === 'string' && f.cost.length > 0);
+    if (!ok) { allOk = false; badMods.push(m); }
+  }
+  check(`v135.15:${MOD_COUNT} 个模块逐一 api std.<m> --json 全部 ok、函数数匹配且每函数字段非空`,
+    allOk, `badMods=${badMods.join(',')}`);
+
+  // ---- help/usage 列出 api ----
+  const aHelp = runMing(['help']);
+  check('v135.16:ming help 用法含 ming api 行与 panics:/cost: 说明',
+    aHelp.code === 0 && /ming api\s+\[std\.<模块>\|<模块>\] \[函数名\] \[--json\]/.test(aHelp.stdout)
+    && aHelp.stdout.includes('panics:') && aHelp.stdout.includes('cost:'),
+    `code=${aHelp.code} out=${aHelp.stdout.slice(0, 200)}`);
+
+  // ---- review 修复回归(MAJOR-2:typeStr 对齐;MINOR:json 载体分派/未知模块建议/spawn_all M4012) ----
+  const aTime = runMing(['api', 'time']);
+  check('v135.17:api time 使用 checker.typeStr 口径:unit 渲染为 () 而非 unit',
+    aTime.code === 0 && aTime.stdout.includes('fn sleep(a: i64) -> ()')
+    && !aTime.stdout.includes('-> unit'),
+    `code=${aTime.code} out=${aTime.stdout.slice(0, 250)}`);
+  const aServe = runMing(['api', 'net', 'serve']);
+  check('v135.18:api net serve 函数类型渲染为 (Untrusted[Json]) -> Json(无 fn 前缀)',
+    aServe.code === 0 && aServe.stdout.includes('b: (Untrusted[Json]) -> Json')
+    && !aServe.stdout.includes('fn(Untrusted'),
+    `code=${aServe.code} out=${aServe.stdout.slice(0, 250)}`);
+  const aJsonMod = runMing(['api', 'json']);
+  const aJsonParse = runMing(['api', 'json', 'parse']);
+  const aJsonSU = runMing(['api', 'json', 'stringify_untrusted']);
+  check('v135.19:api json:jsonval 显示 (JSON 兼容);parse/stringify_untrusted 载体分派签名覆盖',
+    aJsonMod.code === 0 && aJsonMod.stdout.includes('fn stringify(a: (JSON 兼容)) -> str')
+    && aJsonParse.code === 0 && aJsonParse.stdout.includes('Untrusted[Json]') && aJsonParse.stdout.includes('Result[Json, str]')
+    && aJsonSU.code === 0 && aJsonSU.stdout.includes('Untrusted[str]')
+    && aJsonSU.stdout.includes('v: (JSON 兼容) | Untrusted[Json]'),
+    `json=${aJsonMod.stdout.slice(0, 200)} parse=${aJsonParse.stdout.slice(0, 200)} su=${aJsonSU.stdout.slice(0, 200)}`);
+  const aNeet = runMing(['api', 'neet']);
+  check('v135.20:未知模块 exit 1 且给最接近名建议(api neet → 最接近:net)',
+    aNeet.code === 1 && /未知标准库模块 "neet"/.test(aNeet.stderr) && /最接近:net/.test(aNeet.stderr),
+    `code=${aNeet.code} err=${aNeet.stderr.slice(0, 200)}`);
+  const aBadMod2 = runMing(['api', 'std.neet', '--json']);
+  let jBadMod2 = null; try { jBadMod2 = JSON.parse(aBadMod2.stdout); } catch { /* 断言报错 */ }
+  check('v135.21:未知模块 --json 同样带最接近名建议(错误形状 {ok:false,error})',
+    aBadMod2.code === 1 && !!jBadMod2 && jBadMod2.ok === false && /最接近:net/.test(jBadMod2.error),
+    `code=${aBadMod2.code} json=${JSON.stringify(jBadMod2).slice(0, 200)}`);
+
+  // 全部函数签名质量:非覆盖签名无 ? 与 fn( 前缀;覆盖签名存在且以 fn <name>( 开头
+  const { STD_SIG_OVERRIDES } = await import('../src/stdmeta.js');
+  const badTypes = [], overrideBad = [];
+  for (const m of mods) {
+    for (const f of STD_MODULES[m].fns) {
+      const sig = renderSignature(m, f);
+      if (STD_SIG_OVERRIDES[m]?.[f.name]) {
+        if (!sig.startsWith('fn ' + f.name + '(')) overrideBad.push(m + '.' + f.name + ':' + sig);
+      } else if (sig.includes('?') || sig.includes('fn(')) {
+        badTypes.push(m + '.' + f.name + ':' + sig);
+      }
+    }
+  }
+  check('v135.22:全部非覆盖签名不含 "?" 或 "fn(" 前缀;覆盖签名均以 fn <name>( 开头',
+    badTypes.length === 0 && overrideBad.length === 0,
+    `badTypes=${badTypes.slice(0, 5).join(' ; ')} overrideBad=${overrideBad.slice(0, 5).join(' ; ')}`);
+
+  // 签名类型串可被 parser 解析(全量:排除 override 与 (JSON 兼容) 特殊文本;当前 120 个函数)
+  const { parse: parseProbe } = await import('../src/parser.js');
+  let parsedCount = 0; const parseBad = [];
+  for (const m of mods) {
+    for (const f of STD_MODULES[m].fns) {
+      if (STD_SIG_OVERRIDES[m]?.[f.name]) continue;
+      let skip = false;
+      const ptypes = [];
+      for (const p of f.params) {
+        if (typeof p === 'string' && p === 'jsonval') { skip = true; break; }
+        ptypes.push(renderType(p));
+      }
+      if (skip) continue;
+      const ret = renderType(f.ret);
+      const src = `fn probe(${ptypes.map((t, i) => `p${i}: ${t}`).join(', ')}) -> ${ret} {\n}\n`;
+      const r = parseProbe('probe.ming', src);
+      parsedCount++;
+      if (r.diags.length) parseBad.push(m + '.' + f.name + ' :: ' + src.trim().replace(/\n/g, ' ') + ' :: ' + r.diags[0].message);
+    }
+  }
+  check('v135.23:全部可表达签名类型串可被 parser 解析(排除 override 与 jsonval 特殊文本;≥100 个)',
+    parseBad.length === 0 && parsedCount >= 100,
+    `parsed=${parsedCount} bad=${parseBad.slice(0, 5).join(' ; ')}`);
+
+  // MAJOR-1 回归:sync.spawn_all panics 含 M4012;spawn/spawn_all cost 提及序列化
+  check('v135.24:sync.spawn_all panics 含 M4012(墙钟配额);spawn/spawn_all cost 提及序列化',
+    STD_META.sync.spawn_all.panics.includes('M4012')
+    && STD_META.sync.spawn.cost.includes('序列化')
+    && STD_META.sync.spawn_all.cost.includes('序列化'),
+    `spawn_all.panics=${STD_META.sync.spawn_all.panics} spawn.cost=${STD_META.sync.spawn.cost}`);
+
+  // MAJOR(review 第 2 轮):bin.unpack_* 6 函数载体分派签名 + override 总数口径
+  const aBin = runMing(['api', 'bin']);
+  const binUnpacks = ['unpack_u16_le', 'unpack_u16_be', 'unpack_u32_le', 'unpack_u32_be', 'unpack_u64_le', 'unpack_u64_be'];
+  check('v135.25:api bin:6 个 unpack_* 载体分派签名含 Vec[u8] | Untrusted[Vec[u8]] 与 Result[Untrusted[i64], str]',
+    aBin.code === 0 && binUnpacks.every(n => aBin.stdout.includes(
+      `fn ${n}(a: Vec[u8] | Untrusted[Vec[u8]], b: i64) -> Result[i64, str] | Result[Untrusted[i64], str]`)),
+    `code=${aBin.code} out=${aBin.stdout.slice(0, 600)}`);
+  const ovCount = Object.values(STD_SIG_OVERRIDES).reduce((a, o) => a + Object.keys(o).length, 0);
+  check('v135.26:STD_SIG_OVERRIDES 共 13 项(sync 5 + json 2 + bin 6),覆盖函数均在 STD_MODULES 中存在',
+    ovCount === 13
+    && Object.entries(STD_SIG_OVERRIDES).every(([m, o]) => Object.keys(o).every(n => STD_MODULES[m]?.fns.some(f => f.name === n))),
+    `ovCount=${ovCount}`);
+}
+
+// ===================== 136. plan §23 Wave 1 A7:fmt 写前往返守卫(重解析 + token/注释流比对,不一致拒绝落盘) =====================
+secBegin('136');
+{
+  const v136 = path.join(TMP, 'v136');
+  fs.mkdirSync(v136, { recursive: true });
+  const W136 = (name, src) => {
+    const f = path.join(v136, name);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, src, 'utf8');
+    return f;
+  };
+
+  // ---- 正常文件:fmt --check / --write 既有行为不变 + 幂等 ----
+  const fGood = W136('good.ming', 'fn main() -> i64 {return 1;}\n');
+  const rCheck1 = runMing(['fmt', fGood, '--check']);
+  check('v136.1:正常文件 fmt --check 非规范 → exit 1 且提示"需要格式化"(既有行为不变)',
+    rCheck1.code === 1 && rCheck1.stdout.includes('需要格式化'),
+    `code=${rCheck1.code} out=${JSON.stringify(rCheck1.stdout.slice(0, 120))} err=${rCheck1.stderr.slice(0, 160)}`);
+  const rWrite1 = runMing(['fmt', fGood, '--write']);
+  const after1 = fs.readFileSync(fGood, 'utf8');
+  check('v136.2:正常文件 fmt --write → exit 0、规范化落盘、回执"已格式化"',
+    rWrite1.code === 0 && rWrite1.stdout.includes('已格式化')
+    && after1 === 'fn main() -> i64 {\n    return 1;\n}\n',
+    `code=${rWrite1.code} after=${JSON.stringify(after1)} out=${JSON.stringify(rWrite1.stdout.slice(0, 80))}`);
+  const rCheck2 = runMing(['fmt', fGood, '--check']);
+  const rWrite2 = runMing(['fmt', fGood, '--write']);
+  const after2 = fs.readFileSync(fGood, 'utf8');
+  check('v136.3:fmt --check 规范文件 exit 0"已是规范格式";二次 --write 幂等(逐字节不变)',
+    rCheck2.code === 0 && rCheck2.stdout.includes('已是规范格式')
+    && rWrite2.code === 0 && after2 === after1,
+    `check=${rCheck2.code}:${JSON.stringify(rCheck2.stdout.slice(0, 80))} write2=${rWrite2.code} idem=${after2 === after1}`);
+
+  // ---- 含块注释:守卫拒绝落盘(此前静默删注释 → 防回归) ----
+  const blockSrc = '/* keep me */\nfn main() -> i64 { return 1; }\n';
+  const fBlock = W136('block.ming', blockSrc);
+  const rBw = runMing(['fmt', fBlock, '--write']);
+  const afterBlock = fs.readFileSync(fBlock, 'utf8');
+  check('v136.4:含块注释 fmt --write → exit 1、stderr 具名(块注释被丢弃)、文件逐字节不变(防回归:此前静默删)',
+    rBw.code === 1 && /fmt 往返校验失败/.test(rBw.stderr) && /块注释/.test(rBw.stderr)
+    && afterBlock === blockSrc,
+    `code=${rBw.code} unchanged=${afterBlock === blockSrc} err=${rBw.stderr.slice(0, 220)}`);
+  const rBc = runMing(['fmt', fBlock, '--check']);
+  const rBd = runMing(['fmt', fBlock]);
+  check('v136.5:含块注释 fmt --check / 无旗标 dry-run → exit 1、stderr 同名错误、stdout 不输出格式化结果',
+    rBc.code === 1 && /fmt 往返校验失败/.test(rBc.stderr) && !rBc.stdout.includes('已是规范格式')
+    && rBd.code === 1 && rBd.stdout === '' && /fmt 往返校验失败/.test(rBd.stderr),
+    `check=${rBc.code}:${rBc.stderr.slice(0, 120)} dry=${rBd.code}:stdoutLen=${rBd.stdout.length}:${rBd.stderr.slice(0, 120)}`);
+
+  // ---- 直接单测 verifyRoundTrip(正常 true;篡改 formatted 必抛 FmtError) ----
+  const { verifyRoundTrip, formatProgram, FmtError } = await import('../src/fmt.js');
+  const { parse } = await import('../src/parser.js');
+  const srcGood = [
+    'fn add(a: i64, b: i64) -> i64 { return a + b; }',
+    '',
+    '// top comment',
+    'fn main() with io {',
+    '  let x = add(1, 2);',
+    '  print(str(x));',
+    '}',
+    '',
+  ].join('\n');
+  const p0 = parse('roundtrip.ming', srcGood);
+  const formatted0 = formatProgram(p0.program.items, p0.comments);
+  let normalOk = false;
+  try { normalOk = verifyRoundTrip('roundtrip.ming', srcGood, formatted0) === true; } catch (e) { normalOk = false; }
+  check('v136.6:verifyRoundTrip 正常程序(parse→formatProgram)返回 true',
+    p0.diags.length === 0 && normalOk,
+    `diags=${p0.diags.length} normalOk=${normalOk}`);
+  const tamper = [
+    ['删 token', formatted0.replace('return a + b;', 'return a + ;')],
+    ['改标识符', formatted0.replace('add(1, 2)', 'adx(1, 2)')],
+    ['改注释文本', formatted0.replace('// top comment', '// changed comment')],
+    ['删注释', formatted0.replace('// top comment\n', '')],
+  ];
+  const tamperBad = [];
+  for (const [name, bad] of tamper) {
+    if (bad === formatted0) { tamperBad.push(name + ':变异未命中原串'); continue; }
+    try { verifyRoundTrip('roundtrip.ming', srcGood, bad); tamperBad.push(name + ':未抛'); }
+    catch (e) { if (!(e instanceof FmtError) || e.name !== 'FmtError') tamperBad.push(name + ':非FmtError:' + e?.name); }
+  }
+  check('v136.7:verifyRoundTrip 篡改(删 token/改标识符/改注释文本/删注释)全部抛 FmtError',
+    tamperBad.length === 0, tamperBad.join(' | '));
+
+  // ---- 多文件:好文件照常格式化、坏文件不动、exit 1 ----
+  const fMultiGood = W136('multi_good.ming', 'fn main() -> i64 {return 3;}\n');
+  const fMultiBad = W136('multi_bad.ming', blockSrc);
+  const rMulti = runMing(['fmt', fMultiGood, fMultiBad, '--write']);
+  const mg = fs.readFileSync(fMultiGood, 'utf8');
+  const mb = fs.readFileSync(fMultiBad, 'utf8');
+  check('v136.8:多文件一好一坏:好文件正常格式化、坏文件不动、exit 1、stderr 具名',
+    rMulti.code === 1 && mg === 'fn main() -> i64 {\n    return 3;\n}\n' && mb === blockSrc
+    && /块注释/.test(rMulti.stderr) && rMulti.stdout.includes('已格式化'),
+    `code=${rMulti.code} good=${JSON.stringify(mg)} badUnchanged=${mb === blockSrc} err=${rMulti.stderr.slice(0, 160)}`);
+
+  // ---- 字符串字面量里的 /* 与 // 不误判块注释 ----
+  const trickySrc = 'fn main() with io {\n    print("http://x /* not a comment */");\n}\n';
+  const fTricky = W136('tricky.ming', trickySrc);
+  const rTricky = runMing(['fmt', fTricky, '--write']);
+  const trickyAfter = fs.readFileSync(fTricky, 'utf8');
+  check('v136.9:字符串字面量含 /* 与 // 不误判为块注释(fmt --write exit 0)',
+    rTricky.code === 0 && trickyAfter.includes('"http://x /* not a comment */"'),
+    `code=${rTricky.code} after=${JSON.stringify(trickyAfter.slice(0, 120))} err=${rTricky.stderr.slice(0, 160)}`);
+
+  // ---- A7 审查修复 MAJOR-1:守卫必须无条件重解析 + 语义 AST 等价(不得 fail-open) ----
+  {
+    let threwTc = false;
+    try { verifyRoundTrip('rt_tc.ming', 'fn main() -> i64 { return 1; }\n', 'fn main() -> i64 { return 1; , }\n'); }
+    catch (e) { threwTc = e instanceof FmtError; }
+    check('v136.10:【MAJOR-1】格式化结果含非法尾逗号(`{ return 1; , }`)→ FmtError(不再 fail-open)',
+      threwTc, 'did not throw');
+  }
+  {
+    let threwAs = false;
+    try { verifyRoundTrip('rt_as.ming', 'fn f() -> str { return "ab"; }\n', 'fn f() -> str { return "a" "b"; }\n'); }
+    catch (e) { threwAs = e instanceof FmtError; }
+    check('v136.11:【MAJOR-1】asm 外相邻字符串(`"a" "b"`)→ FmtError(parse 诊断)',
+      threwAs, 'did not throw');
+  }
+  {
+    const srcBase = [
+      'fn add(a: i64, b: i64) -> i64 { return a + b; }',
+      '',
+      '/// doc line',
+      'fn main() with io {',
+      '  let mut x = add(1, 2);',
+      '  print(str(x));',
+      '  let s = "v=\\{x}";',
+      '  print(s);',
+      '}',
+      '',
+    ].join('\n');
+    const pBase = parse('rt_base.ming', srcBase);
+    const fBase = formatProgram(pBase.program.items, pBase.comments);
+    const mustThrow = (name, orig, bad) => {
+      if (bad === orig) return name + ':变异未命中';
+      try { verifyRoundTrip('rt_base.ming', orig, bad); return name + ':未抛'; }
+      catch (e) { return (e instanceof FmtError) ? null : name + ':非FmtError:' + e?.name; }
+    };
+    const bads = [
+      ['语句交换', srcBase, fBase.replace('    print(str(x));\n    let s = "v=\\{x}";', '    let s = "v=\\{x}";\n    print(str(x));')],
+      ['let mut -> let', srcBase, fBase.replace('let mut x =', 'let x =')],
+      ['let -> let mut', 'fn main() with io {\n  let x = 1;\n  print(str(x));\n}\n', 'fn main() with io {\n  let mut x = 1;\n  print(str(x));\n}\n'],
+      ['效果变化', srcBase, fBase.replace('fn main() with io {', 'fn main() with io, time {')],
+      ['requires 变化', 'fn f(n: i64) -> i64 requires n > 0 { return n; }\n', 'fn f(n: i64) -> i64 requires n > 1 { return n; }\n'],
+      ['ensures 变化', 'fn f(n: i64) -> i64 ensures result > 0 { return n; }\n', 'fn f(n: i64) -> i64 ensures result > 1 { return n; }\n'],
+      ['asm 模板文本变化', 'fn f() with asm { asm { "nop" } }\n', 'fn f() with asm { asm { "nop\\n" } }\n'],
+      ['数字字面量变化', srcBase, fBase.replace('add(1, 2)', 'add(1, 3)')],
+      ['字符串字面量变化', srcBase, fBase.replace('let s = "v=\\{x}";', 'let s = "w=\\{x}";')],
+      ['插值变化', srcBase, fBase.replace('"v=\\{x}"', '"v=\\{x + 1}"')],
+      ['doc 标记变化', srcBase, fBase.replace('/// doc line', '// doc line')],
+      ['raw 字符串值变化', 'fn f() -> str { return r"\\d+"; }\n', 'fn f() -> str { return "\\\\e+"; }\n'],
+    ];
+    const badsOut = bads.map(([n, o, b]) => mustThrow(n, o, b)).filter(Boolean);
+    check('v136.12:【MAJOR-1】直接 import 语义篡改全拒(语句交换/let mut/效果/requires/ensures/asm 模板/数字/字符串/插值/doc 标记/raw 值)',
+      badsOut.length === 0, badsOut.join(' | '));
+  }
+
+  // ---- A7 审查修复 MAJOR-2:字符串插值表达式内的块注释不再被静默删除 ----
+  {
+    const interpBlockSrc = 'fn main() with io { print("v=\\{1 /* c */ + 2}"); }\n';
+    const pIB = parse('rt_interp.ming', interpBlockSrc);
+    const fIB = formatProgram(pIB.program.items, pIB.comments);
+    let threwIB = false;
+    try { verifyRoundTrip('rt_interp.ming', interpBlockSrc, fIB); }
+    catch (e) { threwIB = e instanceof FmtError && /块注释/.test(e.message); }
+    const fIBfile = W136('interp_block.ming', interpBlockSrc);
+    const wIB = runMing(['fmt', fIBfile, '--write']);
+    const afterIB = fs.readFileSync(fIBfile, 'utf8');
+    check('v136.13:【MAJOR-2】插值内块注释 `"v=\\{1 /* c */ + 2}"`:verifyRoundTrip 抛 FmtError(块注释);fmt --write exit 1 且文件逐字节不变',
+      threwIB && wIB.code === 1 && afterIB === interpBlockSrc && /块注释/.test(wIB.stderr),
+      `verify=${threwIB} code=${wIB.code} unchanged=${afterIB === interpBlockSrc} err=${wIB.stderr.slice(0, 180)}`);
+  }
+
+  // ---- 已登记行为锚点:fmt 对 raw 前缀的规范化(r"..." → 普通字符串,运行时值不变)按 AST 语义等价放行 ----
+  {
+    const rawSrc = 'fn f() -> str { return r"\\d+"; }\n';
+    const pRaw = parse('rt_raw.ming', rawSrc);
+    const fRaw = formatProgram(pRaw.program.items, pRaw.comments);
+    let rawOk = false;
+    try { rawOk = verifyRoundTrip('rt_raw.ming', rawSrc, fRaw) === true; } catch { rawOk = false; }
+  check('v136.14:fmt 既有行为锚定:raw 字符串 r"\\d+" 规范化为普通字符串(值不变),守卫按 AST 语义等价放行',
+    fRaw.includes('"\\\\d+"') && !fRaw.includes('r"') && rawOk,
+    `out=${JSON.stringify(fRaw)} rawOk=${rawOk}`);
+  }
+
+  // ---- A7 二轮复核:全源扫描器 raw 前缀 r" 的 token 边界(前字符不得为标识符字符) ----
+  {
+    const rA = 'fn main() -> i64 {\n    for"a\\"b" /* real */ in [1, 2] { }\n    return 0;\n}\n';
+    const fA = W136('rbound_a.ming', rA);
+    const wA = runMing(['fmt', fA, '--write']);
+    const afterA = fs.readFileSync(fA, 'utf8');
+    check('v136.15:【r" 边界 A】`for"a\\"b" /* real */` 的 r 不误判 raw:fmt --write exit 1、stderr 含块注释与 line:col、文件逐字节不变',
+      wA.code === 1 && afterA === rA && /块注释/.test(wA.stderr) && /:2:15: error: fmt 失败/.test(wA.stderr),
+      `code=${wA.code} unchanged=${afterA === rA} err=${wA.stderr.slice(0, 220)}`);
+  }
+  {
+    const rB = 'fn main() -> i64 {\n    for"a\\"/*x*/" in [1, 2] { }\n    return 0;\n}\n';
+    const fB = W136('rbound_b.ming', rB);
+    const dB = runMing(['fmt', fB]);
+    const wB = runMing(['fmt', fB, '--write']);
+    const cB = runMing(['fmt', fB, '--check']);
+    check('v136.16:【r" 边界 B】字符串内的 /*x*/ 不被误判块注释:fmt dry-run exit 0 无块注释报错;--write exit 0 后 --check exit 0',
+      dB.code === 0 && !/块注释/.test(dB.stderr) && dB.stdout.includes('for "a\\"/*x*/"')
+      && wB.code === 0 && !/块注释/.test(wB.stderr) && cB.code === 0,
+      `dry=${dB.code}:${dB.stderr.slice(0, 140)} write=${wB.code} check=${cB.code}`);
+  }
+
+  fs.rmSync(v136, { recursive: true, force: true });
+}
+
 secEndAll();
 // T2.4 并行:子进程末尾补发末节 @@SEC 与总计行(编排器聚合依据;串行模式 PAR_CHILD=false 零输出)。
 // @@SEC 为本节自身计数(passed-secP0);@@TOT 为子进程累计(与串行总计同口径)。
@@ -39604,4 +40067,3 @@ if (failed > 0) {
 
 
   // ---- §76-END
-

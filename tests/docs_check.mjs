@@ -28,6 +28,9 @@
 // 8. 文档预算门禁(plan.md §23 Wave 1 A6):docs/quickref.md ≤400 行且必含语言骨架关键词
 //    (效果系统/match/Result/Option/std./Untrusted/诊断码/test);AGENTS.md ≤160 行。
 //    行数口径与 wc -l 一致(换行符计数);超限 fail 给出行数与上限,文件缺失单独具名。
+// 9. std API 元数据覆盖(plan.md §23 Wave 1 A5):src/stdmeta.js 的 STD_META 与
+//    src/checker.js 的 STD_MODULES 模块/函数集合一一对应(无缺无多),且每个函数
+//    panics/cost 为非空字符串(ming api 的元数据来源;缺一条则「ming api」输出不完整)。
 //
 // 明确不校验(轻量一致性边界):文档数字与实际套件数的一致(需 6 分钟套件,CI 全量回归另行保证——
 // 第 6 项只保证 AGENTS/README 两处文档互一致)、coverage/bench 数字(随复测漂移,属 T5.1 口径)、
@@ -307,6 +310,51 @@ function checkDocBudgets() {
   }
 }
 
+async function checkStdMeta() {
+  console.log('[9] std API 元数据覆盖(plan.md §23 Wave 1 A5:stdmeta ↔ STD_MODULES;panics/cost 非空)');
+  const { STD_MODULES } = await import('../src/checker.js');
+  const { STD_META } = await import('../src/stdmeta.js');
+  const mods = Object.keys(STD_MODULES);
+  const metaMods = Object.keys(STD_META);
+  const missMod = mods.filter((m) => !STD_META[m]);
+  const extraMod = metaMods.filter((m) => !STD_MODULES[m]);
+  if (missMod.length || extraMod.length) {
+    fail('src/stdmeta.js', null, 'STD_META 模块集合 ↔ STD_MODULES',
+      `模块集合一致(${mods.length} 个)`,
+      `缺 ${missMod.join(',') || '无'};多 ${extraMod.join(',') || '无'}`);
+  } else {
+    pass(`src/stdmeta.js 模块覆盖 = ${mods.length}/${mods.length}(与 STD_MODULES 一致)`);
+  }
+  const miss = [], extra = [], empty = [];
+  for (const m of mods) {
+    if (!STD_META[m] || !STD_MODULES[m]) continue;
+    const sf = STD_MODULES[m].fns.map((f) => f.name);
+    const mf = Object.keys(STD_META[m]);
+    for (const n of sf) if (!mf.includes(n)) miss.push(m + '.' + n);
+    for (const n of mf) if (!sf.includes(n)) extra.push(m + '.' + n);
+    for (const n of sf) {
+      const e = STD_META[m][n];
+      if (!e || typeof e.panics !== 'string' || !e.panics.trim()
+        || typeof e.cost !== 'string' || !e.cost.trim()) empty.push(m + '.' + n);
+    }
+  }
+  const total = mods.reduce((a, m) => a + STD_MODULES[m].fns.length, 0);
+  if (miss.length || extra.length) {
+    fail('src/stdmeta.js', null, 'STD_META 函数集合 ↔ STD_MODULES',
+      '函数集合一一对应(无缺无多)',
+      `缺 ${miss.length} 个(${miss.slice(0, 5).join(',')}${miss.length > 5 ? '…' : ''});多 ${extra.length} 个(${extra.slice(0, 5).join(',')}${extra.length > 5 ? '…' : ''})`);
+  } else {
+    pass(`src/stdmeta.js 函数覆盖 = ${total}/${total}(无缺无多)`);
+  }
+  if (empty.length) {
+    fail('src/stdmeta.js', null, 'STD_META panics/cost 非空',
+      `全部 ${total} 个函数 panics/cost 为非空字符串`,
+      `${empty.length} 个为空/缺失:${empty.slice(0, 5).join(',')}`);
+  } else {
+    pass(`src/stdmeta.js panics/cost 非空 = ${total}/${total}`);
+  }
+}
+
 // ---------- 主流程 ----------
 const pkg = JSON.parse(read('package.json'));
 const pkgVersion = pkg.version;
@@ -325,6 +373,8 @@ console.log('');
 checkAgentsStatusChain(pkgVersion);
 console.log('');
 checkDocBudgets();
+console.log('');
+await checkStdMeta();
 console.log('');
 if (errors.length > 0) {
   console.log(`docs_check: ${errors.length} 处数字漂移 ✗(见上;文档数字以脚本输出为唯一事实来源,修文档而不是改脚本)`);

@@ -1,6 +1,16 @@
 // fmt.js — Ming 规范格式化器。
 // 原则:全语言只有一种风格(4 空格缩进、;与 {} 显式、运算符两侧空格)。
 // 注释通过"瀑布"策略保留:位于节点之前的注释按原相对行位输出。
+//
+// A7(plan §23 Wave 1):fmt 写前往返守卫 —— verifyRoundTrip(file, originalSrc, formattedSrc)
+// 在 formatProgram() 产出后:无条件重解析原文与格式化结果(有诊断即拒),比对注释流
+// (行注释 doc 标志+文本;块注释全源扫描含字符串插值内部)与规范化 AST 语义等价
+// (忽略位置;asm 模板拼接;msgRaw 参与;docs 挂载关系为已登记边界)。
+// 任何不一致抛 FmtError;cmdFmt 既有捕获路径 → 不落盘(exit 1)。用途:防止格式化器
+// 静默丢 token/注释或改语义。formatProgram() 行为保持不变。
+
+import { lex } from './lexer.js';
+import { parse } from './parser.js';
 
 const IND = '  '; // 两级结构:每层 = 4 空格 = IND+IND?这里 IND 定义为 4 空格
 const INDENT = '    ';
@@ -670,6 +680,273 @@ function blockInline(be) {
   if (be.block.tail) parts.push(expr(be.block.tail));
   if (parts.length === 0) return '{}';
   return '{ ' + parts.join(' ') + ' }';
+}
+
+// ==================== A7(plan §23 Wave 1):fmt 往返守卫 ====================
+
+// 行注释规范键:文本两端空白按 emitComment 的规范化口径折叠,doc 标志参与比较。
+function fmtCommentKey(c) {
+  return (c.doc ? '///' : '//') + c.text.trim();
+}
+
+// 提示用 token 规范化(仅用于 AST 不等价时给首个差异定位;不参与放行判断):
+//  - 忽略 raw 前缀(r"..." → "..." 是 fmt 合法归一化,运行时值相同);
+//  - 相邻普通字符串合并(asm 模板拆行);
+//  - 忽略 `}` 前的尾逗号(struct/invariant 列表 fmt 会补)。
+// 这样 hint 不会先指向合法归一化差异,而是指向真正的 token 差异(重复契约子句
+// 被 parser 后者覆盖仍是提示盲区,仅影响 hint 不影响判定)。
+function fmtHintKey(t) {
+  if (t.kind === 'str') {
+    const parts = [];
+    if (t.val === null && t.extra?.parts) {
+      for (const p of t.extra.parts) {
+        if ('lit' in p) parts.push(['lit', p.lit]);
+        else parts.push(['toks', (p.tokens ?? []).map(fmtHintKey)]);
+      }
+    }
+    return JSON.stringify(['str', t.val, parts]);
+  }
+  if (t.kind === 'int') return JSON.stringify(['int', t.val, t.extra?.bits ?? null, t.extra?.signed ?? null, t.extra?.suffix ?? null]);
+  if (t.kind === 'float') return JSON.stringify(['float', t.val, t.extra?.bits ?? null, t.extra?.suffix ?? null]);
+  return JSON.stringify([t.kind, t.val]);
+}
+
+function fmtHintStream(tokens) {
+  const items = [];
+  for (const t of tokens) {
+    if (t.kind === 'str' && t.val !== null) {
+      const prev = items[items.length - 1];
+      if (prev && prev.plainStr != null) {
+        prev.plainStr += t.val;
+        prev.key = JSON.stringify(['astr', prev.plainStr]);
+        continue;
+      }
+      items.push({ key: JSON.stringify(['astr', t.val]), plainStr: t.val, kind: 'str', val: t.val, span: t.span });
+    } else {
+      items.push({ key: fmtHintKey(t), plainStr: null, kind: t.kind, val: t.val, span: t.span });
+    }
+  }
+  const out = [];
+  for (let i = 0; i < items.length; i++) {
+    const cur = items[i];
+    const nxt = items[i + 1];
+    if (cur.kind === 'op' && cur.val === ',' && nxt && nxt.kind === 'op' && nxt.val === '}') continue;
+    out.push(cur);
+  }
+  return out;
+}
+
+// 语义 AST 规范化(比较用):
+//  - 忽略位置(span/nameSpan);
+//  - AsmBlock.templates:fmt 按 \n 拆成多段字符串(parser/cbackend 语义 = join(''))→ 归为单串;
+//  - msgRaw 参与比较:契约 else 消息的原始文本;插值消息的 msg 为 null,msgRaw 是其唯一表示
+//    (不比较会漏掉「插值契约消息被改」);
+//  - docs 不参与:fmt 折叠空行会合法改变 attachDocs 的「行距≤2」挂载关系(边界已登记)。
+function fmtCanonAst(v) {
+  if (typeof v === 'bigint') return JSON.stringify({ $big: v.toString() });
+  if (v === undefined) return 'null';
+  if (Array.isArray(v)) return '[' + v.map(fmtCanonAst).join(',') + ']';
+  if (v && typeof v === 'object') {
+    const parts = [];
+    for (const k of Object.keys(v).sort()) {
+      if (k === 'span' || k === 'nameSpan' || k === 'docs') continue;
+      let val = v[k];
+      if (k === 'templates' && v.nt === 'AsmBlock' && Array.isArray(val)) val = [val.join('')];
+      parts.push(JSON.stringify(k) + ':' + fmtCanonAst(val));
+    }
+    return '{' + parts.join(',') + '}';
+  }
+  return JSON.stringify(v);
+}
+
+// 全源扫描块注释(含嵌套、含字符串插值表达式内部;lexer 不把块注释记入 comments)。
+// 轻量扫描器:识别普通/raw 字符串、\{...} 插值(递归处理插值内字符串/注释/大括号)、
+// 行注释;收集 `/* ... */` 原文片段及其 line:col。字符串/行注释内的 `/*` 不会被误判。
+function fmtScanBlockComments(src) {
+  const blocks = [];
+  const n = src.length;
+  const lineStarts = [0];
+  for (let k = 0; k < n; k++) if (src[k] === '\n') lineStarts.push(k + 1);
+  const loc = (off) => {
+    let lo = 0, hi = lineStarts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (lineStarts[mid] <= off) lo = mid; else hi = mid - 1;
+    }
+    return { line: lo + 1, col: off - lineStarts[lo] + 1 };
+  };
+  let i = 0;
+  const recordBlock = () => {
+    const start = i;
+    i += 2;
+    let depth = 1;
+    while (i < n && depth > 0) {
+      if (src[i] === '/' && src[i + 1] === '*') { i += 2; depth++; continue; }
+      if (src[i] === '*' && src[i + 1] === '/') { i += 2; depth--; continue; }
+      i++;
+    }
+    const p = loc(start);
+    blocks.push({ text: src.slice(start, i), line: p.line, col: p.col });
+  };
+  // raw 字符串起点判定:`r"` 的 `r` 前一个字符不能是标识符字符(词法器按 token 边界
+  // 识别 r"——`for"a\"b"` 的 r 是 for 的尾字母,不是 raw 前缀;不判边界会漏扫/误报)。
+  const isRawStart = () => src[i] === 'r' && src[i + 1] === '"'
+    && (i === 0 || !/[\p{L}\p{N}_]/u.test(src[i - 1]));
+  const scanString = (raw) => {
+    i++; // 开引号
+    while (i < n) {
+      const ch = src[i];
+      if (ch === '"') { i++; return; }
+      if (raw) { i++; continue; }
+      if (ch === '\\') {
+        if (src[i + 1] === '{') { i += 2; scanInterp(); continue; }
+        if (src[i + 1] === 'u' && src[i + 2] === '{') {
+          i += 3;
+          while (i < n && src[i] !== '}') i++;
+          if (i < n) i++;
+          continue;
+        }
+        i += 2;
+        continue;
+      }
+      i++;
+    }
+  };
+  const scanInterp = () => {
+    let depth = 1;
+    while (i < n && depth > 0) {
+      const ch = src[i];
+      if (ch === '"') { scanString(false); continue; }
+      if (isRawStart()) { i++; scanString(true); continue; }
+      if (ch === '/' && src[i + 1] === '/') { i += 2; while (i < n && src[i] !== '\n') i++; continue; }
+      if (ch === '/' && src[i + 1] === '*') { recordBlock(); continue; }
+      if (ch === '{') { depth++; i++; continue; }
+      if (ch === '}') { depth--; i++; continue; }
+      i++;
+    }
+  };
+  while (i < n) {
+    const ch = src[i];
+    if (ch === '"') { scanString(false); continue; }
+    if (isRawStart()) { i++; scanString(true); continue; }
+    if (ch === '/' && src[i + 1] === '/') { i += 2; while (i < n && src[i] !== '\n') i++; continue; }
+    if (ch === '/' && src[i + 1] === '*') { recordBlock(); continue; }
+    i++;
+  }
+  return blocks;
+}
+
+// 解析并转成 FmtError 诊断(原文与格式化结果共用)。
+function fmtParseOrThrow(label, file, src) {
+  let p;
+  try {
+    p = parse(file, src);
+  } catch (e) {
+    const d = e?.diags?.[0];
+    const sp = d?.span ?? null;
+    throw new FmtError(
+      `fmt 往返校验失败: ${label}无法解析(${d?.code ? d.code + ': ' : ''}${d?.message ?? e?.message ?? String(e)})`,
+      sp);
+  }
+  if (p.diags.length) {
+    const d = p.diags[0];
+    throw new FmtError(
+      `fmt 往返校验失败: ${label}存在语法诊断(${d.code}${d.message ? ': ' + d.message : ''})`,
+      d.span ?? null);
+  }
+  return p;
+}
+
+/**
+ * fmt 写前往返校验(plan §23 Wave 1 A7)。
+ *
+ * 在 formatProgram() 产出 formattedSrc 之后调用:
+ *  1. 无条件 parse 原文与格式化结果:任何词法/语法诊断 → FmtError(格式化结果非法语法
+ *     绝不放行;覆盖原 fail-open 形态如 `{ return 1; , }`、asm 外相邻字符串);
+ *  2. 注释流:行注释(// 与 ///,doc 标志 + 归一化文本 + 顺序)+ 块注释(全源扫描,含嵌套
+ *     与字符串插值表达式内部;lexer 不记录块注释);
+ *  3. 规范化 AST 等价(无条件):见 fmtCanonAst(语义字段逐一比较;fmt 合法归一化——
+ *     struct 尾逗号、asm 模板拆行、重复 requires/ensures 后者覆盖、raw 前缀 r".."→".."
+ *     (运行时值不变)——AST 等价即放行;语句顺序、let mut、效果/契约、字面量/插值/
+ *     asm 模板文本、msgRaw 等任何语义变化均拒绝)。
+ *
+ * 边界(如实登记):docs 挂载关系不比较 —— fmt 折叠空行可能合法改变 attachDocs 的
+ * 「行距≤2」挂载结果(注释流本身的 doc 标志/文本/顺序仍比较)。
+ *
+ * 成功返回 true;任何不一致抛 FmtError(cmdFmt 捕获后不落盘、exit 1)。纯函数、确定性。
+ */
+export function verifyRoundTrip(file, originalSrc, formattedSrc) {
+  // 1) 无条件解析(先原文,后格式化结果)
+  const p1 = fmtParseOrThrow('原文', file, originalSrc);
+  const p2 = fmtParseOrThrow('格式化结果', file, formattedSrc);
+
+  // 2a) 行注释流(// 与 ///)
+  const ca = p1.comments;
+  const cb = p2.comments;
+  const cn = Math.min(ca.length, cb.length);
+  for (let i = 0; i < cn; i++) {
+    const ka = fmtCommentKey(ca[i]);
+    const kb = fmtCommentKey(cb[i]);
+    if (ka !== kb) {
+      throw new FmtError(
+        `fmt 往返校验失败: 注释流不一致(第 ${i + 1} 条注释:原文 ${JSON.stringify(ka)},格式化结果 ${JSON.stringify(kb)})`,
+        ca[i]?.span ?? null);
+    }
+  }
+  if (ca.length !== cb.length) {
+    const detail = ca.length > cb.length
+      ? `格式化结果丢了 ${ca.length - cb.length} 条注释(首个丢失:${JSON.stringify(fmtCommentKey(ca[cn]))})`
+      : `格式化结果多了 ${cb.length - ca.length} 条注释(首个多出:${JSON.stringify(fmtCommentKey(cb[cn]))})`;
+    throw new FmtError(
+      `fmt 往返校验失败: 注释流不一致(原文 ${ca.length} 条,格式化结果 ${cb.length} 条;${detail})`,
+      ca[Math.min(cn, ca.length - 1)]?.span ?? null);
+  }
+
+  // 2b) 块注释流(含嵌套与字符串插值内部;格式化器不保留块注释,出现即拒绝)
+  const ba = fmtScanBlockComments(originalSrc);
+  const bb = fmtScanBlockComments(formattedSrc);
+  const bn = Math.min(ba.length, bb.length);
+  for (let i = 0; i < bn; i++) {
+    if (ba[i].text !== bb[i].text) {
+      const sp = { file, line: ba[i].line, col: ba[i].col, endLine: ba[i].line, endCol: ba[i].col };
+      throw new FmtError(
+        `fmt 往返校验失败: 块注释流不一致(第 ${i + 1} 段:原文 ${JSON.stringify(ba[i].text)},格式化结果 ${JSON.stringify(bb[i].text)})`,
+        sp);
+    }
+  }
+  if (ba.length !== bb.length) {
+    const sample = ba[Math.min(bn, ba.length - 1)] ?? bb[0];
+    const sp = { file, line: sample.line, col: sample.col, endLine: sample.line, endCol: sample.col };
+    throw new FmtError(
+      `fmt 往返校验失败: 块注释流不一致(原文 ${ba.length} 段,格式化结果 ${bb.length} 段;`
+      + `格式化器不保留块注释,拒绝写入以免静默丢失,首段差异:${JSON.stringify(sample.text)})`,
+      sp);
+  }
+
+  // 3) 语义 AST 等价(无条件)
+  if (fmtCanonAst(p1.program) !== fmtCanonAst(p2.program)) {
+    let span = null;
+    let hint = '';
+    try {
+      const ta = fmtHintStream(lex(file, originalSrc).tokens);
+      const tb = fmtHintStream(lex(file, formattedSrc).tokens);
+      const n = Math.min(ta.length, tb.length);
+      for (let i = 0; i < n; i++) {
+        if (ta[i].key !== tb[i].key) {
+          span = ta[i]?.span ?? null;
+          hint = `(${ta[i].key} → ${tb[i].key})`;
+          break;
+        }
+      }
+      if (!hint && ta.length !== tb.length) {
+        span = ta[Math.min(n, ta.length - 1)]?.span ?? null;
+        hint = `(token 数量 ${ta.length} → ${tb.length})`;
+      }
+    } catch { /* 仅定位提示,失败则省略 */ }
+    throw new FmtError(`fmt 往返校验失败: 格式化结果与原文语义结构不一致${hint}`, span);
+  }
+
+  return true;
 }
 
 void IND;
