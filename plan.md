@@ -1849,3 +1849,123 @@ ADR-033 §3 定了「归一化留引擎侧」,但**没有**定「拒绝路径」
 3. **机械改动必须机器验证**:实施者用脚本插 97 个 `yield*`,行号基准搞错(0 基 vs 1 基),96 个全部错位一行,
    产生**语法合法但语义错**的形态(`returnyield* this.evalField(…)` 静默丢一层求值)。靠 `node --check` +
    清单「调用点 99 / 回调 1」发现并恢复。**教训:大规模机械插入必须有"插入点前置断言"**,不能只靠事后检查。
+
+
+## 23. pomarlang 对照与下一步行动方案(2026-12-16)
+
+> 来源:<https://bbodi.github.io/pomarlang/> · <https://github.com/bbodi/pomarlang>(v0.1.0,zlib)。
+> 目的:**看别人做对了什么、我们该改什么**;不追噱头,不破坏既有承诺。本节只写方案,不改代码。
+
+### 23.1 pomarlang 是什么
+
+一个**面向 AI 代理的小型系统语言**:C99 编译的单个二进制(无 LLVM、无依赖),native + wasm32。
+三条优先级(原文):**编译速度优先 → 调用点局部真相第二 → 零隐式行为第三**。
+
+关键事实(来自其官网与 `doc/guide.md`、`AGENTS.md`):
+
+- **编译预算当一等公民**:5 万行 `check` ≈ 29 ms / 29 MB;debug 全构建 ≈ 48 ms / 48 MB;明说目标是"多智能体并行工作树不 OOM"。
+- **调用点可 grep**:`set`(写)、`&mut`/`mut`(可变借用)、`own`(线性资源移交)、`#alloc`(OS 分配)、`#unsafe`(FFI/裸操作/全局写)、`orelse`(早退)全部在**调用/写入点**有标记;无标记的调用不改任何状态。
+- **线性 `own` 句柄**:`File`/`Conn`/`Thread`/`mem::Temp` 每条路径必须 `close(own x)`,故意泄漏要写 `detach`;明确不做 `defer`/RAII。
+- **内存按构造可控**:`#alloc` 把 OS 预留隔离到启动;热循环跑在固定 cap 的 arena/heap;`POMAR_MEMREPORT`/`--memtrace`。
+- **面小、文档有预算**:完整语言指南 `<1000 行`、`AGENTS.md <160 行`——**由测试套件强制**;每模块有 `pomar api`(签名 + `panics:`/`cost:` 行)。
+- **AI 工作流**:`pomar check . --watch --deny-warnings`、`pomar doctor`、`pomar test .`(Go 式 `_test.pmr`,**每测试独立进程 + 超时**)、`pomar fmt`(写前重解析并比对 token,失败则拒绝)。
+- **刻意不做**:闭包/方法/继承/trait 求解、RAII/defer、借用检查器、生命周期标注、构建文件目录即项目、`pomar build --target web` 直接产网页。
+- **它的自认短板**:无借用检查器 ⇒ 悬垂/双重释放仍可能(用调试期 `PROT_NONE` 陷阱 + 完整 panic 栈兜)。
+
+### 23.2 事实对照(证据驱动)
+
+> 计时口径:Ming 本机 Windows/Node v24;Pomar 官方数据(其页面为 24 核 Linux),**不是严格同条件**,只作量级参照。
+
+| 维度 | Ming v1.26.0 | pomarlang v0.1.0 | 判定 |
+|---|---|---|---|
+| 实现与运行依赖 | Node ≥18 零依赖;`src/` 约 33k 行 JS + 约 39k 行测试 | C99 单二进制 + 运行时,无依赖 | 各有取舍;Pomar 分发更简单 |
+| `version` 启动 | **79 ms** | 无运行时,单二进制 | Pomar 低一个量级 |
+| `check` 50k 行 | **286 ms**(含 79 ms 启动) | 前端约 29 ms | Pomar 领先约 10×;差距有一半是 Node 启动 |
+| 峰值内存 | 未设预算/未测 | 48 MB | 我们缺"预算"这个产品属性 |
+| 语言内核 | 值语义、无 null、显式 `mut`、效果系统(含参数化授权)、trait/泛型/闭包、async/await | `*mut` 指针、`own`、`?T`、错误集合、泛型、`#block` 内联;无闭包/方法/trait | **路线不同,不互相取代** |
+| 调用点可见性 | `let mut` 声明 + `with` 效果在**签名** | `set/mut/own/#alloc/#unsafe/orelse` 在**调用点**,可 grep | Pomar 更彻底;我们**应学其"局部真相"理念,但不照搬语法** |
+| 资源生命周期 | 值语义;**宿主 future 抛弃有 M4026**;无通用线性句柄 | `own` 线性句柄,编译器强制每条路径 close | **我们缺通用 `own`**(当前暴露句柄少,急迫性中) |
+| 分配可见性/内存 | `--max-alloc`/`--max-steps`/`--max-ms` 配额;**无分配点可见性** | `#alloc` + arena + `--memtrace` + `POMAR_MEMREPORT` | Pomar 领先;我们缺"分配点/轨迹"面 |
+| 诊断 | 稳定 M 码、`--json`、hint、`fix` 处方、W3xxx、三/四引擎逐字 | 一次报齐、最近名建议、习惯形状警告、`--deny-warnings`、完整 panic 栈、`#dump`/power assert | 旗鼓相当;**我们缺 `--deny-warnings`**;习惯警告/Power assert 可学 |
+| 文档纪律 | GUIDE **3459** 行;AGENTS 174 行;docs 61 文件;docs_check 20 断言 | 指南 **<1000** 行、AGENTS **<160** 行(S、**套件强制**);`pomar api` 带 `panics:`/`cost:` | **我们落后**:无"单文件速查",无文档大小门禁 |
+| 用户测试 | `test 块`,**只跑入口文件**;同进程子实例隔离;无目录发现 | `_test.pmr` 同目录,**`test .` 全发现**,每测试独立进程 + 超时,支持 `--run/-v/--list` | **我们落后**(工作流层) |
+| 项目/模块 | `ming.toml` 项目模式、dist、内容寻址缓存、接口哈希 | 无构建文件,目录即项目,OS 后缀文件 | 各有取舍(我们有正式构建产物) |
+| 标准库广度 | math/str/io/time/json/fs/net(serve,http,代理)/sync/rand/crypto/bin/re/fmt/log/path/env/unstr/mem + 浏览器 CDP 编排 | 46 模块:TLS/HTTP/gzip/base64/unicode16/集合(Set/Deque/BinaryHeap/BitSet)/iterator/flag/TUI/GL/SDL/raylib/stb/web/fetch/thread | Pomar 广度更大;**集合/unicode/压缩/flag 是我们的薄面** |
+| 形式化/安全 | **契约 + 静态边界证明 + SMT 导出 + 运行时契约**;**污点 Untrusted + 净化族**;参数化效果授权;unsafe 仅 C | `#unsafe` 标记 + 默认无数据竞争承诺;无污点类型/契约证明 | **我们明显领先,是护城河** |
+| 多后端语义合同 | tree / VM+wasm / C 腿**差分**+ fuzz(2224 项) | 单管线(tinygen/C) | **我们领先** |
+| 异步 | async/await + 宿主 Future 桥 + 多挂起 + tree 真挂起 | 无 async/await(浏览器 `std/web` 帧循环 + 线程/通道) | **我们领先** |
+| 格式化器安全 | `ming fmt --write/--check`;**未见写前往返守卫** | 写前重解析 + token/注释比对,不一致拒绝 | **我们可补一条硬保证** |
+| 工具链命令 | run/check/test/fmt/doc/lsp/repl/build/cc/bridge/tools | doctor/check --watch/test/fmt/api/lsp | Pomar 有 **doctor / watch / api**;我们有 **build / cc / bridge / 自举工具** |
+| 目标平台 | Node 可运行 + wasm 分层 + C 后端(需本机 gcc) | Linux/macOS/Windows/**Android**/wasm/**web**;`zig cc` 交叉 | Pomar 在交叉与 web 分发领先(非我们当前重心) |
+| 语言指南之外的"给 AI 的纪律" | GUIDE §20(使用建议)+ AGENTS.md | `AGENTS.md` 一张"C 形状 → pomar 形式"转换表,把最常犯的错列成规则 | 值得学:把"常见错误 → 正确形式"固化成可执行清单 |
+
+### 23.3 我们真正的短板(按影响排序)
+
+1. **给代理的"单文件知识面"太大**:GUIDE 3459 行意味着任何代理都无法"读完整门语言";Pomar 用套件强制 <1000 行。<br>**影响**:代理只能靠片段猜测语义,错误率上升。**可修,且无需改语言。**
+2. **项目级/模块级工作流缺失**:`ming check .` 直接报 `EISDIR`;`ming test` 只跑**入口文件**的 `test 块`、不接受目录;没有 `--watch`、`doctor`、`--deny-warnings`。<br>**影响**:多文件项目与库模块无法被完整检查/测试;AI 的"改 → 查 → 修"回路只能逐文件跑,慢且漏。
+3. **编译/启动速度与内存没有"预算"意识**:79 ms 启动、286 ms 查 50k 行;没有 CI 基线、没有内存指标。<br>**影响**:多代理并发时放大;Pomar 把"轻"作为与正确性并列的卖点,而我们连数字都没公布。
+4. **调用点局部真相偏弱**:效果在签名、分配不可见、资源移交不可见。<br>**影响**:读一行调用不知道它会不会 IO/分配/长期占用;Pomar 的 `#alloc`/`own`/`set` 直接可 grep。**我们不照搬语法,但应以工具/文档补足**(`ming api`/`ming explain`/LSP hover 显示 effects + panics + alloc)。
+5. **无通用线性资源(`own`)**:当前 std 不暴露长生命周期句柄,所以急迫性中;一旦做流式文件/连接/线程句柄、或更多宿主资源,就会需要"编译器保证每条路径关闭"。
+6. **std 的薄面**:集合(Set/Deque/BinaryHeap/BitSet)、unicode/utf8、base64/gzip、CLI flag 解析、iterator 适配器——这些直接决定代理"是写 std 调用还是手写易错代码"。
+7. **没有"常见错误 → 正确形式"的机器可查清单**:Pomar 的 `AGENTS.md` 表既是文档又是代理纪律;我们只有 GUIDE §20 的 12 条建议,且没有 `--deny-warnings` 把警告当失败。
+
+### 23.4 明确不采纳(防跑偏)
+
+| Pomar 的做法 | 为什么不跟 |
+|---|---|
+| 去掉闭包/方法/trait/泛型求解 | Ming 已有并测试锁定;**trait 是用户类型方法体系** |
+| 调用点强制 `set`/`&mut`/`own` 标记语法 | **破坏性语法变更**且与值语义模型不匹配(Ming 用 `let mut` + 值拷贝);用工具可见性替代 |
+| 无借用检查器、`*mut` 裸指针 | Ming 的安全模型是**值语义 + 安全默认 + unsafe 仅 C**;不退 |
+| arena/`#alloc` 作为语言原语 | 成本高、我们已有 `--max-alloc` 运行时配额;保留为候选研究,不列入近step |
+| 操作符重载(`op::` 钩子) | Ming 明文不采纳(AGENTS 硬规则/设计立场) |
+| 游戏/图形/TUI/SDL/raylib 绑定 | 非北星;`with ffi` 已可让用户自绑 |
+| "无构建文件、目录即项目" | `ming.toml` + 缓存/接口哈希/可复现产物有真实价值 |
+| 追 `<1000 行` 的方式 = 删语言特性 | 不做;改用**另写一个紧凑速查**(完整语言,不看 GUIDE)+ 大小门禁 |
+
+### 23.5 行动方案(三波,逐项可验收)
+
+#### Wave 1 — 代理回路与工程摩擦(无语言语义变更;建议先做)
+
+| # | 事项 | 做法 | 验收 | 风险/边界 |
+|---|---|---|---|---|
+| **A1** | `--deny-warnings` | `check`/`test` 增加旗标:任何 W3xxx 警告 → exit 1(消息说明)。`--json` 协议不变,`ok` 语义按退出码 | 新分节测试:有 W 无 flag → exit 0;带 flag → exit 1;无 W → 0 | 低;不改诊断内容 |
+| **A2** | `ming check .`(目录/项目) | 识别 `ming.toml` 或扫描目录:**所有 `.ming` 模块** + 测试文件;跳过 `.`/`_` 开头目录、`testdata`、`dist`;逐文件汇总 + `--json` | 目录含多模块 → 全部检查;有错者逐条报;`--json` 有 files/summary | 中;须与现有单文件路径/`ming build` 项目遍历口径一致(复用同一扫描函数) |
+| **A3** | `ming test .` + 模块测试发现 | 允许目录;自动发现入口文件 `test 块` **与**同模块/同目录 `*_test.ming`(或约定的测试块);每测试已有子实例隔离,补**每测试超时**(`--timeout` / 复用 `--max-ms`)、`--list` | 新分节:`test .` 发现 ≥2 个模块的测试;超时用例具名失败;既有 `ming test <file>` 行为不变 | 中;测试文件约定须写进 GUIDE |
+| **A4** | `ming doctor` | 检查:Node 版本、gcc/cc 探测、wasm 分层可用性、`docs_check`、项目配置;逐项 ✓/✗ + exit code;`--json` | 新分节:正常环境 exit 0;缺 gcc 时具名 but 不崩 | 低 |
+| **A5** | `ming api <module> [name]` + `panics:`/`cost:` 文档约定 | 从现有 `ming doc` 数据输出模块 pub 表面(签名/效果)+ 首句 + `panics:`/`cost:`;为 std 每个 pub 补 `panics:`(可 `--check` 强制覆盖)| std 覆盖由 docs_check 断言;`ming api std.net http_get` 输出含 `panics:`/`cost:`;`grep panics:` 可枚举 std 暂停面 | 低-中;只加文档注释,不改语义 |
+| **A6** | 文档预算与速查 | 新增 `docs/quickref.md`(完整语言,≤400 行,一页速查);docs_check 加**行数断言**;AGENTS.md 从 174 行压到 ≤160 | docs_check 新断言;代理能只读 quickref 写对 hello/闭包/match/效果 | 低;需与 GUIDE 事实一致(抽取校对) |
+| **A7** | fmt 写前往返守卫 | `fmt --write` 前:重新解析结果,比较 token 流与注释流;不一致则拒绝并报错(不改文件) | 注入一个已知会改坏 token 的用例(或单元测)→ 拒写;正常 fmt 仍过既有测试 | 低-中;需 token 流可比对(现有 lexer 可用) |
+
+#### Wave 2 — 语言体验与 std 补齐(需小 ADR / 跨版本)
+
+| # | 事项 | 做法 | 验收 | 风险/边界 |
+|---|---|---|---|---|
+| **B1** | 调用点可见性(**工具**,不改语法) | `ming explain <file>:<line>` / `ming effects <file>`:列出该调用/函数的 effects、可能 panic 码、是否分配;LSP hover 同步 | 对 net/fs/分配/契约函数给出准确条目;三引擎无关(静态) | 中;须先做 effect/panic 数据抽取 |
+| **B2** | 分配可观测 | `--mem-report` 或 `MING_ALLOC_TRACE=1`:按分配点 top-N、峰值、失败位置;与 `--max-alloc` 同一套计数口径 | 固定程序的报告稳定(确定性);不影响正常输出 | 中;三引擎计数口径要对齐(既有 `chargeAllocBytes` 已有) |
+| **B3** | std 补齐(优先级) | ① `std.collections`(Set/Deque/BinaryHeap/BitSet)② `std.utf8`/`std.unicode` ③ `base64`/`gzip`(或 `std.compress`)④ CLI flag 解析 ⑤ iterator 适配器 | 每个:三引擎一致 + 差分 fuzz + GUIDE + 测试 | 高成本;按需一项项做,别一次铺开 |
+| **B4** | 线性资源 `own` | **先写 ADR**:给新暴露句柄(`std.fs.File`/`std.net.Conn`/线程 join 句柄之一)引入 `own` 类型;编译器路径完整 close;`detach` 显式泄漏;与三引擎/差分合同对齐 | ADR 通过 → 实现 + 测试 + fuzz | 高;**需独立 ADR**,不预支 |
+| **B5** | `check --watch` / 常驻 daemon | `--watch` 简单文件监听(仅开发用);或提供 `ming lsp` 复用常驻进程**摊薄 Node 启动** | 改文件后自动重查;退出码/协议稳定 | 中;watch 非确定性,不进测试确定性口径 |
+
+#### Wave 3 — 战略与可见度(独立裁决)
+
+| # | 事项 | 说明 | 何时做 |
+|---|---|---|---|
+| **C1** | 编译/内存预算进 CI | `ming perf` 基线(启动/check 50k/峰值)；目标(建议:启动 ≤50 ms、check 50k ≤200 ms、RSS ≤150 MB);手段:懒加载、单可执行(Node SEA)、增量/缓存 | 做完 Wave 1 后 |
+| **C2** | Web/WASM 独立目标 + 在线 playground | 当前 wasm 是执行层,非独立产物;`--target web` 产 index.html+pomar.js+wasm 是对外可见度利器 | 需立项 |
+| **C3** | 交叉编译目标(zig cc 风格) | C 后端目前用本机 gcc;跨平台分发才需要 | 需求驱动 |
+| **C4** | `ming-mcp`(MCP 服务器) | 把 check/run/test/api 暴露给 agent(直接对齐"AI 原生"卖点,也对接本机 DSH/zcode) | 需立项 |
+
+### 23.6 优先级依据与建议的第一步
+
+**先做 Wave 1(A1–A7)**:不改语言语义、不改 2224 项既有合同、全部可增量验收;收益直接落在"代理生成→检查→修正"回路。
+Wave 1 里若只能先做两件:**A2(`check .`)** 与 **A5(`ming api` + `panics:`/`cost:`)**——前者决定多模块项目能否被检查,后者决定 std 的"会 panic/花多少"能否被一次查清。
+Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支。
+
+### 23.7 状态
+
+| 项 | 状态 |
+|---|---|
+| §23 对照与方案落盘 | ✅ 2026-12-16 |
+| Wave 1 A1–A7 | ⬜ 待裁决/排期 |
+| Wave 2 B1–B5 | ⬜ 单项 ADR |
+| Wave 3 C1–C4 | ⬜ 战略立项 |

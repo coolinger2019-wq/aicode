@@ -1,6 +1,6 @@
 # 参考语言跟踪（Jenny / Blood）
 
-> 本文件记录两门参考 AI 编程语言的**地址、核心信息与进度查看方式**，供随时对照。
+> 本文件记录参考 AI 编程语言的**地址、核心信息与进度查看方式**，供随时对照（§1 Jenny、§2 Blood、§6 pomarlang）。
 > 最后更新：**2026-11-10**（快照见 §3）。
 
 ---
@@ -116,3 +116,40 @@ HTTP_PROXY= HTTPS_PROXY= curl -sL "https://github.com/jkindrix/blood/commits/mai
 
 - 三者同处"**值语义（Hylo/Val 路线）+ 代数/行多态效应（Koka 路线）**"的思想谱系；Jenny 与 Blood 之间**无互相引用**（双方仓库全文检索 0 命中，2026-11-10 验证）。
 - Ming 的差异化：单文件 + test 块 + 多后端差分 + 自举工具链，以**可验证的确定性**替代契约证明器的重工程（契约证明已交付：v0.45 契约系统 → v0.52/v0.55 静态边界证明）。
+
+---
+
+## 6. pomarlang（补充，2026-12-16）
+
+### 地址
+
+| 项 | URL |
+|----|-----|
+| 官网 | https://bbodi.github.io/pomarlang/ |
+| 仓库 | https://github.com/bbodi/pomarlang |
+| 语言指南 | https://github.com/bbodi/pomarlang/blob/main/doc/guide.md |
+| Agent 指南 | https://github.com/bbodi/pomarlang/blob/main/AGENTS.md |
+| 版本 | v0.1.0（zlib 许可；当前最新） |
+
+### 核心主张
+
+- **三条优先级（原文）**：编译速度 → 调用点局部真相 → 零隐式行为。
+- **编译预算是卖点**：C99 编译的单二进制，无 LLVM；5 万行前端 ~29 ms/29 MB，debug 全构建 ~48 ms/48 MB。
+- **调用点可 grep 的标记**：`set`/`&mut`/`mut`/`own`/`#alloc`/`#unsafe`/`orelse`。
+- **线性 `own` 句柄**：每条路径必须 `close(own x)`，显式泄漏要 `detach`；不做 `defer`/RAII。
+- **小文档纪律**：`guide.md <1000 行`、`AGENTS.md <160 行`（**套件强制**）；`pomar api` 打印签名 + `panics:`/`cost:`。
+- **AI 工作流**：`check . --watch --deny-warnings`、`doctor`、`test .`（每测试独立进程 + 超时）、`fmt` 写前重解析比对。
+- **明确不做**：闭包/方法/trait 求解、RAII/defer、借用检查器、生命周期、构建文件。
+- **自认短板**：无借用检查器 ⇒ 悬垂/双重释放仍可能（调试期 `PROT_NONE` 陷阱 + panic 栈兜）。
+
+### 与 Ming 的对照要点（详见 `plan.md` §23）
+
+| 维度 | Ming | pomarlang |
+|---|---|---|
+| 优势 | 效果系统 + 参数化授权、污点类型、契约+静态证明+SMT、三/四引擎差分 + fuzz、async/await + 宿主 Future 桥、机器可读诊断 | 编译速度/内存、调用点可见性、`own` 线性资源、小文档、用户测试工作流 |
+| 可借鉴 | — | `--deny-warnings`、`check .`/`test .`/`watch`/`doctor`、`api` + `panics:`/`cost:`、文档预算门禁、`fmt` 往返守卫、集合/unicode/压缩 std 补面、`own` 思路 |
+| 不照搬 | — | 去闭包/trait、调用点强制 `set` 语法、裸指针、arena 原语、操作符重载、游戏/UI 绑定 |
+
+### 对 Ming 的下一步
+
+见 `plan.md` §23（Wave 1 A1–A7：`--deny-warnings`、`check .`、`test .` 发现、`doctor`、`ming api`、文档预算速查、fmt 往返守卫）。
