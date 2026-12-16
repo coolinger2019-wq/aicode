@@ -27,7 +27,7 @@ node bin/ming.js cc    f.ming                # C 原生后端(需 gcc/clang)
 
 - 需要 Node.js ≥ 18,零第三方依赖;Windows 可用 `bin\ming.cmd`。
 - 不带文件参数时自动向上查找 `ming.toml`(项目模式);`ming init [项目名]` 建项目。
-- `run`/`check`/`test`/`doc`/`build`/`cc`/`bridge`/`init`/`doctor` 等结果类命令支持 `--json`;`fmt`/`tools`/`version` 不支持或忽略该旗标。诊断结构 `{code,name,severity,message,file,line,col,hint?,fix?}`。
+- `run`/`check`/`test`/`doc`/`build`/`cc`/`bridge`/`init`/`doctor`/`api`/`explain`/`effects` 等结果类命令支持 `--json`;`fmt`/`tools`/`version` 不支持或忽略该旗标。诊断结构 `{code,name,severity,message,file,line,col,hint?,fix?}`。
 
 ## 2. 程序结构
 
@@ -328,10 +328,14 @@ test add_basics {
 | 命令 | 作用 |
 |------|------|
 | `ming run f.ming [-- args]` | 检查 → 编译 → 运行;`--tree` `--no-wasm` `--no-opt` `--strict-wasm` `--json` `--max-steps N` `--max-alloc N` `--max-ms N` `--host 模块.mjs` |
-| `ming check f.ming [--json]` | 只检查;`--proof-report` `--warn-unproven-index` `--proof-format smt-lib\|cert` `--proof-manifest 路径` `--stub 目录` |
-| `ming test f.ming [--json] [--filter 名]` | 运行 test 块;资源门禁旗标同 run |
+| `ming check f.ming\|目录 [--json]` | 只检查;目录递归发现 .ming(跳 `.`/`_` 开头、node_modules/dist/.ming-cache/testdata);`--deny-warnings`(任意 W3xxx → exit 1);`--proof-report` `--warn-unproven-index` `--proof-format smt-lib\|cert` `--proof-manifest 路径` `--stub 目录` |
+| `ming test f.ming\|目录 [--json] [--filter 名]` | 运行 test 块(目录递归发现);`--deny-warnings`;资源门禁旗标同 run |
 | `ming fmt f.ming [--write\|--check]` | 唯一规范风格(4 空格、`;` 显式、保留注释与契约) |
 | `ming doc f.ming [--json] [--index]` | 提取 `///` 文档(`--json` 稳定 schema) |
+| `ming explain <file>:<line>[:<col>] [--json]` | 调用点可见性:最内层调用的 kind(fn/std/builtin/hostfn/unresolved)+ signature/effects/panics/cost(遮蔽/未 use std 不误析) |
+| `ming effects <file> [--json]` | 列出顶层 fn/host fn 的声明 effects 与签名 |
+| `ming doctor [--json]` | 环境自检:Node 版本/Ming 版本/核心加载/WebAssembly/C 编译器/docs_check/ming.toml;✗ → exit 1 |
+| `ming api [std.<模块>\|<模块>] [函数名] [--json]` | std API 查询:签名/effects/`panics:`/`cost:`(panics/cost 来自 stdmeta) |
 | `ming build [--json] [--clean-cache] [--with-source]` | 项目模式生成 `dist/`(AOT 字节码 + launcher;内容寻址缓存);net / `with sync` / unsafe / eval / asm / async(含 host 端口)/ 含 `test` 块程序回退源码模式 |
 | `ming cc f.ming [--emit-c] [--no-run] [--out 目录]` | C 原生后端(需 gcc/clang;`--static`);不支持的形态 `C1` 具名拒绝 |
 | `ming bridge extract --from ts\|py\|rust 源 --out 目录` | 从 TS JSDoc / Python 注解 / Rust doc 提取 `.mingi` 契约桩;`check --stub` 核对(M3052/M3053) |

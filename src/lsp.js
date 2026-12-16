@@ -22,6 +22,7 @@ import { KEYWORDS } from './lexer.js';
 import { parse, attachDocs } from './parser.js';
 import { diagJson, MingError } from './diag.js';
 import { renderProofScript } from './proofsmt.js';
+import { explainAt } from './explain.js';
 
 function sigType(t) {
   switch (t?.nt) {
@@ -1240,6 +1241,25 @@ class LspServer {
         const { uri } = params.textDocument;
         const text = this.docs.get(uri) ?? '';
         const { line, character } = params.position;
+        // v1.26.x(plan §24 Wave 2 B1):std 函数调用 hover —— 与 ming explain 同一定位规则
+        // (AST 最内层 Call,0 基 LSP 坐标 → 1 基)。仅 kind==='std' 接管;解析失败/非 std
+        // 静默回退到下方既有声明 hover 路径(本地符号 hover 逐字不变)。
+        try {
+          const r = explainAt(uriToFile(uri), text, line + 1, character + 1);
+          if (r && r.ok && r.found && r.kind === 'std') {
+            const value = [
+              '```ming',
+              r.signature,
+              '```',
+              '',
+              `effects: ${r.effects.length ? r.effects.join(', ') : '无'}`,
+              `panics: ${r.panics ?? '(无静态元数据)'}`,
+              `cost: ${r.cost ?? '(无静态元数据)'}`,
+            ].join('\n');
+            this.reply(id, { contents: { kind: 'markdown', value } });
+            return;
+          }
+        } catch { /* 解析失败静默回退 */ }
         try {
           const items = collectHoverables(uriToFile(uri), text);
           const hit = items.find(it => posInSpan(it.span, line, character));

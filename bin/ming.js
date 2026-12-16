@@ -76,6 +76,8 @@ let _fmtMod = null, _manifestMod = null, _lspMod = null, _replMod = null, _cback
 async function lazyFmt() { if (!_fmtMod) _fmtMod = await import('../src/fmt.js'); return _fmtMod; }
 let _stdmetaMod = null;
 async function lazyStdmeta() { if (!_stdmetaMod) _stdmetaMod = await import('../src/stdmeta.js'); return _stdmetaMod; }
+let _explainMod = null;
+async function lazyExplain() { if (!_explainMod) _explainMod = await import('../src/explain.js'); return _explainMod; }
 async function lazyManifest() { if (!_manifestMod) _manifestMod = await import('../src/manifest.js'); return _manifestMod; }
 async function lazyLsp() { if (!_lspMod) _lspMod = await import('../src/lsp.js'); return _lspMod; }
 async function lazyRepl() { if (!_replMod) _replMod = await import('../src/repl.js'); return _replMod; }
@@ -108,6 +110,8 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   ming test  [file.ming|目录...] [--json] [--deny-warnings] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
   ming doctor [--json]   (环境自检:Node 版本/Ming 版本/核心模块/WebAssembly/C 编译器/docs_check/ming.toml)
   ming api   [std.<模块>|<模块>] [函数名] [--json]   (std API 查询:签名/效果/panics:/cost:)
+  ming explain <file>:<line>[:<col>] [--json]   (调用点可见性:该位置调用的签名/效果/panics/cost)
+  ming effects <file> [--json]   (文件顶层 fn 列表:签名 + 声明的 effects)
   ming build [--json] [--clean-cache] [--with-source] [--no-dist] [--no-opt]
   ming cc    <file.ming> [--emit-c] [--out 目录|-o 目录] [--json] [-- args...]
   ming tools [--list] <命令> [参数...]   (自举工具统一入口:patch/edit/diff/diag/wc/...)
@@ -129,12 +133,14 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * 副作用必须显式声明:fn main() with io { ... };v0.4 无文件系统/网络能力(io/time 之外)
   * 顶层声明:fn / struct / enum / use / test / const / trait / impl
   * host fn(宿主端口,v1.21):声明 "host fn 名(...) -> T;",实现由 run --host <模块.mjs> 的默认导出对象按键提供(键 = 端口名);调用方须 with host 并 await。VM 与 tree **均真挂起/恢复**(树引擎 v1.26.0 起;调用处只建句柄、await 处挂起);M4021 已退役,嵌套 driver 内挂起(HOF 回调/方法体/wasm 编组回落)→ M4024,挂起次数超上限 → M4020
-  * --host 只对 run 有效(check/test/build/cc 具名拒绝);宿主模块加载失败 exit 1,默认导出不是对象 = M4022 宿主违约 exit 101
+  * --host 只对 run 有效(check/test/build/cc/doctor/api/explain/effects 具名拒绝);宿主模块加载失败 exit 1,默认导出不是对象 = M4022 宿主违约 exit 101
   * 项目模式:run/check/test/build 不带文件参数时,自动向上查找 ming.toml
   * check/test 接受目录参数:递归扫描 .ming 文件(跳过 . 与 _ 开头目录、node_modules、dist、.ming-cache、testdata);check 目录模式末尾输出每文件与汇总(文件数/错误数/警告数);目录模式诊断归一/去重(被导入模块诊断只输出一次,per-file 计数按归属文件);全部输入展开后 0 文件 → exit 1,有其它有效输入时空目录仅告警
   * --deny-warnings(check/test):出现任意 W3xxx 警告即 exit 1(无 error 也算失败);人读模式在 stderr 给一句含警告数的提示;check --json 下 ok 反映"无 error 且无 warning",并附加 deny_warnings/warnings(目录模式另附 files/results/summary:{files,errors,warnings})
   * ming doctor [--json]:逐项 ✓/⚠/✗;任一 ✗ → exit 1,C 编译器缺失/无 ming.toml 只告警;只接受 --json(未知旗标/位置参数/--host 具名拒绝)
   * ming api [模块] [函数名] [--json]:std 模块/函数 API 查询——模块名接受 std.net 或 net;签名/效果来自 src/checker.js STD_MODULES,panics:/cost: 来自 src/stdmeta.js;--json 输出 {ok,module(s),functions:[{name,signature,effects,panics,cost}]};未知模块/函数 exit 1(具名+最接近函数建议)
+  * ming explain <file>:<line>[:<col>] [--json](位置 1 基):静态定位该位置最内层函数调用并给出 kind/callee/signature/effects/panics/cost;建模词法作用域(局部绑定遮蔽同名 std 模块/内建时不误报,返回 unresolved+note);解析同文件顶层 fn(同名重复 → unresolved)、host fn(→ hostfn,effects [host, async])、仅显式 use std.<mod> 绑定(含 as 别名)或 std.<mod>.<fn> 的 std 函数、块级本地 fn 与内建(未 use 的 <mod>.<fn> → unresolved + 未导入 note);无调用/位置格式错/文件不存在/语法错误 exit 1 具名错误;--json 输出同一结构(错误为 {ok:false,error});仅接受 --json
+  * ming effects <file> [--json]:列出文件顶层 fn 与 host fn(声明序):line/signature/effects(声明序;host fn 为 [host, async];无效果函数为 []);--json 输出 {ok,file,functions:[{name,line,signature,effects}]};仅接受 --json
 `.trim();
 
 function parseArgs(argv) {
@@ -309,7 +315,7 @@ const HOST_CODE_NAME_FALLBACK = { M4022: 'host-protocol-error' };
 // `--host` 的适用面(旗标纪律,plan §17.4 W2-B):只有 run(以及与 run 共用 cmdRun 的
 // tools)执行宿主端口。这四个命令对 `--host` **具名拒绝**(不静默忽略——静默会让
 // "为什么 check 说没问题但 run 报 M4019"变成无从查起的差异)。
-const HOST_IRRELEVANT_CMDS = new Set(['check', 'test', 'build', 'cc', 'doctor', 'api']);
+const HOST_IRRELEVANT_CMDS = new Set(['check', 'test', 'build', 'cc', 'doctor', 'api', 'explain', 'effects']);
 
 function hostProtocolMessage(portName, reason) {
   // ADR-030 §6.3 的模板逐字:`宿主端口 <名> 违反宿主协议:<原因>(宿主实现必须在
@@ -2590,6 +2596,102 @@ async function cmdApi(rest, flags) {
   return 0;
 }
 
+// ---------- explain / effects(调用点可见性,plan §24 Wave 2 B1)----------
+// 静态分析本体在 src/explain.js;这里只做参数/位置格式/文件读取/输出接线。
+// <file>:<line>[:<col>] 从右解析,兼容 Windows 盘符与路径中的冒号。
+function parseExplainLocation(spec) {
+  let m = /^(.*):(\d+):(\d+)$/.exec(spec);
+  let file, lineText, colText = null;
+  if (m) {
+    file = m[1]; lineText = m[2]; colText = m[3];
+  } else {
+    m = /^(.*):(\d+)$/.exec(spec);
+    if (!m) return { error: `explain 位置格式错误:需要 <file>:<line>[:<col>](行/列 1 基),得到 "${spec}"` };
+    file = m[1]; lineText = m[2];
+  }
+  if (!file) return { error: `explain 位置格式错误:缺少文件路径(得到 "${spec}")` };
+  const line = Number(lineText);
+  if (!/^\d+$/.test(lineText) || line < 1) {
+    return { error: `explain 位置格式错误:行号必须是正整数(1 基),得到 "${lineText}"` };
+  }
+  let col = null;
+  if (colText !== null) {
+    col = Number(colText);
+    if (!/^\d+$/.test(colText) || col < 1) {
+      return { error: `explain 位置格式错误:列号必须是正整数(1 基),得到 "${colText}"` };
+    }
+  }
+  return { file, line, col };
+}
+
+async function cmdExplain(rest, flags) {
+  const json = flags.has('json');
+  const unknownFlags = [...flags].filter(f => f !== 'json');
+  if (unknownFlags.length) return fail(`explain 不识别旗标:${unknownFlags.map(f => '--' + f).join(' ')}(explain 只支持 --json)`, json);
+  if (rest.length === 0) return fail('explain 需要位置参数 <file>:<line>[:<col>](行/列 1 基)', json);
+  if (rest.length > 1) return fail(`explain 只接受一个位置参数 <file>:<line>[:<col>](收到 ${rest.length} 个:${rest.join(' ')})`, json);
+  const loc = parseExplainLocation(rest[0]);
+  if (loc.error) return fail(loc.error, json);
+  let src;
+  try {
+    src = fs.readFileSync(loc.file, 'utf8');
+  } catch (e) {
+    return fail(e?.code === 'ENOENT' ? `文件不存在: ${loc.file}` : `无法读取文件 "${loc.file}": ${e?.message ?? e}`, json);
+  }
+  const explain = await lazyExplain();
+  const r = explain.explainAt(loc.file, src, loc.line, loc.col);
+  if (!r.ok) return fail(r.error, json);
+  if (!r.found) {
+    const at = loc.col === null ? `${loc.file}:${loc.line}` : `${loc.file}:${loc.line}:${loc.col}`;
+    return fail(`该位置没有函数调用: ${at}`, json);
+  }
+  if (json) {
+    process.stdout.write(JSON.stringify(r, null, 2) + '\n');
+    return 0;
+  }
+  const at = explain.locateCallAt(loc.file, src, loc.line, loc.col);
+  const hl = at.ok && at.found ? at.line : loc.line;
+  const hc = at.ok && at.found ? at.col : (loc.col ?? 1);
+  process.stdout.write(`${loc.file}:${hl}:${hc}  ${r.kind} ${r.callee}\n`);
+  process.stdout.write(`  signature: ${r.signature ?? '(无静态元数据)'}\n`);
+  process.stdout.write(`  effects:   ${r.effects.length ? r.effects.join(', ') : '无'}\n`);
+  process.stdout.write(`  panics:    ${r.panics ?? '(无静态元数据)'}\n`);
+  process.stdout.write(`  cost:      ${r.cost ?? '(无静态元数据)'}\n`);
+  if (r.note) process.stdout.write(`  note:      ${r.note}\n`);
+  return 0;
+}
+
+async function cmdEffects(rest, flags) {
+  const json = flags.has('json');
+  const unknownFlags = [...flags].filter(f => f !== 'json');
+  if (unknownFlags.length) return fail(`effects 不识别旗标:${unknownFlags.map(f => '--' + f).join(' ')}(effects 只支持 --json)`, json);
+  if (rest.length === 0) return fail('effects 需要一个 <file.ming>', json);
+  if (rest.length > 1) return fail(`effects 只接受一个 <file.ming>(收到 ${rest.length} 个:${rest.join(' ')})`, json);
+  const file = rest[0];
+  let src;
+  try {
+    src = fs.readFileSync(file, 'utf8');
+  } catch (e) {
+    return fail(e?.code === 'ENOENT' ? `文件不存在: ${file}` : `无法读取文件 "${file}": ${e?.message ?? e}`, json);
+  }
+  const explain = await lazyExplain();
+  const r = explain.effectsOfFile(file, src);
+  if (!r.ok) return fail(r.error, json);
+  if (json) {
+    process.stdout.write(JSON.stringify({ ok: true, file, functions: r.functions }, null, 2) + '\n');
+    return 0;
+  }
+  if (!r.functions.length) {
+    process.stdout.write('(没有顶层 fn)\n');
+    return 0;
+  }
+  process.stdout.write(`${file} — ${r.functions.length} 个顶层函数\n`);
+  for (const f of r.functions) {
+    process.stdout.write(`  ${f.line}  ${f.signature}  effects: ${f.effects.length ? f.effects.join(', ') : '无'}\n`);
+  }
+  return 0;
+}
+
 // ---------- main ----------
 async function main() {
   const argv = process.argv.slice(2);
@@ -2634,6 +2736,8 @@ async function main() {
     case 'build': return cmdBuild(flags);
     case 'doctor': return await cmdDoctor(rest, flags);
     case 'api': return await cmdApi(rest, flags);
+    case 'explain': return await cmdExplain(rest, flags);
+    case 'effects': return await cmdEffects(rest, flags);
     case 'tools': return await cmdTools(rest, flags, opts, dashRest);
     case 'cc': {
       const { files, error } = await projectEntry('cc', rest, flags.has('json'));

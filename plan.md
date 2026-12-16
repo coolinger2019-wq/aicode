@@ -2025,3 +2025,10 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 - 验收:`node tests/run.mjs --groups` 通过(137 节);定向 §137 通过;`node tests/run.mjs --parallel` 全量 0 失败;`node tests/docs_check.mjs` 全绿(26 项)。
 - 文档:`GUIDE.md` §19 工具链表 + usage + 修订记录 v1.26.x 条目追加 B1;不写未交付内容。
 - 硬约束:不改语言语义、不新增诊断码、不引入依赖、确定性输出。
+
+### 24.6 状态
+
+| 项 | 状态 |
+|---|---|
+| B1 explain/effects/hover | ✅ 2026-12-17 已交付（审查三轮 APPROVE；全量 2352/0；docs_check 26/26；§137 46 check；含审查裁决：词法遮蔽不误析（含包装节点）、span 排他端、未 use 的 std 不隐式解析、`use std.x as std` 别名、host fn 纳入、同名重复不静默、行模式并列取源码序） |
+| B2 分配可观测 | ✅ ADR-034 已批准（`docs/adr-034-alloc-observability.md`，503 行）；待实现 |
