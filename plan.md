@@ -2031,4 +2031,4 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 | 项 | 状态 |
 |---|---|
 | B1 explain/effects/hover | ✅ 2026-12-17 已交付（审查三轮 APPROVE；全量 2352/0；docs_check 26/26；§137 46 check；含审查裁决：词法遮蔽不误析（含包装节点）、span 排他端、未 use 的 std 不隐式解析、`use std.x as std` 别名、host fn 纳入、同名重复不静默、行模式并列取源码序） |
-| B2 分配可观测 | ✅ ADR-034 已批准（`docs/adr-034-alloc-observability.md`，503 行）；待实现 |
+| B2 分配可观测 | ✅ 2026-12-17 已交付（ADR-034 已批准；`--mem-report` / `MING_ALLOC_TRACE=1`；全量 2388/0；§138 36 check；审查 APPROVE） |

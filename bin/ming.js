@@ -8,6 +8,8 @@ import * as fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as nodeModule from 'node:module';
 import { createHash } from 'node:crypto';
+// ADR-034:分配可观测纯模块(仅 --mem-report / MING_ALLOC_TRACE=1 路径使用;零副作用)。
+import { finalizeAllocReport, formatAllocReportText } from '../src/allocreport.js';
 // child_process 仅 cc 用:实测内建导入 ~1.6ms,对 tools/version 是纯开销 → 按命令惰性加载。
 let _spawnSync = null;
 async function lazySpawnSync() {
@@ -105,7 +107,7 @@ const usage = `
 Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
 
 用法:
-  ming run   [file.ming] [--json] [--tree] [--no-wasm] [--no-opt] [--strict-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [--host <宿主模块.mjs>] [-- args...]
+  ming run   [file.ming] [--json] [--tree] [--no-wasm] [--no-opt] [--strict-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [--mem-report] [--host <宿主模块.mjs>] [-- args...]
   ming check [file.ming|目录...] [--json] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
   ming test  [file.ming|目录...] [--json] [--deny-warnings] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
   ming doctor [--json]   (环境自检:Node 版本/Ming 版本/核心模块/WebAssembly/C 编译器/docs_check/ming.toml)
@@ -114,7 +116,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   ming effects <file> [--json]   (文件顶层 fn 列表:签名 + 声明的 effects)
   ming build [--json] [--clean-cache] [--with-source] [--no-dist] [--no-opt]
   ming cc    <file.ming> [--emit-c] [--out 目录|-o 目录] [--json] [-- args...]
-  ming tools [--list] <命令> [参数...]   (自举工具统一入口:patch/edit/diff/diag/wc/...)
+  ming tools [--list] [--mem-report] <命令> [参数...]   (自举工具统一入口:patch/edit/diff/diag/wc/...)
   ming bridge extract --from ts <file.ts|目录> --out <目录> [--json]   (TS JSDoc → .mingi 契约桩)
   ming bridge extract --from py <file.py|目录> --out <目录> [--json]   (Python 注解+docstring → .mingi 契约桩;ADR-018)
   ming bridge extract --from rust <file.rs|目录> --out <目录> [--json]   (Rust 顶层 fn+/// doc → .mingi 契约桩;ADR-019)
@@ -134,6 +136,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * 顶层声明:fn / struct / enum / use / test / const / trait / impl
   * host fn(宿主端口,v1.21):声明 "host fn 名(...) -> T;",实现由 run --host <模块.mjs> 的默认导出对象按键提供(键 = 端口名);调用方须 with host 并 await。VM 与 tree **均真挂起/恢复**(树引擎 v1.26.0 起;调用处只建句柄、await 处挂起);M4021 已退役,嵌套 driver 内挂起(HOF 回调/方法体/wasm 编组回落)→ M4024,挂起次数超上限 → M4020
   * --host 只对 run 有效(check/test/build/cc/doctor/api/explain/effects 具名拒绝);宿主模块加载失败 exit 1,默认导出不是对象 = M4022 宿主违约 exit 101
+  * 分配可观测(ADR-034):仅 run 与 tools <tool> 执行路径支持 --mem-report(等价 env MING_ALLOC_TRACE=1,只认精确 '1');运行结束向 stderr 输出分配报告(人读多行文本;--json 时 stderr 一行紧凑 JSON,run 的 stdout JSON 不变),单位=配额单位(非字节/非 RSS),与所选引擎自身 --max-alloc 同源同失败位置,不承诺跨引擎数值相等;test/worker/eval/C 后端/build 产物不计入;其余命令(含 help/version/tools --list)显式带该旗标具名拒绝 exit 1;MING_ALLOC_TRACE 会被 proc.exec 子进程继承,建议优先用旗标
   * 项目模式:run/check/test/build 不带文件参数时,自动向上查找 ming.toml
   * check/test 接受目录参数:递归扫描 .ming 文件(跳过 . 与 _ 开头目录、node_modules、dist、.ming-cache、testdata);check 目录模式末尾输出每文件与汇总(文件数/错误数/警告数);目录模式诊断归一/去重(被导入模块诊断只输出一次,per-file 计数按归属文件);全部输入展开后 0 文件 → exit 1,有其它有效输入时空目录仅告警
   * --deny-warnings(check/test):出现任意 W3xxx 警告即 exit 1(无 error 也算失败);人读模式在 stderr 给一句含警告数的提示;check --json 下 ok 反映"无 error 且无 warning",并附加 deny_warnings/warnings(目录模式另附 files/results/summary:{files,errors,warnings})
@@ -287,6 +290,35 @@ function emitRunStats(interp) {
     callMethod: interp?.statsCallMethod ?? 0,
   });
   process.stderr.write(line + '\n');
+}
+
+// ---------- ADR-034(plan §23 Wave 2 B2):分配可观测(--mem-report / MING_ALLOC_TRACE=1)----------
+// 判定谓词(唯一):环境量只认精确 '1'(与 MING_STATS 同款)。**只在 cmdRun 入口求值一次**,
+// 构造(allocTrace / prebuilt enableAllocTrace)与发射判断共用同一布尔,不各读一次 env。
+function allocReportOn(flags) {
+  return flags.has('mem-report') || process.env.MING_ALLOC_TRACE === '1';
+}
+
+// 报告只走 stderr;构建 + 格式化 + 写入全程 try/catch:失败只在嵌套 try 里写一行具名提示,
+// 绝不抛给 cmdRun 的 catch、绝不改退出码/诊断/程序输出。与 MING_STATS 同开时报告在前。
+function emitAllocReport(interp, flags, memReport, json) {
+  if (!memReport) return;
+  try {
+    const engine = flags.has('tree') ? 'tree' : 'vm';
+    const wasm = !flags.has('tree') && !flags.has('no-wasm');
+    const report = finalizeAllocReport(interp.allocTrace, {
+      total: interp.allocBytes,
+      limit: interp.maxAlloc,
+      engine,
+      wasm,
+    });
+    const text = json ? JSON.stringify(report) : formatAllocReportText(report);
+    process.stderr.write(text + '\n');
+  } catch (e) {
+    try {
+      process.stderr.write('内存报告生成失败: ' + String(e?.message ?? e) + '\n');
+    } catch { /* 尽力而为 */ }
+  }
 }
 
 // ---------- v1.21 宿主 Future 桥驱动(plan §17.2/§17.4 W2-B;ADR-030 §6)----------
@@ -491,6 +523,9 @@ export async function driveHostLoop(interp, ports, res) {
 // 与原逻辑完全共用 —— 输出与退出码逐字一致。
 async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
   const json = flags.has('json');
+  // ADR-034:分配可观测谓词只在入口算一次(非 prebuilt 的 interpOpts、prebuilt 的
+  // enableAllocTrace、四处发射共用这一布尔)。
+  const memReport = allocReportOn(flags);
   // O1(plan §4.16.3):--no-opt 关闭字节码优化管线(默认开)。经 env 传入 compile()
   // 单点钩子(VMInterp 内部编译 / strict 预编译 / build / tools 全部 compile() 调用点
   // 统一生效);env 被子进程继承(spawn worker 从源码编译,保持同一优化口径)。
@@ -556,6 +591,9 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
   let interp;
   if (prebuilt) {
     interp = prebuilt.interp;
+    // ADR-034 §5.4 选项 (b):prebuilt 不经 interpOpts;构造期不执行程序(不产生计费),
+    // 执行前 enableAllocTrace(幂等)使 trace 就绪,与源码路径同口径。
+    if (memReport) interp.enableAllocTrace();
   } else {
     const interpOpts = {
       capture: json,
@@ -563,6 +601,7 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
       maxSteps: opts['max-steps'] ? Number(opts['max-steps']) : Infinity,
       maxAlloc: opts['max-alloc'] ? Number(opts['max-alloc']) : 268_435_456,
       maxMs: opts['max-ms'] ? Number(opts['max-ms']) : 600_000,
+      allocTrace: memReport,
     };
     if (strictStatus) interpOpts.precompiled = strictCompiled;
     // v1.21:端口表随实例交给引擎 —— 端口**查找**必须发生在调用点(引擎发 M4019 时
@@ -598,6 +637,7 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
       if (ws) out.wasm_status = ws;
       process.stdout.write(JSON.stringify(out, null, 2) + '\n');
     }
+    emitAllocReport(interp, flags, memReport, json);
     emitRunStats(interp);
     return exitCode;
   } catch (e) {
@@ -635,6 +675,7 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
           }
         }
       }
+      emitAllocReport(interp, flags, memReport, json);
       emitRunStats(interp);
       return 101;
     }
@@ -652,6 +693,7 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
       } else {
         process.stderr.write('M4005[stack-overflow]: 调用栈过深(递归或嵌套过深);提示:改写为循环\n');
       }
+      emitAllocReport(interp, flags, memReport, json);
       emitRunStats(interp);
       return 101;
     }
@@ -664,6 +706,7 @@ async function cmdRun(file, flags, opts, programArgs, prebuilt = null) {
     } else {
       process.stderr.write(`内部错误(这是 Ming 工具链的 bug,请报告):${e?.stack ?? e}\n`);
     }
+    emitAllocReport(interp, flags, memReport, json);
     emitRunStats(interp);
     return 2;
   }
@@ -1986,6 +2029,11 @@ async function cmdTools(rest, flags, opts, dashRest) {
   // O1(v0.94 审查 m2):--no-opt 与 run/test 同口径(env 传入 compile() 单点钩子),
   // 且进 tools 缓存键(见 toolCacheKey)——命中/写入的产物与优化口径一一对应。
   if (flags.has('no-opt')) process.env.MING_NO_OPT = '1';
+  // ADR-034:列表/用法模式不执行程序 → 显式 --mem-report 具名拒绝(主入口守卫已覆盖;
+  // 这里兜住直接经命令行同路径到达的情形,不给空报告)。
+  if (flags.has('mem-report') && (!rest.length || rest[0] === 'list' || flags.has('list'))) {
+    return fail('--mem-report 只用于执行程序:ming run <file> 或 ming tools <tool>(tools 列表模式不执行程序,请去掉该旗标)', flags.has('json'));
+  }
   if (!rest.length || rest[0] === 'list' || flags.has('list')) {
     process.stdout.write(toolsUsage + '\n');
     return (flags.has('list') || rest.length) ? 0 : 1;
@@ -2102,7 +2150,8 @@ async function cmdBuild(flags) {
     fs.writeFileSync(path.join(distDir, '.ming-dist.json'), JSON.stringify({ tool: 'ming', version: VERSION }) + String.fromCharCode(10));
     // O1(plan §4.16.3):opt.js 随 compiler.js 进 dist runtime(compiler.js 已 import 它);
     // v0.98 ADR-011 P0:freenames.js 同款登记(自由变量分析单源化新叶模块,compiler.js 已 import 它)
-    for (const m of ['checker.js', 'compiler.js', 'freenames.js', 'interp.js', 'vm.js', 'wasm.js', 'lexer.js', 'parser.js', 'diag.js', 'artifact.js', 'prover.js', 'opt.js']) {
+    // ADR-034:allocreport.js 随 interp.js 进 dist runtime(interp.js 已 import 它)。
+    for (const m of ['allocreport.js', 'checker.js', 'compiler.js', 'freenames.js', 'interp.js', 'vm.js', 'wasm.js', 'lexer.js', 'parser.js', 'diag.js', 'artifact.js', 'prover.js', 'opt.js']) {
       fs.copyFileSync(path.join(__dirname, '..', 'src', m), path.join(distDir, 'runtime', m));
     }
     // AOT 资格:无 sync(spawn 子任务需源码编译)、无用户 trait/impl 方法分发
@@ -2181,6 +2230,9 @@ async function cmdBuild(flags) {
       'const here = path.dirname(fileURLToPath(import.meta.url));',
       "const bjson = path.join(here, 'app.bytecode.json');",
       "const mingFile = path.join(here, 'app.ming');",
+      // ADR-034:launcher 不生成分配报告、不识别 --mem-report(按既有 argv 透传为程序参数);
+      // 仅对 MING_ALLOC_TRACE=1 给具名 stderr 提示,不改变退出码/程序输出。
+      "if (process.env.MING_ALLOC_TRACE === '1') process.stderr.write('MING_ALLOC_TRACE 不适用于 ming build 产物:launcher 不生成分配报告\\n');",
       'let vm;',
       'let srcResult = null;',
       'if (fs.existsSync(bjson)) {',
@@ -2700,6 +2752,17 @@ async function main() {
   if (errors.length) {
     for (const e of errors) process.stderr.write(e + String.fromCharCode(10));
     return 1;
+  }
+
+  // ADR-034 §5.1:--mem-report 正允许表拒绝守卫(必须在 help/version 早退之前判定,
+  // 否则 `ming version --mem-report` 会静默吞旗标)。接受:run(有无文件参数均可,
+  // 项目模式交给 projectEntry)与 tools <工具>(未知工具交既有错误;列表模式拒绝)。
+  if (flags.has('mem-report')) {
+    const allowed = cmd === 'run'
+      || (cmd === 'tools' && rest.length > 0 && rest[0] !== 'list' && !flags.has('list'));
+    if (!allowed) {
+      return fail(`--mem-report 只用于执行程序:ming run <file> 或 ming tools <tool>(${cmd} 不执行程序,请去掉该旗标)`, flags.has('json'));
+    }
   }
 
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {

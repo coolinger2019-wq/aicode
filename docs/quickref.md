@@ -327,7 +327,7 @@ test add_basics {
 
 | 命令 | 作用 |
 |------|------|
-| `ming run f.ming [-- args]` | 检查 → 编译 → 运行;`--tree` `--no-wasm` `--no-opt` `--strict-wasm` `--json` `--max-steps N` `--max-alloc N` `--max-ms N` `--host 模块.mjs` |
+| `ming run f.ming [-- args]` | 检查 → 编译 → 运行;`--tree` `--no-wasm` `--no-opt` `--strict-wasm` `--json` `--max-steps N` `--max-alloc N` `--max-ms N` `--mem-report` `--host 模块.mjs` |
 | `ming check f.ming\|目录 [--json]` | 只检查;目录递归发现 .ming(跳 `.`/`_` 开头、node_modules/dist/.ming-cache/testdata);`--deny-warnings`(任意 W3xxx → exit 1);`--proof-report` `--warn-unproven-index` `--proof-format smt-lib\|cert` `--proof-manifest 路径` `--stub 目录` |
 | `ming test f.ming\|目录 [--json] [--filter 名]` | 运行 test 块(目录递归发现);`--deny-warnings`;资源门禁旗标同 run |
 | `ming fmt f.ming [--write\|--check]` | 唯一规范风格(4 空格、`;` 显式、保留注释与契约) |
@@ -343,7 +343,7 @@ test add_basics {
 | `ming lsp` / `ming repl` / `ming init` / `ming version` | 语言服务器(stdio JSON-RPC;诊断/hover/补全/跳转/符号/agent 协议)/ 交互式 REPL / 建项目 / 版本 |
 
 - 退出码:0 成功;1 有诊断或工具失败;101 panic;2 工具链 bug 或 `--strict-wasm` 可见回落(`main -> i64` 可自定义)。
-- 资源门禁缺省:`--max-steps` 无上限、`--max-alloc 268435456`、`--max-ms 600000`;超限 M4011 / M4012。
+- 资源门禁缺省:`--max-steps` 无上限、`--max-alloc 268435456`、`--max-ms 600000`;超限 M4011 / M4012。`--mem-report`(或 `MING_ALLOC_TRACE=1`,仅 run 与 tools <tool>)向 stderr 输出分配报告(单位=配额单位,`--json` 时一行 JSON;与各引擎自身配额同源,不承诺跨引擎数值相等)。
 
 ## 19. 高频诊断码
 

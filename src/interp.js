@@ -10,6 +10,8 @@ import { Checker, PRIM_TYPES, INT_TYPES, typeStr, resolveT, unify, mkOpt, mkRes,
 // ADR-011 P0/P1(#82):自由变量分析单一事实来源(与 compiler compileLambda 捕获计划
 // 同源;本模块为零依赖叶模块,interp 导入无环)。
 import { collectFreeNames } from './freenames.js';
+// ADR-034:分配可观测纯模块(零依赖、零副作用;只在 allocTrace 开启时被 chargeAllocBytes 调用)。
+import { createAllocTrace, recordAlloc, finalizeAllocReport } from './allocreport.js';
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import * as nodeCrypto from 'node:crypto';
@@ -1477,6 +1479,9 @@ export class Interp {
     // v0.32 发布期门禁:内存配额(累计分配口径)+ 时间熔断
     this.maxAlloc = opts.maxAlloc ?? 268_435_456;   // 累计分配单位上限(Vec/Map 元素 + str 字符)
     this.allocBytes = 0;
+    // ADR-034:分配可观测(opt-in)。默认 null = 零输出/零行为变化;只读聚合,不改计费口径。
+    this.allocTrace = null;
+    if (opts.allocTrace) this.enableAllocTrace();
     this.maxMs = opts.maxMs ?? 600_000;             // 墙钟上限(默认 10 分钟)
     this.runStart = Date.now();
     this.capture = opts.capture ?? false;      // 测试模式:捕获 print
@@ -3972,6 +3977,9 @@ export class Interp {
   chargeAllocBytes(n, span) {
     if (n <= 0) return;
     this.allocBytes += n;
+    // ADR-034:只读观测(opt-in)。必须在 > maxAlloc 抛 Panic 之前记录,使 failure 与
+    // M4011 诊断同源(同 span、同 attempted = 越限时累计分配值);不改判定与异常文本。
+    if (this.allocTrace) recordAlloc(this.allocTrace, n, span, this.allocBytes, this.maxAlloc);
     if (this.allocBytes > this.maxAlloc) {
       throw new Panic('M4011', `内存配额超限:累计分配 ${this.allocBytes} 超过上限 ${this.maxAlloc}(用 --max-alloc 调整)`, span);
     }
@@ -5529,6 +5537,30 @@ export class Interp {
     throw new Panic('M3008', `"as" 不支持 ${v.t} → ${tn}`, span);
   }
 }
+
+// ADR-034:分配可观测的采集开关与只读快照。定义为 class 外原型方法以保持 §132 的
+// tree 生成器化静态清单锁(leaves 集合只锁 class Interp 内的方法集合)基线不变;
+// 二者均非续延方法、不参与生成器化,行为与类方法一致(非枚举、可写、可配置)。
+Object.defineProperty(Interp.prototype, 'enableAllocTrace', {
+  value: function enableAllocTrace() {
+    if (!this.allocTrace) this.allocTrace = createAllocTrace();
+    return this.allocTrace;
+  },
+  writable: true,
+  configurable: true,
+});
+Object.defineProperty(Interp.prototype, 'allocReport', {
+  value: function allocReport(meta = {}) {
+    return finalizeAllocReport(this.allocTrace, {
+      total: this.allocBytes,
+      limit: this.maxAlloc,
+      engine: meta.engine,
+      wasm: meta.wasm,
+    });
+  },
+  writable: true,
+  configurable: true,
+});
 
 function clampInt(v, t) {
   const min = t.signed ? -(1n << BigInt(t.bits - 1)) : 0n;
