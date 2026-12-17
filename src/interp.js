@@ -571,6 +571,150 @@ export function taintStr(v) { return { ...v, __taint: true }; }
 // V.int(BigInt(b), 8, false)) 的唯一差异就是元素标签;值本身逐字节不变。
 export function taintBytesOf(buf) { return [...buf].map(b => V.int(BigInt(b))); }
 
+// ===================== ADR-036 Wave 2 B3 T1:严格编解码/码点 helper =====================
+// 模块级函数(不进 class Interp):不改变 §132 tree 生成器化静态清单锁的 class 方法集合。
+// 约定:Err 文本只含 0 基位置/长度/固定原因,绝不回显输入内容(污值安全)。
+
+const B64_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+const B64_VAL = (() => {
+  const a = new Int16Array(128).fill(-1);
+  for (let i = 0; i < B64_ALPHABET.length; i++) a[B64_ALPHABET.charCodeAt(i)] = i;
+  return a;
+})();
+
+// RFC 4648 标准字母表 + 固定 '=' 填充,无换行。
+function b64EncodeBuf(buf) { return buf.toString('base64'); }
+
+// 严格 base64 解码(与 Buffer.from(s,'base64') 的宽松行为故意不同):长度须 4 的倍数、
+// 只收 ASCII 标准字母与末尾 1-2 位 '='、同 quadruple 数据字符数 2/3/4、非零尾随位 → Err。
+// 返回 {ok:true, buf} 或 {ok:false, msg}(msg 不含输入内容)。
+function b64DecodeStrict(s) {
+  const n = s.length;
+  if (n === 0) return { ok: true, buf: Buffer.alloc(0) };
+  if (n % 4 !== 0) return { ok: false, msg: `base64:长度 ${n} 不是 4 的倍数` };
+  for (let i = 0; i < n; i++) {
+    const code = s.charCodeAt(i);
+    if (code > 0x7F) return { ok: false, msg: `base64:第 ${i} 个字符非法(仅接受 ASCII 标准字母表与 = 填充)` };
+    const ch = s[i];
+    if (ch === '=') {
+      if (i < n - 2) return { ok: false, msg: `base64:填充 '=' 只能出现在末 2 位(0 基位置 ${i})` };
+      continue;
+    }
+    if (B64_VAL[code] < 0) return { ok: false, msg: `base64:第 ${i} 个字符非法(仅接受 ASCII 标准字母表与 = 填充)` };
+  }
+  const q = n - 4;
+  const c0 = s[q], c1 = s[q + 1], c2 = s[q + 2], c3 = s[q + 3];
+  let data;
+  if (c3 === '=') {
+    if (c2 === '=') {
+      if (c0 === '=' || c1 === '=') return { ok: false, msg: `base64:填充非法(0 基位置 ${q})` };
+      data = 2;
+    } else {
+      if (c0 === '=' || c1 === '=') return { ok: false, msg: `base64:填充非法(0 基位置 ${q})` };
+      data = 3;
+    }
+  } else {
+    if (c0 === '=' || c1 === '=' || c2 === '=') return { ok: false, msg: `base64:填充非法(0 基位置 ${q})` };
+    data = 4;
+  }
+  if (data === 2) {
+    if ((B64_VAL[s.charCodeAt(q + 1)] & 0x0F) !== 0) return { ok: false, msg: `base64:非零尾随位(0 基位置 ${q + 1})` };
+  } else if (data === 3) {
+    if ((B64_VAL[s.charCodeAt(q + 2)] & 0x03) !== 0) return { ok: false, msg: `base64:非零尾随位(0 基位置 ${q + 2})` };
+  }
+  // 至此输入已是规范编码;Buffer 的解码结果唯一确定
+  return { ok: true, buf: Buffer.from(s, 'base64') };
+}
+
+const UTF8_REASON_TEXT = {
+  truncated: '序列被截断',
+  overlong: '过长编码',
+  surrogate: '编码了代理项',
+  'out-of-range': '码点超过 U+10FFFF',
+  'invalid-continuation': '非法续字节',
+  continuation: '游离续字节',
+  'invalid-lead': '非法首字节',
+};
+
+// 严格 UTF-8 扫描(拒绝过长编码/代理项编码/>U+10FFFF/截断/游离续字节/非法续字节;BOM 作为内容允许)。
+// 续字节语义区分:序列首位即 10xxxxxx = 游离续字节;期望续字节处取到非续字节 = 非法续字节。
+// 返回 {ok:true, count}(count = Unicode 标量值个数)或 {ok:false, offset, reason}。
+function utf8Scan(buf) {
+  const n = buf.length;
+  let i = 0, count = 0;
+  while (i < n) {
+    const b0 = buf[i];
+    if (b0 < 0x80) { i += 1; count++; continue; }
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+      if (i + 1 >= n) return { ok: false, offset: i, reason: 'truncated' };
+      const b1 = buf[i + 1];
+      if ((b1 & 0xC0) !== 0x80) return { ok: false, offset: i + 1, reason: 'invalid-continuation' };
+      i += 2; count++; continue;
+    }
+    if (b0 >= 0xE0 && b0 <= 0xEF) {
+      if (i + 2 >= n) return { ok: false, offset: i, reason: 'truncated' };
+      const b1 = buf[i + 1], b2 = buf[i + 2];
+      if ((b1 & 0xC0) !== 0x80) return { ok: false, offset: i + 1, reason: 'invalid-continuation' };
+      if ((b2 & 0xC0) !== 0x80) return { ok: false, offset: i + 2, reason: 'invalid-continuation' };
+      if (b0 === 0xE0 && b1 < 0xA0) return { ok: false, offset: i, reason: 'overlong' };
+      if (b0 === 0xED && b1 > 0x9F) return { ok: false, offset: i, reason: 'surrogate' };
+      i += 3; count++; continue;
+    }
+    if (b0 >= 0xF0 && b0 <= 0xF4) {
+      if (i + 3 >= n) return { ok: false, offset: i, reason: 'truncated' };
+      const b1 = buf[i + 1], b2 = buf[i + 2], b3 = buf[i + 3];
+      if ((b1 & 0xC0) !== 0x80) return { ok: false, offset: i + 1, reason: 'invalid-continuation' };
+      if ((b2 & 0xC0) !== 0x80) return { ok: false, offset: i + 2, reason: 'invalid-continuation' };
+      if ((b3 & 0xC0) !== 0x80) return { ok: false, offset: i + 3, reason: 'invalid-continuation' };
+      if (b0 === 0xF0 && b1 < 0x90) return { ok: false, offset: i, reason: 'overlong' };
+      if (b0 === 0xF4 && b1 > 0x8F) return { ok: false, offset: i, reason: 'out-of-range' };
+      i += 4; count++; continue;
+    }
+    if (b0 >= 0x80 && b0 <= 0xBF) return { ok: false, offset: i, reason: 'continuation' };
+    if (b0 === 0xC0 || b0 === 0xC1) return { ok: false, offset: i, reason: 'overlong' };
+    return { ok: false, offset: i, reason: 'invalid-lead' };
+  }
+  return { ok: true, count };
+}
+
+function utf8ErrText(scan) {
+  return `utf8:字节偏移 ${scan.offset}: ${UTF8_REASON_TEXT[scan.reason] ?? '非法 UTF-8'}`;
+}
+
+// 严格 UTF-8 编码:输入含孤立代理项即 Err(位置 = UTF-16 索引);与 str.to_bytes 的宽松
+// U+FFFD 替换不同(两者并存,GUIDE 明示)。
+function utf8EncodeStrict(s) {
+  const out = [];
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c >= 0xD800 && c <= 0xDBFF) {
+      const c2 = i + 1 < s.length ? s.charCodeAt(i + 1) : 0;
+      if (c2 >= 0xDC00 && c2 <= 0xDFFF) {
+        const cp = 0x10000 + ((c - 0xD800) << 10) + (c2 - 0xDC00);
+        out.push(0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 0x3F), 0x80 | ((cp >> 6) & 0x3F), 0x80 | (cp & 0x3F));
+        i++;
+        continue;
+      }
+      return { ok: false, offset: i };
+    }
+    if (c >= 0xDC00 && c <= 0xDFFF) return { ok: false, offset: i };
+    if (c < 0x80) out.push(c);
+    else if (c < 0x800) out.push(0xC0 | (c >> 6), 0x80 | (c & 0x3F));
+    else out.push(0xE0 | (c >> 12), 0x80 | ((c >> 6) & 0x3F), 0x80 | (c & 0x3F));
+  }
+  return { ok: true, bytes: out };
+}
+
+// 码点计数 helper:str.char_len() 与 std.unicode.char_len 共用(禁止两份实现)。
+function charLenOf(s) { return [...s].length; }
+
+// 每码点一个数值;孤立代理项按 UTF-16 码元值 0xD800–0xDFFF 出现(与既有 str 码点口径一致)。
+function codepointsOf(s) {
+  const out = [];
+  for (const ch of s) out.push(ch.codePointAt(0));
+  return out;
+}
+
 // ===================== 窄型绑定归一(v0.87,plan §4.13.7 / v0.85 审查 M1) =====================
 
 // 窄型声明名 → [bits, signed]。只有这六个名字构成"绑定归一"边界;i64/u64 恒为
@@ -3557,6 +3701,90 @@ export class Interp {
         const cp = [...hay.slice(0, idx)].length;
         return V.enumv('builtin-opt', 'Some', [V.int(BigInt(cp), 64, true)]);
       }
+      // ---- std.base64(纯函数;ADR-036 Wave 2 B3 T1)----
+      case 'base64.encode': {
+        const buf = this.u8VecToBuf(args[0], span);
+        if (!buf) throw new Panic('M4001', 'base64.encode:参数必须是 Vec[u8](元素 0..255)', span);
+        const out = b64EncodeBuf(buf);
+        this.chargeAllocBytes(out.length, span); // 按输出 UTF-16 长度计费
+        return args[0].__taint ? taintStr(V.str(out)) : V.str(out);
+      }
+      case 'base64.decode': {
+        const r = b64DecodeStrict(args[0].v);
+        if (!r.ok) return V.enumv('builtin-res', 'Err', [V.str(r.msg)]);
+        this.chargeAllocBytes(r.buf.length, span); // 按输出字节(元素)数计费
+        const tainted = !!args[0].__taint;
+        const out = tainted ? V.vec(taintBytesOf(r.buf)) : V.vec([...r.buf].map(b => V.int(BigInt(b), 8, false)));
+        if (tainted) out.__taint = true; // 载体级污标记(与 fs.read_bytes 同形)
+        return V.enumv('builtin-res', 'Ok', [out]);
+      }
+      // ---- std.utf8(纯函数;ADR-036 Wave 2 B3 T1)----
+      case 'utf8.is_valid': {
+        const buf = this.u8VecToBuf(args[0], span);
+        if (!buf) throw new Panic('M4001', 'utf8.is_valid:参数必须是 Vec[u8](元素 0..255)', span);
+        return V.bool(utf8Scan(buf).ok);
+      }
+      case 'utf8.decode': {
+        const buf = this.u8VecToBuf(args[0], span);
+        if (!buf) throw new Panic('M4001', 'utf8.decode:参数必须是 Vec[u8](元素 0..255)', span);
+        const scan = utf8Scan(buf);
+        if (!scan.ok) return V.enumv('builtin-res', 'Err', [V.str(utf8ErrText(scan))]);
+        const out = buf.toString('utf8'); // 已严格校验;保留 BOM(不隐式剥离)
+        this.chargeAllocBytes(out.length, span); // 按输出 UTF-16 长度计费
+        const sv = V.str(out);
+        return V.enumv('builtin-res', 'Ok', [args[0].__taint ? taintStr(sv) : sv]);
+      }
+      case 'utf8.encode': {
+        const enc = utf8EncodeStrict(args[0].v);
+        if (!enc.ok) return V.enumv('builtin-res', 'Err', [V.str(`utf8:孤立代理项(0 基 UTF-16 位置 ${enc.offset})`)]);
+        this.chargeAllocBytes(enc.bytes.length, span); // 按输出字节(元素)数计费
+        const tainted = !!args[0].__taint;
+        let out;
+        if (tainted) {
+          out = V.vec(taintBytesOf(Buffer.from(enc.bytes)));
+          out.__taint = true;
+        } else {
+          out = V.vec(enc.bytes.map(b => V.int(BigInt(b), 8, false)));
+        }
+        return V.enumv('builtin-res', 'Ok', [out]);
+      }
+      case 'utf8.char_count': {
+        const buf = this.u8VecToBuf(args[0], span);
+        if (!buf) throw new Panic('M4001', 'utf8.char_count:参数必须是 Vec[u8](元素 0..255)', span);
+        const scan = utf8Scan(buf);
+        if (!scan.ok) return V.enumv('builtin-res', 'Err', [V.str(utf8ErrText(scan))]);
+        return V.enumv('builtin-res', 'Ok', [V.int(BigInt(scan.count), 64, true)]);
+      }
+      case 'utf8.char_boundary': {
+        const len = args[0].a.length;
+        const bBI = BigInt(args[1].v);
+        if (bBI < 0n || bBI > BigInt(len)) return V.bool(false);
+        const bi = Number(bBI);
+        if (bi === len) return V.bool(true);
+        const el = args[0].a[bi];
+        const byte = el && el.t === 'int' ? Number(el.v) : 0;
+        return V.bool((byte & 0xC0) !== 0x80); // 结构边界:查该字节是否续字节,不检查整串
+      }
+      // ---- std.unicode(纯函数;ADR-036 Wave 2 B3 T1)----
+      case 'unicode.char_len': return V.int(BigInt(charLenOf(args[0].v)), 64, true);
+      case 'unicode.codepoints': {
+        const cps = codepointsOf(args[0].v);
+        this.chargeAllocBytes(cps.length, span); // 按输出元素数计费
+        return V.vec(cps.map(cp => V.int(BigInt(cp), 64, true)));
+      }
+      case 'unicode.is_scalar': {
+        const cp = BigInt(args[0].v);
+        return V.bool(cp >= 0n && cp <= 0x10FFFFn && !(cp >= 0xD800n && cp <= 0xDFFFn));
+      }
+      case 'unicode.from_codepoint': {
+        const cp = BigInt(args[0].v);
+        if (cp < 0n || cp > 0x10FFFFn || (cp >= 0xD800n && cp <= 0xDFFFn)) {
+          return V.enumv('builtin-res', 'Err', [V.str('unicode:码点不是标量值(须 0..0x10FFFF 且非 0xD800..0xDFFF)')]);
+        }
+        const out = String.fromCodePoint(Number(cp));
+        this.chargeAllocBytes(out.length, span); // 按输出 UTF-16 长度计费(1 码点 = 1–2 码元)
+        return V.enumv('builtin-res', 'Ok', [V.str(out)]);
+      }
       // ---- std.json(纯函数)----
       case 'json.stringify': {
         // 检查器已保证 JSON 兼容类型;这里把 Ming 值转为 Json 值再输出
@@ -5303,7 +5531,7 @@ export class Interp {
       case 'eq': return V.bool(valueEquals(recv, args[0]));
       case 'cmp': return V.int(BigInt(cmpScalar(recv, args[0])));
       case 'to_str': return V.str(s);
-      case 'char_len': return V.int(BigInt([...s].length));
+      case 'char_len': return V.int(BigInt(charLenOf(s))); // ADR-036 T1:与 std.unicode.char_len 共用同一 helper
       case 'byte_len': return V.int(BigInt(Buffer.byteLength(s, 'utf8')));
       case 'chars': return V.vec([...s].map(c => V.str(c)));
       case 'bytes': return V.vec([...Buffer.from(s, 'utf8')].map(b => V.int(BigInt(b), 8, false)));

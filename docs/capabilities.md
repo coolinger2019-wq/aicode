@@ -26,7 +26,7 @@
 
 | 能力 | 判定 | 说明 |
 |------|------|------|
-| 基础字符串方法 | ✅ | 20+ 方法,wasm 桥接 |
+| 基础字符串方法 | ✅ | 20+ 方法,wasm 桥接;v1.26.x 增 `std.base64`/`std.utf8`/`std.unicode` 严格编解码与码点算法(纯函数,见 GUIDE §18) |
 | 字符串插值 | ✅ | 数值/bool 段 wasm 直译 |
 | 字典序比较 | ✅ | < <= > >= |
 | 正则表达式(is_match/find/find_all/replace/split) | ✅ | std.re(JS RegExp 桥接;r-string;v0.26) |

@@ -11,7 +11,8 @@
 //         覆盖为 GUIDE §18 std.sync 的权威签名;
 //       · json.parse / json.stringify_untrusted 与 bin.unpack_* 6 个函数是载体分派签名
 //         (按实参载体返回净/污两种结果),单类型位置无法表达,覆盖为同时列出两分支的权威文本;
-//       合计 5 + 2 + 6 = 13 个函数使用 override。
+//       · base64.encode/decode 与 utf8.decode/encode(ADR-036 T1)4 个函数同属载体分派签名;
+//       合计 5 + 2 + 6 + 4 = 17 个函数使用 override。
 //
 // 口径说明:
 //   - panics:列出该函数可能触发的 panic 码(直接 throw 的 M 码 + 经由 fs/net/exec 授权门
@@ -40,10 +41,13 @@ export const STD_MODULE_DESC = {
   json: 'JSON 序列化/解析(纯函数)',
   path: '路径操作(纯函数)',
   str: '字符串纯函数(join / index_of)',
+  base64: 'Base64 严格编解码(RFC 4648 标准字母表;纯函数)',
+  utf8: 'UTF-8 严格校验/编解码与字节边界(纯函数)',
+  unicode: '码点/标量值算法(纯函数)',
   mem: '原生内存(unsafe 效果;仅 C 原生后端 ming cc 执行)',
 };
 
-// 与 src/checker.js 的 STD_MODULES 一一对应(19 模块 / 128 函数)。
+// 与 src/checker.js 的 STD_MODULES 一一对应(22 模块 / 139 函数)。
 export const STD_META = {
   math: {
     sqrt: { panics: '无', cost: 'O(1)' },
@@ -207,6 +211,23 @@ export const STD_META = {
     join: { panics: 'M4011(内存配额)', cost: 'O(总字符数)(单次拼接)' },
     index_of: { panics: '无', cost: 'O(n)(典型;最坏 O(n*m))' },
   },
+  base64: {
+    encode: { panics: 'M4011(内存配额)', cost: 'O(n)(输入字节数)' },
+    decode: { panics: 'M4011(内存配额)', cost: 'O(n)(输入字符数;数据错返回 Err)' },
+  },
+  utf8: {
+    is_valid: { panics: '无', cost: 'O(n)(字节数)' },
+    decode: { panics: 'M4011(内存配额)', cost: 'O(n)(字节数;非法 UTF-8 返回 Err)' },
+    encode: { panics: 'M4011(内存配额)', cost: 'O(n)(UTF-16 码元数;孤立代理项返回 Err)' },
+    char_count: { panics: '无(非法 UTF-8 返回 Err)', cost: 'O(n)(字节数)' },
+    char_boundary: { panics: '无', cost: 'O(1)' },
+  },
+  unicode: {
+    char_len: { panics: '无', cost: 'O(n)(码点数)' },
+    codepoints: { panics: 'M4011(内存配额)', cost: 'O(n)(输出码点数)' },
+    is_scalar: { panics: '无', cost: 'O(1)' },
+    from_codepoint: { panics: 'M4011(内存配额)', cost: 'O(1)' },
+  },
   mem: {
     alloc: { panics: 'M4016(非 C 原生后端);C 后端分配失败 M4011', cost: 'O(1)(仅 ming cc 真实执行)' },
     free: { panics: 'M4016(非 C 原生后端)', cost: 'O(1)(仅 ming cc 真实执行)' },
@@ -234,6 +255,14 @@ export const STD_SIG_OVERRIDES = {
     unpack_u32_be: 'fn unpack_u32_be(a: Vec[u8] | Untrusted[Vec[u8]], b: i64) -> Result[i64, str] | Result[Untrusted[i64], str]',
     unpack_u64_le: 'fn unpack_u64_le(a: Vec[u8] | Untrusted[Vec[u8]], b: i64) -> Result[i64, str] | Result[Untrusted[i64], str]',
     unpack_u64_be: 'fn unpack_u64_be(a: Vec[u8] | Untrusted[Vec[u8]], b: i64) -> Result[i64, str] | Result[Untrusted[i64], str]',
+  },
+  base64: {
+    encode: 'fn encode(a: Vec[u8] | Untrusted[Vec[u8]]) -> str | Untrusted[str]',
+    decode: 'fn decode(a: str | Untrusted[str]) -> Result[Vec[u8], str] | Result[Untrusted[Vec[u8]], str]',
+  },
+  utf8: {
+    decode: 'fn decode(a: Vec[u8] | Untrusted[Vec[u8]]) -> Result[str, str] | Result[Untrusted[str], str]',
+    encode: 'fn encode(a: str | Untrusted[str]) -> Result[Vec[u8], str] | Result[Untrusted[Vec[u8]], str]',
   },
 };
 

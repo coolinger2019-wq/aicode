@@ -1967,7 +1967,7 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 |---|---|
 | §23 对照与方案落盘 | ✅ 2026-12-16 |
 | Wave 1 A1–A7 | ✅ 2026-12-16 已交付（A1–A4+A6 = `d14d74d`；A5+A7 = 后续提交；独立审查两轮/复核 APPROVE；全量 2306/0；docs_check 26/26） |
-| Wave 2 B1–B5 | ✅ 2026-12-17：B1 explain/effects/hover（§137）、B2 分配可观测（ADR-034/§138）、B5 check --watch（§139）已交付；B4 线性资源 ADR-035 已批准（建议推迟，待维护者裁决）；B3 std 补齐 ADR-036 已批准（T1 base64/utf8/unicode 待实施；T2 collections 待裁决 Option C/B/推迟） |
+| Wave 2 B1–B5 | ✅ 2026-12-17：B1 explain/effects/hover（§137）、B2 分配可观测（ADR-034/§138）、B5 check --watch（§139）已交付；B4 线性资源 ADR-035 已批准（建议推迟，待维护者裁决）；B3 std 补齐 ADR-036 已批准——T1 `std.base64`/`std.utf8`/`std.unicode` 已交付（§140；22 模块/139 函数/17 override；2425/0）；T2 collections 待裁决 Option C/B/推迟；T3–T5 见 ADR |
 | Wave 3 C1–C4 | ⬜ 战略立项 |
 
 ## 24. Wave 2 第一阶段: B1 调用点可见性(explain / effects / LSP hover)

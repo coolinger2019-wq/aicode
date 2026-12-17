@@ -772,6 +772,33 @@ export const STD_MODULES = {
       mF('index_of', ['outstr', T_STR], mkOpt(INT_TYPES.i64)),
     ],
   },
+  // ADR-036 Wave 2 B3 T1(2026-12-17):严格编解码与码点算法(纯函数,无效果)。
+  // 载体感知:base64.encode/decode、utf8.decode/encode 在 checkStdCall 特例按实参载体
+  // 分派污返回类型;utf8.is_valid/char_count/char_boundary('outbytes')、unicode.char_len
+  // ('outstr')经通用出向透传槽接受污载体、返回净标量。ret 写净结果仅为错误路径/展示兜底。
+  base64: {
+    fns: [
+      mF('encode', [mkVec(INT_TYPES.u8)], T_STR),
+      mF('decode', [T_STR], mkRes(mkVec(INT_TYPES.u8), T_STR)),
+    ],
+  },
+  utf8: {
+    fns: [
+      mF('is_valid', ['outbytes'], T_BOOL),
+      mF('decode', [mkVec(INT_TYPES.u8)], mkRes(T_STR, T_STR)),
+      mF('encode', [T_STR], mkRes(mkVec(INT_TYPES.u8), T_STR)),
+      mF('char_count', ['outbytes'], mkRes(INT_TYPES.i64, T_STR)),
+      mF('char_boundary', ['outbytes', INT_TYPES.i64], T_BOOL),
+    ],
+  },
+  unicode: {
+    fns: [
+      mF('char_len', ['outstr'], INT_TYPES.i64),
+      mF('codepoints', [T_STR], mkVec(INT_TYPES.i64)),
+      mF('is_scalar', [INT_TYPES.i64], T_BOOL),
+      mF('from_codepoint', [INT_TYPES.i64], mkRes(T_STR, T_STR)),
+    ],
+  },
   // v0.54:原生存取(能力 unsafe;C 后端兑现,tree/VM 运行时 M4016 诚实拒绝)
   mem: {
     fns: [
@@ -5645,6 +5672,32 @@ export class Checker {
       if (!this.untrustedMismatchDiag(ot, INT_TYPES.i64, e.args[1].span, '参数 #2 类型不匹配')
         && !unify(ot, INT_TYPES.i64, binds)) {
         this.diags.push(err('M3002', `参数 #2 类型不匹配:期望 i64,实际 ${typeStr(ot, binds)}`, e.args[1].span));
+      }
+      return f.fn.ret;
+    }
+    // ADR-036 Wave 2 B3 T1(2026-12-17):std.base64 / std.utf8 载体分派 codec——污 str /
+    // 污 Vec[u8] 实参合法流入并返回同源污类型(污进污出;机制先例 = 上方 json.parse
+    // 两域接缝 / bin.unpack_* 参数槽载体感知)。净实参 → 净返回(逐字不变);载体错配
+    // (如 Untrusted[Json] 进 base64.decode)经 untrustedMismatchDiag 发 M3049。
+    // Err 恒净 str(文本不含输入内容,污值不经 Err 洗白)。
+    if ((f.mod === 'base64' || f.mod === 'utf8') && e.args.length === 1
+      && ((f.mod === 'base64' && (f.fn.name === 'encode' || f.fn.name === 'decode'))
+        || (f.mod === 'utf8' && (f.fn.name === 'decode' || f.fn.name === 'encode')))) {
+      const strIn = (f.mod === 'base64' && f.fn.name === 'decode')
+        || (f.mod === 'utf8' && f.fn.name === 'encode');
+      const base = strIn ? T_STR : mkVec(INT_TYPES.u8);
+      const baseName = strIn ? 'str' : 'Vec[u8]';
+      const t = this.checkExpr(e.args[0], ctx, base, true);
+      const r = resolveT(t, new Map());
+      if (r?.k === 'untrusted' && unify(r.el, base, new Map())) {
+        if (f.mod === 'base64' && f.fn.name === 'encode') return mkUntrusted(T_STR);
+        if (f.mod === 'base64' && f.fn.name === 'decode') return mkRes(mkUntrusted(mkVec(INT_TYPES.u8)), T_STR);
+        if (f.mod === 'utf8' && f.fn.name === 'decode') return mkRes(mkUntrusted(T_STR), T_STR);
+        return mkRes(mkUntrusted(mkVec(INT_TYPES.u8)), T_STR); // utf8.encode
+      }
+      if (!this.untrustedMismatchDiag(t, base, e.args[0].span, '参数 #1 类型不匹配')
+        && !unify(t, base, binds)) {
+        this.diags.push(err('M3002', `参数 #1 类型不匹配:期望 ${baseName},实际 ${typeStr(t, binds)}`, e.args[0].span));
       }
       return f.fn.ret;
     }

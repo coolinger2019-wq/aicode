@@ -293,6 +293,7 @@ test add_basics {
 | prelude | — | `print` `print_raw` `eprint`(io)· `str` `debug` `assert` `assert_eq` `panic` · `Some/None/Ok/Err` · `eval`(eval) |
 | `std.math` | 纯 | `sqrt pow abs floor ceil round min max exp ln sin cos tan asin acos atan atan2 sinh cosh tanh log2 log10 cbrt hypot pi e`(均 f64) |
 | `std.str` | 纯 | `join(Vec[str]) -> str`、`index_of(hay, needle) -> Option[i64]`(字符下标) |
+| `std.base64` `std.utf8` `std.unicode` | 纯 | 严格编解码:`base64.encode/decode`(严格填充/非零尾随位 Err,Err 不回显输入);`utf8.is_valid/decode/encode/char_count/char_boundary`(严格校验/BOM 保留/孤立代理项 Err);`unicode.char_len/codepoints/is_scalar/from_codepoint` 的签名/panics/cost 见 `ming api` |
 | `std.io` | io | `read_line() -> Untrusted[str]`(stdin 一行,EOF 为 `""`);`read_to_end() -> Untrusted[str]`(stdin 全量) |
 | `std.time` | time | `now_ms() sleep(ms) monotonic_ms() date_parts(ms) format_iso(ms) parse_iso(s)` |
 | `std.json` | 纯 | `parse` `stringify` `stringify_untrusted`(污进污出);`parse(Untrusted[str]) -> Result[Untrusted[Json], str]`(载体分派,见 §17 投影表);`Json` 方法 `is_null is_bool is_num is_str is_arr is_obj as_bool as_num as_str as_arr as_obj get(k) at(i) eq(other)`;结构体/枚举不自动序列化(M3033) |
@@ -355,8 +356,7 @@ test add_basics {
 | M2002 | 缺少期望的 token(常见:缺 `;`、缺 `}`、`==` 写成 `=`) |
 | M2008 | 效果参数未知键/非法形态(net 仅 `host`/`scheme`,exec 仅 `allow`,通配仅尾部 `/*` `/**`;非字面量参数 → M2001) |
 | M3001 | 名字未定义(带最近似建议)或跨模块不可见 |
-| M3002 / M3003 | 类型不匹配(无隐式转换)/ 无法推断类型(空集合、闭包参数、裸 None——加标注) |
-| M3004 / M3009 | 修改了非 mut 绑定 / 重复定义 |
+| M3002 / M3003 / M3004 / M3009 | 类型不匹配(无隐式转换)/ 无法推断类型(空集合、闭包参数、裸 None——加标注)/ 修改了非 mut 绑定 / 重复定义 |
 | M3005 / M3006 / M3008 | 参数个数不符 / 未知字段 / 运算符不支持该操作数 |
 | M3007 | match 不穷尽(守卫不算覆盖) |
 | M3010 / M3011 | break / continue 在循环外 |
