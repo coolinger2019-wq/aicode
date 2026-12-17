@@ -395,13 +395,15 @@ let x = m.get("a");                // Option[i64];m["a"] 缺键会 panic
 for (k, v) in m { ... }            // 插入顺序,永远确定
 ```
 
-**方法速查(Vec[T])**(`sort_by` 的比较器**须满足严格弱序**;违反时元素序不承诺 —— v1.26.0 起改为显式稳定归并,一致比较器下元素序 = `Array#sort` 稳定结果,但比较次数/次序与 TimSort 不同):`len is_empty push pop get first last contains index_of reverse sort sort_by map filter fold join slice insert remove extend clear clone`
+**方法速查(Vec[T])**(`sort_by` 的比较器**须满足严格弱序**;违反时元素序不承诺 —— v1.26.0 起改为显式稳定归并,一致比较器下元素序 = `Array#sort` 稳定结果,但比较次数/次序与 TimSort 不同):`len is_empty push pop get first last contains index_of reverse sort sort_by map filter fold join slice insert remove extend clear clone min max to_str take skip enumerate zip`
 
 **方法速查(Map[K,V])**:`len is_empty get set has delete keys values items clear clone`
 
 值语义提醒:`let w = v;` 后对 `v.push(...)` 不影响 `w`;`w` 是完整拷贝。
 
 方法返回值口径(#80,v1.0 文档限制):`map`/`filter`/`slice` 等方法**返回的容器在绑定前与源 Vec 共享元素引用**——绑定变量即按值语义深拷贝隔离;未绑定的内联链式使用(如 `v.slice(0,1)[0].push(2)`)会写穿源 Vec。设计级裁决(#80-e)登记于 plan §5.1。
+
+**急切 iterator 适配器(ADR-036 T5,v1.26.x)**:`v.take(n: i64) -> Vec[T]`(前 `min(max(n,0),len)` 个;`n ≤ 0` → 空,`n ≥ len` → 全量)、`v.skip(n: i64) -> Vec[T]`(跳过前 `min(max(n,0),len)` 个;`n ≤ 0` → 全量,`n ≥ len` → 空)、`v.enumerate() -> Vec[(i64, T)]`(0 基索引、保序)、`v.zip(other: Vec[U]) -> Vec[(T, U)]`(长度 `min(len, other.len)`、保序,`U` 由实参推断)。四个方法都是**急切**的:调用即构造并返回新 Vec(**不是惰性流**;无 `std.iter` 模块、无 `Iterator[T]` 类型、不接收闭包);不修改接收者/实参,是普通(非 mut)方法。`take/skip/enumerate/zip` 在返回前逐元素深拷贝,**结果与接收者/实参不共享元素引用**(与上方 #80 对 `map/filter/slice` 的内联链式限制不同,这四个方法没有该限制;绑定后同样按值语义隔离)。计费:输出元素数(空结果 0),按调用点 span 计入 `--max-alloc`,超限 M4011;`n` 必须是 i64(M3002);`zip` 实参必须是 `Vec[...]`(否则 M3002,`U` 由 `other` 推断;内联 Vec 字面量可推断,空字面量仍需标注——M3003);arity 错 M3005。wasm:`Vec.take/skip/...` 属非直接调用形态(eligible 函数内 → `--strict-wasm` 回落 exit 2;shape 级不资格 → `wasm_status:"none"` exit 0);`ming cc --emit-c` 按既有 C1 口径拒绝;AOT 由 VM `callMethod` 执行。`ming api`/`STD_META` 不含这些方法(std 计数 24/142/19 不变);LSP 目前不补内置容器方法(与既有本地 Vec/Map 现状一致)。
 
 ---
 
@@ -852,6 +854,8 @@ $ node bin/ming.js test mylib.ming
 | `assert_eq` | `(T, T) -> ()` | 相等断言,失败打印两侧 |
 | `panic` | `(str) -> !` | 中止(退出码 101) |
 | `Some None Ok Err` | — | Option/Result 变体 |
+
+> Vec 的方法族(含 ADR-036 T5 的急切适配器 `take/skip/enumerate/zip`)不是 std 函数:不进 `STD_MODULES`/`STD_META`/`ming api`,也没有 `std.iter` 模块;语义与边界见 §10。
 
 ### std.math
 
@@ -1722,6 +1726,8 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 - **B3 T3 `std.compress`(2026-12-17 追加;ADR-036 Wave 2 B3 T3)**:新增 **1 个纯函数模块 2 函数**(零效果、零新 M 码、零新污点载体;依赖 Node 内置 `node:zlib`,零第三方;不改 compiler/artifact;wasm 无新导入、C 无新发射)。`gzip`:单成员、level 6、**头归一**(MTIME 4–7=0、OS 9=255)、成功输出按字节计费、污入污出、zlib 内部失败固定 `compress:gzip 压缩失败`(不透传英文消息);`gunzip`:必填 `max_out`(合法域 `1..268435456`,0/负数/>上限 → `Err` 且 0 不传 zlib)、`zlib.gunzipSync(..., {maxOutputLength, info: true})`、`engine.bytesWritten === buf.length` 校验(任何尾随字节含 0 填充及其后垃圾 → `compress:非法 gzip 数据`;合法流末字节 0/非 0 均 Ok)、超限 → `compress:解压输出超过上限`、`ERR_OUT_OF_RANGE` 防御 → `compress:解压参数非法`、未知 zlib 错误兜底 `compress:gzip 内部错误`;Err 恒净 `str` 且不含输入内容;成功解压后按输出字节计费;污入污出。`STD_META` 新增 2 条、`STD_MODULE_DESC` 1 条、`STD_SIG_OVERRIDES` 新增 2 条;写死计数同步 **24 模块/142 函数/19 override**(`v140.12` 22/139→24/142;`v135.26` 17→19)。**诚实边界**:不承诺跨 Node/zlib 版本压缩字节相同;`--max-alloc` 在成功解压后计费,zlib 临时输出峰值由 `max_out` 约束(不阻止瞬间内存,ADR §4.3/§6.5)。**测试**:tests §141(新增分节,登记 `PAR_GROUPS` 组 3;20 条):往返(空/"hello"/0..255/伪随机)/头字段归一/同进程确定性/多成员/尾随垃圾(非零、单个/多个 0 填充、0 填充后接垃圾、多成员+尾随)/截断/空/坏 CRC → 固定 Err/合法 gzip 末字节非 0(16 MiB 解压流)仍 Ok/max_out 边界(0、1、4、5、6、100、256MiB、256MiB+1)/Err 不回显/污入污出/实参不可变(成功+失败)/`--mem-report` 按输出字节计费与 Err 路径 0/`--max-alloc` M4011 调用点 span/`--strict-wasm` 两形态/cc C1/AOT/api/explain/M3049 正反例/既有 M3005 M3002/进程内运行时 `__taint`+i64 标签;`docs/quickref.md` std 表合并行(仍 398 行 ≤400)。
 - **B3 T4 `std.flag`(2026-12-17 追加;ADR-036 Wave 2 B3 T4)**:新增 **1 个纯函数模块 1 函数**(零效果、零新 M 码、零新污点载体;不改 compiler/artifact;wasm 无新导入、C 无新发射)。`flag.parse(args: Vec[Untrusted[str]], bools: Vec[str], values: Vec[str]) -> Result[(Map[str, Untrusted[str]], Vec[Untrusted[str]]), str]`:仅长选项 `--name`(bool)与 `--name=value` / `--name value`(value);不支持短选项;`--` 后全为位置参数;单独 `-` 是位置参数;未声明 `-` 开头 token → `Err`;value 选项取下一 token(即使以 `-` 开头,如 `--n -5`),缺失 → `Err`;bool 带 `=...` → `Err`;重复同名最后一次胜出、Map 插入序保持首次出现位置;`Err` 只含 0 基位置与固定原因、不回显 token(恒净 `str`);spec 非法(空名/重复名/同时出现在 bools 与 values/名字含 `=` 或空白)→ `M4001` panic(spec 是净值可进消息);返回键来自干净 spec、值/位置参数保持 `Untrusted[str]`(bool 出现时值为 `"true"`;value 为 argv 原串;可继续 `parse_i64`/`sanitize_cli_path`/出向透传;净槽 M3049);**全部输出统一运行时 `taintStr` 打标**(bool 合成值/value/positional 均 `__taint===true`;真实 main argv 运行时无 `__taint` 的既有口径已在 §18 登记);计费 = Map 条目 + positional 元素各 1(值字符串复用 argv 不重复计费,不因 `taintStr` 额外计费),`Err` 路径 0;`panics:` `M4001(非法 spec), M4011(内存配额)`。`STD_META` 新增 1 条、`STD_MODULE_DESC` 1 条(无 override);`v140.12`/`v135.26` 计数已同步。**测试**:tests §142(新增分节,登记 `PAR_GROUPS` 组 3;18 条):19 组语法矩阵(tree/VM/--no-wasm)/Err 不回显/7 例 spec M4001/污点 M3049 正反例(sanitize/parse_i64/fs 写入)/`--mem-report` 计费与长值不重复计费/`--max-alloc` M4011 调用点 span/`--strict-wasm` 两形态/cc C1/AOT(带 argv)/api/explain/实参不可变/进程内运行时污值+Map 插入序/bool+value+positional 运行时污标记行为回归/既有 M3005 M3002;套件 2463 项全绿。
+
+- **B3 T5 急切 iterator 适配器 `Vec.take/skip/enumerate/zip`(2026-12-17 追加;ADR-036 Wave 2 B3 T5)**:Vec 方法面新增 4 个非 mut 方法(零新类型/零新诊断码/零新 std 模块;`STD_MODULES`/`STD_META`/`STD_SIG_OVERRIDES` 与计数 **24/142/19** 不变,`src/stdmeta.js` 零改动):`take(n: i64) -> Vec[T]`(前 `min(max(n,0),len)` 个;`n ≤ 0` 空、`n ≥ len` 全量,不 panic、不越界索引)、`skip(n: i64) -> Vec[T]`(跳过前 `min(max(n,0),len)` 个;`n ≤ 0` 全量、`n ≥ len` 空)、`enumerate() -> Vec[(i64, T)]`(0 基索引、保序)、`zip(other: Vec[U]) -> Vec[(T, U)]`(长度 `min(len, other.len)`、保序,`U` 由实参推断)。四个方法**急切**返回新 Vec(非惰性;无 `std.iter`/`Iterator[T]`/闭包),不修改接收者/实参,返回前逐元素深拷贝(结果不共享元素引用,不依赖绑定隔离)。checker:`METHOD_NAMES.vec` + `vecMethod` 4 分支(M3002/M3005 既有码;未知方法 M3015 仍给 nearest 建议;`zip` 实参先独立推断再绑定 `U`,内联 `v.zip(["a","b"])` 可推断,空字面量仍需标注 M3003)。interp:`vecMethodImpl` 4 分支,按输出元素数计费(调用点 span,`--max-alloc` 超限 M4011;空结果 0;`__elemTy` 随 take/skip 保留)。引擎:tree/VM 共用 `callMethod`/`vecMethodImpl`;wasm 无新导入(eligible helper 内调用 → `--strict-wasm` 非直接调用回落 exit 2;shape 不资格 → none exit 0);`ming cc --emit-c` exit 1 `C1 不支持`(既有口径,不改 cbackend);AOT 由 VM `callMethod` 执行、输出与 tree 逐字一致。工具面:`ming explain` 对 Vec 方法仍 `unresolved`(不假冒 std);LSP 本地 Vec 值的方法补全仍为空,不新增内置方法补全。**测试**:tests §143(新增分节,登记 `PAR_GROUPS` 组 3;22 条):take/skip 边界矩阵(0/负/1/中间/len/len+1/i64 极大值/空 Vec/u8 窄元素)、enumerate 索引与元组解构、zip 等长/左长/右长/空、类型推断(Vec[i64]/Vec[str]/Vec[Vec[i64]]/Vec[Map[str,i64]]/内联字面量/显式标注)、struct/tuple/Result 元素、既有 map/filter/fold/join/slice/clone/contains/index_of/min/max/sort 回归、接收者/实参不变、嵌套元素值语义隔离、check 诊断(M3002×5 + M3005×6,无其它 error 码)、M3015 nearest、`--mem-report`(17/6 与空结果 0,三腿一致)、`--max-alloc` 四方法 M4011 调用点 span(VM/tree)、strict-wasm 三形态、cc C1、AOT build+run、`ming api` 24/142/19 且无 `std.iter`、explain unresolved 与 LSP 本地 Vec 方法补全为空;套件 2485 项全绿。
 
 ### v1.26.0(2026-12-11):tree 真挂起 —— 求值器生成器化(**能力版,用户可见变化**)
 

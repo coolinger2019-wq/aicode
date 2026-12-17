@@ -208,7 +208,7 @@ let x = m.get("a");                  // Option[i64];m["a"] 缺键 → M4007 pani
 for (k, v) in m { print("\{k}=\{v}"); }   // 迭代序 = 插入序,永远确定
 ```
 
-- Vec 方法:`len is_empty push pop get first last contains index_of reverse sort sort_by map filter fold join slice insert remove extend clear clone min max`(`min`/`max` 需元素实现 `Compare`;`sort_by` 比较器须严格弱序;`to_str()` 仅 `Vec[u8]`)。
+- Vec 方法:`len is_empty push pop get first last contains index_of reverse sort sort_by map filter fold join slice insert remove extend clear clone min max take skip enumerate zip`(`min`/`max` 需元素实现 `Compare`;`sort_by` 比较器须严格弱序;`to_str()` 仅 `Vec[u8]`;`take/skip/enumerate/zip` 是急切适配器,返回新 Vec、非惰性、无 `std.iter`)。
 - Map 方法:`len is_empty get set has delete keys values items clear clone`。
 - 修改方法(`push pop reverse sort sort_by insert remove extend clear set delete`)要求接收者是可变位置。
 - 值语义:`let w = v;` 是完整深拷贝;`map/filter/slice` 未绑定的内联链式会共享元素(#80 已登记)。

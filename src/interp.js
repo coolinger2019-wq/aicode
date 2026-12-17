@@ -5595,6 +5595,37 @@ export class Interp {
         if (recv.__elemTy) out.__elemTy = recv.__elemTy;
         return out;
       }
+      // v1.26.x(ADR-036 T5):急切 iterator 适配器——返回独立新 Vec(深拷贝元素,不与
+      // 接收者/实参共享内部表示),不修改接收者/实参;计费 = 输出元素数(调用点 span)。
+      case 'take': {
+        const n = Number(args[0].v);
+        const cnt = n <= 0 ? 0 : Math.min(n, a.length);
+        const out = V.vec(a.slice(0, cnt).map(deepCopy));
+        this.chargeAllocBytes(out.a.length, span);
+        if (recv.__elemTy) out.__elemTy = recv.__elemTy;
+        return out;
+      }
+      case 'skip': {
+        const n = Number(args[0].v);
+        const start = n <= 0 ? 0 : Math.min(n, a.length);
+        const out = V.vec(a.slice(start).map(deepCopy));
+        this.chargeAllocBytes(out.a.length, span);
+        if (recv.__elemTy) out.__elemTy = recv.__elemTy;
+        return out;
+      }
+      case 'enumerate': {
+        const out = a.map((x, i) => V.tuple([V.int(BigInt(i)), deepCopy(x)]));
+        this.chargeAllocBytes(out.length, span);
+        return V.vec(out);
+      }
+      case 'zip': {
+        const b = args[0].a;
+        const cnt = Math.min(a.length, b.length);
+        const out = new Array(cnt);
+        for (let i = 0; i < cnt; i += 1) out[i] = V.tuple([deepCopy(a[i]), deepCopy(b[i])]);
+        this.chargeAllocBytes(cnt, span);
+        return V.vec(out);
+      }
       case 'insert': {
         const i = Number(args[0].v);
         if (!Number.isInteger(i) || i < 0 || i > a.length) throw new Panic('M4003', `insert 索引越界:长度 ${a.length},插入点 ${i}`, span);

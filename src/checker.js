@@ -833,7 +833,8 @@ export const MUT_METHODS = new Set(['push', 'pop', 'reverse', 'sort', 'sort_by',
 export const METHOD_NAMES = {
   vec: ['len', 'push', 'pop', 'get', 'first', 'last', 'contains', 'index_of', 'reverse',
     'sort', 'sort_by', 'map', 'filter', 'fold', 'join', 'slice', 'insert', 'remove',
-    'extend', 'clear', 'clone', 'is_empty', 'min', 'max', 'to_str'],
+    'extend', 'clear', 'clone', 'is_empty', 'min', 'max', 'to_str', 'take', 'skip',
+    'enumerate', 'zip'],
   map: ['len', 'get', 'set', 'has', 'delete', 'keys', 'values', 'items', 'clear', 'clone', 'is_empty'],
   str: ['char_len', 'byte_len', 'chars', 'bytes', 'split', 'trim', 'trim_start', 'trim_end',
     'to_upper', 'to_lower', 'starts_with', 'ends_with', 'contains', 'replace', 'repeat',
@@ -6257,6 +6258,35 @@ export class Checker {
       case 'clone':
         if (!this.arityCheck(name, args, 0, 0, span)) return null;
         return mkVec(T);
+      // v1.26.x(ADR-036 T5):急切 iterator 适配器——非 mut,返回新 Vec;不是惰性流。
+      // take/skip 参数为 i64,边界在运行时钳制(n≤0/n≥len 不 panic,不越界索引)。
+      case 'take': case 'skip': {
+        if (!this.arityCheck(name, args, 1, 1, span)) return null;
+        const t = aT(0, INT_TYPES.i64);
+        if (!unify(t, INT_TYPES.i64, binds)) this.diags.push(err('M3002', `${name} 的参数必须是 i64`, args[0].span));
+        return mkVec(T);
+      }
+      // enumerate:0 基索引与元素组成元组(元素类型无限制,与接收者一致)。
+      case 'enumerate': {
+        if (!this.arityCheck(name, args, 0, 0, span)) return null;
+        return mkVec(mkTuple([INT_TYPES.i64, T]));
+      }
+      // zip:另一实参必须是 Vec[U],U 由实参推断;长度 min 在运行时取。
+      case 'zip': {
+        if (!this.arityCheck(name, args, 1, 1, span)) return null;
+        const U = tvar();
+        // 先独立推断实参类型(不把未绑定的 U 作为期望类型下推——否则 Vec 字面量会
+        // 回显未解 tvar,导致后续解构得到 "?"),再由 unify 绑定 U。
+        // 注意:这里不调用 untrustedMismatchDiag——U 此时尚未绑定,期望类型 Vec[U]
+        // 不含 Untrusted,会把合法的 Vec[Untrusted[...]] 实参误判为净槽违规(U 也
+        // 不会绑定);zip 只是配对元素、不消费到净槽,元素污点由结果类型承载。
+        const t = aT(0);
+        if (!unify(t, mkVec(U), binds)) {
+          this.diags.push(err('M3002', `zip 的参数必须是 Vec,实际 ${typeStr(t, binds)}`, args[0].span));
+          return null;
+        }
+        return mkVec(mkTuple([T, resolveT(U, binds) ?? U]));
+      }
       case 'min': case 'max': {
         // 要求元素实现 Compare trait
         if (!this.arityCheck(name, args, 0, 0, span)) return null;
