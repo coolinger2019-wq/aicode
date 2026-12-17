@@ -15,6 +15,7 @@ import { createAllocTrace, recordAlloc, finalizeAllocReport } from './allocrepor
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 import * as nodeCrypto from 'node:crypto';
+import * as nodeZlib from 'node:zlib';
 import { fileURLToPath } from 'node:url';
 
 // 源码文件绝对 URL(wasm/worker eval 的 ESM import 用)
@@ -713,6 +714,120 @@ function codepointsOf(s) {
   const out = [];
   for (const ch of s) out.push(ch.codePointAt(0));
   return out;
+}
+
+// ===================== ADR-036 Wave 2 B3 T3/T4:gzip 封装 / flag 解析 helper =====================
+// 模块级函数(不进 class Interp):不改变 §132 tree 生成器化静态清单锁的 class 方法集合(leaves=71)。
+// 约定:Err 文本 = 固定中文 + 0 基位置/固定原因,绝不回显输入内容(污值安全);Err 恒净 str。
+
+const COMPRESS_MAX_OUT = 268435456; // 256 MiB(与默认 maxAlloc 同量级;max_out 硬上限)
+
+// 单成员 gzip(level 6)+ 头归一:MTIME(4..7)=0、OS(9)=255(unknown)。CRC32/ISIZE 只覆盖
+// 解压数据,归一头字段不需要重算校验。不承诺跨 Node/zlib 版本压缩字节相同(ADR §4.3)。
+function gzipEncodeNorm(buf) {
+  try {
+    const out = nodeZlib.gzipSync(buf, { level: 6 });
+    out[4] = 0; out[5] = 0; out[6] = 0; out[7] = 0; // MTIME = 0
+    out[9] = 255; // OS = unknown
+    return { ok: true, buf: out };
+  } catch {
+    return { ok: false, msg: 'compress:gzip 压缩失败' };
+  }
+}
+
+// 有上限解压:max_out 合法域由调用方先特判(1..256 MiB;0 不得传给 zlib——Node
+// maxOutputLength 要求 >=1,否则 ERR_OUT_OF_RANGE)。支持 Node 默认多成员拼接;
+// 用 sync `info:true` 的 engine.bytesWritten 检测尾随字节(见下)。错误按 e.code
+// 映射固定中文,不透传 zlib 英文消息。
+function gunzipBounded(buf, maxOut) {
+  try {
+    // ADR §4.3 "尾随非 gzip 字节 → Err":Node/zlib 默认把成员后的 0 字节当尾部填充并
+    // 忽略其后全部输入(如成员 + [0,0x58] 会被当成合法)。用 sync `info:true` 返回的
+    // engine.bytesWritten(实际消费的输入字节数)对比 buf.length:任何尾随字节(含 0 填充
+    // 及其后内容)→ 拒。合法 gzip(末字节 0 或非 0)、空 gzip、多成员(无尾随)均相等。
+    // Node 18+ 均支持 convenience sync 的 `info` 选项(Class Options;Node 18 文档已核实)。
+    const r = nodeZlib.gunzipSync(buf, { maxOutputLength: maxOut, info: true });
+    if (!r || !r.engine || typeof r.engine.bytesWritten !== 'number') {
+      return { ok: false, msg: 'compress:gzip 内部错误' };
+    }
+    if (r.engine.bytesWritten !== buf.length) {
+      return { ok: false, msg: 'compress:非法 gzip 数据' };
+    }
+    return { ok: true, buf: r.buffer };
+  } catch (e) {
+    const code = e && e.code;
+    if (code === 'Z_DATA_ERROR' || code === 'Z_BUF_ERROR') return { ok: false, msg: 'compress:非法 gzip 数据' };
+    if (code === 'ERR_BUFFER_TOO_LARGE') return { ok: false, msg: 'compress:解压输出超过上限' };
+    if (code === 'ERR_OUT_OF_RANGE') return { ok: false, msg: 'compress:解压参数非法' };
+    return { ok: false, msg: 'compress:gzip 内部错误' };
+  }
+}
+
+// CLI 长选项解析(ADR §4.4,v1 刻意最小):仅 --name(bool)/--name=value/--name value;
+// 不支持短选项;-- 之后全为位置参数;单独 - 是位置参数;value 选项取下一 token(即使以 - 开头);
+// bool 带 = → Err;重复同名最后一次胜出、Map 插入序保持首次出现位置。
+// spec 非法(空名/重复名/同时出现在 bools 与 values/名字含 = 或空白)→ M4001(程序员错误,
+// spec 是净值可进消息)。Err 只含 0 基位置与固定原因,不回显 token。
+const FLAG_BAD_SPEC_NAME = /[=\s]/;
+function flagParseImpl(argsVec, boolsVec, valuesVec, span) {
+  const bools = boolsVec.a.map((x) => x.v);
+  const values = valuesVec.a.map((x) => x.v);
+  const boolSet = new Set();
+  for (let i = 0; i < bools.length; i++) {
+    const n = bools[i];
+    if (n.length === 0) throw new Panic('M4001', `flag.parse:非法 spec:bools 第 ${i} 项选项名为空`, span);
+    if (FLAG_BAD_SPEC_NAME.test(n)) throw new Panic('M4001', `flag.parse:非法 spec:选项名 "${n}" 含 '=' 或空白`, span);
+    if (boolSet.has(n)) throw new Panic('M4001', `flag.parse:非法 spec:选项名 "${n}" 重复`, span);
+    boolSet.add(n);
+  }
+  const valSet = new Set();
+  for (let i = 0; i < values.length; i++) {
+    const n = values[i];
+    if (n.length === 0) throw new Panic('M4001', `flag.parse:非法 spec:values 第 ${i} 项选项名为空`, span);
+    if (FLAG_BAD_SPEC_NAME.test(n)) throw new Panic('M4001', `flag.parse:非法 spec:选项名 "${n}" 含 '=' 或空白`, span);
+    if (valSet.has(n)) throw new Panic('M4001', `flag.parse:非法 spec:选项名 "${n}" 重复`, span);
+    valSet.add(n);
+  }
+  for (const n of boolSet) {
+    if (valSet.has(n)) throw new Panic('M4001', `flag.parse:非法 spec:选项名 "${n}" 同时出现在 bools 与 values`, span);
+  }
+  const flags = new Map();
+  const positional = [];
+  const err = (msg) => V.enumv('builtin-res', 'Err', [V.str(msg)]);
+  let i = 0;
+  let stop = false;
+  while (i < argsVec.a.length) {
+    const el = argsVec.a[i];
+    const tok = el.v;
+    if (stop) { positional.push(taintStr(el)); i++; continue; }
+    if (tok === '--') { stop = true; i++; continue; }
+    if (tok === '-' || tok.length === 0 || tok[0] !== '-') { positional.push(taintStr(el)); i++; continue; }
+    if (tok.length >= 2 && tok[1] === '-') {
+      const eq = tok.indexOf('=');
+      const name = eq >= 0 ? tok.slice(2, eq) : tok.slice(2);
+      if (boolSet.has(name)) {
+        if (eq >= 0) return err(`flag:第 ${i} 个参数:bool 选项不接受值`);
+        flags.set(name, taintStr(V.str('true')));
+        i++;
+        continue;
+      }
+      if (valSet.has(name)) {
+        if (eq >= 0) {
+          const val = tok.slice(eq + 1);
+          flags.set(name, taintStr(V.str(val)));
+          i++;
+        } else {
+          if (i + 1 >= argsVec.a.length) return err(`flag:第 ${i} 个参数:选项缺少值`);
+          flags.set(name, taintStr(argsVec.a[i + 1]));
+          i += 2;
+        }
+        continue;
+      }
+      return err(`flag:第 ${i} 个参数:未知选项`);
+    }
+    return err(`flag:第 ${i} 个参数:短选项不受支持`);
+  }
+  return V.enumv('builtin-res', 'Ok', [V.tuple([V.map(flags), V.vec(positional)])]);
 }
 
 // ===================== 窄型绑定归一(v0.87,plan §4.13.7 / v0.85 审查 M1) =====================
@@ -3784,6 +3899,44 @@ export class Interp {
         const out = String.fromCodePoint(Number(cp));
         this.chargeAllocBytes(out.length, span); // 按输出 UTF-16 长度计费(1 码点 = 1–2 码元)
         return V.enumv('builtin-res', 'Ok', [V.str(out)]);
+      }
+      // ---- std.compress(纯函数;ADR-036 Wave 2 B3 T3;Node 内置 zlib)----
+      case 'compress.gzip': {
+        const buf = this.u8VecToBuf(args[0], span);
+        if (!buf) throw new Panic('M4001', 'compress.gzip:参数必须是 Vec[u8](元素 0..255)', span);
+        const r = gzipEncodeNorm(buf);
+        if (!r.ok) return V.enumv('builtin-res', 'Err', [V.str(r.msg)]);
+        this.chargeAllocBytes(r.buf.length, span); // 成功输出按字节(元素)数计费
+        const tainted = !!args[0].__taint;
+        const out = tainted ? V.vec(taintBytesOf(r.buf)) : V.vec([...r.buf].map(b => V.int(BigInt(b), 8, false)));
+        if (tainted) out.__taint = true; // 载体级污标记(与 base64.decode/fs.read_bytes 同形)
+        return V.enumv('builtin-res', 'Ok', [out]);
+      }
+      case 'compress.gunzip': {
+        const buf = this.u8VecToBuf(args[0], span);
+        if (!buf) throw new Panic('M4001', 'compress.gunzip:参数必须是 Vec[u8](元素 0..255)', span);
+        const maxBI = BigInt(args[1].v);
+        // 0 必须 Err:Node maxOutputLength 要求 >=1,不得把 0 传给 zlib(ADR §4.3)
+        if (maxBI < 1n || maxBI > BigInt(COMPRESS_MAX_OUT)) {
+          return V.enumv('builtin-res', 'Err', [V.str('compress:max_out 超出范围(须 1..268435456)')]);
+        }
+        const r = gunzipBounded(buf, Number(maxBI));
+        if (!r.ok) return V.enumv('builtin-res', 'Err', [V.str(r.msg)]);
+        this.chargeAllocBytes(r.buf.length, span); // 成功解压后按输出字节(元素)数计费
+        const tainted = !!args[0].__taint;
+        const out = tainted ? V.vec(taintBytesOf(r.buf)) : V.vec([...r.buf].map(b => V.int(BigInt(b), 8, false)));
+        if (tainted) out.__taint = true;
+        return V.enumv('builtin-res', 'Ok', [out]);
+      }
+      // ---- std.flag(纯函数;ADR-036 Wave 2 B3 T4)----
+      case 'flag.parse': {
+        const r = flagParseImpl(args[0], args[1], args[2], span);
+        if (r.tag === 'Ok') {
+          const tup = r.vals[0];
+          // 计费:结果 Map 条目 + positional 元素各按 1 计;值字符串复用 argv,不重复计费
+          this.chargeAllocBytes(tup.a[0].m.size + tup.a[1].a.length, span);
+        }
+        return r;
       }
       // ---- std.json(纯函数)----
       case 'json.stringify': {

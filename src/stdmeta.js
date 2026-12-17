@@ -11,8 +11,9 @@
 //         覆盖为 GUIDE §18 std.sync 的权威签名;
 //       · json.parse / json.stringify_untrusted 与 bin.unpack_* 6 个函数是载体分派签名
 //         (按实参载体返回净/污两种结果),单类型位置无法表达,覆盖为同时列出两分支的权威文本;
-//       · base64.encode/decode 与 utf8.decode/encode(ADR-036 T1)4 个函数同属载体分派签名;
-//       合计 5 + 2 + 6 + 4 = 17 个函数使用 override。
+//       · base64.encode/decode 与 utf8.decode/encode(ADR-036 T1)4 个函数、以及
+//         compress.gzip/gunzip(ADR-036 T3)2 个函数同属载体分派签名;
+//       合计 5 + 2 + 6 + 4 + 2 = 19 个函数使用 override。
 //
 // 口径说明:
 //   - panics:列出该函数可能触发的 panic 码(直接 throw 的 M 码 + 经由 fs/net/exec 授权门
@@ -44,10 +45,12 @@ export const STD_MODULE_DESC = {
   base64: 'Base64 严格编解码(RFC 4648 标准字母表;纯函数)',
   utf8: 'UTF-8 严格校验/编解码与字节边界(纯函数)',
   unicode: '码点/标量值算法(纯函数)',
+  compress: 'gzip 压缩/有上限解压(Node 内置 zlib;纯函数)',
+  flag: 'CLI 长选项解析(argv 污值保持;纯函数)',
   mem: '原生内存(unsafe 效果;仅 C 原生后端 ming cc 执行)',
 };
 
-// 与 src/checker.js 的 STD_MODULES 一一对应(22 模块 / 139 函数)。
+// 与 src/checker.js 的 STD_MODULES 一一对应(24 模块 / 142 函数)。
 export const STD_META = {
   math: {
     sqrt: { panics: '无', cost: 'O(1)' },
@@ -228,6 +231,13 @@ export const STD_META = {
     is_scalar: { panics: '无', cost: 'O(1)' },
     from_codepoint: { panics: 'M4011(内存配额)', cost: 'O(1)' },
   },
+  compress: {
+    gzip: { panics: 'M4011(内存配额)', cost: 'O(n)(宽松上界;输入字节数)' },
+    gunzip: { panics: 'M4011(内存配额)', cost: 'O(n + 输出)(宽松上界;数据错/超限返回 Err)' },
+  },
+  flag: {
+    parse: { panics: 'M4001(非法 spec), M4011(内存配额)', cost: 'O(总字符数 + 输出条目数)' },
+  },
   mem: {
     alloc: { panics: 'M4016(非 C 原生后端);C 后端分配失败 M4011', cost: 'O(1)(仅 ming cc 真实执行)' },
     free: { panics: 'M4016(非 C 原生后端)', cost: 'O(1)(仅 ming cc 真实执行)' },
@@ -263,6 +273,10 @@ export const STD_SIG_OVERRIDES = {
   utf8: {
     decode: 'fn decode(a: Vec[u8] | Untrusted[Vec[u8]]) -> Result[str, str] | Result[Untrusted[str], str]',
     encode: 'fn encode(a: str | Untrusted[str]) -> Result[Vec[u8], str] | Result[Untrusted[Vec[u8]], str]',
+  },
+  compress: {
+    gzip: 'fn gzip(a: Vec[u8] | Untrusted[Vec[u8]]) -> Result[Vec[u8], str] | Result[Untrusted[Vec[u8]], str]',
+    gunzip: 'fn gunzip(a: Vec[u8] | Untrusted[Vec[u8]], b: i64) -> Result[Vec[u8], str] | Result[Untrusted[Vec[u8]], str]',
   },
 };
 

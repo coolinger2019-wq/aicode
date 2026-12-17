@@ -24,7 +24,7 @@
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142
 //      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
 //      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
@@ -37,6 +37,8 @@
 //      (§138 = ADR-034 Wave 2 B2:分配可观测 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 allocreport/interp,无端口/无监听 → 组3)
 //      (§139 = plan §25 Wave 2 B5:check --watch = 临时目录 + 常驻 CLI 子进程监听文件变更(不占 TCP 端口;结束杀进程)→ 组3)
 //      (§140 = ADR-036 Wave 2 B3 T1:std.base64/std.utf8/std.unicode = 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain + LSP 会话,无端口/无监听 → 组3)
+//      (§141 = ADR-036 Wave 2 B3 T3:std.compress(gzip/gunzip)= 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain/interp,无端口/无监听 → 组3)
+//      (§142 = ADR-036 Wave 2 B3 T4:std.flag(parse)= 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain/interp,无端口/无监听 → 组3)
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -222,7 +224,7 @@ if (PAR_DRY || PARALLEL) {
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
     // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听;§136 fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140'],
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -39843,8 +39845,8 @@ secBegin('135');
       `fn ${n}(a: Vec[u8] | Untrusted[Vec[u8]], b: i64) -> Result[i64, str] | Result[Untrusted[i64], str]`)),
     `code=${aBin.code} out=${aBin.stdout.slice(0, 600)}`);
   const ovCount = Object.values(STD_SIG_OVERRIDES).reduce((a, o) => a + Object.keys(o).length, 0);
-  check('v135.26:STD_SIG_OVERRIDES 共 17 项(sync 5 + json 2 + bin 6 + base64 2 + utf8 2),覆盖函数均在 STD_MODULES 中存在',
-    ovCount === 17
+  check('v135.26:STD_SIG_OVERRIDES 共 19 项(sync 5 + json 2 + bin 6 + base64 2 + utf8 2 + compress 2),覆盖函数均在 STD_MODULES 中存在',
+    ovCount === 19
     && Object.entries(STD_SIG_OVERRIDES).every(([m, o]) => Object.keys(o).every(n => STD_MODULES[m]?.fns.some(f => f.name === n))),
     `ovCount=${ovCount}`);
 }
@@ -42248,14 +42250,15 @@ secBegin('140');
   const aAll140 = runMing(['api', '--json']);
   let jAll140 = null; try { jAll140 = JSON.parse(aAll140.stdout); } catch { /* 断言报错 */ }
   const aHuman140 = runMing(['api']);
-  // 同步锚:22 模块 / 139 函数(后续切片 T3/T4 加模块时此处随之更新;§135 为动态推导)
-  check('v140.12:ming api 动态计数 = 22 模块 / 139 函数(与 STD_MODULES 同源),含 base64(2)/utf8(5)/unicode(4);人读总数与 --json 一致',
+  // 同步锚:24 模块 / 142 函数(后续切片加模块时此处随之更新;§135 为动态推导)
+  check('v140.12:ming api 动态计数 = 24 模块 / 142 函数(与 STD_MODULES 同源),含 base64(2)/utf8(5)/unicode(4)/compress(2)/flag(1);人读总数与 --json 一致',
     aAll140.code === 0 && !!jAll140 && jAll140.ok === true
-    && modCount140 === 22 && fnCount140 === 139
+    && modCount140 === 24 && fnCount140 === 142
     && jAll140.modules.length === modCount140
     && jAll140.modules.reduce((a, m) => a + m.functions, 0) === fnCount140
-    && ['base64', 'utf8', 'unicode'].every((m) => jAll140.modules.some((x) => x.name === m && x.module === 'std.' + m && x.functions === SM140[m].fns.length))
+    && ['base64', 'utf8', 'unicode', 'compress', 'flag'].every((m) => jAll140.modules.some((x) => x.name === m && x.module === 'std.' + m && x.functions === SM140[m].fns.length))
     && SM140.base64.fns.length === 2 && SM140.utf8.fns.length === 5 && SM140.unicode.fns.length === 4
+    && SM140.compress.fns.length === 2 && SM140.flag.fns.length === 1
     && aHuman140.code === 0 && aHuman140.stdout.includes(`std 模块(${modCount140} 个,共 ${fnCount140} 个函数)`),
     `mod=${modCount140} fn=${fnCount140} json=${jAll140?.modules?.length} human=${JSON.stringify(aHuman140.stdout.slice(0, 80))}`);
   const sig140 = {
@@ -42651,6 +42654,1105 @@ secBegin('140');
     `check=${cleanCk140.code}/${cleanCk140.stderr.slice(0, 200)} run=${cleanRun140.code}:${JSON.stringify(cleanRun140.stdout)}`);
 
   try { fs.rmSync(v140, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+// ===================== 141. ADR-036 Wave 2 B3 T3:std.compress(gzip/gunzip 有界封装) ====================
+secBegin('141');
+{
+  const v141 = path.join(TMP, 'v141');
+  fs.mkdirSync(v141, { recursive: true });
+  const W141 = (name, src) => {
+    const f = path.join(v141, name);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, src, 'utf8');
+    return f;
+  };
+  const run3_141 = (p, extra = []) => {
+    const runs = [];
+    for (const fl of ['', '--no-wasm', '--tree']) {
+      runs.push(runMing(fl ? ['run', p, ...extra, fl] : ['run', p, ...extra]));
+    }
+    return runs;
+  };
+  const same3_141 = (runs, want) => runs.every((r) => r.code === 0 && r.stdout === want);
+  const fmt3_141 = (runs) => runs.map((r) => `${r.code}:${JSON.stringify(r.stdout)}/${JSON.stringify((r.stderr ?? '').slice(0, 100))}`).join(' | ');
+  const zlib141 = await import('node:zlib');
+  const site141 = (rep, line, col) => (rep?.sites ?? []).find((s) => s.line === line && s.col === col);
+
+  // 确定性数据(固定种子):0..255 全字节 + 40 字节伪随机小数据。压缩串不钉黄金(ADR §4.3),
+  // 只钉同 Node 的往返/头字段/确定性。
+  const bigBytes141 = Array.from({ length: 256 }, (_, i) => i);
+  const randBytes141 = (() => {
+    let x = 20261217;
+    const a = [];
+    for (let i = 0; i < 40; i++) { x = (x * 1103515245 + 12345) & 0x7fffffff; a.push(x & 0xff); }
+    return a;
+  })();
+
+  // ---- 往返(空/多字节/全字节/伪随机)+ 头归一(MTIME=0/OS=255)+ 同进程确定性 ----
+  const fRt141 = W141('roundtrip.ming', [
+    'use std.compress;',
+    '',
+    'fn main() with io {',
+    '    match compress.gzip([]) {',
+    '        Ok(g) => {',
+    '            match compress.gunzip(g, 1) {',
+    '                Ok(b) => { print("e:" + str(b.len())); }',
+    '                Err(e) => { print("E:" + e); }',
+    '            }',
+    '            print(str(g[0]) + "," + str(g[1]) + "," + str(g[2]) + "," + str(g[4]) + "," + str(g[5]) + "," + str(g[6]) + "," + str(g[7]) + "," + str(g[9]));',
+    '            let g2 = compress.gzip([]).unwrap();',
+    '            print(str(g.to_hex() == g2.to_hex()));',
+    '        }',
+    '        Err(e) => { print(e); }',
+    '    }',
+    '    let d: Vec[u8] = [104, 101, 108, 108, 111];',
+    '    let g3 = compress.gzip(d).unwrap();',
+    '    let g4 = compress.gzip(d).unwrap();',
+    '    print(str(g3.to_hex() == g4.to_hex()));',
+    '    match compress.gunzip(g3, 100) {',
+    '        Ok(b) => { print(b.to_hex()); print(str(b.len())); }',
+    '        Err(e) => { print("GE:" + e); }',
+    '    }',
+    `    let big: Vec[u8] = [${bigBytes141.join(', ')}];`,
+    '    match compress.gzip(big) {',
+    '        Ok(g) => {',
+    '            match compress.gunzip(g, 1000) {',
+    '                Ok(b) => { print("big:" + str(b.to_hex() == big.to_hex())); }',
+    '                Err(e) => { print("BE:" + e); }',
+    '            }',
+    '        }',
+    '        Err(e) => { print("GE:" + e); }',
+    '    }',
+    `    let rnd: Vec[u8] = [${randBytes141.join(', ')}];`,
+    '    match compress.gzip(rnd) {',
+    '        Ok(g) => {',
+    '            match compress.gunzip(g, 1000) {',
+    '                Ok(b) => { print("rnd:" + str(b.to_hex() == rnd.to_hex())); }',
+    '                Err(e) => { print("RE:" + e); }',
+    '            }',
+    '        }',
+    '        Err(e) => { print("GE:" + e); }',
+    '    }',
+    '}',
+    '',
+  ].join('\n'));
+  const rtExpected141 = [
+    'e:0',
+    '31,139,8,0,0,0,0,255',
+    'true',
+    'true',
+    '68656c6c6f',
+    '5',
+    'big:true',
+    'rnd:true',
+  ].join('\n') + '\n';
+  const rtRuns141 = run3_141(fRt141);
+  check('v141.1:gzip/gunzip 往返:空输入(Ok 0 字节)/"hello"/0..255 全字节/40 字节伪随机小数据;gzip 单成员头归一 MTIME(4..7)=0、OS(9)=255(按偏移断言,不钉压缩串任意字节);同 Node 重复调用逐字节确定;tree/VM/--no-wasm 逐字一致',
+    same3_141(rtRuns141, rtExpected141), fmt3_141(rtRuns141));
+
+  // ---- 多成员拼接 + 尾随非 gzip 字节(255)/尾随 0 填充/截断/空/坏 CRC → Err ----
+  const fMulti141 = W141('multi_invalid.ming', [
+    'use std.compress;',
+    '',
+    'fn main() with io {',
+    '    let mut m = compress.gzip([97]).unwrap();',
+    '    m.extend(compress.gzip([98]).unwrap());',
+    '    match compress.gunzip(m, 100) {',
+    '        Ok(b) => { print("M:" + b.to_hex()); }',
+    '        Err(e) => { print("ME:" + e); }',
+    '    }',
+    '    let mut trail = compress.gzip([97]).unwrap();',
+    '    trail.push(255u8);',
+    '    match compress.gunzip(trail, 100) {',
+    '        Ok(b) => { print("unexpected"); }',
+    '        Err(e) => { print("T:" + e); }',
+    '    }',
+    '    let mut pad = compress.gzip([97]).unwrap();',
+    '    pad.push(0u8);',
+    '    match compress.gunzip(pad, 100) {',
+    '        Ok(b) => { print("unexpected"); }',
+    '        Err(e) => { print("P:" + e); }',
+    '    }',
+    '    let mut z1 = compress.gzip([97]).unwrap();',
+    '    z1.push(0u8);',
+    '    z1.push(88u8);',
+    '    match compress.gunzip(z1, 100) {',
+    '        Ok(b) => { print("Z1OK:" + b.to_hex()); }',
+    '        Err(e) => { print("Z1:" + e); }',
+    '    }',
+    '    let mut z2 = compress.gzip([97]).unwrap();',
+    '    z2.push(0u8);',
+    '    z2.push(0u8);',
+    '    z2.push(88u8);',
+    '    match compress.gunzip(z2, 100) {',
+    '        Ok(b) => { print("Z2OK:" + b.to_hex()); }',
+    '        Err(e) => { print("Z2:" + e); }',
+    '    }',
+    '    let mut z3 = compress.gzip([97]).unwrap();',
+    '    z3.push(0u8);',
+    '    z3.push(1u8);',
+    '    z3.push(2u8);',
+    '    match compress.gunzip(z3, 100) {',
+    '        Ok(b) => { print("Z3OK:" + b.to_hex()); }',
+    '        Err(e) => { print("Z3:" + e); }',
+    '    }',
+    '    let mut z4 = compress.gzip([97]).unwrap();',
+    '    z4.push(0u8);',
+    '    z4.push(88u8);',
+    '    z4.push(88u8);',
+    '    match compress.gunzip(z4, 100) {',
+    '        Ok(b) => { print("Z4OK:" + b.to_hex()); }',
+    '        Err(e) => { print("Z4:" + e); }',
+    '    }',
+    '    let mut zm = compress.gzip([97]).unwrap();',
+    '    zm.extend(compress.gzip([98]).unwrap());',
+    '    zm.push(0u8);',
+    '    zm.push(88u8);',
+    '    match compress.gunzip(zm, 100) {',
+    '        Ok(b) => { print("ZMOK:" + b.to_hex()); }',
+    '        Err(e) => { print("ZM:" + e); }',
+    '    }',
+    '    match compress.gunzip([31, 139, 8, 0], 100) {',
+    '        Ok(b) => { print("unexpected"); }',
+    '        Err(e) => { print("S:" + e); }',
+    '    }',
+    '    match compress.gunzip([], 100) {',
+    '        Ok(b) => { print("unexpected"); }',
+    '        Err(e) => { print("Z:" + e); }',
+    '    }',
+    '    let mut crc = compress.gzip([97]).unwrap();',
+    '    let ci = crc.len() - 8;',
+    '    crc[ci] = 0u8;',
+    '    match compress.gunzip(crc, 100) {',
+    '        Ok(b) => { print("unexpected"); }',
+    '        Err(e) => { print("C:" + e); }',
+    '    }',
+    '    print("end");',
+    '}',
+    '',
+  ].join('\n'));
+  const multiExpected141 = [
+    'M:6162',
+    'T:compress:非法 gzip 数据',
+    'P:compress:非法 gzip 数据',
+    'Z1:compress:非法 gzip 数据',
+    'Z2:compress:非法 gzip 数据',
+    'Z3:compress:非法 gzip 数据',
+    'Z4:compress:非法 gzip 数据',
+    'ZM:compress:非法 gzip 数据',
+    'S:compress:非法 gzip 数据',
+    'Z:compress:非法 gzip 数据',
+    'C:compress:非法 gzip 数据',
+    'end',
+  ].join('\n') + '\n';
+  const multiRuns141 = run3_141(fMulti141);
+  check('v141.2:gunzip 多成员拼接(Node 默认语义)解出 6162;尾随非零垃圾(255)/尾随 0 填充/0 填充后接垃圾([0,88]/[0,0,88]/[0,1,2]/[0,88,88])/多成员+尾随([0,88])/截断/空输入/坏 CRC 均 Err = 固定文本 "compress:非法 gzip 数据"(不透传 zlib 英文消息、不回显输入;用 engine.bytesWritten != len 检出 zlib 默认忽略的 0 填充后垃圾);tree/VM/--no-wasm 逐字一致',
+    same3_141(multiRuns141, multiExpected141), fmt3_141(multiRuns141));
+
+  // ---- max_out 边界:0/-1/>256MiB → Err;1/4 超限 Err;5/6/100/256MiB 正常;5 字节数据 max=5 Ok ----
+  const fMax141 = W141('maxout.ming', [
+    'use std.compress;',
+    '',
+    'fn main() with io {',
+    '    let g = compress.gzip([104, 101, 108, 108, 111]).unwrap();',
+    '    match compress.gunzip(g, 0) { Ok(b) => { print("unexpected"); } Err(e) => { print("0:" + e); } }',
+    '    match compress.gunzip(g, -1) { Ok(b) => { print("unexpected"); } Err(e) => { print("-1:" + e); } }',
+    '    match compress.gunzip(g, 1) { Ok(b) => { print("unexpected"); } Err(e) => { print("1:" + e); } }',
+    '    match compress.gunzip(g, 4) { Ok(b) => { print("unexpected"); } Err(e) => { print("4:" + e); } }',
+    '    match compress.gunzip(g, 5) { Ok(b) => { print("5:" + str(b.len())); } Err(e) => { print("5E:" + e); } }',
+    '    match compress.gunzip(g, 6) { Ok(b) => { print("6:" + str(b.len())); } Err(e) => { print("6E:" + e); } }',
+    '    match compress.gunzip(g, 100) { Ok(b) => { print("100:" + str(b.len())); } Err(e) => { print("100E:" + e); } }',
+    '    match compress.gunzip(g, 268435456) { Ok(b) => { print("max:" + str(b.len())); } Err(e) => { print("maxE:" + e); } }',
+    '    match compress.gunzip(g, 268435457) { Ok(b) => { print("unexpected"); } Err(e) => { print("over:" + e); } }',
+    '}',
+    '',
+  ].join('\n'));
+  const rangeErr141 = 'compress:max_out 超出范围(须 1..268435456)';
+  const maxExpected141 = [
+    '0:' + rangeErr141,
+    '-1:' + rangeErr141,
+    '1:compress:解压输出超过上限',
+    '4:compress:解压输出超过上限',
+    '5:5',
+    '6:5',
+    '100:5',
+    'max:5',
+    'over:' + rangeErr141,
+  ].join('\n') + '\n';
+  const maxRuns141 = run3_141(fMax141);
+  check('v141.3:gunzip max_out 边界:0 必须 Err(不把 0 传给 zlib,Node maxOutputLength 要求 ≥1)/负数/>268435456 → "max_out 超出范围(须 1..268435456)";1/4 < 5 字节输出 → "解压输出超过上限";5(恰等于输出)/6/100/268435456 → Ok 且长度 5;tree/VM/--no-wasm 逐字一致',
+    same3_141(maxRuns141, maxExpected141), fmt3_141(maxRuns141));
+
+  // ---- Err 不回显输入(凭证字节 SECRET 不出现在输出) ----
+  const fEcho141 = W141('echo.ming', [
+    'use std.compress;',
+    '',
+    'fn main() with io {',
+    '    let secret: Vec[u8] = [83, 69, 67, 82, 69, 84];',
+    '    match compress.gunzip(secret, 100) { Ok(b) => { print("ok"); } Err(e) => { print(e); } }',
+    '    match compress.gunzip(secret, 0) { Ok(b) => { print("ok"); } Err(e) => { print(e); } }',
+    '    let mut bad = compress.gzip(secret).unwrap();',
+    '    bad.push(255u8);',
+    '    match compress.gunzip(bad, 100) { Ok(b) => { print("ok"); } Err(e) => { print(e); } }',
+    '}',
+    '',
+  ].join('\n'));
+  const echoExpected141 = ['compress:非法 gzip 数据', rangeErr141, 'compress:非法 gzip 数据'].join('\n') + '\n';
+  const echoRuns141 = run3_141(fEcho141);
+  check('v141.4:compress Err 不回显输入内容(秘密字节序列 "SECRET" 的十六进制/ASCII 均不出现),固定中文文本只含原因;tree/VM/--no-wasm 逐字一致',
+    same3_141(echoRuns141, echoExpected141) && echoRuns141.every((r) => !r.stdout.includes('SECRET')),
+    fmt3_141(echoRuns141));
+
+  // ---- 污点:污入污出(运行时可观测)+ Err 恒净 ----
+  const fTaint141 = W141('taint.ming', [
+    'use std.compress;',
+    '',
+    'fn main() with io {',
+    '    let t = std.unstr.mark("hi").to_bytes();',
+    '    match compress.gzip(t) {',
+    '        Ok(g) => {',
+    '            print("gz:" + str(g.len() > 0));',
+    '            match compress.gunzip(g, 10) {',
+    '                Ok(b) => { print(b.to_hex()); }',
+    '                Err(e) => { print("GE:" + e); }',
+    '            }',
+    '            match compress.gunzip(g, 0) { Ok(b) => { print("unexpected"); } Err(e) => { print(e); } }',
+    '        }',
+    '        Err(e) => { print(e); }',
+    '    }',
+    '    match compress.gunzip(t, 10) { Ok(b) => { print("unexpected"); } Err(e) => { print("clean:" + e); } }',
+    '    let cg = compress.gzip([104, 105]).unwrap();',
+    '    let cb = compress.gunzip(cg, 10).unwrap();',
+    '    print(cb.to_hex());',
+    '    print(str(compress.gzip([104, 105]).is_ok()));',
+    '}',
+    '',
+  ].join('\n'));
+  const taintExpected141 = [
+    'gz:true',
+    '6869',
+    rangeErr141,
+    'clean:compress:非法 gzip 数据',
+    '6869',
+    'true',
+  ].join('\n') + '\n';
+  const taintRuns141 = run3_141(fTaint141);
+  check('v141.5:载体污入污出(运行时):unstr.mark 污字节 → gzip → 污 Vec(继续 gunzip 往返得 6869);污入非法数据 Err 恒净("clean:" 前缀后仍可作净 str);净入净出;tree/VM/--no-wasm 逐字一致',
+    same3_141(taintRuns141, taintExpected141), fmt3_141(taintRuns141));
+
+  // ---- 实参不可变(§6.7):成功与失败路径(tree/VM/--no-wasm) ----
+  const fImm141 = W141('imm.ming', [
+    'use std.compress;',
+    '',
+    'fn main() with io {',
+    '    let v: Vec[u8] = [65, 66, 67];',
+    '    let vh = v.to_hex();',
+    '    let tb = std.unstr.mark("hi").to_bytes();',
+    '    let th = tb.to_hex();',
+    '    let _g1 = compress.gzip(v);',
+    '    let g = compress.gzip(v).unwrap();',
+    '    let gh = g.to_hex();',
+    '    let gl = g.len();',
+    '    let _r1 = compress.gunzip(g, 10);',
+    '    let _r2 = compress.gunzip(g, 0);',
+    '    let _r3 = compress.gunzip([31, 139, 8], 10);',
+    '    let _r4 = compress.gzip(tb);',
+    '    let _r5 = compress.gunzip(tb, 10);',
+    '    print(str(v.to_hex() == vh) + "," + str(tb.to_hex() == th) + "," + str(g.to_hex() == gh) + "," + str(g.len() == gl));',
+    '    print(str(v.len()) + "," + str(tb.len()));',
+    '}',
+    '',
+  ].join('\n'));
+  const immRuns141 = run3_141(fImm141);
+  check('v141.6:实参不可变(§6.7):clean/污 Vec[u8] 经 gzip、gzip 输出经 gunzip 成功/失败路径(max_out=0、非法数据)前后内容/长度/元素不变(tree/VM/--no-wasm);结果 Vec 为新值',
+    same3_141(immRuns141, 'true,true,true,true\n3,2\n'), fmt3_141(immRuns141));
+
+  // ---- 计费 §6.5:--mem-report(gzip 输出字节数 / gunzip 输出字节数 / Err 路径 0) ----
+  const gzHiLen141 = zlib141.gzipSync(Buffer.from('hi'), { level: 6 }).length;
+  const gzHiBytes141 = [...zlib141.gzipSync(Buffer.from('hi'), { level: 6 })];
+  const fChgGz141 = W141('chg_gz.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    '    let _r = compress.gzip([104, 105]);',
+    '    print("ok");',
+    '}',
+    '',
+  ].join('\n'));
+  const rChgGz141 = runMing(['run', fChgGz141, '--mem-report', '--json']);
+  let repGz141 = null; try { repGz141 = JSON.parse(rChgGz141.stderr); } catch { /* 断言报错 */ }
+  const fChgGun141 = W141('chg_gun.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    `    let g: Vec[u8] = [${gzHiBytes141.join(', ')}];`,
+    '    let _r = compress.gunzip(g, 10);',
+    '    print("ok");',
+    '}',
+    '',
+  ].join('\n'));
+  const rChgGun141 = runMing(['run', fChgGun141, '--mem-report', '--json']);
+  let repGun141 = null; try { repGun141 = JSON.parse(rChgGun141.stderr); } catch { /* 断言报错 */ }
+  const fChgErr141 = W141('chg_err.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    `    let g: Vec[u8] = [${gzHiBytes141.join(', ')}];`,
+    '    let _r = compress.gunzip(g, 0);',
+    '    print("ok");',
+    '}',
+    '',
+  ].join('\n'));
+  const rChgErr141 = runMing(['run', fChgErr141, '--mem-report', '--json']);
+  let repErr141 = null; try { repErr141 = JSON.parse(rChgErr141.stderr); } catch { /* 断言报错 */ }
+  check('v141.7:计费 --mem-report:gzip 按输出字节数计(成功创建后,调用点 span 3:27;输入字面量 2 另计)、gunzip 按输出字节数计(输出 2,调用点 span 4:29;输入字面量 N 另计);max_out=0 Err 路径不计费(仅输入字面量计);同 Node zlib 输出长度动态核对,不钉压缩串',
+    rChgGz141.code === 0 && !!repGz141 && repGz141.total === 2 + gzHiLen141 && repGz141.events === 2
+    && site141(repGz141, 3, 27)?.alloc === gzHiLen141 && site141(repGz141, 3, 28)?.alloc === 2
+    && rChgGun141.code === 0 && !!repGun141 && repGun141.total === gzHiBytes141.length + 2 && repGun141.events === 2
+    && site141(repGun141, 3, 22)?.alloc === gzHiBytes141.length && site141(repGun141, 4, 29)?.alloc === 2
+    && rChgErr141.code === 0 && !!repErr141 && repErr141.total === gzHiBytes141.length && repErr141.events === 1
+    && site141(repErr141, 4, 29) === undefined,
+    `gz=${JSON.stringify(repGz141 && { total: repGz141.total, events: repGz141.events, sites: repGz141.sites.map((s) => `${s.line}:${s.col}=${s.alloc}`) })} gun=${JSON.stringify(repGun141 && { total: repGun141.total, events: repGun141.events, sites: repGun141.sites.map((s) => `${s.line}:${s.col}=${s.alloc}`) })} err=${JSON.stringify(repErr141 && { total: repErr141.total, events: repErr141.events })}`);
+
+  // ---- --max-alloc 超限 M4011,位置 = 调用点 span(tree/VM 同口径) ----
+  const fLimGz141 = W141('lim_gz.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    '    let _r = compress.gzip([]);',
+    '    print("ok");',
+    '}',
+    '',
+  ].join('\n'));
+  const limGzRuns141 = [
+    runMing(['run', fLimGz141, '--max-alloc', '1', '--json']),
+    runMing(['run', fLimGz141, '--max-alloc', '1', '--json', '--tree']),
+  ];
+  const limGzOk141 = limGzRuns141.every((r) => {
+    let j = null; try { j = JSON.parse(r.stdout); } catch { /* 断言报错 */ }
+    const d = j?.diagnostics?.[0];
+    return r.code === 101 && !!j && j.ok === false && !!d && d.code === 'M4011'
+      && d.line === 3 && d.col === 27 && d.message.includes('超过上限 1');
+  });
+  const fLimGun141 = W141('lim_gun.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    `    let g: Vec[u8] = [${gzHiBytes141.join(', ')}];`,
+    '    let _r = compress.gunzip(g, 10);',
+    '    print("ok");',
+    '}',
+    '',
+  ].join('\n'));
+  const limGunMax141 = String(gzHiBytes141.length + 1);
+  const limGunRuns141 = [
+    runMing(['run', fLimGun141, '--max-alloc', limGunMax141, '--json']),
+    runMing(['run', fLimGun141, '--max-alloc', limGunMax141, '--json', '--tree']),
+  ];
+  const limGunOk141 = limGunRuns141.every((r) => {
+    let j = null; try { j = JSON.parse(r.stdout); } catch { /* 断言报错 */ }
+    const d = j?.diagnostics?.[0];
+    return r.code === 101 && !!j && j.ok === false && !!d && d.code === 'M4011'
+      && d.line === 4 && d.col === 29 && d.message.includes(`累计分配 ${gzHiBytes141.length + 2} 超过上限 ${limGunMax141}`);
+  });
+  check('v141.8:计费超限 --max-alloc → M4011 exit 101,位置 = 调用点 span:gzip([]) 上限 1 时在 3:27(空 Vec 字面量 0 计费);gunzip 输出 2 字节,上限 N+1 时在 4:29;VM 与 tree 消息/位置逐字一致',
+    limGzOk141 && limGunOk141,
+    `gz=${limGzRuns141.map((r) => `${r.code}:${JSON.stringify(r.stdout.slice(0, 160))}`).join(' | ')} gun=${limGunRuns141.map((r) => `${r.code}:${JSON.stringify(r.stdout.slice(0, 160))}`).join(' | ')}`);
+
+  // ---- --strict-wasm:两种 helper 形态 + main(带 io)直调 ----
+  const fStrictA141 = W141('strict_a.ming', [
+    'use std.compress;',
+    'fn probe(a: i64) -> i64 {',
+    '    let r = compress.gzip([1, 2, 3]);',
+    '    if r.is_err() { return a; }',
+    '    return a + 1;',
+    '}',
+    'fn main() with io { print(str(probe(1))); }',
+    '',
+  ].join('\n'));
+  const strictA141 = runMing(['run', fStrictA141, '--strict-wasm']);
+  const plainA141 = runMing(['run', fStrictA141]);
+  const plainATree141 = runMing(['run', fStrictA141, '--tree']);
+  const plainANoWasm141 = runMing(['run', fStrictA141, '--no-wasm']);
+  check('v141.9:--strict-wasm 形态 a(可资格数值签名 fn probe(i64)->i64 内含 compress.gzip)→ emit 期非直接调用回落 exit 2、stderr 点名 probe;非 strict/tree/--no-wasm 正常一致(输出 2)',
+    strictA141.code === 2 && strictA141.stderr.includes('strict-wasm:')
+    && strictA141.stderr.includes('非直接调用') && strictA141.stderr.includes('probe')
+    && plainA141.code === 0 && plainA141.stdout === '2\n'
+    && plainATree141.code === 0 && plainATree141.stdout === '2\n'
+    && plainANoWasm141.code === 0 && plainANoWasm141.stdout === '2\n',
+    `strict=${strictA141.code}/${JSON.stringify(strictA141.stderr.slice(0, 140))} plain=${plainA141.code}:${JSON.stringify(plainA141.stdout)}`);
+  const fStrictB141 = W141('strict_b.ming', [
+    'use std.compress;',
+    'fn probe_bytes(b: Vec[u8]) -> i64 {',
+    '    let r = compress.gzip(b);',
+    '    if r.is_err() { return -1; }',
+    '    return 1;',
+    '}',
+    'fn main() with io { print(str(probe_bytes([65, 66]))); }',
+    '',
+  ].join('\n'));
+  const strictB141 = runMing(['run', fStrictB141, '--strict-wasm', '--json']);
+  let jB141 = null; try { jB141 = JSON.parse(strictB141.stdout); } catch { /* 断言报错 */ }
+  check('v141.10:--strict-wasm 形态 b(shape 级不资格 fn probe_bytes(Vec[u8])->i64;Vec[u8] 不在 wasm numOkElem)→ wasm_status:"none"、strict exit 0(不是回落),输出 1',
+    strictB141.code === 0 && !!jB141 && jB141.ok === true && jB141.wasm_status === 'none' && jB141.stdout === '1\n',
+    `code=${strictB141.code} status=${jB141?.wasm_status} out=${JSON.stringify(jB141?.stdout)} err=${JSON.stringify(strictB141.stderr.slice(0, 120))}`);
+  const fStrictC141 = W141('strict_c.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    '    print(str(compress.gzip([1, 2, 3]).is_ok()));',
+    '}',
+    '',
+  ].join('\n'));
+  const strictC141 = runMing(['run', fStrictC141, '--strict-wasm', '--json']);
+  let jC141 = null; try { jC141 = JSON.parse(strictC141.stdout); } catch { /* 断言报错 */ }
+  check('v141.11:main 带 io 直接调用 compress:--strict-wasm exit 0、wasm_status:"none"(不因新函数报错),输出 true',
+    strictC141.code === 0 && !!jC141 && jC141.ok === true && jC141.wasm_status === 'none' && jC141.stdout === 'true\n',
+    `code=${strictC141.code} status=${jC141?.wasm_status} out=${JSON.stringify(jC141?.stdout)} err=${JSON.stringify(strictC141.stderr.slice(0, 120))}`);
+
+  // ---- ming cc --emit-c:C1 fail-closed ----
+  const ccSrc141 = [
+    ['gzip', ['use std.compress;', 'fn main() with io {', '    let _r = compress.gzip([1, 2, 3]);', '    print("x");', '}', ''].join('\n')],
+    ['gunzip', ['use std.compress;', 'fn main() with io {', '    let _r = compress.gunzip([31, 139, 8, 0], 100);', '    print("x");', '}', ''].join('\n')],
+  ].map(([name, src]) => {
+    const p = W141(`cc_${name}.ming`, src);
+    const r = runMing(['cc', p, '--emit-c']);
+    return `${name}:${r.code}:${r.stderr.includes('C1 不支持')}`;
+  });
+  check('v141.12:ming cc --emit-c 对 compress.gzip/gunzip 均 exit 1 且 stderr 含 "C1 不支持"(不写 C 发射,fail-closed)',
+    ccSrc141.every((s) => s.endsWith(':1:true')), ccSrc141.join(' | '));
+
+  // ---- AOT:ming build + node dist/ming-app.mjs 输出与 tree 逐字一致 ----
+  const proj141 = path.join(v141, 'aot');
+  fs.mkdirSync(proj141, { recursive: true });
+  fs.writeFileSync(path.join(proj141, 'ming.toml'), '[project]\nname = "t3aot"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+  const aotSrc141 = [
+    'use std.compress;',
+    '',
+    'fn main() with io {',
+    '    match compress.gzip([104, 105]) {',
+    '        Ok(g) => {',
+    '            match compress.gunzip(g, 100) {',
+    '                Ok(b) => { print(b.to_hex()); }',
+    '                Err(e) => { print(e); }',
+    '            }',
+    '            print(str(g[4]) + "," + str(g[9]));',
+    '        }',
+    '        Err(e) => { print(e); }',
+    '    }',
+    '    match compress.gunzip([31, 139, 8, 0], 100) {',
+    '        Ok(b) => { print("unexpected"); }',
+    '        Err(e) => { print(e); }',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(proj141, 'main.ming'), aotSrc141, 'utf8');
+  const b141 = spawnT(process.execPath, [MING, 'build'], { cwd: proj141, timeout: 60000 });
+  const dist141 = path.join(proj141, 'dist', 'ming-app.mjs');
+  const rDist141 = (b141.code === 0 && fs.existsSync(dist141))
+    ? spawnT(process.execPath, [dist141], { cwd: proj141, timeout: 60000 })
+    : { code: -1, stdout: '', stderr: (b141.stderr ?? '') + '(build failed)' };
+  const aotTree141 = runMing(['run', path.join(proj141, 'main.ming'), '--tree']);
+  const aotWant141 = '6869\n0,255\ncompress:非法 gzip 数据\n';
+  check('v141.13:AOT:ming build 成功 + node dist/ming-app.mjs 输出与 tree 逐字一致(gzip 头归一 0,255/gunzip 往返 6869/非法数据固定 Err;纯函数走 VM callStd 落产物)',
+    b141.code === 0 && rDist141.code === 0 && rDist141.stdout === aotWant141
+    && aotTree141.code === 0 && aotTree141.stdout === aotWant141,
+    `build=${b141.code}/${JSON.stringify(b141.stderr.slice(0, 120))} dist=${rDist141.code}:${JSON.stringify(rDist141.stdout)} tree=${aotTree141.code}:${JSON.stringify(aotTree141.stdout)}`);
+
+  // ---- api:2 函数签名(override)/effects/panics/cost ----
+  const { STD_META: SMT141 } = await import('../src/stdmeta.js');
+  const sig141 = {
+    gzip: 'fn gzip(a: Vec[u8] | Untrusted[Vec[u8]]) -> Result[Vec[u8], str] | Result[Untrusted[Vec[u8]], str]',
+    gunzip: 'fn gunzip(a: Vec[u8] | Untrusted[Vec[u8]], b: i64) -> Result[Vec[u8], str] | Result[Untrusted[Vec[u8]], str]',
+  };
+  const a141 = runMing(['api', 'std.compress', '--json']);
+  let jA141 = null; try { jA141 = JSON.parse(a141.stdout); } catch { /* 断言报错 */ }
+  const fns141 = (jA141 && Array.isArray(jA141.functions)) ? jA141.functions : [];
+  let apiOk141 = a141.code === 0 && !!jA141 && jA141.ok === true && jA141.module === 'std.compress' && fns141.length === 2;
+  for (const [n, sig] of Object.entries(sig141)) {
+    const fn = fns141.find((x) => x.name === n);
+    const meta = SMT141.compress?.[n];
+    if (!fn || fn.signature !== sig || !Array.isArray(fn.effects) || fn.effects.length !== 0
+      || !meta || fn.panics !== meta.panics || fn.cost !== meta.cost || fn.panics !== 'M4011(内存配额)' || !fn.cost) apiOk141 = false;
+  }
+  check('v141.14:ming api std.compress:2 函数(2 条 override 含净/污双分支)/effects [](纯函数)/panics "M4011(内存配额)"/cost 与 STD_META 一致',
+    apiOk141, JSON.stringify(jA141).slice(0, 500));
+
+  // ---- explain:调用点命中 std 规范化 + 签名/effects/panics/cost ----
+  const fExp141 = W141('explain.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    '    let a = compress.gzip([1, 2, 3]);',
+    '    let b = compress.gunzip([1, 2, 3], 10);',
+    '    print("x");',
+    '}',
+    '',
+  ].join('\n'));
+  const expCases141 = [
+    [3, 'std.compress.gzip', sig141.gzip, 'O(n)(宽松上界;输入字节数)'],
+    [4, 'std.compress.gunzip', sig141.gunzip, 'O(n + 输出)(宽松上界;数据错/超限返回 Err)'],
+  ].map(([ln, callee, sig, cost]) => {
+    const r = runMing(['explain', `${fExp141}:${ln}`, '--json']);
+    let j = null; try { j = JSON.parse(r.stdout); } catch { /* 断言报错 */ }
+    const ok = r.code === 0 && !!j && j.ok === true && j.found === true && j.kind === 'std'
+      && j.callee === callee && j.signature === sig
+      && Array.isArray(j.effects) && j.effects.length === 0
+      && j.panics === 'M4011(内存配额)' && j.cost === cost;
+    return `${ln}:${ok}:${JSON.stringify(j).slice(0, 140)}`;
+  });
+  check('v141.15:ming explain --json 对 compress.gzip/gunzip 调用点命中 kind=std/callee 规范化/override 签名/effects []/panics/cost',
+    expCases141.every((s) => s.split(':')[1] === 'true'), expCases141.join(' | ').slice(0, 600));
+
+  // ---- 净/污编译期约束:M3049 拒绝把污输出洗成净;净入净出可检查/运行 ----
+  const fTaintTy141 = W141('taint_ty.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    '    let t = std.unstr.mark("hi").to_bytes();',
+    '    let _x: Vec[u8] = compress.gzip(t).unwrap();',
+    '    let _z: Vec[u8] = compress.gunzip(t, 10).unwrap();',
+    '    print("x");',
+    '}',
+    '',
+  ].join('\n'));
+  const ty141 = runMing(['check', fTaintTy141]);
+  const m3049_141 = (ty141.stderr.match(/M3049/g) || []).length;
+  check('v141.16:污点门禁正反例:污 Vec 入 gzip/gunzip 的输出类型为 Untrusted[Vec[u8]],赋给净 Vec[u8] 槽 → M3049 恰 2 处(不洗白)',
+    ty141.code === 1 && m3049_141 === 2
+    && ty141.stderr.includes('期望 Vec[u8],实际 Untrusted[Vec[u8]]'),
+    `code=${ty141.code} m3049=${m3049_141} err=${ty141.stderr.slice(0, 300)}`);
+  const fCleanTy141 = W141('taint_clean_ty.ming', [
+    'use std.compress;',
+    'fn main() with io {',
+    '    let v: Vec[u8] = [65, 66];',
+    '    let x: Vec[u8] = compress.gzip(v).unwrap();',
+    '    let y: Vec[u8] = compress.gunzip(x, 10).unwrap();',
+    '    let t = std.unstr.mark("hi").to_bytes();',
+    '    match compress.gunzip(t, 10) {',
+    '        Ok(_b) => { print("unexpected"); }',
+    '        Err(e) => { let clean: str = e; print(clean); }',
+    '    }',
+    '    print(y.to_hex());',
+    '}',
+    '',
+  ].join('\n'));
+  const cleanCk141 = runMing(['check', fCleanTy141]);
+  const cleanRun141 = runMing(['run', fCleanTy141]);
+  check('v141.17:净入净出 + 污输入 Err 恒净:净 Vec → gzip/gunzip → 净 Vec 可赋净槽;污输入 gunzip 的 Err 可赋净 str;check exit 0 且运行输出固定 Err 文本 + 6869',
+    cleanCk141.code === 0 && cleanCk141.stderr === '' && cleanRun141.code === 0
+    && cleanRun141.stdout === 'compress:非法 gzip 数据\n4142\n',
+    `check=${cleanCk141.code}/${cleanCk141.stderr.slice(0, 200)} run=${cleanRun141.code}:${JSON.stringify(cleanRun141.stdout)}`);
+
+  // ---- 既有诊断码:arity M3005 / 类型 M3002 ----
+  const errFiles141 = [
+    ['arity1', ['use std.compress;', 'fn main() with io {', '    let _r = compress.gzip();', '}', ''].join('\n'), 'M3005'],
+    ['arity2', ['use std.compress;', 'fn main() with io {', '    let _r = compress.gunzip([]);', '}', ''].join('\n'), 'M3005'],
+    ['type1', ['use std.compress;', 'fn main() with io {', '    let _r = compress.gzip("x");', '}', ''].join('\n'), 'M3002'],
+    ['type2', ['use std.compress;', 'fn main() with io {', '    let _r = compress.gunzip([], "x");', '}', ''].join('\n'), 'M3002'],
+  ].map(([name, src, code]) => {
+    const p = W141(`err_${name}.ming`, src);
+    const r = runMing(['check', p]);
+    return `${name}:${r.code}:${r.stderr.includes(code)}`;
+  });
+  check('v141.18:compress 既有诊断码:arity 错 M3005、参数类型错 M3002(不新增码)',
+    errFiles141.every((s) => s.endsWith(':1:true')), errFiles141.join(' | '));
+
+  // ---- 运行时污标记直接断言(进程内 Interp.callStd;防漏打 __taint / 元素 i64 标签) ----
+  const { Interp: I141, V: V141, taintBytesOf: tbf141 } = await import('../src/interp.js');
+  const it141 = new I141({ entry: {} }, {});
+  const tvec141 = (bytes) => { const v = V141.vec(tbf141(Buffer.from(bytes))); v.__taint = true; return v; };
+  const cvec141 = (bytes) => V141.vec([...Buffer.from(bytes)].map((b) => V141.int(BigInt(b), 8, false)));
+  const okVal141 = (r) => (r && r.tag === 'Ok' ? r.vals[0] : null);
+  const vecIsTainted141 = (v, bytes) => !!v && v.t === 'vec' && v.__taint === true && v.a.length === bytes.length
+    && v.a.every((x, i) => x.t === 'int' && x.bits === 64 && Number(x.v) === bytes[i]);
+  const vecIsClean141 = (v, bytes) => !!v && v.t === 'vec' && v.__taint === undefined && v.a.length === bytes.length
+    && v.a.every((x, i) => x.t === 'int' && x.bits === 8 && x.signed === false && Number(x.v) === bytes[i]);
+  const errIsCleanStr141 = (r) => !!r && r.tag === 'Err' && r.vals[0].t === 'str' && r.vals[0].__taint === undefined;
+  const gzT141 = okVal141(it141.callStd('compress', 'gzip', [tvec141('hi')], null));
+  const gzC141 = okVal141(it141.callStd('compress', 'gzip', [cvec141('hi')], null));
+  const gunT141 = okVal141(it141.callStd('compress', 'gunzip', [gzT141, V141.int(10)], null));
+  const gunC141 = okVal141(it141.callStd('compress', 'gunzip', [gzC141, V141.int(10)], null));
+  const errInvT141 = it141.callStd('compress', 'gunzip', [tvec141('SECRET'), V141.int(100)], null);
+  const errZeroT141 = it141.callStd('compress', 'gunzip', [gzT141, V141.int(0)], null);
+  check('v141.19:运行时污标记(进程内 Interp.callStd 直接断言):污入 gzip → Ok Vec __taint===true + 元素 i64(bits=64)且头归一(31,139,8,...,255);污入 gunzip → 污 Vec 6869;净入 → 无 __taint + 元素 u8(bits=8);污输入的 Err(非法数据/max_out=0)→ 净 str 无 __taint',
+    vecIsTainted141(gzT141, [...gzT141.a.map((x) => Number(x.v))]) && gzT141.a.length >= 10
+    && Number(gzT141.a[0].v) === 31 && Number(gzT141.a[1].v) === 139 && Number(gzT141.a[2].v) === 8 && Number(gzT141.a[9].v) === 255
+    && vecIsTainted141(gunT141, [104, 105])
+    && vecIsClean141(gzC141, [...gzC141.a.map((x) => Number(x.v))]) && vecIsClean141(gunC141, [104, 105])
+    && errIsCleanStr141(errInvT141) && errIsCleanStr141(errZeroT141),
+    `gzT=${JSON.stringify(gzT141 && { taint: gzT141.__taint, bits: gzT141.a?.[0]?.bits, len: gzT141.a?.length })} gzC=${JSON.stringify(gzC141 && { taint: gzC141.__taint, bits: gzC141.a?.[0]?.bits })} gunT=${JSON.stringify(gunT141 && { taint: gunT141.__taint, bits: gunT141.a?.[0]?.bits, len: gunT141.a?.length })} errs=${[errInvT141, errZeroT141].map((e) => `${e?.tag}:${e?.vals?.[0]?.__taint}`).join(',')}`);
+
+  // ---- 合法 gzip 末字节非 0(未压缩 16 MiB → ISIZE 高字节 1):engine.bytesWritten 判定不能误拒 ----
+  // 生成一个真实合法 gzip:解压 0x1000000 个 0,压缩体 16KB、末字节 = ISIZE 高字节 = 1;写入临时文件,
+  // 由 Ming 经 fs.read_bytes(污字节载体)→ compress.gunzip 解压,验证合法流仍 Ok(输出 16777216)。
+  const gzBigBytes141 = zlib141.gzipSync(Buffer.alloc(0x1000000), { level: 6 });
+  const gzBigFile141 = path.join(v141, 'big_last_nonzero.gz');
+  fs.writeFileSync(gzBigFile141, gzBigBytes141);
+  const fBigEnd141 = W141('big_last_nonzero.ming', [
+    'use std.compress;',
+    'fn main() with io, fs {',
+    `    match std.fs.read_bytes("${gzBigFile141.replace(/\\/g, '/')}") {`,
+    '        Ok(bytes) => {',
+    '            match compress.gunzip(bytes, 20000000) {',
+    '                Ok(b) => { print(str(b.len())); }',
+    '                Err(e) => { print(e); }',
+    '            }',
+    '        }',
+    '        Err(e) => { print(e); }',
+    '    }',
+    '}',
+    '',
+  ].join('\n'));
+  const bigEndRuns141 = run3_141(fBigEnd141);
+  check('v141.20:合法 gzip 末字节非 0(0x1000000 字节全 0 → gzip 末字节 = ISIZE 高字节 = 1;经 fs.read_bytes 污字节载体)仍 Ok 且输出长度 16777216;证明 engine.bytesWritten 尾随检查不误拒合法流(末字节 0 的合法流另在 v141.1/v141.2 覆盖);tree/VM/--no-wasm 逐字一致',
+    gzBigBytes141[gzBigBytes141.length - 1] !== 0
+    && bigEndRuns141.every((r) => r.code === 0 && r.stdout === '16777216\n' && r.stderr === ''),
+    `lastByte=${gzBigBytes141[gzBigBytes141.length - 1]} runs=${fmt3_141(bigEndRuns141)}`);
+
+  try { fs.rmSync(v141, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+// ===================== 142. ADR-036 Wave 2 B3 T4:std.flag(CLI 长选项解析) ====================
+secBegin('142');
+{
+  const v142 = path.join(TMP, 'v142');
+  fs.mkdirSync(v142, { recursive: true });
+  const W142 = (name, src) => {
+    const f = path.join(v142, name);
+    fs.mkdirSync(path.dirname(f), { recursive: true });
+    fs.writeFileSync(f, src, 'utf8');
+    return f;
+  };
+  const run3argv142 = (p, argv) => {
+    const runs = [];
+    for (const fl of ['', '--no-wasm', '--tree']) {
+      runs.push(runMing(fl ? ['run', fl, p, '--', ...argv] : ['run', p, '--', ...argv]));
+    }
+    return runs;
+  };
+  const same3_142 = (runs, want) => runs.every((r) => r.code === 0 && r.stdout === want);
+  const fmt3_142 = (runs) => runs.map((r) => `${r.code}:${JSON.stringify(r.stdout)}/${JSON.stringify((r.stderr ?? '').slice(0, 100))}`).join(' | ');
+  const site142 = (rep, line, col) => (rep?.sites ?? []).find((s) => s.line === line && s.col === col);
+
+  const fFlag142 = W142('flag.ming', [
+    'use std.flag;',
+    '',
+    'fn main(args: Vec[Untrusted[str]]) with io {',
+    '    match flag.parse(args, ["verbose", "dry-run"], ["output", "count", "n"]) {',
+    '        Ok(r) => {',
+    '            let (flags, pos) = r;',
+    '            print("F=" + str(flags.len()) + " P=" + str(pos.len()));',
+    '            let ks = flags.keys();',
+    '            for k in ks {',
+    '                print("K:" + k);',
+    '                match flags.get(k) {',
+    '                    Some(v) => { print("V:" + v); }',
+    '                    None => { print("V:NONE"); }',
+    '                }',
+    '            }',
+    '            for p in pos { print("P:" + p); }',
+    '        }',
+    '        Err(e) => { print("ERR:" + e); }',
+    '    }',
+    '}',
+    '',
+  ].join('\n'));
+  const expOk142 = (entries, pos) => [
+    'F=' + entries.length + ' P=' + pos.length,
+    ...entries.flatMap(([k, v]) => [`K:${k}`, `V:${v}`]),
+    ...pos.map((x) => `P:${x}`),
+  ].join('\n') + '\n';
+  const expErr142 = (msg) => 'ERR:' + msg + '\n';
+  const flagCases142 = [
+    [['--verbose', '--output=out', '--count', '3', 'foo'], expOk142([['verbose', 'true'], ['output', 'out'], ['count', '3']], ['foo'])],
+    [['--n', '-5'], expOk142([['n', '-5']], [])],
+    [['--verbose', '--', '--output=x', '-'], expOk142([['verbose', 'true']], ['--output=x', '-'])],
+    [['-', 'foo'], expOk142([], ['-', 'foo'])],
+    [['--foo'], expErr142('flag:第 0 个参数:未知选项')],
+    [['-v'], expErr142('flag:第 0 个参数:短选项不受支持')],
+    [['--verbose=1'], expErr142('flag:第 0 个参数:bool 选项不接受值')],
+    [['--output'], expErr142('flag:第 0 个参数:选项缺少值')],
+    [['--verbose', '--output'], expErr142('flag:第 1 个参数:选项缺少值')],
+    [['--output=a', '--output=b', '--verbose', '--output=c'], expOk142([['output', 'c'], ['verbose', 'true']], [])],
+    [['--count', '--output'], expOk142([['count', '--output']], [])],
+    [['--output='], expOk142([['output', '']], [])],
+    [['foo', '--x'], expErr142('flag:第 1 个参数:未知选项')],
+    [['--dry-run', '--n', '-5', '--output=o'], expOk142([['dry-run', 'true'], ['n', '-5'], ['output', 'o']], [])],
+    [['--output=o', '--verbose', '--output=o2'], expOk142([['output', 'o2'], ['verbose', 'true']], [])],
+    [['--n', '--'], expOk142([['n', '--']], [])],
+    [['--verbose', 'x', '--', '--n', '5'], expOk142([['verbose', 'true']], ['x', '--n', '5'])],
+    [['--n', '-5', '--count=2', '-'], expOk142([['n', '-5'], ['count', '2']], ['-'])],
+    [[], expOk142([], [])],
+  ];
+  const caseDetails142 = flagCases142.map(([argv, want]) => {
+    const runs = run3argv142(fFlag142, argv);
+    const ok = same3_142(runs, want);
+    return { argv, want, ok, detail: ok ? '' : `${JSON.stringify(argv)} => ${fmt3_142(runs)}` };
+  });
+  const failedCases142 = caseDetails142.filter((c) => !c.ok);
+  check('v142.1:flag.parse 语法矩阵(19 组 argv,tree/VM/--no-wasm 逐字):--name=value/--name value(含值以 - 开头如 --n -5)/-- 后全位置参数/单 - 位置参数/空值 --output=/未知选项/短选项/-v 拒绝/bool 带 = 拒绝/缺值(位置 0 与 1)/重复同名最后胜出且 Map 插入序保持首次位置/位置参数原序/空 argv',
+    failedCases142.length === 0, failedCases142.slice(0, 3).map((c) => c.detail).join(' | ').slice(0, 900));
+
+  // ---- Err 不回显 token ----
+  const echoCases142 = [
+    [['--TOPSECRET'], expErr142('flag:第 0 个参数:未知选项')],
+    [['--verbose=TOPSECRET'], expErr142('flag:第 0 个参数:bool 选项不接受值')],
+    [['--TOPSECRET=1'], expErr142('flag:第 0 个参数:未知选项')],
+    [['foo', '--output'], 'ERR:flag:第 1 个参数:选项缺少值\n'],
+  ].map(([argv, want]) => {
+    const r = runMing(['run', fFlag142, '--', ...argv]);
+    const ok = r.code === 0 && r.stdout === want && !r.stdout.includes('TOPSECRET');
+    return `${argv.join(' ')}:${ok}:${JSON.stringify(r.stdout)}`;
+  });
+  check('v142.2:flag Err 不回显 token(TOPSECRET 不出现在输出),文本只含 0 基位置与固定原因(未知选项/bool 不接受值/选项缺少值)',
+    echoCases142.every((s) => s.split(':')[1] === 'true'), echoCases142.join(' | ').slice(0, 500));
+
+  // ---- spec 非法 → M4001(4 类:空名/重复名/同时出现在 bools 与 values/名字含 = 或空白) ----
+  const badSpecs142 = [
+    ['empty_bool', '[""]', '[]', 'flag.parse:非法 spec:bools 第 0 项选项名为空'],
+    ['empty_value', '[]', '[""]', 'flag.parse:非法 spec:values 第 0 项选项名为空'],
+    ['dup_bool', '["a", "a"]', '[]', 'flag.parse:非法 spec:选项名 "a" 重复'],
+    ['dup_value', '[]', '["x", "x"]', 'flag.parse:非法 spec:选项名 "x" 重复'],
+    ['both', '["a"]', '["a"]', 'flag.parse:非法 spec:选项名 "a" 同时出现在 bools 与 values'],
+    ['eq', '["a=b"]', '[]', "flag.parse:非法 spec:选项名 \"a=b\" 含 '=' 或空白"],
+    ['space', '["a b"]', '[]', "flag.parse:非法 spec:选项名 \"a b\" 含 '=' 或空白"],
+  ].map(([name, b, v, msg]) => {
+    const p = W142(`spec_${name}.ming`, [
+      'use std.flag;',
+      'fn main(args: Vec[Untrusted[str]]) with io {',
+      `    let _r = flag.parse(args, ${b}, ${v});`,
+      '    print("x");',
+      '}',
+      '',
+    ].join('\n'));
+    const r = runMing(['run', p]);
+    const ok = r.code === 101 && r.stderr.includes('M4001') && r.stderr.includes(msg);
+    return `${name}:${ok}:${r.code}`;
+  });
+  check('v142.3:flag spec 非法 → M4001 panic exit 101(程序员错误,spec 是净值可进消息):空名(bool/values)/重复名(bool/values)/同时出现在 bools 与 values/名字含 =/名字含空白 共 7 例',
+    badSpecs142.every((s) => s.split(':')[1] === 'true'), badSpecs142.join(' | '));
+
+  // ---- 污点编译期:flag 值/位置参数保持 Untrusted[str] → 净槽 M3049;净槽正例(sanitize/parse_i64/fs 写入) ----
+  const fNeg142 = W142('taint_neg.ming', [
+    'use std.flag;',
+    'fn main(args: Vec[Untrusted[str]]) with io {',
+    '    match flag.parse(args, ["verbose"], ["output"]) {',
+    '        Ok(r) => {',
+    '            let (flags, pos) = r;',
+    '            let _o: str = flags.get("output").unwrap();',
+    '            let _p: str = pos[0];',
+    '            print("x");',
+    '        }',
+    '        Err(e) => { print(e); }',
+    '    }',
+    '}',
+    '',
+  ].join('\n'));
+  const neg142 = runMing(['check', fNeg142]);
+  const m3049_142 = (neg142.stderr.match(/M3049/g) || []).length;
+  check('v142.4:flag 输出值/位置参数保持 Untrusted[str]:flags.get(...).unwrap() 与 pos[0] 赋给净 str 槽 → M3049 恰 2 处(不洗白)',
+    neg142.code === 1 && m3049_142 === 2
+    && neg142.stderr.includes('期望 str,实际 Untrusted[str]'),
+    `code=${neg142.code} m3049=${m3049_142} err=${neg142.stderr.slice(0, 300)}`);
+  const fPos142 = W142('taint_pos.ming', [
+    'use std.flag;',
+    'fn main(args: Vec[Untrusted[str]]) with io, fs {',
+    '    match flag.parse(args, ["verbose"], ["output", "count"]) {',
+    '        Ok(r) => {',
+    '            let (flags, _pos) = r;',
+    '            let v = flags.get("output").unwrap();',
+    '            let p: str = std.unstr.sanitize_cli_path(v).unwrap();',
+    '            match std.fs.write_file(p, v) {',
+    '                Ok(_) => { print("WROTE"); }',
+    '                Err(e) => { print("WERR:" + e); }',
+    '            }',
+    '            let n: i64 = flags.get("count").unwrap().parse_i64().unwrap();',
+    '            print("N=" + str(n + 1));',
+    '            print(str(flags.has("verbose")));',
+    '        }',
+    '        Err(e) => { print("ERR:" + e); }',
+    '    }',
+    '}',
+    '',
+  ].join('\n'));
+  const posCk142 = runMing(['check', fPos142]);
+  const outFile142 = path.join(v142, 'flag_out.txt');
+  const posRun142 = runMing(['run', fPos142, '--', '--verbose', `--output=${outFile142}`, '--count', '5']);
+  const outContent142 = fs.existsSync(outFile142) ? fs.readFileSync(outFile142, 'utf8') : null;
+  check('v142.5:净槽正例:flags 值经 sanitize_cli_path → 净路径 str 写文件(fs.write_file 内容位 outstr 接受 Untrusted[str])、parse_i64 → 净 i64;flags.has("verbose") 为 true;check exit 0 且运行写出文件内容 = 污值原串',
+    posCk142.code === 0 && posCk142.stderr === '' && posRun142.code === 0
+    && posRun142.stdout === 'WROTE\nN=6\ntrue\n' && outContent142 === outFile142,
+    `check=${posCk142.code}/${posCk142.stderr.slice(0, 200)} run=${posRun142.code}:${JSON.stringify(posRun142.stdout)} file=${JSON.stringify(outContent142)}`);
+
+  // ---- 计费:结果 Map 条目 + positional 元素各 1;值字符串复用 argv 不重复计费 ----
+  const fChg142 = W142('chg.ming', [
+    'use std.flag;',
+    'fn main(args: Vec[Untrusted[str]]) with io {',
+    '    let r = flag.parse(args, ["v"], ["o"]);',
+    '    match r { Ok(t) => { print("ok"); } Err(e) => { print(e); } }',
+    '}',
+    '',
+  ].join('\n'));
+  const longVal142 = 'x'.repeat(50);
+  const chgR142 = runMing(['run', fChg142, '--mem-report', '--json', '--', '--v', `--o=${longVal142}`, 'foo']);
+  let chgRep142 = null; try { chgRep142 = JSON.parse(chgR142.stderr); } catch { /* 断言报错 */ }
+  check('v142.6:计费 --mem-report:flag.parse 结果 Map 条目 2 + positional 1 = 3(调用点 span 3:23),值字符串(50 字符)复用 argv 不重复计费;spec 字面量各 1;total=2+3=5、events=3',
+    chgR142.code === 0 && !!chgRep142 && chgRep142.total === 5 && chgRep142.events === 3
+    && site142(chgRep142, 3, 23)?.alloc === 3 && site142(chgRep142, 3, 30)?.alloc === 1 && site142(chgRep142, 3, 37)?.alloc === 1,
+    JSON.stringify(chgRep142 && { total: chgRep142.total, events: chgRep142.events, sites: chgRep142.sites.map((s) => `${s.line}:${s.col}=${s.alloc}`) }));
+  const fLim142 = W142('lim.ming', [
+    'use std.flag;',
+    'fn main(args: Vec[Untrusted[str]]) with io {',
+    '    let r = flag.parse(args, [], []);',
+    '    match r { Ok(t) => { print("ok"); } Err(e) => { print(e); } }',
+    '}',
+    '',
+  ].join('\n'));
+  const limRuns142 = [
+    runMing(['run', fLim142, '--max-alloc', '1', '--json', '--', 'foo', 'bar']),
+    runMing(['run', fLim142, '--max-alloc', '1', '--json', '--tree', '--', 'foo', 'bar']),
+  ];
+  const limOk142 = limRuns142.every((r) => {
+    let j = null; try { j = JSON.parse(r.stdout); } catch { /* 断言报错 */ }
+    const d = j?.diagnostics?.[0];
+    return r.code === 101 && !!j && j.ok === false && !!d && d.code === 'M4011'
+      && d.line === 3 && d.col === 23 && d.message.includes('累计分配 2 超过上限 1');
+  });
+  check('v142.7:计费超限 --max-alloc 1:flag.parse(args, [], []) 计 positional 2 → M4011 exit 101,span = 调用点 3:23(VM 与 tree 消息/位置逐字一致)',
+    limOk142, limRuns142.map((r) => `${r.code}:${JSON.stringify(r.stdout.slice(0, 160))}`).join(' | '));
+
+  // ---- --strict-wasm:两种 helper 形态 + main(带 io)直调 ----
+  const fStrictA142 = W142('strict_a.ming', [
+    'use std.flag;',
+    'fn probe(a: i64) -> i64 {',
+    '    let r = flag.parse([std.unstr.mark("--v")], ["v"], []);',
+    '    if r.is_err() { return a; }',
+    '    return a + 1;',
+    '}',
+    'fn main() with io { print(str(probe(1))); }',
+    '',
+  ].join('\n'));
+  const strictA142 = runMing(['run', fStrictA142, '--strict-wasm']);
+  const plainA142 = runMing(['run', fStrictA142]);
+  const plainATree142 = runMing(['run', fStrictA142, '--tree']);
+  const plainANoWasm142 = runMing(['run', fStrictA142, '--no-wasm']);
+  check('v142.8:--strict-wasm 形态 a(可资格数值签名 fn probe(i64)->i64 内含 flag.parse)→ emit 期非直接调用回落 exit 2、stderr 点名 probe;非 strict/tree/--no-wasm 正常一致(输出 2)',
+    strictA142.code === 2 && strictA142.stderr.includes('strict-wasm:')
+    && strictA142.stderr.includes('非直接调用') && strictA142.stderr.includes('probe')
+    && plainA142.code === 0 && plainA142.stdout === '2\n'
+    && plainATree142.code === 0 && plainATree142.stdout === '2\n'
+    && plainANoWasm142.code === 0 && plainANoWasm142.stdout === '2\n',
+    `strict=${strictA142.code}/${JSON.stringify(strictA142.stderr.slice(0, 140))} plain=${plainA142.code}:${JSON.stringify(plainA142.stdout)}`);
+  const fStrictB142 = W142('strict_b.ming', [
+    'use std.flag;',
+    'fn probe_args(args: Vec[Untrusted[str]]) -> i64 {',
+    '    match flag.parse(args, [], []) {',
+    '        Ok(r) => { return 1; }',
+    '        Err(e) => { return -1; }',
+    '    }',
+    '}',
+    'fn main(args: Vec[Untrusted[str]]) with io { print(str(probe_args(args))); }',
+    '',
+  ].join('\n'));
+  const strictB142 = runMing(['run', fStrictB142, '--strict-wasm', '--json']);
+  let jB142 = null; try { jB142 = JSON.parse(strictB142.stdout); } catch { /* 断言报错 */ }
+  check('v142.9:--strict-wasm 形态 b(shape 级不资格 fn probe_args(Vec[Untrusted[str]])->i64;嵌套 Untrusted 不在 wasm numOkElem)→ wasm_status:"none"、strict exit 0(不是回落),输出 1',
+    strictB142.code === 0 && !!jB142 && jB142.ok === true && jB142.wasm_status === 'none' && jB142.stdout === '1\n',
+    `code=${strictB142.code} status=${jB142?.wasm_status} out=${JSON.stringify(jB142?.stdout)} err=${JSON.stringify(strictB142.stderr.slice(0, 120))}`);
+  const fStrictC142 = W142('strict_c.ming', [
+    'use std.flag;',
+    'fn main() with io {',
+    '    let r = flag.parse([std.unstr.mark("--v")], ["v"], []);',
+    '    print(str(r.is_ok()));',
+    '}',
+    '',
+  ].join('\n'));
+  const strictC142 = runMing(['run', fStrictC142, '--strict-wasm', '--json']);
+  let jC142 = null; try { jC142 = JSON.parse(strictC142.stdout); } catch { /* 断言报错 */ }
+  check('v142.10:main 带 io 直接调用 flag.parse:--strict-wasm exit 0、wasm_status:"none"(不因新函数报错),输出 true',
+    strictC142.code === 0 && !!jC142 && jC142.ok === true && jC142.wasm_status === 'none' && jC142.stdout === 'true\n',
+    `code=${strictC142.code} status=${jC142?.wasm_status} out=${JSON.stringify(jC142?.stdout)} err=${JSON.stringify(strictC142.stderr.slice(0, 120))}`);
+
+  // ---- ming cc --emit-c:C1 fail-closed ----
+  const ccSrc142 = [
+    ['main', ['use std.flag;', 'fn main(args: Vec[Untrusted[str]]) with io {', '    let r = flag.parse(args, ["v"], []);', '    print("x");', '}', ''].join('\n')],
+    ['helper', ['use std.flag;', 'fn probe(a: i64) -> i64 {', '    let r = flag.parse([std.unstr.mark("--v")], ["v"], []);', '    if r.is_err() { return a; }', '    return a + 1;', '}', 'fn main() with io { print(str(probe(1))); }', ''].join('\n')],
+  ].map(([name, src]) => {
+    const p = W142(`cc_${name}.ming`, src);
+    const r = runMing(['cc', p, '--emit-c']);
+    return `${name}:${r.code}:${r.stderr.includes('C1 不支持')}`;
+  });
+  check('v142.11:ming cc --emit-c 对 flag.parse(main 带 args 与数值 helper 两形态)均 exit 1 且 stderr 含 "C1 不支持"(不写 C 发射,fail-closed)',
+    ccSrc142.every((s) => s.endsWith(':1:true')), ccSrc142.join(' | '));
+
+  // ---- AOT:ming build + node dist/ming-app.mjs 带 argv 输出与 tree 一致 ----
+  const proj142 = path.join(v142, 'aot');
+  fs.mkdirSync(proj142, { recursive: true });
+  fs.writeFileSync(path.join(proj142, 'ming.toml'), '[project]\nname = "t4aot"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+  const aotSrc142 = [
+    'use std.flag;',
+    '',
+    'fn main(args: Vec[Untrusted[str]]) with io {',
+    '    match flag.parse(args, ["verbose"], ["output"]) {',
+    '        Ok(r) => {',
+    '            let (flags, pos) = r;',
+    '            print("F=" + str(flags.len()) + " P=" + str(pos.len()));',
+    '            let ks = flags.keys();',
+    '            for k in ks {',
+    '                print(k);',
+    '                match flags.get(k) {',
+    '                    Some(v) => { print(v); }',
+    '                    None => { print("NONE"); }',
+    '                }',
+    '            }',
+    '            for p in pos { print(p); }',
+    '        }',
+    '        Err(e) => { print("ERR:" + e); }',
+    '    }',
+    '}',
+    '',
+  ].join('\n');
+  fs.writeFileSync(path.join(proj142, 'main.ming'), aotSrc142, 'utf8');
+  const b142 = spawnT(process.execPath, [MING, 'build'], { cwd: proj142, timeout: 60000 });
+  const dist142 = path.join(proj142, 'dist', 'ming-app.mjs');
+  const aotArgs142 = ['--verbose', '--output=out', 'foo'];
+  const rDist142 = (b142.code === 0 && fs.existsSync(dist142))
+    ? spawnT(process.execPath, [dist142, ...aotArgs142], { cwd: proj142, timeout: 60000 })
+    : { code: -1, stdout: '', stderr: (b142.stderr ?? '') + '(build failed)' };
+  const aotTree142 = runMing(['run', path.join(proj142, 'main.ming'), '--', ...aotArgs142]);
+  const aotWant142 = 'F=2 P=1\nverbose\ntrue\noutput\nout\nfoo\n';
+  check('v142.12:AOT:ming build 成功 + node dist/ming-app.mjs 带 argv(--verbose --output=out foo)输出与 tree 逐字一致(flag.parse 纯函数走 VM callStd 落产物)',
+    b142.code === 0 && rDist142.code === 0 && rDist142.stdout === aotWant142
+    && aotTree142.code === 0 && aotTree142.stdout === aotWant142,
+    `build=${b142.code}/${JSON.stringify(b142.stderr.slice(0, 120))} dist=${rDist142.code}:${JSON.stringify(rDist142.stdout)} tree=${aotTree142.code}:${JSON.stringify(aotTree142.stdout)}`);
+
+  // ---- api/explain:签名(无 override)/effects/panics/cost ----
+  const { STD_META: SMT142 } = await import('../src/stdmeta.js');
+  const sig142 = 'fn parse(a: Vec[Untrusted[str]], b: Vec[str], c: Vec[str]) -> Result[(Map[str, Untrusted[str]], Vec[Untrusted[str]]), str]';
+  const a142 = runMing(['api', 'std.flag', '--json']);
+  let jA142 = null; try { jA142 = JSON.parse(a142.stdout); } catch { /* 断言报错 */ }
+  const fns142 = (jA142 && Array.isArray(jA142.functions)) ? jA142.functions : [];
+  const fnParse142 = fns142.find((x) => x.name === 'parse');
+  const metaParse142 = SMT142.flag?.parse;
+  check('v142.13:ming api std.flag:1 函数 parse 签名(常规渲染,Map[str, Untrusted[str]] 元组返回)/effects [](纯函数)/panics "M4001(非法 spec), M4011(内存配额)"/cost 与 STD_META 一致',
+    a142.code === 0 && !!jA142 && jA142.ok === true && jA142.module === 'std.flag' && fns142.length === 1
+    && !!fnParse142 && fnParse142.signature === sig142
+    && Array.isArray(fnParse142.effects) && fnParse142.effects.length === 0
+    && !!metaParse142 && fnParse142.panics === metaParse142.panics && fnParse142.cost === metaParse142.cost
+    && fnParse142.panics === 'M4001(非法 spec), M4011(内存配额)',
+    JSON.stringify(jA142).slice(0, 500));
+  const fExp142 = W142('explain.ming', [
+    'use std.flag;',
+    'fn main(args: Vec[Untrusted[str]]) with io {',
+    '    let r = flag.parse(args, ["v"], []);',
+    '    print("x");',
+    '}',
+    '',
+  ].join('\n'));
+  const expR142 = runMing(['explain', `${fExp142}:3`, '--json']);
+  let jExp142 = null; try { jExp142 = JSON.parse(expR142.stdout); } catch { /* 断言报错 */ }
+  check('v142.14:ming explain --json 对 flag.parse 调用点命中 kind=std/callee std.flag.parse/常规签名/effects []/panics/cost',
+    expR142.code === 0 && !!jExp142 && jExp142.ok === true && jExp142.found === true && jExp142.kind === 'std'
+    && jExp142.callee === 'std.flag.parse' && jExp142.signature === sig142
+    && Array.isArray(jExp142.effects) && jExp142.effects.length === 0
+    && jExp142.panics === 'M4001(非法 spec), M4011(内存配额)'
+    && jExp142.cost === 'O(总字符数 + 输出条目数)',
+    JSON.stringify(jExp142).slice(0, 400));
+
+  // ---- 实参不可变(§6.7):args/规格 Vec 成功与失败路径不变 ----
+  const fImm142 = W142('imm.ming', [
+    'use std.flag;',
+    'fn main(args: Vec[Untrusted[str]]) with io {',
+    '    let a0 = std.unstr.sanitize_cli_path(args[0]).unwrap();',
+    '    let a1 = std.unstr.sanitize_cli_path(args[1]).unwrap();',
+    '    let a2 = std.unstr.sanitize_cli_path(args[2]).unwrap();',
+    '    let alen = args.len();',
+    '    let bools: Vec[str] = ["v"];',
+    '    let values: Vec[str] = ["o"];',
+    '    let b0 = bools[0];',
+    '    let v0 = values[0];',
+    '    let _r1 = flag.parse(args, bools, values);',
+    '    let _r2 = flag.parse(args, bools, values);',
+    '    let _r3 = flag.parse(args, bools, []);',
+    '    let _r4 = flag.parse(args, [], values);',
+    '    let a0b = std.unstr.sanitize_cli_path(args[0]).unwrap();',
+    '    let a1b = std.unstr.sanitize_cli_path(args[1]).unwrap();',
+    '    let a2b = std.unstr.sanitize_cli_path(args[2]).unwrap();',
+    '    print(str(args.len() == alen) + "," + str(a0 == a0b) + "," + str(a1 == a1b) + "," + str(a2 == a2b));',
+    '    print(str(bools.len() == 1) + "," + str(values.len() == 1) + "," + str(bools[0] == b0) + "," + str(values[0] == v0));',
+    '}',
+    '',
+  ].join('\n'));
+  const immRuns142 = run3argv142(fImm142, ['--v', '--o=x', 'foo']);
+  check('v142.15:实参不可变(§6.7):args(Vec[Untrusted[str]]) 与 bools/values(Vec[str]) 经 flag.parse 成功(两轮)与失败路径(未声明 --o=x / 未声明 --v)后长度/内容/元素不变(tree/VM/--no-wasm)',
+    same3_142(immRuns142, 'true,true,true,true\ntrue,true,true,true\n'), fmt3_142(immRuns142));
+
+  // ---- 运行时污标记直接断言(进程内 Interp.callStd;Map 插入序 + argv 污值复用) ----
+  const { Interp: I142, V: V142, taintStr: ts142 } = await import('../src/interp.js');
+  const it142 = new I142({ entry: {} }, {});
+  const tstr142 = (s) => ts142(V142.str(s));
+  const argsV142 = V142.vec([tstr142('--verbose'), tstr142('--output'), tstr142('SECRET'), tstr142('pos')]);
+  const boolsV142 = V142.vec([V142.str('verbose')]);
+  const valuesV142 = V142.vec([V142.str('output')]);
+  const argsSnap142 = argsV142.a.map((x) => ({ v: x.v, taint: x.__taint }));
+  const flagsRes142 = it142.callStd('flag', 'parse', [argsV142, boolsV142, valuesV142], null);
+  const flagsTup142 = (flagsRes142 && flagsRes142.tag === 'Ok') ? flagsRes142.vals[0] : null;
+  const fmap142 = flagsTup142 ? flagsTup142.a[0].m : null;
+  const fpos142 = flagsTup142 ? flagsTup142.a[1].a : null;
+  const keysOrder142 = fmap142 ? [...fmap142.keys()].join(',') : '';
+  const verboseVal142 = fmap142 ? fmap142.get('verbose') : null;
+  const outputVal142 = fmap142 ? fmap142.get('output') : null;
+  const eqArgs142 = argsV142.a.length === argsSnap142.length
+    && argsV142.a.every((x, i) => x.v === argsSnap142[i].v && !!x.__taint === !!argsSnap142[i].taint);
+  const eqArgsT142 = V142.vec([tstr142('--output=VAL')]);
+  const eqRes142 = it142.callStd('flag', 'parse', [eqArgsT142, V142.vec([]), V142.vec([V142.str('output')])], null);
+  const eqVal142 = (eqRes142 && eqRes142.tag === 'Ok') ? eqRes142.vals[0].a[0].m.get('output') : null;
+  check('v142.16:运行时污值(进程内 Interp.callStd 直接断言):tainted argv 的 value(--output 取下一 token)与 positional 复用原污 str(__taint===true)、bool 合成值 "true" 也统一 __taint===true、Map 插入序保持 verbose,output;--output=VAL 的切片值也保污(taintStr 派生);args 实参调用前后不变',
+    !!flagsTup142 && keysOrder142 === 'verbose,output'
+    && verboseVal142 && verboseVal142.v === 'true' && verboseVal142.__taint === true
+    && outputVal142 && outputVal142.v === 'SECRET' && outputVal142.__taint === true
+    && fpos142 && fpos142.length === 1 && fpos142[0].v === 'pos' && fpos142[0].__taint === true
+    && eqArgs142
+    && eqVal142 && eqVal142.v === 'VAL' && eqVal142.__taint === true,
+    `keys=${keysOrder142} verbose=${JSON.stringify(verboseVal142 && { v: verboseVal142.v, taint: verboseVal142.__taint })} output=${JSON.stringify(outputVal142 && { v: outputVal142.v, taint: outputVal142.__taint })} pos=${JSON.stringify(fpos142 && { v: fpos142[0]?.v, taint: fpos142[0]?.__taint })} eq=${eqArgs142} eqVal=${JSON.stringify(eqVal142 && { v: eqVal142.v, taint: eqVal142.__taint })}`);
+
+  // ---- 既有诊断码:arity M3005 / 类型 M3002 ----
+  const errFiles142 = [
+    ['arity', ['use std.flag;', 'fn main(args: Vec[Untrusted[str]]) with io {', '    let _r = flag.parse(args);', '}', ''].join('\n'), 'M3005'],
+    ['type1', ['use std.flag;', 'fn main(args: Vec[Untrusted[str]]) with io {', '    let _r = flag.parse(args, ["v"], [1]);', '}', ''].join('\n'), 'M3002'],
+    ['type2', ['use std.flag;', 'fn main(args: Vec[Untrusted[str]]) with io {', '    let _r = flag.parse([1], [], []);', '}', ''].join('\n'), 'M3002'],
+  ].map(([name, src, code]) => {
+    const p = W142(`err_${name}.ming`, src);
+    const r = runMing(['check', p]);
+    return `${name}:${r.code}:${r.stderr.includes(code)}`;
+  });
+  check('v142.17:flag 既有诊断码:arity 错 M3005、参数类型错 M3002(不新增码)',
+    errFiles142.every((s) => s.endsWith(':1:true')), errFiles142.join(' | '));
+
+  // ---- 运行时污标记回归(行为):bool/value/positional 的 to_bytes 字节元素必须是 i64 标签 ----
+  // 旧实现 bool 合成值未打标 → to_bytes 产出 u8 元素 → +200 运期 M4002;value/positional 复用
+  // 真实 argv(运行期无 __taint)同样触发。修复后 parse 对所有输出统一 taintStr → 污域 i64。
+  const fTaintBehavior142 = W142('taint_behavior.ming', [
+    'use std.flag;',
+    'fn main(args: Vec[Untrusted[str]]) with io {',
+    '    match flag.parse(args, ["verbose"], ["output"]) {',
+    '        Ok(r) => {',
+    '            let (flags, pos) = r;',
+    '            let b = flags.get("verbose").unwrap().to_bytes();',
+    '            print(str(b[0] + 200 == 316));',
+    '            let v = flags.get("output").unwrap();',
+    '            let vb = v.to_bytes();',
+    '            print(str(vb[0] + 200 == 311));',
+    '            let p = pos[0];',
+    '            let pb = p.to_bytes();',
+    '            print(str(pb[0] + 200 == 302));',
+    '        }',
+    '        Err(e) => { print("ERR:" + e); }',
+    '    }',
+    '}',
+    '',
+  ].join('\n'));
+  const taintBehaviorRuns142 = run3argv142(fTaintBehavior142, ['--verbose', '--output=out', 'foo']);
+  check('v142.18:flag 输出运行时污标记不变量(行为回归):bool 合成值/value/positional 的 to_bytes 字节元素均为污域 i64 标签(116+200==316 / 111+200==311 / 102+200==302 不触发 u8 M4002);真实 main argv 运行时无 __taint 由 parse 统一打标;tree/VM/--no-wasm 逐字一致',
+    same3_142(taintBehaviorRuns142, 'true\ntrue\ntrue\n') && taintBehaviorRuns142.every((r) => r.stderr === ''),
+    fmt3_142(taintBehaviorRuns142));
+
+  try { fs.rmSync(v142, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
 
 secEndAll();

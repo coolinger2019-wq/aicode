@@ -293,7 +293,7 @@ test add_basics {
 | prelude | — | `print` `print_raw` `eprint`(io)· `str` `debug` `assert` `assert_eq` `panic` · `Some/None/Ok/Err` · `eval`(eval) |
 | `std.math` | 纯 | `sqrt pow abs floor ceil round min max exp ln sin cos tan asin acos atan atan2 sinh cosh tanh log2 log10 cbrt hypot pi e`(均 f64) |
 | `std.str` | 纯 | `join(Vec[str]) -> str`、`index_of(hay, needle) -> Option[i64]`(字符下标) |
-| `std.base64` `std.utf8` `std.unicode` | 纯 | 严格编解码:`base64.encode/decode`(严格填充/非零尾随位 Err,Err 不回显输入);`utf8.is_valid/decode/encode/char_count/char_boundary`(严格校验/BOM 保留/孤立代理项 Err);`unicode.char_len/codepoints/is_scalar/from_codepoint` 的签名/panics/cost 见 `ming api` |
+| `std.base64` `std.utf8` `std.unicode` `std.compress` `std.flag` | 纯 | 严格编解码:`base64.encode/decode`(严格填充/非零尾随位 Err,Err 不回显输入);`utf8.is_valid/decode/encode/char_count/char_boundary`(严格校验/BOM 保留/孤立代理项 Err);`unicode.char_len/codepoints/is_scalar/from_codepoint`;`compress.gzip/gunzip`(gzip 头归一 MTIME=0/OS=255,gunzip 必填 max_out 1..256MiB/尾随字节拒,Err 不回显);`flag.parse`(长选项解析,值/位置保污并统一运行时打标,spec 非法 M4001);签名/panics/cost 见 `ming api` |
 | `std.io` | io | `read_line() -> Untrusted[str]`(stdin 一行,EOF 为 `""`);`read_to_end() -> Untrusted[str]`(stdin 全量) |
 | `std.time` | time | `now_ms() sleep(ms) monotonic_ms() date_parts(ms) format_iso(ms) parse_iso(s)` |
 | `std.json` | 纯 | `parse` `stringify` `stringify_untrusted`(污进污出);`parse(Untrusted[str]) -> Result[Untrusted[Json], str]`(载体分派,见 §17 投影表);`Json` 方法 `is_null is_bool is_num is_str is_arr is_obj as_bool as_num as_str as_arr as_obj get(k) at(i) eq(other)`;结构体/枚举不自动序列化(M3033) |

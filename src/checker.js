@@ -799,6 +799,22 @@ export const STD_MODULES = {
       mF('from_codepoint', [INT_TYPES.i64], mkRes(T_STR, T_STR)),
     ],
   },
+  // ADR-036 Wave 2 B3 T3/T4(2026-12-17):gzip 封装与 CLI flag 解析(纯函数,无效果)。
+  // compress.gzip/gunzip 在 checkStdCall 特例按实参载体分派污返回类型(同 base64/utf8);
+  // ret 写净结果仅为错误路径/展示兜底。flag.parse 无载体特例:argv 类型即
+  // Vec[Untrusted[str]],返回值保持污(键来自干净的 spec)。
+  compress: {
+    fns: [
+      mF('gzip', [mkVec(INT_TYPES.u8)], mkRes(mkVec(INT_TYPES.u8), T_STR)),
+      mF('gunzip', [mkVec(INT_TYPES.u8), INT_TYPES.i64], mkRes(mkVec(INT_TYPES.u8), T_STR)),
+    ],
+  },
+  flag: {
+    fns: [
+      mF('parse', [mkVec(mkUntrusted(T_STR)), mkVec(T_STR), mkVec(T_STR)],
+        mkRes(mkTuple([mkMap(T_STR, mkUntrusted(T_STR)), mkVec(mkUntrusted(T_STR))]), T_STR)),
+    ],
+  },
   // v0.54:原生存取(能力 unsafe;C 后端兑现,tree/VM 运行时 M4016 诚实拒绝)
   mem: {
     fns: [
@@ -5699,6 +5715,33 @@ export class Checker {
         && !unify(t, base, binds)) {
         this.diags.push(err('M3002', `参数 #1 类型不匹配:期望 ${baseName},实际 ${typeStr(t, binds)}`, e.args[0].span));
       }
+      return f.fn.ret;
+    }
+    // ADR-036 Wave 2 B3 T3(2026-12-17):std.compress 载体分派 codec——污 Vec[u8] 实参
+    // 合法流入并返回同源污类型(污进污出;机制同上方 base64/utf8 分支)。净实参 → 净返回;
+    // gunzip 的第二参数 max_out 仍走净 i64 槽(载体错配同样经 untrustedMismatchDiag 报 M3049)。
+    // Err 恒净 str(固定中文文本,不含输入内容,污值不经 Err 洗白)。
+    if (f.mod === 'compress' && ((f.fn.name === 'gzip' && e.args.length === 1)
+      || (f.fn.name === 'gunzip' && e.args.length === 2))) {
+      const base = mkVec(INT_TYPES.u8);
+      const t = this.checkExpr(e.args[0], ctx, base, true);
+      const r = resolveT(t, new Map());
+      const checkMaxOut = () => {
+        const ot = this.checkExpr(e.args[1], ctx, INT_TYPES.i64, true);
+        if (!this.untrustedMismatchDiag(ot, INT_TYPES.i64, e.args[1].span, '参数 #2 类型不匹配')
+          && !unify(ot, INT_TYPES.i64, binds)) {
+          this.diags.push(err('M3002', `参数 #2 类型不匹配:期望 i64,实际 ${typeStr(ot, binds)}`, e.args[1].span));
+        }
+      };
+      if (r?.k === 'untrusted' && unify(r.el, base, new Map())) {
+        if (f.fn.name === 'gunzip') checkMaxOut();
+        return mkRes(mkUntrusted(base), T_STR);
+      }
+      if (!this.untrustedMismatchDiag(t, base, e.args[0].span, '参数 #1 类型不匹配')
+        && !unify(t, base, binds)) {
+        this.diags.push(err('M3002', `参数 #1 类型不匹配:期望 Vec[u8],实际 ${typeStr(t, binds)}`, e.args[0].span));
+      }
+      if (f.fn.name === 'gunzip') checkMaxOut();
       return f.fn.ret;
     }
     e.args.forEach((a, i) => {
