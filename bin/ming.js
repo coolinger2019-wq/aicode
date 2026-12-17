@@ -37,7 +37,7 @@ try {
 // 加载仅数 ms,不再细拆。绑定全部走这些 let,调用面在 main() 之后必然已加载完成。
 let Checker, Interp, Panic, VMInterp, parse, attachDocsImpl;
 let getDeepCopyCount, resetDeepCopyCount; // O0.1:MING_STATS deepCopy 计数(interp.js 导出)
-let Diagnostic, MingError, formatDiag, cacheSourceLines, SEVERITY, diagJson, CODES;
+let Diagnostic, MingError, formatDiag, cacheSourceLines, clearSourceCache, SEVERITY, diagJson, CODES;
 let compile, CompileError, serializeArtifact, deserializeArtifact, makeCheckLike;
 let Unsupported, wasmLayerStatus;
 let renderProofScript; // v1.1 S-1:src/proofsmt.js — 证明义务 → SMT-LIB 文本(纯函数,check --proof-format smt-lib)
@@ -63,7 +63,7 @@ export async function loadCore() {
   VMInterp = mVm.VMInterp;
   parse = mParser.parse;
   attachDocsImpl = mParser.attachDocs;
-  ({ Diagnostic, MingError, formatDiag, cacheSourceLines, SEVERITY, diagJson, CODES } = mDiag);
+  ({ Diagnostic, MingError, formatDiag, cacheSourceLines, clearSourceCache, SEVERITY, diagJson, CODES } = mDiag);
   ({ compile, CompileError } = mCompiler);
   ({ serializeArtifact, deserializeArtifact, makeCheckLike } = mArtifact);
   ({ Unsupported, wasmLayerStatus } = mWasm);
@@ -108,7 +108,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
 
 用法:
   ming run   [file.ming] [--json] [--tree] [--no-wasm] [--no-opt] [--strict-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [--mem-report] [--host <宿主模块.mjs>] [-- args...]
-  ming check [file.ming|目录...] [--json] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
+  ming check [file.ming|目录...] [--json] [--watch] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
   ming test  [file.ming|目录...] [--json] [--deny-warnings] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
   ming doctor [--json]   (环境自检:Node 版本/Ming 版本/核心模块/WebAssembly/C 编译器/docs_check/ming.toml)
   ming api   [std.<模块>|<模块>] [函数名] [--json]   (std API 查询:签名/效果/panics:/cost:)
@@ -139,6 +139,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * 分配可观测(ADR-034):仅 run 与 tools <tool> 执行路径支持 --mem-report(等价 env MING_ALLOC_TRACE=1,只认精确 '1');运行结束向 stderr 输出分配报告(人读多行文本;--json 时 stderr 一行紧凑 JSON,run 的 stdout JSON 不变),单位=配额单位(非字节/非 RSS),与所选引擎自身 --max-alloc 同源同失败位置,不承诺跨引擎数值相等;test/worker/eval/C 后端/build 产物不计入;其余命令(含 help/version/tools --list)显式带该旗标具名拒绝 exit 1;MING_ALLOC_TRACE 会被 proc.exec 子进程继承,建议优先用旗标
   * 项目模式:run/check/test/build 不带文件参数时,自动向上查找 ming.toml
   * check/test 接受目录参数:递归扫描 .ming 文件(跳过 . 与 _ 开头目录、node_modules、dist、.ming-cache、testdata);check 目录模式末尾输出每文件与汇总(文件数/错误数/警告数);目录模式诊断归一/去重(被导入模块诊断只输出一次,per-file 计数按归属文件);全部输入展开后 0 文件 → exit 1,有其它有效输入时空目录仅告警
+  * --watch(check 专用,开发期便利):先走一次与普通 check 相同的检查路径,随后监听变更并重新检查(每次先打印含 [watch] 的变更头);监听文件参数所在目录与目录参数(递归;项目模式监听 ming.toml 所在项目根并每次重读清单),只响应 .ming/ming.toml/已检查文件,忽略 ./_ 开头目录、node_modules、dist、.ming-cache、testdata;约 100ms 去抖;源诊断 error 不退出,SIGINT/SIGTERM 清理监听后退出 0(--strict-wasm 回落 exit 2 继续监听);只监听已存在输入路径(要监听新建文件请用已存在目录参数);前置参数/配置/输入错误(--proof-format/--proof-manifest/--stub/--strict-wasm 冲突等)进入监听前具名 exit 1;仅 check 接受 --watch 且与 --json 互斥(其他命令/help/version/无命令带 --watch 具名拒绝 exit 1);平台不支持递归监听时退化为该目录的非递归监听(不承诺跨平台完整递归);输出不承诺确定性
   * --deny-warnings(check/test):出现任意 W3xxx 警告即 exit 1(无 error 也算失败);人读模式在 stderr 给一句含警告数的提示;check --json 下 ok 反映"无 error 且无 warning",并附加 deny_warnings/warnings(目录模式另附 files/results/summary:{files,errors,warnings})
   * ming doctor [--json]:逐项 ✓/⚠/✗;任一 ✗ → exit 1,C 编译器缺失/无 ming.toml 只告警;只接受 --json(未知旗标/位置参数/--host 具名拒绝)
   * ming api [模块] [函数名] [--json]:std 模块/函数 API 查询——模块名接受 std.net 或 net;签名/效果来自 src/checker.js STD_MODULES,panics:/cost: 来自 src/stdmeta.js;--json 输出 {ok,module(s),functions:[{name,signature,effects,panics,cost}]};未知模块/函数 exit 1(具名+最接近函数建议)
@@ -731,9 +732,12 @@ function panicDiag(p, result) {
 // projectDir(可选,v1.2.6 R-20):项目模式(main 无文件参数、entry 来自 ming.toml)下由
 // projectEntry 传入 ming.toml 所在目录 —— provenance manifest 的 sources 用它做项目相对化
 // (否则 entry 的解析后绝对路径会进入 manifest,违背协议 §4.5 "无绝对路径"承诺)。
-async function cmdCheck(files, flags, opts = {}, projectDir = null) {
+async function cmdCheck(files, flags, opts = {}, projectDir = null, status = null) {
   await loadCore();
   const json = flags.has('json');
+  // plan §25 B5 watch:可选 status 收集器区分「前置参数/配置/输入错误」(fatal → watch 不建监听)
+  // 与「源诊断 error」(非 fatal → watch 继续监听)。非 watch 调用不传 status,行为逐字不变。
+  const failFatal = (msg) => { if (status) status.fatal = true; return fail(msg, json); };
   // v0.52 阶段 3:--proof-report 证明报告 + --warn-unproven-index W3105 观测旗标。
   // 两旗标仅 check 消费;其他命令按既有风格忽略未知旗标(命令只读取自己认识的旗标)。
   const proofReport = flags.has('proof-report');
@@ -744,7 +748,7 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
   // (规范 docs/proof-protocol.md §10;判据与 SMT 导出同源,均为纯输出选项)。
   const proofFormat = opts['proof-format'];
   if (proofFormat !== undefined && proofFormat !== 'smt-lib' && proofFormat !== 'cert') {
-    return fail(`--proof-format 仅支持 "smt-lib" 或 "cert"(得到 "${proofFormat}")`, json);
+    return failFatal(`--proof-format 仅支持 "smt-lib" 或 "cert"(得到 "${proofFormat}")`, json);
   }
   const proofSmt = proofFormat === 'smt-lib';
   const proofCert = proofFormat === 'cert';
@@ -755,16 +759,16 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
   const proofManifestPath = opts['proof-manifest'];
   if (proofManifestPath !== undefined) {
     if (!proofSmt && !proofCert) {
-      return fail('--proof-manifest 需要与 --proof-format smt-lib 或 cert 同用(manifest 描述的就是该证明工件)', json);
+      return failFatal('--proof-manifest 需要与 --proof-format smt-lib 或 cert 同用(manifest 描述的就是该证明工件)', json);
     }
     if (proofManifestPath === '-') {
-      return fail('--proof-manifest 不支持 "-":manifest 与证明工件同时写 stdout 会互相污染;请给出文件路径(如 --proof-manifest f.manifest.json)', json);
+      return failFatal('--proof-manifest 不支持 "-":manifest 与证明工件同时写 stdout 会互相污染;请给出文件路径(如 --proof-manifest f.manifest.json)', json);
     }
   }
   // v0.53:--strict-wasm 仅在 check 通过后做 wasm 分层存活验证(fallback → 退出码 2);
   // 与 --tree/--no-wasm 互斥;非 strict 时 check 不编译,JSON 也不带 wasm_status。
-  if (strictWasmConflict(flags)) return fail(STRICT_WASM_CONFLICT_MSG, json);
-  if (!files.length) return fail('check 需要至少一个 .ming 文件', json);
+  if (strictWasmConflict(flags)) return failFatal(STRICT_WASM_CONFLICT_MSG, json);
+  if (!files.length) return failFatal('check 需要至少一个 .ming 文件', json);
   // §23 Wave 1 A1/A2:--deny-warnings 与目录参数递归扫描(跳过规则见 discoverMingFiles)。
   const denyWarnings = flags.has('deny-warnings');
   const expanded = expandDirArgs(files);
@@ -772,6 +776,7 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
   const dirMode = expanded.dirMode;
   // 审查修复:空目录仅当「全部输入展开后 0 文件」才失败;有其它有效输入时忽略并告警。
   if (checkFiles.length === 0 && expanded.emptyDirs.length) {
+    if (status) status.fatal = true;
     const msg = `check: 目录中未发现 .ming 文件:${expanded.emptyDirs.join(', ')}`;
     if (json) {
       const out = { ok: false, error: msg, diagnostics: [] };
@@ -839,11 +844,11 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
     try {
       loaded = bridge.loadStubs(opts.stub);
     } catch (e) {
-      return fail(`--stub 无法读取 "${opts.stub}": ${e.message}`, json);
+      return failFatal(`--stub 无法读取 "${opts.stub}": ${e.message}`, json);
     }
     if (loaded.errors.length) {
       const first = loaded.errors[0];
-      return fail(`契约桩格式错误:${first.file}:${first.line}: ${first.message}(共 ${loaded.errors.length} 处)`, json);
+      return failFatal(`契约桩格式错误:${first.file}:${first.line}: ${first.message}(共 ${loaded.errors.length} 处)`, json);
     }
     const bridgeCheck = bridge.checkExternsAgainstStubs(checked, loaded.index, opts.stub);
     for (const d of bridgeCheck.diags) rawDiagEntries.push({ diag: d, fileMap: checkedFileMap });
@@ -927,16 +932,16 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
         certs: proofCert ? certViews : null,
       });
     } catch (e) {
-      if (e instanceof manifestMod.ProvenancePathCollision) return fail(e.message, json);
+      if (e instanceof manifestMod.ProvenancePathCollision) return failFatal(e.message, json);
       if (e && typeof e.code === 'string' && e.code.startsWith('E')) {
-        return fail(`--proof-manifest 无法计算 pass_hash(工具链源文件不可读): ${e.message}`, json);
+        return failFatal(`--proof-manifest 无法计算 pass_hash(工具链源文件不可读): ${e.message}`, json);
       }
       throw e;
     }
     try {
       fs.writeFileSync(proofManifestPath, manifestMod.serializeProofManifest(proofManifest), 'utf8');
     } catch (e) {
-      return fail(`--proof-manifest 无法写入 "${proofManifestPath}": ${e.message}`, json);
+      return failFatal(`--proof-manifest 无法写入 "${proofManifestPath}": ${e.message}`, json);
     }
   }
   // v0.53:strict wasm —— check 通过后逐文件验证分层存活;任一 fallback → 退出码 2 并点名原因。
@@ -997,6 +1002,230 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null) {
   if (!json && warningsFail) process.stderr.write(`--deny-warnings: ${warningCount} 条警告导致失败(exit 1)\n`);
   if (wasmFallback) return 2;
   return (allOk && !warningsFail) ? 0 : 1;
+}
+
+// ---------- plan §25 Wave 2 B5:ming check --watch(开发期文件监听)----------
+// 仅开发期便利:watch 输出不承诺确定性(不进测试确定性口径)。
+// 关键取舍:不复制检查逻辑——每次重检查都调用 cmdCheck(去掉 watch 旗标后与普通 check
+// 同一入口/同一渲染/同一诊断),监听层只负责发现变更、去抖、排序输出与生命周期清理。
+// 注意诊断源码行缓存(sourceLineCache)跨检查不失效,重检查前必须 clearSourceCache(),
+// 否则诊断摘录会显示上一次的文件内容。
+const WATCH_DEBOUNCE_MS = 100;
+const WATCH_IGNORE_DIRS = new Set(['node_modules', 'dist', '.ming-cache', 'testdata']);
+
+function watchRelPath(watchRoot, absPath) {
+  const rel = path.relative(watchRoot, absPath);
+  if (!rel || rel.startsWith('..') || path.isAbsolute(rel)) return null;
+  return rel;
+}
+// 忽略 . 开头目录、_ 开头目录(与 discoverMingFiles 的目录跳过口径对齐)与
+// node_modules/dist/.ming-cache/testdata(只看目录段;文件名不在此列)。
+function watchPathIgnored(watchRoot, absPath) {
+  const rel = watchRelPath(watchRoot, absPath);
+  if (rel === null) return false;
+  const segs = rel.split(path.sep);
+  for (let i = 0; i < segs.length - 1; i++) {
+    const s = segs[i];
+    if (s.startsWith('.') || s.startsWith('_') || WATCH_IGNORE_DIRS.has(s)) return true;
+  }
+  return false;
+}
+function watchDisplayPath(p) {
+  const rel = path.relative(process.cwd(), p);
+  return (rel && !rel.startsWith('..') && !path.isAbsolute(rel)) ? rel : p;
+}
+
+async function cmdCheckWatch(rest, flags, opts) {
+  // 主分发已做 --watch/--json 互斥与命令归属守卫;此处兜底(防直接调用绕过)。
+  if (flags.has('json')) return fail('--watch 与 --json 互斥(--watch 是持续输出的人读监听模式;先去掉其中一个)', true);
+  const checkFlags = new Set(flags);
+  checkFlags.delete('watch');
+  const projectMode = rest.length === 0;
+
+  // 初始输入解析:与 main 的 check 分发同口径(无文件参数 → projectEntry 向上找 ming.toml)。
+  // 清单诊断/入口缺失都是前置输入错误(fatal):已由 projectEntry 输出或此处具名,exit 1 不建监听。
+  let resolved = await projectEntry('check', rest, false);
+  if (resolved.error) return fail(resolved.error, false);
+  if (!Array.isArray(resolved.files)) return 1;
+  let files = resolved.files;
+  let projectDir = resolved.proj?.dir ?? null;
+
+  // MAJOR-2:watch 只监听已存在的显式输入路径;不存在 → 具名 exit 1,不隐式监听"未来创建的文件"
+  // (要监听新文件请用已存在的目录参数)。项目模式入口存在性由 projectEntry 的 error 分支检查。
+  if (!projectMode) {
+    for (const inp of rest) {
+      if (!fs.existsSync(inp)) {
+        return fail(`check --watch: 输入路径不存在: ${inp}(watch 只监听已存在的输入路径;要监听新建文件请改用已存在的目录参数)`, false);
+      }
+    }
+  }
+  // 空输入/空目录/无 .ming → 交普通 check 的具名错误并返回,不进入监听。
+  const preview = expandDirArgs(files);
+  if (preview.files.length === 0) return await cmdCheck(files, checkFlags, opts, projectDir);
+
+  // 监听目标:文件参数所在目录(非递归)+ 目录参数自身(递归);项目模式 = 项目根(递归,
+  // 覆盖 ming.toml 与 imported 子目录)+ 当前入口所在目录;同目录去重,递归优先。
+  const dirTargets = new Map(); // absDir -> recursive
+  const checked = new Set();
+  const addDir = (absDir, recursive) => {
+    const prev = dirTargets.get(absDir);
+    dirTargets.set(absDir, prev === true ? true : recursive);
+  };
+  const addEntryTargets = (entryFiles) => {
+    for (const f of entryFiles) {
+      const abs = path.resolve(f);
+      checked.add(abs);
+      addDir(path.dirname(abs), false);
+    }
+  };
+  if (projectMode) {
+    if (projectDir) addDir(path.resolve(projectDir), true);
+    addEntryTargets(files);
+  } else {
+    for (const inp of files) {
+      let st = null;
+      try { st = fs.statSync(inp); } catch { st = null; }
+      if (st && st.isDirectory()) addDir(path.resolve(inp), true);
+      else addEntryTargets([inp]);
+    }
+  }
+  for (const f of preview.files) checked.add(path.resolve(f));
+
+  await loadCore();
+
+  let closed = false;
+  let timer = null;
+  let checking = false;
+  let queued = false;
+  const pending = new Set();
+  const watchers = [];
+
+  const relevant = (root, abs) => {
+    if (watchPathIgnored(root, abs)) return false;
+    const norm = path.resolve(abs);
+    if (checked.has(norm)) return true;
+    const base = path.basename(norm);
+    return base === 'ming.toml' || base.endsWith('.ming');
+  };
+
+  const cleanup = () => {
+    if (closed) return;
+    closed = true;
+    if (timer) { clearTimeout(timer); timer = null; }
+    for (const w of watchers) { try { w.close(); } catch { /* 尽力而为 */ } }
+  };
+  const onSignal = () => { cleanup(); process.exit(0); };
+  process.once('SIGINT', onSignal);
+  process.once('SIGTERM', onSignal);
+
+  const schedule = () => {
+    if (closed) return;
+    if (timer) clearTimeout(timer);
+    timer = setTimeout(() => { timer = null; void runRecheck(); }, WATCH_DEBOUNCE_MS);
+  };
+  // 项目模式每次重检查前重读清单(entry 改变生效);清单缺失/非法/入口缺失只报错并继续监听,
+  // 等用户修复后由 ming.toml/文件变更事件再次触发。返回 false 表示本次不调用 cmdCheck。
+  const resolveForRecheck = async () => {
+    if (!projectMode) return true;
+    const next = await projectEntry('check', rest, false);
+    if (next.error) { fail(next.error, false); return false; }
+    if (!Array.isArray(next.files)) return false; // 清单诊断已由 projectEntry 输出
+    if (next.files.length > 0) addEntryTargets(next.files);
+    files = next.files;
+    projectDir = next.proj?.dir ?? null;
+    return true;
+  };
+  const runRecheck = async () => {
+    if (closed) return;
+    if (checking) { queued = true; return; }
+    const changed = [...pending];
+    pending.clear();
+    if (!changed.length) return;
+    process.stderr.write(`[watch] 文件变更: ${changed.map(watchDisplayPath).join(', ')}\n`);
+    checking = true;
+    try {
+      if (await resolveForRecheck()) {
+        clearSourceCache();
+        await cmdCheck(files, checkFlags, opts, projectDir);
+      }
+    } catch (e) {
+      process.stderr.write(`[watch] 检查异常: ${e?.message ?? e}\n`);
+    } finally {
+      checking = false;
+    }
+    if (!closed && (queued || pending.size > 0)) {
+      queued = false;
+      schedule();
+    }
+  };
+
+  const makeListener = (root) => (eventType, filename) => {
+    if (closed) return;
+    let abs;
+    if (typeof filename === 'string' && filename.length > 0) abs = path.resolve(root, filename);
+    else abs = root;
+    if (!relevant(root, abs)) return;
+    pending.add(abs);
+    schedule();
+  };
+
+  for (const [dir, recursive] of dirTargets) {
+    let watcher = null;
+    if (recursive) {
+      try {
+        watcher = fs.watch(dir, { recursive: true }, makeListener(dir));
+      } catch (e) {
+        process.stderr.write(`[watch] 递归监听不可用(${e?.code ?? e?.message ?? e});退化为目录非递归监听: ${dir}\n`);
+      }
+    }
+    if (!watcher) {
+      try {
+        watcher = fs.watch(dir, { recursive: false }, makeListener(dir));
+      } catch (e) {
+        process.stderr.write(`[watch] 无法监听目录 ${dir}: ${e?.message ?? e}\n`);
+        continue;
+      }
+    }
+    watcher.on('error', (e) => {
+      process.stderr.write(`[watch] 监听错误 ${dir}: ${e?.message ?? e}\n`);
+    });
+    watchers.push(watcher);
+  }
+
+  // 首次检查:watcher 已先建立 → 首检期间的文件事件全部进入 pending(由 checking/queued 聚合),
+  // 消除「首检完成到 watcher 建立之间」的事件丢失窗口(见 §139 v139.13 注释与 GUIDE)。
+  // 与普通 check 同一路径/输出;fatal(前置参数/配置/输入错误) → cleanup 关闭 watcher 后 exit 1。
+  // 非 fatal 的源诊断 error(exit 1)与 --strict-wasm 回落(exit 2)继续进入监听。
+  const firstStatus = { fatal: false };
+  let firstCode = 0;
+  checking = true;
+  try {
+    clearSourceCache();
+    firstCode = await cmdCheck(files, checkFlags, opts, projectDir, firstStatus);
+  } catch (e) {
+    process.stderr.write(`[watch] 检查异常: ${e?.message ?? e}\n`);
+    cleanup();
+    return 2;
+  } finally {
+    checking = false;
+  }
+  if (firstStatus.fatal) {
+    cleanup();
+    return firstCode;
+  }
+  if (watchers.length === 0) {
+    process.stderr.write('[watch] 无法建立任何目录监听;退出(请检查输入路径是否存在)\n');
+    cleanup();
+    return 1;
+  }
+  const dirList = [...dirTargets.keys()].map(watchDisplayPath).join(', ');
+  process.stderr.write(`[watch] 监听中: ${dirList};已检查 ${preview.files.length} 个文件(Ctrl+C 退出;变更后自动重新检查)\n`);
+  // 首检期间(或 watcher 建立瞬间)已到达的事件:立即安排一次重检查(追赶)。
+  if (!closed && (queued || pending.size > 0)) {
+    queued = false;
+    schedule();
+  }
+  return null; // 常驻:不退出进程(与 lsp/repl 同口径)
 }
 
 function printProofs(proofs) {
@@ -1529,6 +1758,9 @@ async function projectEntry(cmd, rest, json) {
   const found = findManifest(process.cwd());
   if (!found) return { files: [], proj: null };
   if (found.diags.length) {
+    // 清单诊断要经 formatDiag 渲染;projectEntry 在 loadCore 之前被调用,先惰性加载核心绑定,
+    // 否则坏清单会抛 TypeError: formatDiag is not a function(而非具名 M5001 exit 1)。
+    await loadCore();
     for (const d of found.diags) process.stderr.write(formatDiag(d, process.stderr.isTTY) + '\n');
     if (json) process.stdout.write(JSON.stringify({ ok: false, diagnostics: found.diags.map(d => d.toJson()) }, null, 2) + '\n');
     return { files: null, proj: found };
@@ -2765,6 +2997,18 @@ async function main() {
     }
   }
 
+  // plan §25 Wave 2 B5:--watch 只服务 check(与 --json 互斥;其他命令具名拒绝,不静默忽略)。
+  // `ming --watch`(无命令)也在此具名拒绝(而非落入未知命令 usage)。
+  if (flags.has('watch') || cmd === '--watch') {
+    if (cmd !== 'check') {
+      const where = cmd === '--watch' ? '缺少 check 命令(用法:ming check <inputs...> --watch)' : `${cmd} 不支持 --watch`;
+      return fail(`--watch 只用于 ming check(开发期文件监听);${where}`, flags.has('json'));
+    }
+    if (flags.has('json')) {
+      return fail('--watch 与 --json 互斥(--watch 是持续输出的人读监听模式;先去掉其中一个)', true);
+    }
+  }
+
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
     process.stdout.write(usage + '\n');
     return cmd ? 0 : 1;
@@ -2782,18 +3026,22 @@ async function main() {
     case 'run': {
       const { files, error } = await projectEntry('run', rest, flags.has('json'));
       if (error) return fail(error, flags.has('json'));
+      if (!files) return 1; // 清单诊断已由 projectEntry 输出(exit 1)
       const programArgs = [...(files.length > 1 ? files.slice(1) : []), ...dashRest];
       const file = files[0];
       return cmdRun(file, flags, opts, programArgs);
     }
     case 'check': {
+      if (flags.has('watch')) return await cmdCheckWatch(rest, flags, opts);
       const { files, error, proj } = await projectEntry('check', rest, flags.has('json'));
       if (error) return fail(error, flags.has('json'));
+      if (!files) return 1; // 清单诊断已由 projectEntry 输出(exit 1)
       return cmdCheck(files, flags, opts, proj?.dir ?? null);
     }
     case 'test': {
       const { files, error } = await projectEntry('test', rest, flags.has('json'));
       if (error) return fail(error, flags.has('json'));
+      if (!files) return 1; // 清单诊断已由 projectEntry 输出(exit 1)
       return cmdTest(files, flags, opts);
     }
     case 'build': return cmdBuild(flags);
@@ -2805,6 +3053,7 @@ async function main() {
     case 'cc': {
       const { files, error } = await projectEntry('cc', rest, flags.has('json'));
       if (error) return fail(error, flags.has('json'));
+      if (!files) return 1; // 清单诊断已由 projectEntry 输出(exit 1)
       const programArgs = [...(files.length > 1 ? files.slice(1) : []), ...dashRest];
       return cmdCC(files[0], flags, opts, programArgs);
     }

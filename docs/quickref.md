@@ -328,7 +328,7 @@ test add_basics {
 | 命令 | 作用 |
 |------|------|
 | `ming run f.ming [-- args]` | 检查 → 编译 → 运行;`--tree` `--no-wasm` `--no-opt` `--strict-wasm` `--json` `--max-steps N` `--max-alloc N` `--max-ms N` `--mem-report` `--host 模块.mjs` |
-| `ming check f.ming\|目录 [--json]` | 只检查;目录递归发现 .ming(跳 `.`/`_` 开头、node_modules/dist/.ming-cache/testdata);`--deny-warnings`(任意 W3xxx → exit 1);`--proof-report` `--warn-unproven-index` `--proof-format smt-lib\|cert` `--proof-manifest 路径` `--stub 目录` |
+| `ming check f.ming\|目录 [--json] [--watch]` | 只检查;目录递归发现 .ming(跳 `.`/`_` 开头、node_modules/dist/.ming-cache/testdata);`--deny-warnings`(任意 W3xxx → exit 1);`--proof-report` `--warn-unproven-index` `--proof-format smt-lib\|cert` `--proof-manifest 路径` `--stub 目录`;`--watch`(仅 check,与 `--json` 互斥;开发期监听变更重检查:文件父目录/目录参数(递归)/项目模式项目根并重读清单,忽略 `_` 目录;只监听已存在输入;前置参数/配置/输入错误 exit 1 不挂起,源诊断 error 不退出,SIGINT exit 0) |
 | `ming test f.ming\|目录 [--json] [--filter 名]` | 运行 test 块(目录递归发现);`--deny-warnings`;资源门禁旗标同 run |
 | `ming fmt f.ming [--write\|--check]` | 唯一规范风格(4 空格、`;` 显式、保留注释与契约) |
 | `ming doc f.ming [--json] [--index]` | 提取 `///` 文档(`--json` 稳定 schema) |

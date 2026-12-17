@@ -1967,7 +1967,7 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 |---|---|
 | §23 对照与方案落盘 | ✅ 2026-12-16 |
 | Wave 1 A1–A7 | ✅ 2026-12-16 已交付（A1–A4+A6 = `d14d74d`；A5+A7 = 后续提交；独立审查两轮/复核 APPROVE；全量 2306/0；docs_check 26/26） |
-| Wave 2 B1–B5 | ⬜ 单项 ADR |
+| Wave 2 B1–B5 | ✅ 2026-12-17：B1 explain/effects/hover（§137）、B2 分配可观测（ADR-034/§138）、B5 check --watch（§139）已交付；B4 线性资源 ADR-035 已批准（建议推迟，待维护者裁决）；B3 std 补齐未做（需单项 ADR） |
 | Wave 3 C1–C4 | ⬜ 战略立项 |
 
 ## 24. Wave 2 第一阶段: B1 调用点可见性(explain / effects / LSP hover)
@@ -2032,3 +2032,42 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 |---|---|
 | B1 explain/effects/hover | ✅ 2026-12-17 已交付（审查三轮 APPROVE；全量 2352/0；docs_check 26/26；§137 46 check；含审查裁决：词法遮蔽不误析（含包装节点）、span 排他端、未 use 的 std 不隐式解析、`use std.x as std` 别名、host fn 纳入、同名重复不静默、行模式并列取源码序） |
 | B2 分配可观测 | ✅ 2026-12-17 已交付（ADR-034 已批准；`--mem-report` / `MING_ALLOC_TRACE=1`；全量 2388/0；§138 36 check；审查 APPROVE） |
+| B4 线性资源 `own` | ✅ ADR-035 已批准（`docs/adr-035-linear-resources.md`，513 行；裁决=推迟 Defer，待维护者裁决；零实现改动） |
+| B5 `check --watch` | ✅ 2026-12-17 已交付（plan §25；§139 13 check；全量 2401/0；审查两轮 APPROVE） |
+
+## 25. Wave 2 第二阶段: B5 `ming check --watch`(开发期文件监听)
+
+> §23.5 B5 的执行契约(架构决策 2026-12-17)。仅开发期便利功能;**watch 非确定性,不进测试确定性口径**。
+
+### 25.1 范围
+
+- `ming check <inputs...> --watch`:先做一次检查(与普通 `ming check` 同一逻辑/输出/诊断),随后保持进程监听文件变更并重新检查(每次变更重新渲染同样输出)。
+- 监听对象:命令行给出的文件所在目录/目录参数自身(递归;过滤 `.ming`、`ming.toml`、以及已检查文件;忽略 `.` 开头目录/node_modules/dist/.ming-cache/testdata)。
+- 去抖:变更事件聚合 ~100ms(避免编辑器多次写入触发多次检查)。
+- 不退出:即使检查有 error 也继续监听;`Ctrl+C`(SIGINT)退出 0。每次重检查前打印分隔头(含 `[watch]` 标记与变更文件)——输出**不承诺确定性**。
+- `--watch` 仅 `check` 接受;与 `--json` **互斥**(具名错误 exit 1,避免破坏 JSON 协议);其它命令带 `--watch` 具名拒绝 exit 1。
+- usage 文案补 `--watch`。
+
+### 25.2 边界(如实登记)
+
+- Node `fs.watch(..., {recursive:true})` 在 Windows/macOS 可用;若平台不支持(throw),退化为对目录本身的非递归监听(文档说明);不承诺跨平台完整递归。
+- 不做守护进程/daemon/`lsp` 复用(另项)。
+- 退出码:watch 模式运行期间不因诊断退出;正常 SIGINT 退出 0。
+
+### 25.3 测试(`tests/run.mjs` §139,`PAR_GROUPS` 组 3)
+
+- 进程内/子进程启动 `check <file> --watch`,等待初始输出(含 `[watch]` 启动头与结果行),在 ~10s 内修改源文件(写一次),等待第二次输出(新结果)后结束进程;断言确实重新检查(输出来源变化)、进程在无变更时保持存活。
+- `check f.ming --watch --json` → exit 1 具名错误;`test f.ming --watch`/`run f.ming --watch` 等 → exit 1 具名拒绝。
+- 非 watch 路径的 `check` 既有输出/退出码零变化。
+- 测试须容忍高负载:轮询等待输出出现并给足超时(如 15s),结束后清理进程/临时目录,避免残留子进程。
+
+### 25.4 验收
+
+- `node tests/run.mjs --groups`(4 组 / 139 节);§139 定向通过;全量 `--parallel` 0 失败;`docs_check` 26/26。
+- GUIDE §19 + 修订记录 v1.26.x 追加 B5;`docs/quickref.md` 的 check 行加 `--watch`(保持 ≤400 行)。
+
+### 25.5 状态
+
+| 项 | 状态 |
+|---|---|
+| B5 `check --watch` | ✅ 2026-12-17 已交付（§139 13 check；全量 2401/0；两轮独立审查 APPROVE；含审查修复：前置 fatal 错误不进入监听、不存在输入路径 exit 1、项目模式支持 watch 并重读 ming.toml、`_` 目录忽略、坏清单 M5001 具名错误（顺带修 projectEntry 在 loadCore 前调 formatDiag 的 TypeError）、watcher 先建后首检消除追赶窗口） |
