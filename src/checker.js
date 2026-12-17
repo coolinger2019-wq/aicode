@@ -829,12 +829,13 @@ export const STD_MODULES = {
 // mut: true 表示修改接收者,要求接收者是可变位置。
 // special: 'map' | 'fold' 等需要在 checkMethod 中特殊处理。
 
-export const MUT_METHODS = new Set(['push', 'pop', 'reverse', 'sort', 'sort_by', 'insert', 'remove', 'extend', 'clear', 'set', 'delete']);
+export const MUT_METHODS = new Set(['push', 'pop', 'reverse', 'sort', 'sort_by', 'insert', 'remove', 'extend', 'clear', 'set', 'delete', 'heap_push', 'heap_pop', 'heapify', 'bit_set', 'bit_clear']);
 export const METHOD_NAMES = {
   vec: ['len', 'push', 'pop', 'get', 'first', 'last', 'contains', 'index_of', 'reverse',
     'sort', 'sort_by', 'map', 'filter', 'fold', 'join', 'slice', 'insert', 'remove',
     'extend', 'clear', 'clone', 'is_empty', 'min', 'max', 'to_str', 'take', 'skip',
-    'enumerate', 'zip'],
+    'enumerate', 'zip', 'heap_push', 'heap_pop', 'heap_peek', 'heapify',
+    'bit_set', 'bit_clear', 'bit_test', 'bit_count'],
   map: ['len', 'get', 'set', 'has', 'delete', 'keys', 'values', 'items', 'clear', 'clone', 'is_empty'],
   str: ['char_len', 'byte_len', 'chars', 'bytes', 'split', 'trim', 'trim_start', 'trim_end',
     'to_upper', 'to_lower', 'starts_with', 'ends_with', 'contains', 'replace', 'repeat',
@@ -6181,6 +6182,64 @@ export class Checker {
           this.diags.push(err('M3002', `sort_by 需要 (T, T) -> i64 比较函数,实际 ${typeStr(t, binds)}`, args[0].span));
         }
         return T_UNIT;
+      }
+      // v1.26.x(ADR-036 T2 Option C):BinaryHeap 方法族——Vec[T] 上的最大堆原地 mut 方法。
+      // 元素限可比较标量(与 .sort() 同口径:int/float/str);其他元素类型报既有 M3008。
+      // heap_push/heap_pop/heapify 修改接收者(在 MUT_METHODS);heap_peek 只读非 mut。
+      case 'heap_push': {
+        if (!this.arityCheck(name, args, 1, 1, span)) return null;
+        this.checkMutReceiver(fieldCallee.base, ctx, name, span);
+        const rr = resolveT(T, new Map());
+        if (!(rr?.k === 'int' || rr?.k === 'float' || rr?.k === 'str')) {
+          this.diags.push(err('M3008', `.heap_push() 只支持元素为整数/浮点/str 的 Vec;其他类型不支持`, span));
+        }
+        const t = aT(0, T);
+        if (!this.untrustedMismatchDiag(t, T, args[0].span, 'heap_push 的元素类型不匹配') && !unify(t, T, binds)) {
+          this.diags.push(err('M3002', `heap_push 的元素类型是 ${typeStr(T, binds)},实际 ${typeStr(t, binds)}`, args[0].span));
+        }
+        this.checkPtrPayload(t, args[0].span, ctx, 'Vec 元素'); // v0.54 审查 B3
+        this.checkSlicePayload(t, args[0].span, 'Vec 元素'); // v0.87 ADR-009 S2
+        return T_UNIT;
+      }
+      case 'heap_pop': case 'heap_peek': case 'heapify': {
+        if (!this.arityCheck(name, args, 0, 0, span)) return null;
+        if (name !== 'heap_peek') this.checkMutReceiver(fieldCallee.base, ctx, name, span);
+        const rr = resolveT(T, new Map());
+        if (!(rr?.k === 'int' || rr?.k === 'float' || rr?.k === 'str')) {
+          this.diags.push(err('M3008', `.${name}() 只支持元素为整数/浮点/str 的 Vec;其他类型不支持`, span));
+        }
+        return name === 'heapify' ? T_UNIT : mkOpt(T);
+      }
+      // v1.26.x(ADR-036 T2 Option C):BitSet on Vec[u8]——小端位序(bit i → 字节 i/8 的 1<<(i%8))。
+      // 只允许 Vec[u8](其他元素类型报既有 M3008);bit_set/bit_clear 原地 mut;越界运行时 M4003。
+      case 'bit_set': case 'bit_clear': {
+        if (!this.arityCheck(name, args, 1, 1, span)) return null;
+        this.checkMutReceiver(fieldCallee.base, ctx, name, span);
+        const rr = resolveT(T, new Map());
+        if (!(rr?.k === 'int' && rr?.bits === 8 && rr?.signed === false)) {
+          this.diags.push(err('M3008', `.${name}() 只支持 Vec[u8](元素必须为 u8);其他元素类型不支持`, span));
+        }
+        const t = aT(0, INT_TYPES.i64);
+        if (!unify(t, INT_TYPES.i64, binds)) this.diags.push(err('M3002', `${name} 的索引必须是 i64`, args[0].span));
+        return T_UNIT;
+      }
+      case 'bit_test': {
+        if (!this.arityCheck(name, args, 1, 1, span)) return null;
+        const rr = resolveT(T, new Map());
+        if (!(rr?.k === 'int' && rr?.bits === 8 && rr?.signed === false)) {
+          this.diags.push(err('M3008', `.bit_test() 只支持 Vec[u8](元素必须为 u8);其他元素类型不支持`, span));
+        }
+        const t = aT(0, INT_TYPES.i64);
+        if (!unify(t, INT_TYPES.i64, binds)) this.diags.push(err('M3002', `bit_test 的索引必须是 i64`, args[0].span));
+        return T_BOOL;
+      }
+      case 'bit_count': {
+        if (!this.arityCheck(name, args, 0, 0, span)) return null;
+        const rr = resolveT(T, new Map());
+        if (!(rr?.k === 'int' && rr?.bits === 8 && rr?.signed === false)) {
+          this.diags.push(err('M3008', `.bit_count() 只支持 Vec[u8](元素必须为 u8);其他元素类型不支持`, span));
+        }
+        return INT_TYPES.i64;
       }
       case 'map': {
         if (!this.arityCheck(name, args, 1, 1, span)) return null;

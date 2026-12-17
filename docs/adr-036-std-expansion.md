@@ -542,6 +542,16 @@ fn parse(args: Vec[Untrusted[str]], bools: Vec[str], values: Vec[str])
 - **T2C-3 Set-on-Map**:文档化 `Map[K,bool]`;若需 i64/i32/u8 键,先做 R2 的独立修复决策(高成本/行为变更/契约);否则只承诺 str/bool/f64 键。
 - **T2C-4 文档/测试**:GUIDE §10 Vec/Map 方法表 + §18 说明;quickref;`tests/run.mjs` 新节;LSP 方法补全现状注明(`typeOfLocal` 仅 struct,lsp.js:443–457,不自动补内置方法)。
 - **回滚**:方法名新增,单提交 revert;无持久化/无 AOT wire/版本变更。
+
+#### 实施状态(2026-12-18,Option C 已交付)
+
+- **已交付(用户裁决默认推荐路径 Option C;零新类型/关键字/模块/诊断码/效果)**:`src/checker.js` 的 `MUT_METHODS`、`METHOD_NAMES.vec`、`vecMethod` 与 `src/interp.js` 的 `vecMethodImpl`(外加模块级 `heapCmp/heapSiftUp/heapSiftDown` helper)实现;`src/stdmeta.js`、compiler/wasm/cbackend/artifact/explain/lsp 零改动;`STD_MODULES`/`STD_META`/`STD_SIG_OVERRIDES` 计数保持 **24 模块/142 函数/19 override**。
+- **BinaryHeap → `Vec[T]` 最大堆**:`heap_push(x: T) -> ()`、`heap_pop() -> Option[T]`、`heap_peek() -> Option[T]`、`heapify() -> ()`;堆顶 = 最大值;`T` 限整数/浮点/str(与 `.sort()` 同口径;其他元素类型既有 **M3008**,消息含方法名);比较器与 `Vec.sort` 的 `a<b?-1:a>b?1:0` 同口径(str UTF-16 码元字典序;NaN 比较返回 0,不额外定义 NaN 次序);重复值保留。`heap_push/heap_pop/heapify` ∈ `MUT_METHODS`(非 mut → 既有 **M3004**),`heap_peek` 非 mut。复杂度:heapify O(n)、push/pop O(log n)、peek O(1)。`heap_pop` 返回已脱离堆的元素(同 `Vec.pop` 口径),`heap_peek` 按访问器返回副本;空 Vec peek/pop → `None`、heapify 无事、heap_push 正常。计费:仅 `heap_push` 新元素按 1 计(`chargeAllocBytes(1, 调用点 span)`,超限 M4011);pop/peek/heapify 0。
+- **BitSet → `Vec[u8]` 位操作**:`bit_set(i: i64) -> ()`、`bit_clear(i: i64) -> ()`、`bit_test(i: i64) -> bool`、`bit_count() -> i64`;小端位序(bit i → 字节 `i/8` 的 `1<<(i%8)`,bit 0 = LSB);只允许 `Vec[u8]`(其他元素类型既有 **M3008**);`bit_set/bit_clear` ∈ `MUT_METHODS`(非 mut → M3004),`bit_test/bit_count` 非 mut。越界 `i<0 || i>=len*8` → 既有 **M4003** panic(exit 101,调用点 span;消息 `方法名 索引越界:长度 N(位数 N*8),访问 I`;用 BigInt 比较,i64 max 不溢出);空 Vec 的 test/set/clear 均 M4003、`bit_count` 空 → 0;set/clear 保持 u8 标签(0..255);四者计费 0。
+- **Set-on-Map(T2C-3)**:`Map[str,bool]`/`Map[bool,bool]`/`Map[f64,bool]` 用既有 `has/set/delete/len/is_empty/clear` 作集合,三引擎一致;只承诺 **str/bool/f64** 键(**整数键受 R2 预存缺陷影响,本轮不承诺/不测试 `Map[i64,bool]`**);可选的 **`Map.add`/`Map.remove` 本轮未实现**;无 O(1) Deque/`push_front`/`pop_front` 承诺(Vec 前端 `insert(0)`/`remove(0)` 为 O(n) 已登记);不是 `std.collections` 模块。
+- **引擎/工具(实测)**:tree/VM 共用实现逐字一致;wasm 无新导入——可资格数值 helper 内调用 → `--strict-wasm` `非直接调用` 回落 exit 2 点名 helper(bit helper 需避免窄 let 使资格阶段出局,例如用 `"AB".to_bytes()`),shape 级不资格 helper → `wasm_status:"none"` exit 0,main 带 io → none exit 0;`ming cc --emit-c` 八种方法形态均 exit 1 + `C1 不支持`(不产 C);AOT `ming build`+`node dist/ming-app.mjs` 与 tree 逐字一致(不改 wire/版本);`ming explain` 对 Vec 方法仍 unresolved;LSP 本地 Vec 方法补全仍为空。
+- **文档与测试**:GUIDE §10 Vec 方法表/§18「collections 的 Option C 用法」/修订记录 v1.26.x;`docs/quickref.md` 行内补名字与说明(保持 398 行);`docs/capabilities.md` 行内说明;README*/AGENTS 测试数同步;`tests/run.mjs` 新节 **§144**(登记 `PAR_GROUPS` 组 3;**25 条**实质断言);套件 **2510 项**(基线 2485 + 25);docs_check 26/26 全绿。
+
 **Option B 若批准**(必须模块形态/真泛型容器;高成本):
 - **T2B-a**:checker 类型种类 + `resolveTypeAst` + 类型名冲突策略 + `typeStr`/`unify`/`occurs`/`annotationFixType`/`isComparable`/`typeContains*`/`deepResolveT`;构造器特例(`new_set/new_deque/new_heap/new_bitset`);测试:check 正/反例、类型标注、与 `struct Set` 冲突行为。
 - **T2B-b**:interp 值表示(V 构造/deepCopy/display/equals)、方法实现(Set/Deque/Heap/BitSet)、计费、`callMethod` 分派;测试:tree/VM 值语义/深拷贝/边界/配额。
@@ -632,7 +642,7 @@ fn parse(args: Vec[Untrusted[str]], bools: Vec[str], values: Vec[str])
 ### 9.3 未验证/未实现(不要读成已交付)
 
 - 新 std 函数(§4)均**未实现**;其 API 行为/错误文本/预算以未来实现与测试为准。
-- T2 Option B 新类型的性能、AOT wire、wasm strict、C1 拒绝消息、与用户 `Set` 的兼容性只做了成本分析,未做原型;Option C 的 Vec/Map mut 方法族同样未实现(仅设计/成本);R2 修复范围仅据源码/既有测试核实,未实现修复。
+- T2 Option B 新类型的性能、AOT wire、wasm strict、C1 拒绝消息、与用户 `Set` 的兼容性只做了成本分析,未做原型(**Option C 已于 2026-12-18 交付,见 §7 T2「实施状态」;本节其他「未实现」陈述为 ADR 初稿证据快照**);R2 修复范围仅据源码/既有测试核实,未实现修复。
 - gzip 跨 Node 版本/跨平台的字节一致性未承诺(仅用 Node 24 本机探针验证了头、错误码、maxOutputLength、多成员行为)。
 - wasm 对每个新函数的实际 strict 输出未逐一跑(尚无实现);只验证了「非直接调用回落」机制与 `main` 的 `wasm_status:"none"` 形态;shape 级不资格形态据 `numOkElem`/`GUIDE.md:1320` 与 `probe` 实验,实现时补两形态测试。
 - `--max-alloc`/`--mem-report` 对新函数的具体数值未测(尚无实现);只按 sink/先例给出规则。

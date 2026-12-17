@@ -208,9 +208,9 @@ let x = m.get("a");                  // Option[i64];m["a"] 缺键 → M4007 pani
 for (k, v) in m { print("\{k}=\{v}"); }   // 迭代序 = 插入序,永远确定
 ```
 
-- Vec 方法:`len is_empty push pop get first last contains index_of reverse sort sort_by map filter fold join slice insert remove extend clear clone min max take skip enumerate zip`(`min`/`max` 需元素实现 `Compare`;`sort_by` 比较器须严格弱序;`to_str()` 仅 `Vec[u8]`;`take/skip/enumerate/zip` 是急切适配器,返回新 Vec、非惰性、无 `std.iter`)。
-- Map 方法:`len is_empty get set has delete keys values items clear clone`。
-- 修改方法(`push pop reverse sort sort_by insert remove extend clear set delete`)要求接收者是可变位置。
+- Vec 方法:`len is_empty push pop get first last contains index_of reverse sort sort_by map filter fold join slice insert remove extend clear clone min max take skip enumerate zip heap_push heap_pop heap_peek heapify bit_set bit_clear bit_test bit_count`(`min`/`max` 需元素实现 `Compare`;`sort_by` 比较器须严格弱序;`to_str()` 仅 `Vec[u8]`;`take/skip/enumerate/zip` 是急切适配器,返回新 Vec、非惰性、无 `std.iter`;`heap_*` 最大堆,元素限整数/浮点/str,heapify O(n)/push·pop O(log n);`bit_*` 仅 `Vec[u8]`、小端位序、越界 M4003、count O(n))。
+- Map 方法:`len is_empty get set has delete keys values items clear clone`;`Map[str|bool|f64, bool]` 可作集合(`has(k)`/`set(k,true)`/`delete(k)`/`len()`/`is_empty()`,仅承诺非整数键;整数键受 R2 影响;无 `Map.add/remove`)。
+- 修改方法(`push pop reverse sort sort_by insert remove extend clear set delete heap_push heap_pop heapify bit_set bit_clear`)要求接收者是可变位置。
 - 值语义:`let w = v;` 是完整深拷贝;`map/filter/slice` 未绑定的内联链式会共享元素(#80 已登记)。
 - 只读视图(v0.87):非 mut `Vec[u8]` 上 `v.view(start, len) -> Slice[u8]`,方法 `len() get(i) at(i)`;不可逃逸所在块(**M3051**)。
 

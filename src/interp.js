@@ -5555,6 +5555,67 @@ export class Interp {
         for (let i = 0; i < n; i++) a[i] = src[i];
         return UNIT;
       }
+      // v1.26.x(ADR-036 T2 Option C):BinaryHeap 方法族——Vec[T] 上的最大堆(堆顶=最大值),原地 mut。
+      // 比较器与 Vec.sort 同口径(整数/浮点按 </>,str 按码元字典序;相等/NaN 比较返回 0,不额外定义 NaN 次序)。
+      // 计费(§6.5):heap_push 新元素按 1 计(同 Vec.push);heap_pop/heap_peek/heapify 0。
+      case 'heap_push': {
+        this.chargeAllocBytes(1, span);
+        const x = recv.__elemTy ? normBindValue(args[0], recv.__elemTy, span) : args[0];
+        a.push(x);
+        heapSiftUp(a, a.length - 1, span);
+        return UNIT;
+      }
+      case 'heap_pop': {
+        const n = a.length;
+        if (n === 0) return V.enumv('builtin-opt', 'None', []);
+        const top = a[0];
+        const last = a.pop();
+        if (n > 1) {
+          a[0] = last;
+          heapSiftDown(a, 0, n - 1, span);
+        }
+        return V.enumv('builtin-opt', 'Some', [top]); // 与 Vec.pop 同口径:取出元素(已脱离堆)
+      }
+      case 'heap_peek':
+        if (a.length === 0) return V.enumv('builtin-opt', 'None', []);
+        return V.enumv('builtin-opt', 'Some', [deepCopy(a[0])]); // 与 Vec.first/last/get 同口径:访问器返回副本
+      case 'heapify': {
+        // 自底向上 O(n)
+        const n = a.length;
+        for (let i = Math.floor(n / 2) - 1; i >= 0; i--) heapSiftDown(a, i, n, span);
+        return UNIT;
+      }
+      // v1.26.x(ADR-036 T2 Option C):BitSet on Vec[u8]——小端位序(bit i → 字节 i/8 的 1<<(i%8),bit 0 = LSB)。
+      // 越界 → M4003(与 Vec 索引越界同族,message 含长度与访问位);索引用 BigInt 比较(i64 全范围不丢精度)。
+      // 置位/清除后元素保持 u8 标签(V.int(..., 8, false),值 0..255)。计费:四者均 0(§6.5)。
+      case 'bit_set': case 'bit_clear': case 'bit_test': {
+        const bi = typeof args[0].v === 'bigint' ? args[0].v : BigInt(args[0].v);
+        const nbits = BigInt(a.length) * 8n;
+        if (bi < 0n || bi >= nbits) {
+          throw new Panic('M4003', `${name} 索引越界:长度 ${a.length}(位数 ${nbits}),访问 ${bi}`, span);
+        }
+        const byteIdx = Number(bi >> 3n), bitIdx = Number(bi & 7n);
+        const cur = Number(a[byteIdx].v) & 0xff;
+        const mask = 1 << bitIdx;
+        if (name === 'bit_set') {
+          a[byteIdx] = V.int(BigInt((cur | mask) & 0xff), 8, false);
+          return UNIT;
+        }
+        if (name === 'bit_clear') {
+          a[byteIdx] = V.int(BigInt(cur & ~mask & 0xff), 8, false);
+          return UNIT;
+        }
+        return V.bool((cur & mask) !== 0);
+      }
+      case 'bit_count': {
+        // 全部字节 popcount 之和(O(n))
+        let cnt = 0;
+        for (const el of a) {
+          let x = Number(el.v) & 0xff;
+          while (x) { x &= x - 1; cnt += 1; }
+        }
+        return V.int(BigInt(cnt));
+      }
       case 'map': {
         const f = args[0];
         // v1.26.0(ADR-033 §6):`a.map(x => …)` → 显式 for(元素恰一次、结果序不变)
@@ -5985,6 +6046,36 @@ function clampInt(v, t) {
 function cmpScalar(l, r) {
   const c = compareValues(l, r, null);
   return c < 0 ? -1 : c > 0 ? 1 : 0;
+}
+
+// v1.26.x(ADR-036 T2 Option C):BinaryHeap 比较与上滤/下滤(O(log n) / O(n) heapify)。
+// 比较口径对齐 Vec.sort 的 `a<b ? -1 : a>b ? 1 : 0`(数值按 </>;str 按 UTF-16 码元字典序;NaN 比较返回 0)。
+function heapCmp(x, y, span) {
+  if ((x.t === 'int' || x.t === 'float') && (y.t === 'int' || y.t === 'float')) {
+    return x.v < y.v ? -1 : x.v > y.v ? 1 : 0;
+  }
+  if (x.t === 'str' && y.t === 'str') return x.v < y.v ? -1 : x.v > y.v ? 1 : 0;
+  throw new Panic('M4001', 'heap:元素不支持堆序(仅整数/浮点/str)', span);
+}
+function heapSiftUp(a, i, span) {
+  while (i > 0) {
+    const p = (i - 1) >> 1;
+    if (heapCmp(a[i], a[p], span) <= 0) break;
+    const t = a[i]; a[i] = a[p]; a[p] = t;
+    i = p;
+  }
+}
+function heapSiftDown(a, i, n, span) {
+  for (;;) {
+    const l = i * 2 + 1;
+    if (l >= n) break;
+    let best = l;
+    const r = l + 1;
+    if (r < n && heapCmp(a[r], a[l], span) > 0) best = r;
+    if (heapCmp(a[best], a[i], span) <= 0) break;
+    const t = a[i]; a[i] = a[best]; a[best] = t;
+    i = best;
+  }
 }
 
 function compareValues(l, r, span) {

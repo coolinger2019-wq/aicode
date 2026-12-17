@@ -395,7 +395,7 @@ let x = m.get("a");                // Option[i64];m["a"] 缺键会 panic
 for (k, v) in m { ... }            // 插入顺序,永远确定
 ```
 
-**方法速查(Vec[T])**(`sort_by` 的比较器**须满足严格弱序**;违反时元素序不承诺 —— v1.26.0 起改为显式稳定归并,一致比较器下元素序 = `Array#sort` 稳定结果,但比较次数/次序与 TimSort 不同):`len is_empty push pop get first last contains index_of reverse sort sort_by map filter fold join slice insert remove extend clear clone min max to_str take skip enumerate zip`
+**方法速查(Vec[T])**(`sort_by` 的比较器**须满足严格弱序**;违反时元素序不承诺 —— v1.26.0 起改为显式稳定归并,一致比较器下元素序 = `Array#sort` 稳定结果,但比较次数/次序与 TimSort 不同):`len is_empty push pop get first last contains index_of reverse sort sort_by map filter fold join slice insert remove extend clear clone min max to_str take skip enumerate zip heap_push heap_pop heap_peek heapify bit_set bit_clear bit_test bit_count`
 
 **方法速查(Map[K,V])**:`len is_empty get set has delete keys values items clear clone`
 
@@ -404,6 +404,21 @@ for (k, v) in m { ... }            // 插入顺序,永远确定
 方法返回值口径(#80,v1.0 文档限制):`map`/`filter`/`slice` 等方法**返回的容器在绑定前与源 Vec 共享元素引用**——绑定变量即按值语义深拷贝隔离;未绑定的内联链式使用(如 `v.slice(0,1)[0].push(2)`)会写穿源 Vec。设计级裁决(#80-e)登记于 plan §5.1。
 
 **急切 iterator 适配器(ADR-036 T5,v1.26.x)**:`v.take(n: i64) -> Vec[T]`(前 `min(max(n,0),len)` 个;`n ≤ 0` → 空,`n ≥ len` → 全量)、`v.skip(n: i64) -> Vec[T]`(跳过前 `min(max(n,0),len)` 个;`n ≤ 0` → 全量,`n ≥ len` → 空)、`v.enumerate() -> Vec[(i64, T)]`(0 基索引、保序)、`v.zip(other: Vec[U]) -> Vec[(T, U)]`(长度 `min(len, other.len)`、保序,`U` 由实参推断)。四个方法都是**急切**的:调用即构造并返回新 Vec(**不是惰性流**;无 `std.iter` 模块、无 `Iterator[T]` 类型、不接收闭包);不修改接收者/实参,是普通(非 mut)方法。`take/skip/enumerate/zip` 在返回前逐元素深拷贝,**结果与接收者/实参不共享元素引用**(与上方 #80 对 `map/filter/slice` 的内联链式限制不同,这四个方法没有该限制;绑定后同样按值语义隔离)。计费:输出元素数(空结果 0),按调用点 span 计入 `--max-alloc`,超限 M4011;`n` 必须是 i64(M3002);`zip` 实参必须是 `Vec[...]`(否则 M3002,`U` 由 `other` 推断;内联 Vec 字面量可推断,空字面量仍需标注——M3003);arity 错 M3005。wasm:`Vec.take/skip/...` 属非直接调用形态(eligible 函数内 → `--strict-wasm` 回落 exit 2;shape 级不资格 → `wasm_status:"none"` exit 0);`ming cc --emit-c` 按既有 C1 口径拒绝;AOT 由 VM `callMethod` 执行。`ming api`/`STD_META` 不含这些方法(std 计数 24/142/19 不变);LSP 目前不补内置容器方法(与既有本地 Vec/Map 现状一致)。
+
+**collections Option C 方法族(ADR-036 T2 Option C,v1.26.x;Vec/Map 方法面扩展,不是 `std.*` 模块,无新类型/关键字/诊断码)**:在既有 `Vec[T]`/`Map[K,V]` 上扩展(不进 `STD_MODULES`/`STD_META`,计数 24/142/19 不变;用法与引擎限制详见 §18「collections 的 Option C 用法」):
+
+| 接收者与方法 | 签名 | mut? | 语义 / 限制 / 复杂度 / 计费 |
+|---|---|---|---|
+| `Vec[T].heap_push` | `heap_push(x: T) -> ()` | 是 | 最大堆插入(上滤,O(log n));`T` 限整数/浮点/str(与 `.sort()` 同口径,其他元素类型 M3008);新元素按 1 计费(同 `Vec.push`,调用点 span) |
+| `Vec[T].heap_pop` | `heap_pop() -> Option[T]` | 是 | 弹出并返回堆顶最大值(下滤,O(log n));空堆 → `None`;取出元素口径同 `Vec.pop`;计费 0 |
+| `Vec[T].heap_peek` | `heap_peek() -> Option[T]` | 否 | 只读查看堆顶最大值;空堆 → `None`;元素按访问器口径深拷贝;O(1);计费 0 |
+| `Vec[T].heapify` | `heapify() -> ()` | 是 | 原地自底向上建最大堆,O(n);空 Vec 无事;已是堆时再次调用幂等;计费 0 |
+| `Vec[u8].bit_set` | `bit_set(i: i64) -> ()` | 是 | 小端位序:bit i → 字节 `i/8` 的 `1 << (i%8)`(bit 0 = LSB);越界(`i<0` 或 `i ≥ len*8`)→ M4003 panic(exit 101,调用点);O(1);计费 0 |
+| `Vec[u8].bit_clear` | `bit_clear(i: i64) -> ()` | 是 | 同上位序清除该位;越界 → M4003;O(1);计费 0 |
+| `Vec[u8].bit_test` | `bit_test(i: i64) -> bool` | 否 | 读取该位;越界 → M4003;O(1);计费 0 |
+| `Vec[u8].bit_count` | `bit_count() -> i64` | 否 | 全部字节 popcount 之和,空 Vec → 0(不越界);O(n);计费 0 |
+
+最大堆语义:堆顶恒为最大值;`heap_push`/`heap_pop`/`heapify` 要求接收者为可变位置(非 mut → 既有 M3004),`heap_peek` 非 mut。比较口径与 `Vec.sort` 一致(整数/浮点按 `<`/`>`,str 按 UTF-16 码元字典序;NaN 比较返回 0,不额外定义 NaN 次序);重复元素保留多次。`heap_push` 计 1(调用点 span,超限 M4011);`heap_pop`/`heap_peek`/`heapify` 及四个 `bit_*` 均计 0。位操作仅允许 `Vec[u8]`(其他元素类型 M3008),索引必须是 i64(M3002,arity 错 M3005),越界消息形如 `bit_test 索引越界:长度 N(位数 N*8),访问 I`(M4003,与 Vec 索引越界同族);`bit_count` 空 Vec 为 0,但空 Vec 上的任何 `bit_test`/`bit_set`/`bit_clear` 均 M4003。Set-on-Map:`Map[K,bool]` 直接用既有 `has/set/delete/len/is_empty/clear` 等作集合(`has(k)` 判键存在,约定只存 `true`);仅承诺 `str`/`bool`/`f64` 键,整数键受 R2 预存缺陷影响不在本轮承诺(详见 §18)。`Map.add`/`Map.remove` 本轮未实现;无 O(1) 双端队列/`push_front`/`pop_front`(Vec 前端 `insert(0)`/`remove(0)` 为 O(n))。
 
 ---
 
@@ -855,7 +870,64 @@ $ node bin/ming.js test mylib.ming
 | `panic` | `(str) -> !` | 中止(退出码 101) |
 | `Some None Ok Err` | — | Option/Result 变体 |
 
-> Vec 的方法族(含 ADR-036 T5 的急切适配器 `take/skip/enumerate/zip`)不是 std 函数:不进 `STD_MODULES`/`STD_META`/`ming api`,也没有 `std.iter` 模块;语义与边界见 §10。
+> Vec 的方法族(含 ADR-036 T5 的急切适配器 `take/skip/enumerate/zip` 与 ADR-036 T2 Option C 的 `heap_*`/`bit_*`)不是 std 函数:不进 `STD_MODULES`/`STD_META`/`ming api`,也没有 `std.iter`/`std.collections` 模块;语义与边界见 §10 与下方「collections 的 Option C 用法」。
+
+### collections 的 Option C 用法(ADR-036 T2 Option C,v1.26.x)
+
+> **不是 `std.collections` 模块**:Option C 是既有 `Vec[T]`/`Map[K,V]` 的方法面扩展;没有新类型名、关键字、模块命名空间、诊断码或效果;`STD_MODULES`/`STD_META`/`STD_SIG_OVERRIDES` 与 `ming api` 计数保持 **24 模块/142 函数/19 override**(这些方法不进 stdmeta)。`Map.add(k)`/`Map.remove(k)` 便利方法**本轮未实现**(不发明语义;用既有 `Map.set`/`Map.delete`/`Map.has`)。
+
+**1) `BinaryHeap` → `Vec[T]` 最大堆方法族**
+
+```ming
+let mut h: Vec[i64] = [3, 1, 4, 1, 5];
+h.heapify();                 // 原地建最大堆 O(n)
+h.heap_push(9);              // O(log n);新元素按 1 计费
+let top = h.heap_peek();     // Option[i64] = Some(9);只读,非 mut
+let x = h.heap_pop();        // Option[i64] = Some(9);O(log n);计费 0
+```
+
+- **最大堆**:堆顶 = 最大值(不是最小堆)。`heap_push(x: T) -> ()`(上滤 O(log n))、`heap_pop() -> Option[T]`(下滤 O(log n);空堆 `None`)、`heap_peek() -> Option[T]`(O(1);空堆 `None`;访问器返回副本,与 `Vec.first/last/get` 同口径)、`heapify() -> ()`(自底向上 O(n);空 Vec 无事;对已是堆的 Vec 再次调用幂等)。
+- **mut**:`heap_push`/`heap_pop`/`heapify` 修改接收者,加入 `MUT_METHODS`,要求可变位置(`let mut h` 或 `mut` 形参;非 mut → 既有 **M3004**);`heap_peek` 不在 `MUT_METHODS`,只读接收者可用。原地语义/值语义与 `Vec.push/pop` 一致:mut 接收者原地改变;赋值副本/传参副本按值语义隔离(`mut` 形参只改形参副本,不写穿调用方)。`heap_pop` 返回已脱离堆的元素(同 `Vec.pop` 先例)`heap_peek` 按访问器口径返回副本。
+- **元素类型限制**:`T` 只允许整数/浮点/str(与 `.sort()` 同口径;`resolveT` 后 `k` 为 `int`/`float`/`str`);其他元素类型(Vec[bool]、结构体、Vec[Vec[...]]、Result 等)报既有 **M3008**(消息含具体方法名与「只支持元素为整数/浮点/str 的 Vec」),不新增错误码。实参类型不符 M3002、arity 错 M3005。
+- **比较口径与 NaN**:数值按 `<`/`>`;str 按 UTF-16 码元字典序(JS `<`,不是 locale);相等元素并列(重复值保留多次)。f64 的 NaN 与 `Vec.sort` 的 `a<b ? -1 : a>b ? 1 : 0` 比较器同口径——NaN 与任何值比较均返回 0,不额外定义 NaN 的堆序/可观察次序。
+- **计费**:仅 `heap_push` 新元素按 1 计(`chargeAllocBytes(1, 调用点 span)`,同 `Vec.push`;超限 M4011 位置 = 调用点);`heap_pop`/`heap_peek`/`heapify` 均 0。
+- **引擎**:tree/VM 共用 `callMethod`→`vecMethodImpl`(同一实现,输出逐字一致);wasm 无新导入——可资格数值 helper 内调用在 emit 期以 `非直接调用` 回落(`--strict-wasm` exit 2 点名 helper),shape 级不资格 helper 为 `wasm_status:"none"` exit 0,`main` 带 io 直调亦 none exit 0;`ming cc --emit-c` 以既有 C1 fail-closed 拒绝(exit 1 `C1 不支持`,不产 C 产物);AOT 产物由 VM `callMethod` 执行(不改 artifact wire/版本)。
+
+**2) `BitSet` → `Vec[u8]` 位操作方法族(小端位序)**
+
+```ming
+let mut bits: Vec[u8] = [0u8, 0u8];
+bits.bit_set(0); bits.bit_set(7); bits.bit_set(8); // 字节 = [129, 1] (0x81, 0x01)
+let b = bits.bit_test(8);                           // true
+let n = bits.bit_count();                           // 3(全部字节 popcount 之和)
+bits.bit_clear(7);                                  // 字节 = [1, 1]
+```
+
+- **位序(小端)**:bit `i` 映射到字节 `i / 8` 的掩码 `1 << (i % 8)`;bit 0 是该字节的 LSB;最后一个合法位是 `len*8 - 1`。`bit_set(i: i64) -> ()`、`bit_clear(i: i64) -> ()`、`bit_test(i: i64) -> bool` 均 O(1);`bit_count() -> i64` 为全部字节 popcount 之和 O(n),空 Vec → 0。
+- **元素类型限制**:只允许 `Vec[u8]`;其他元素类型(Vec[i64]/Vec[str]/Vec[bool]/Vec[Vec[...]] 等)报既有 **M3008**(消息含具体方法名与「只支持 Vec[u8](元素必须为 u8)」)。索引必须是 i64(否则 M3002)、arity 错 M3005。
+- **越界**:`i < 0` 或 `i ≥ len*8` → 既有 **M4003** panic(exit 101),位置 = 调用点 span;消息与 Vec 索引越界同族:`<方法名> 索引越界:长度 <len>(位数 <len*8>),访问 <i>`。空 Vec 上任何 `bit_test`/`bit_set`/`bit_clear` 均 M4003;`bit_count` 空 Vec 返回 0。运行时用 BigInt 比较索引与 `len*8`(i64 极大值 9223372036854775807 不丢精度、不溢出);VM/tree/`--no-wasm` panic 消息与位置逐字一致。
+- **mut 与标签**:`bit_set`/`bit_clear` 修改接收者(在 `MUT_METHODS`;非 mut → M3004);`bit_test`/`bit_count` 非 mut。置位/清除后元素仍为 u8 标签(`V.int(v, 8, false)`,值保持 0..255,`v | mask` / `v & ~mask`),不会拓宽为 i64 标签。
+- **计费**:四个方法均 0(原地修改/查询,不新增容器元素)。
+
+**3) `Set` → `Map[K,bool]`(文档化用法,无新类型)**
+
+```ming
+let mut seen: Map[str, bool] = [:];
+seen.set("a", true);
+if seen.has("a") { ... }         // 成员检测(按键存在判定)
+let removed = seen.delete("a");  // bool;delete 即移出集合
+let n = seen.len();              // 集合大小;is_empty()/clear() 同既有 Map
+```
+
+- 用既有 Map 方法:`set(k, true)` 插入(重复 set 不增条目/计费 1 次)、`has(k)` 成员检测、`delete(k)` 删除(返回 bool)、`len()`/`is_empty()`/`clear()`;迭代沿用 Map 插入序。约定集合成员存 `true`:`has(k)` 只看键是否存在,`set(k, false)` 仍保留该键,不要用 false 表示"不在集合中"——移除用 `delete(k)`。
+- **键限制(ADR D3/T2C-3)**:只承诺 **`str`/`bool`/`f64`** 键的 `Map[K,bool]` 集合用法(含 `has`/`set`/`delete`/`len`/`is_empty` 与 keys/values/items/for-in 显示)。整数键(i64/i32/u8)受预存 **R2** 缺陷影响(`Map[i64,*]` 的 keys/items 迭代与显示口径问题),**本轮不承诺 `Map[i64,bool]` 作整数集合**;如需整数集合,先独立裁决/修复 R2(不在 T2 Option C 范围)。
+- **未做**:`Map.add`/`Map.remove` 可选项未实现(上表未列);不新增 `Set` 类型名/结构。
+
+**4) Deque 与范围限制**
+
+- **无 O(1) 双端队列**:不提供 `Deque[T]` 类型,也不新增 `push_front`/`pop_front`。Vec 尾部 `push/pop` 保持 O(1) 摊还;若用既有 `insert(0, x)`/`remove(0)` 在 Vec 前端增删则为 **O(n)**(数组搬移),只登记该限制、不包装成双端队列承诺。真 O(1) deque 需新容器表示(Option B 或另立 ADR,不做)。
+- **工具面现状**:`ming explain` 对 Vec 方法调用点仍为 `kind:"unresolved"`(note 说明方法/成员不在静态元数据范围,不假冒 std);LSP 对本地 `Vec`/`Map` 值仍不提供内置方法补全(`typeOfLocal` 仅 struct);方法不进 `STD_META`,无新模块。
+- **诊断/效果面**:零新增诊断码/效果/关键字/类型;复用 M3008(元素类型限制)、M3004(mut 接收者)、M3002/M3005(实参类型/arity)、M3015(未知方法 nearest)、M4003(位越界)、M4011(计费超限)。
 
 ### std.math
 
@@ -1728,6 +1800,8 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 - **B3 T4 `std.flag`(2026-12-17 追加;ADR-036 Wave 2 B3 T4)**:新增 **1 个纯函数模块 1 函数**(零效果、零新 M 码、零新污点载体;不改 compiler/artifact;wasm 无新导入、C 无新发射)。`flag.parse(args: Vec[Untrusted[str]], bools: Vec[str], values: Vec[str]) -> Result[(Map[str, Untrusted[str]], Vec[Untrusted[str]]), str]`:仅长选项 `--name`(bool)与 `--name=value` / `--name value`(value);不支持短选项;`--` 后全为位置参数;单独 `-` 是位置参数;未声明 `-` 开头 token → `Err`;value 选项取下一 token(即使以 `-` 开头,如 `--n -5`),缺失 → `Err`;bool 带 `=...` → `Err`;重复同名最后一次胜出、Map 插入序保持首次出现位置;`Err` 只含 0 基位置与固定原因、不回显 token(恒净 `str`);spec 非法(空名/重复名/同时出现在 bools 与 values/名字含 `=` 或空白)→ `M4001` panic(spec 是净值可进消息);返回键来自干净 spec、值/位置参数保持 `Untrusted[str]`(bool 出现时值为 `"true"`;value 为 argv 原串;可继续 `parse_i64`/`sanitize_cli_path`/出向透传;净槽 M3049);**全部输出统一运行时 `taintStr` 打标**(bool 合成值/value/positional 均 `__taint===true`;真实 main argv 运行时无 `__taint` 的既有口径已在 §18 登记);计费 = Map 条目 + positional 元素各 1(值字符串复用 argv 不重复计费,不因 `taintStr` 额外计费),`Err` 路径 0;`panics:` `M4001(非法 spec), M4011(内存配额)`。`STD_META` 新增 1 条、`STD_MODULE_DESC` 1 条(无 override);`v140.12`/`v135.26` 计数已同步。**测试**:tests §142(新增分节,登记 `PAR_GROUPS` 组 3;18 条):19 组语法矩阵(tree/VM/--no-wasm)/Err 不回显/7 例 spec M4001/污点 M3049 正反例(sanitize/parse_i64/fs 写入)/`--mem-report` 计费与长值不重复计费/`--max-alloc` M4011 调用点 span/`--strict-wasm` 两形态/cc C1/AOT(带 argv)/api/explain/实参不可变/进程内运行时污值+Map 插入序/bool+value+positional 运行时污标记行为回归/既有 M3005 M3002;套件 2463 项全绿。
 
 - **B3 T5 急切 iterator 适配器 `Vec.take/skip/enumerate/zip`(2026-12-17 追加;ADR-036 Wave 2 B3 T5)**:Vec 方法面新增 4 个非 mut 方法(零新类型/零新诊断码/零新 std 模块;`STD_MODULES`/`STD_META`/`STD_SIG_OVERRIDES` 与计数 **24/142/19** 不变,`src/stdmeta.js` 零改动):`take(n: i64) -> Vec[T]`(前 `min(max(n,0),len)` 个;`n ≤ 0` 空、`n ≥ len` 全量,不 panic、不越界索引)、`skip(n: i64) -> Vec[T]`(跳过前 `min(max(n,0),len)` 个;`n ≤ 0` 全量、`n ≥ len` 空)、`enumerate() -> Vec[(i64, T)]`(0 基索引、保序)、`zip(other: Vec[U]) -> Vec[(T, U)]`(长度 `min(len, other.len)`、保序,`U` 由实参推断)。四个方法**急切**返回新 Vec(非惰性;无 `std.iter`/`Iterator[T]`/闭包),不修改接收者/实参,返回前逐元素深拷贝(结果不共享元素引用,不依赖绑定隔离)。checker:`METHOD_NAMES.vec` + `vecMethod` 4 分支(M3002/M3005 既有码;未知方法 M3015 仍给 nearest 建议;`zip` 实参先独立推断再绑定 `U`,内联 `v.zip(["a","b"])` 可推断,空字面量仍需标注 M3003)。interp:`vecMethodImpl` 4 分支,按输出元素数计费(调用点 span,`--max-alloc` 超限 M4011;空结果 0;`__elemTy` 随 take/skip 保留)。引擎:tree/VM 共用 `callMethod`/`vecMethodImpl`;wasm 无新导入(eligible helper 内调用 → `--strict-wasm` 非直接调用回落 exit 2;shape 不资格 → none exit 0);`ming cc --emit-c` exit 1 `C1 不支持`(既有口径,不改 cbackend);AOT 由 VM `callMethod` 执行、输出与 tree 逐字一致。工具面:`ming explain` 对 Vec 方法仍 `unresolved`(不假冒 std);LSP 本地 Vec 值的方法补全仍为空,不新增内置方法补全。**测试**:tests §143(新增分节,登记 `PAR_GROUPS` 组 3;22 条):take/skip 边界矩阵(0/负/1/中间/len/len+1/i64 极大值/空 Vec/u8 窄元素)、enumerate 索引与元组解构、zip 等长/左长/右长/空、类型推断(Vec[i64]/Vec[str]/Vec[Vec[i64]]/Vec[Map[str,i64]]/内联字面量/显式标注)、struct/tuple/Result 元素、既有 map/filter/fold/join/slice/clone/contains/index_of/min/max/sort 回归、接收者/实参不变、嵌套元素值语义隔离、check 诊断(M3002×5 + M3005×6,无其它 error 码)、M3015 nearest、`--mem-report`(17/6 与空结果 0,三腿一致)、`--max-alloc` 四方法 M4011 调用点 span(VM/tree)、strict-wasm 三形态、cc C1、AOT build+run、`ming api` 24/142/19 且无 `std.iter`、explain unresolved 与 LSP 本地 Vec 方法补全为空;套件 2485 项全绿。
+
+- **B3 T2 Option C collections(最大堆/位操作/Set-on-Map;2026-12-18 追加;ADR-036 Wave 2 B3 T2 默认推荐路径)**:既有 `Vec[T]`/`Map[K,V]` 方法面扩展,零新类型/关键字/诊断码/效果/std 模块;`src/stdmeta.js` 零改动,`STD_MODULES`/`STD_META`/`STD_SIG_OVERRIDES` 与计数 **24/142/19** 不变(`src/checker.js` + `src/interp.js` 实现)。**BinaryHeap → `Vec[T]` 最大堆**:`heap_push(x: T) -> ()`(上滤 O(log n))、`heap_pop() -> Option[T]`(下滤 O(log n),空堆 None,取出元素同 `Vec.pop` 口径)、`heap_peek() -> Option[T]`(O(1),空堆 None,访问器返回副本)、`heapify() -> ()`(自底向上 O(n),空 Vec 无事、已是堆幂等);堆顶 = 最大值;`T` 限整数/浮点/str(与 `.sort()` 同口径:数值 `</>`、str UTF-16 码元字典序、NaN 比较返回 0 同 sort 口径不额外定义;其他元素类型 M3008 消息含方法名);`heap_push/heap_pop/heapify` ∈ `MUT_METHODS`(非 mut 接收者既有 M3004),`heap_peek` 非 mut;重复值保留;原地 mut 语义与值语义(副本/传参隔离)沿用 Vec;计费 §6.5 仅 `heap_push` 新元素按 1 计(`chargeAllocBytes(1, 调用点 span)`,超限 M4011),pop/peek/heapify 0。**BitSet → `Vec[u8]` 位操作**:`bit_set(i: i64) -> ()`/`bit_clear(i: i64) -> ()`(mut,∈ `MUT_METHODS`)、`bit_test(i: i64) -> bool`/`bit_count() -> i64`(非 mut);**小端位序**(bit i → 字节 `i/8` 的 `1<<(i%8)`,bit 0 = LSB);仅允许 `Vec[u8]`(其他元素类型 M3008);索引须 i64(M3002)/arity M3005;越界 `i<0 || i>=len*8` → 既有 **M4003** panic(exit 101,调用点 span,消息 `方法名 索引越界:长度 N(位数 N*8),访问 I`;空 Vec 的 test/set/clear 均 M4003,`bit_count` 空 → 0;索引以 BigInt 比较,i64 max 不溢出);set/clear 保持 u8 标签(0..255);四者计费 0。**Set-on-Map**:文档化 `Map[K,bool]` 用既有 `set(k,true)`/`has`/`delete`/`len`/`is_empty`/`clear` 作集合(`has` 判键存在,约定只存 true);只承诺 **str/bool/f64** 键(整数键受 R2 预存缺陷影响不承诺,不断言 `Map[i64,bool]`);`Map.add`/`Map.remove` 可选项未做;无 O(1) Deque/`push_front`/`pop_front`(Vec 前端 `insert(0)`/`remove(0)` 为 O(n) 仅登记);非 `std.collections` 模块。checker:`MUT_METHODS` + `METHOD_NAMES.vec` 加 8 名字 + `vecMethod` 分派(元素限制/arity/实参类型);interp:`vecMethodImpl` 实现 + 模块级 `heapCmp/heapSiftUp/heapSiftDown` helper;tree/VM 共用 `callMethod`,wasm 无新导入(可资格数值 helper 内调用 → `--strict-wasm` `非直接调用` 回落 exit 2 点名 helper;shape 级不资格 helper → `wasm_status:"none"` exit 0;main 带 io → none exit 0),`ming cc --emit-c` 八方法均 exit 1 `C1 不支持` 不产 C,AOT 由 VM `callMethod` 执行(不改 wire/版本,输出与 tree 逐字一致)。工具面:`ming explain` 对 `heap_push`/`bit_set` 仍 `unresolved`;LSP 本地 Vec 方法补全仍为空(不新增内置方法补全)。文档:GUIDE §10 方法表/§18「collections 的 Option C 用法」;quickref Vec 方法行内补名字(行数保持 398);ADR-036 §7 T2 实施状态。**测试**:tests §144(新增分节,登记 `PAR_GROUPS` 组 3;25 条):堆基础/空堆/负数/重复、固定种子 LCG 40 值与 JS 参考堆逐次对拍(两段非增)、float/str/int 与 heapify 幂等/空 heapify/u8、mut 原地与副本/传参值语义、类型限制(7×M3008)、非 mut 拒绝(5×M3004)+只读合法、MUT_METHODS/METHOD_NAMES 登记与 arity/实参诊断(8×M3005+3×M3002)、未知方法 M3015 nearest、位操作 LSB 位序/跨字节/边界 len*8-1/空 bit_count/只读、越界 7 例 M4003(exit 101/stderr 三引擎逐字/--json line col)、位元素限制(7×M3008)、进程内 u8 标签与堆 Option 表示、位 mut/值语义、`--mem-report`(仅 Vec 字面量 3+2 与 heap_push 1;total=6/events=3/三引擎一致)、0 计费 --max-alloc 通过、heap_push 超限 M4011 3:16(VM/tree)、strict-wasm 形态 a/b/main(4 个探针 + 2 个 shape 不资格 helper + main io)、cc 八方法 C1、AOT build+run、Set-on-Map 三键型三引擎、`ming api` 24/142/19 无 collections、explain unresolved 与 LSP 补全空、既有 Vec/Map 方法回归;套件 2510 项全绿。
 
 ### v1.26.0(2026-12-11):tree 真挂起 —— 求值器生成器化(**能力版,用户可见变化**)
 
