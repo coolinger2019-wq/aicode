@@ -30,7 +30,7 @@ src/                 lexer → parser → checker → compiler → interp/vm/was
                      diag（诊断码与格式化）· artifact（AOT 字节码产物）· fmt · lsp · repl · manifest
                      proofsmt（S-1 SMT-LIB 导出）· bridge（S-4 契约桥：extract/loadStubs/M3052）
 tests/run.mjs        回归套件（2485 项，含各版本分节 §1..§143；每次运行全量，无分节过滤）
-tests/fuzz.mjs       多后端差分模糊器（树 / VM+wasm / VM-only / C 腿）
+tests/fuzz.mjs       多后端差分模糊器（树 / VM+wasm / VM-only / C 腿；wide 族含 std 窄型形态 tbase64/tutf8/tcompress/tflag）
 tests/proof_fuzz.mjs 静态证明模糊器（边界证明 1/2 + summaries + v0.57 loops 模式；反例独立求值器）
 tests/bench.mjs      性能基准（tree vs vm(wasm) vs cc；v0.57 基线对比 --write-baseline）
 tests/coverage.mjs   覆盖率观测（NODE_V8_COVERAGE；信息性不设门槛；基线见 docs/coverage-baseline.md）

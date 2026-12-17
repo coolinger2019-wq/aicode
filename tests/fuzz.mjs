@@ -46,6 +46,12 @@
 //               恒为小字面量,注入点只在条件/分支/guard/while 条件位。
 //               注意:`--side-prob 0` 关闭注入但 rng 流照常前进——同 seed 的程序集与注入版
 //               不同,不能作同语料 A/B(因果结论由最小复现与 skip/guard 探针独立支撑)。
+//   ADR-036 §5.10(2026-12-17):std 窄型形态扩展(仅 wide 族)——窄型槽新增
+//               tbase64 / tutf8(含 std.unicode 顺带对拍)/ tcompress / tflag 四形态
+//               (等权轮转;窄型槽以 0.55 覆写,约等权 13.75%/形态,旧形态按 45% 保留)。
+//               只用固定小输入/确定性 rng 输入与固定 Err/hex/长度打印(不打印 gzip 压缩串,
+//               跨 zlib 版本不承诺);抽样与参数走独立确定性流,主 rng 流与扩展前完全一致
+//               ——同 seed 的 wasm/cc 族程序与族选择不变。
 // 用法:node tests/fuzz.mjs [--seed N] [--count N] [--side-prob P] [--stats](默认种子固定,保证可复现)
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -82,6 +88,18 @@ function mulberry32(a) {
 const rng = mulberry32(SEED);
 const pick = (arr) => arr[Math.floor(rng() * arr.length)];
 const int = (lo, hi) => lo + Math.floor(rng() * (hi - lo + 1));
+
+// ---- ADR-036 §5.10:wide 族 std 窄型形态(独立确定性流)----
+// genNarrowStmt 总是先用主 rng 按既有 25 槽池跑完整个旧分支(消耗与扩展前逐字相同),
+// 再以 STD_PROB 用 stdRng 生成的 std 形态覆写该槽,四形态等权轮转(覆盖优先,首 4 次
+// 覆写恰好各命中一次)。主 rng 流不漂移 → wasm/cc 族与族选择对同 seed 保持不变。
+const STD_KINDS = ['tbase64', 'tutf8', 'tcompress', 'tflag'];
+const STD_PROB = 0.55;
+let stdCycle = 0;
+const stdRng = mulberry32((SEED ^ 0x5bd1e995) >>> 0);
+const stdPick = (arr) => arr[Math.floor(stdRng() * arr.length)];
+const stdInt = (lo, hi) => lo + Math.floor(stdRng() * (hi - lo + 1));
+const stdStats = { slots: 0, tbase64: 0, tutf8: 0, tcompress: 0, tflag: 0 };
 
 // ---- C 编译器探测(与 bin/ming.js 同序:MING_CC → PATH → 已知便携位置)----
 function detectCC() {
@@ -398,11 +416,15 @@ function genStmt(s, vars, strVar, mode, lines, ctx) {
 //   4. 与 i64 主变量 x0 的混合只经 `as i64`(窄值进宽域唯一无损通道)。
 function genNarrowStmt(s, vars, lines, ctx) {
   void vars;
+  stdStats.slots++;
+  const startLen = lines.length;
   const pool = ['nlet', 'nlet', 'nvec', 'ntuple', 'nmap', 'nmap', 'ninfer', 'ninfer', 'ninfer'];
   // v1.00.0-rc.2(ADR-012 清单 12):污字节消费形态 ×6——第三载体元素读/位掩码/比较/
   // 污标量算术/unpack/to_hex(新污标量面是差分盲区,不扩展则验收缺齿;权重 ×6 对齐
   // v0.89 新面探测先例——窄型池满配 25 槽下 ~24%/narrow 槽,wide 族每种子 ~4-9 程序)
   pool.push('tbytes', 'tbytes', 'tbytes', 'tbytes', 'tbytes', 'tbytes');
+  // ADR-036 §5.10:tbase64/tutf8/tcompress/tflag 不直接 push 进本池——本函数末尾用独立
+  // stdRng 流以 STD_PROB 概率覆写本槽(四形态等权轮转),主 rng 消耗与扩展前逐字相同。
   if (ctx.nz) pool.push('nstruct', 'nstruct');
   if (ctx.hz) pool.push('nlambda', 'nlambda');
   // v0.89 新面探测权重 ×3:nlret/nenum 各自依赖前置声明(P=0.6),按净分布对齐
@@ -562,6 +584,154 @@ function genNarrowStmt(s, vars, lines, ctx) {
       lines.push(`    x0 = x0 + (iv${s}[2] + ${k}i32) as i64;`);
     }
   }
+  // ADR-036 §5.10:主 rng 已按既有池与分支消耗完(上方逻辑原样执行);再以 STD_PROB=0.55
+  // 覆写本槽并四形态等权轮转(每形态约 13.75%,旧形态按 45% 保留)——
+  // 新形态只读 stdRng/stdPick/stdInt,绝不触碰主 rng。
+  if (stdRng() < STD_PROB) {
+    lines.length = startLen;
+    genNarrowStd(s, lines, STD_KINDS[stdCycle++ % STD_KINDS.length]);
+  }
+}
+
+// ---- ADR-036 §5.10:T1/T3/T4 std 窄型形态(仅 wide 族;只用 stdRng 驱动)----
+// 约束:输入小且确定性;只打印确定性结果(解码 hex/长度/base64 往返/固定 Err 文本),
+// 不打印压缩字节;Map 只打印 len/has/get(不依赖迭代序);变量名带 s 序号防 M3016。
+function genNarrowStd(s, lines, kind) {
+  stdStats[kind]++;
+  const k = stdInt(1, 9);
+  if (kind === 'tbase64') {
+    // 0–4 字节 rng 输入 → encode 输出打印 → decode(encode(b)) 必须 Ok 且再 encode 回原串
+    // (规范唯一性对拍);反例 = 非法字符/非 4 倍数/非零尾随位/URL-safe/非法填充/空白。
+    const n = stdInt(0, 4);
+    const bytes = [];
+    for (let j = 0; j < n; j++) bytes.push(stdInt(0, 255));
+    lines.push(`    let b64in${s}: Vec[u8] = [${bytes.join(', ')}];`);
+    lines.push(`    let b64enc${s} = base64.encode(b64in${s});`);
+    lines.push(`    print(b64enc${s});`);
+    lines.push(`    match base64.decode(b64enc${s}) { Ok(b64dec${s}) => { if b64dec${s}.len() == ${n} { x0 = x0 + ${k}; } print(base64.encode(b64dec${s})); }, Err(b64err${s}) => { print(b64err${s}); } }`);
+    const bad = stdPick(['!!!!', 'QUJDQ', 'AB==', '-_8=', 'A===', 'QU JD']);
+    lines.push(`    match base64.decode("${bad}") { Ok(_) => { x0 = x0 - ${k}; }, Err(b64be${s}) => { print(b64be${s}); } }`);
+    if (stdRng() < 0.35) {
+      // 污载体:Untrusted[str] → decode 得 Untrusted[Vec[u8]] → encode 回 Untrusted[str] → print 透传
+      const tin = stdPick(['QUJD', 'QUI=', 'AA==', 'AQ==', '!!!!']);
+      lines.push(`    let b64tin${s} = std.unstr.mark("${tin}");`);
+      lines.push(`    match base64.decode(b64tin${s}) { Ok(b64v${s}) => { print(base64.encode(b64v${s})); }, Err(b64te${s}) => { print(b64te${s}); } }`);
+    }
+  } else if (kind === 'tutf8') {
+    // 合法(ASCII/中文/emoji/BOM 前缀/混合/空)与非法(过长/代理项/超范围/截断/游离续/FF)向量池。
+    const vectors = [
+      [65], [109, 105, 110, 103], [228, 184, 173], [226, 130, 172], [240, 159, 152, 128],
+      [239, 187, 191, 65], [65, 226, 130, 172], [],
+      [192, 128], [237, 160, 128], [244, 144, 128, 128], [226, 130], [128], [255],
+      [224, 128, 128], [240, 128, 128, 128], [65, 192, 128],
+    ];
+    const bytes = stdPick(vectors);
+    const n = bytes.length;
+    let firstCont = -1;
+    for (let j = 0; j < n; j++) if ((bytes[j] & 0xC0) === 0x80) { firstCont = j; break; }
+    const mid = firstCont >= 0 ? firstCont : stdInt(0, n);
+    lines.push(`    let u8v${s}: Vec[u8] = [${bytes.join(', ')}];`);
+    lines.push(`    print(str(utf8.is_valid(u8v${s})));`);
+    // char_boundary:0 / len / 续字节(或中段) / -1 / len+1
+    lines.push(`    print(str(utf8.char_boundary(u8v${s}, 0)));`);
+    lines.push(`    print(str(utf8.char_boundary(u8v${s}, ${n})));`);
+    lines.push(`    print(str(utf8.char_boundary(u8v${s}, ${mid})));`);
+    lines.push(`    print(str(utf8.char_boundary(u8v${s}, -1)));`);
+    lines.push(`    print(str(utf8.char_boundary(u8v${s}, ${n + 1})));`);
+    lines.push(`    match utf8.decode(u8v${s}) {`);
+    lines.push(`        Ok(u8s${s}) => {`);
+    lines.push(`            print(u8s${s});`);
+    lines.push(`            print(str(u8s${s}.char_len()));`);
+    lines.push(`            match utf8.char_count(u8v${s}) { Ok(u8n${s}) => { print(str(u8n${s})); }, Err(u8ce${s}) => { print(u8ce${s}); } }`);
+    lines.push(`            match utf8.encode(u8s${s}) { Ok(u8b${s}) => { print(u8b${s}.to_hex()); if u8b${s}.len() == ${n} { x0 = x0 + ${k}; } }, Err(u8ee${s}) => { print(u8ee${s}); } }`);
+    // 顺带 std.unicode 对拍:char_len 与 str.char_len 同口径;codepoints 长度 + 非空首码点
+    lines.push(`            print(str(unicode.char_len(u8s${s})));`);
+    lines.push(`            let u8cp${s} = unicode.codepoints(u8s${s});`);
+    lines.push(`            print(str(u8cp${s}.len()));`);
+    lines.push(`            if u8cp${s}.len() > 0 { print(str(u8cp${s}[0])); }`);
+    lines.push(`        },`);
+    lines.push(`        Err(u8de${s}) => {`);
+    lines.push(`            print(u8de${s});`);
+    lines.push(`            match utf8.char_count(u8v${s}) { Ok(u8m${s}) => { print(str(u8m${s})); }, Err(u8cf${s}) => { print(u8cf${s}); } }`);
+    lines.push(`        }`);
+    lines.push(`    }`);
+    // 孤立代理项严格编码 Err(Err 文本固定只含 UTF-16 位置,不回显输入)
+    if (stdRng() < 0.6) {
+      const sur = stdPick(['\\u{D800}', 'A\\u{DC00}B', '\\u{1F600}\\u{D800}']);
+      lines.push(`    match utf8.encode("${sur}") { Ok(_) => { x0 = x0 - ${k}; }, Err(u8se${s}) => { print(u8se${s}); } }`);
+    }
+  } else if (kind === 'tcompress') {
+    // 固定小输入(空/单字节/abc/含零与 255/hello/重复字节);只打印解压结果 hex/长度与 Err 文本。
+    const inputs = [[], [97], [97, 98, 99], [0, 1, 2, 255], [104, 101, 108, 108, 111], [65, 65, 65, 65, 65, 65, 65, 65]];
+    const bytes = stdPick(inputs);
+    const maxOut = stdPick([16, 64, 100, 1000]);
+    const trail = stdPick([0, 88, 255]);
+    lines.push(`    let czIn${s}: Vec[u8] = [${bytes.join(', ')}];`);
+    lines.push(`    match compress.gzip(czIn${s}) {`);
+    lines.push(`        Ok(czG${s}) => {`);
+    lines.push(`            match compress.gunzip(czG${s}, ${maxOut}) { Ok(czD${s}) => { print(str(czD${s}.len())); print(czD${s}.to_hex()); if czD${s}.len() == ${bytes.length} { x0 = x0 + ${k}; } }, Err(czE${s}) => { print(czE${s}); } }`);
+    lines.push(`            let mut czBad${s} = czG${s};`);
+    lines.push(`            czBad${s}.push(${trail}u8);`);
+    lines.push(`            match compress.gunzip(czBad${s}, 100) { Ok(czBD${s}) => { print(czBD${s}.to_hex()); }, Err(czBE${s}) => { print(czBE${s}); } }`);
+    lines.push(`            match compress.gunzip(czG${s}, 0) { Ok(czZD${s}) => { print(czZD${s}.to_hex()); }, Err(czZE${s}) => { print(czZE${s}); } }`);
+    lines.push(`            match compress.gunzip(czG${s}, 1) { Ok(czOD${s}) => { print(czOD${s}.to_hex()); }, Err(czOE${s}) => { print(czOE${s}); } }`);
+    lines.push(`        },`);
+    lines.push(`        Err(czGE${s}) => { print(czGE${s}); }`);
+    lines.push(`    }`);
+  } else {
+    // tflag:args = Vec[Untrusted[str]] 字面量(mark 包装);bools/values 小 spec 池。
+    const specs = [
+      { b: ['verbose', 'dry-run'], v: ['output', 'count'] },
+      { b: ['verbose'], v: ['output', 'count'] },
+      { b: ['verbose', 'dry-run'], v: ['output'] },
+    ];
+    const rows = [
+      ['--verbose', '--output=out.txt', 'foo'],
+      ['--dry-run', '--count', '5'],
+      ['--verbose', '--dry-run', '--count=2', '--output', 'x.txt'],
+      ['--', '--verbose', 'foo'],
+      ['foo', '-'],
+      ['--nope'],
+      ['--output'],
+      ['--verbose=1'],
+      ['--count', '1', '--count', '2'],
+      ['--output', '-', '--verbose'],
+      [],
+    ];
+    const rawArgs = stdPick(rows);
+    const spec = stdPick(specs);
+    const bLit = '[' + spec.b.map((x) => `"${x}"`).join(', ') + ']';
+    const vLit = '[' + spec.v.map((x) => `"${x}"`).join(', ') + ']';
+    const aLit = '[' + rawArgs.map((x) => `std.unstr.mark("${x}")`).join(', ') + ']';
+    lines.push(`    let fgAv${s}: Vec[Untrusted[str]] = ${aLit};`);
+    lines.push(`    let fgB${s}: Vec[str] = ${bLit};`);
+    lines.push(`    let fgV${s}: Vec[str] = ${vLit};`);
+    lines.push(`    match flag.parse(fgAv${s}, fgB${s}, fgV${s}) {`);
+    lines.push(`        Ok(fgT${s}) => {`);
+    lines.push(`            let (fgF${s}, fgP${s}) = fgT${s};`);
+    lines.push(`            print(str(fgF${s}.len()));`);
+    lines.push(`            print(str(fgF${s}.has("verbose")));`);
+    lines.push(`            print(str(fgF${s}.has("dry-run")));`);
+    lines.push(`            print(str(fgF${s}.has("output")));`);
+    lines.push(`            print(str(fgF${s}.has("count")));`);
+    lines.push(`            match fgF${s}.get("output") { Some(fgO${s}) => { print(fgO${s}); }, None => { print("none"); } }`);
+    lines.push(`            match fgF${s}.get("count") { Some(fgC${s}) => { print(fgC${s}); }, None => { print("none"); } }`);
+    lines.push(`            print(str(fgP${s}.len()));`);
+    lines.push(`            for fgPos${s} in fgP${s} { print(fgPos${s}); }`);
+    lines.push(`        },`);
+    lines.push(`        Err(fgE${s}) => { print(fgE${s}); }`);
+    lines.push(`    }`);
+    // 8% 非法 spec → 运行时 M4001 panic(exit 101;check 通过;三腿 norm 比 exit+stdout+首 M 码)。
+    if (stdRng() < 0.08) {
+      const badSpec = stdPick([
+        { b: '[""]', v: '[]' },
+        { b: '["verbose", "verbose"]', v: '["output"]' },
+        { b: '["verbose"]', v: '["verbose"]' },
+        { b: '["a=b"]', v: '[]' },
+      ]);
+      lines.push(`    match flag.parse([std.unstr.mark("--verbose")], ${badSpec.b}, ${badSpec.v}) { Ok(fgBT${s}) => { print("spec-ok"); }, Err(fgBE${s}) => { print(fgBE${s}); } }`);
+    }
+  }
 }
 
 function genProgram(mode) {
@@ -595,7 +765,12 @@ function genProgram(mode) {
       pre.push('fn HR(f: () -> u8) -> i64 { return (f() + 10u8) as i64; }');
     }
   }
-  const lines = [...pre, 'fn main() with io {'];
+  // ADR-036 §5.10:std 窄型形态仅在 wide 族生成 → use 行也只加在 wide 族(cc/wasm 不变,
+  // wasm 走独立 genWasmProgram 根本不到这里)。use 行不消耗 rng,不改变既有形态语义。
+  const uses = mode === 'wide'
+    ? ['use std.base64;', 'use std.utf8;', 'use std.unicode;', 'use std.compress;', 'use std.flag;']
+    : [];
+  const lines = [...uses, ...pre, 'fn main() with io {'];
   for (let i = 0; i < nVars; i++) {
     const v = `x${i}`;
     vars.push(v);
@@ -819,6 +994,7 @@ fs.rmSync(TMP, { recursive: true, force: true });
 if (argv.includes('--stats')) {
   const detail = Object.entries(sideStats.by).sort(([a], [b]) => a.localeCompare(b)).map(([k, n]) => `${k}=${n}`).join(' ');
   console.log(`强制短路形态明细:${detail || '(无)'}`);
+  console.log(`std 窄型形态明细(仅 wide 族):槽位 ${stdStats.slots} 个,新形态覆写 ${stdStats.tbase64 + stdStats.tutf8 + stdStats.tcompress + stdStats.tflag} 个 [tbase64=${stdStats.tbase64} tutf8=${stdStats.tutf8} tcompress=${stdStats.tcompress} tflag=${stdStats.tflag}]`);
 }
 if (COUNT >= 10 && SIDE_PROB > 0 && sideStats.total === 0) {
   console.error('警告:强制短路形态命中 0 处(生成器回归?用 --dump 检查)');
