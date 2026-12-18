@@ -13,7 +13,16 @@ import { createHash } from 'node:crypto';
 // 前落盘,不污染 check 的 stdout/JSON(perf 只对 check 50k 子进程设置该 env)。
 if (process.env.MING_PERF_RSS === '1') {
   process.on('exit', () => {
-    try { fs.writeSync(2, `MING_PERF_RSS_KB=${process.resourceUsage().maxRSS}\n`); } catch { /* 尽力而为 */ }
+    try {
+      // v1.26.x CI 归因:maxRSS 单位跨平台/Node 版本不一致——macOS(实测 node 18)getrusage 的
+      // ru_maxrss 是字节,Linux/Windows(及 node 20+ macOS)是 KB;本 env 合同 = 恒 KB(perf.js
+      // 除以 1024 得 MB)。用 memoryUsage().rss(恒字节)自校准:峰值 ≥ 当前 rss → 若 maxRSS
+      // 是字节则量级 ≥ rssBytes;若是 KB 则比 rssBytes 小约 1024 倍(阈值 /4 两侧余量充足)。
+      const raw = process.resourceUsage().maxRSS;
+      const rssBytes = process.memoryUsage().rss;
+      const kb = raw >= rssBytes / 4 ? Math.round(raw / 1024) : raw;
+      fs.writeSync(2, `MING_PERF_RSS_KB=${kb}\n`);
+    } catch { /* 尽力而为 */ }
   });
 }
 // ADR-034:分配可观测纯模块(仅 --mem-report / MING_ALLOC_TRACE=1 路径使用;零副作用)。
