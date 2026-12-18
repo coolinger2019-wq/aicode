@@ -17,6 +17,9 @@ __pycache__/
 # C 后端默认产物目录
 ming-cc-out/
 
+# Node SEA 单可执行产物(scripts/build-sea.mjs;本机生成,不入库)
+dist/sea/
+
 # 套件并行化子载体残件(编排器异常退出时残留)
 tests/.par-child-*
 

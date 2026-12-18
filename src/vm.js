@@ -6,7 +6,7 @@
 // 栈布局:操作数在 valueStack;每帧 {fn, ip, locals[], captures[]}。
 // 值语义:ST/SET/BIND/调用实参/集合构造全部 deepCopy;mut self 的 self 不拷贝。
 
-import { Interp, BUILTIN_IMPLS, V, deepCopy, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, M4024_MSG, M4020_MSG, hostArgToJs, hostRejectMessage, driveTreeGen, genOfValue } from './interp.js';
+import { Interp, BUILTIN_IMPLS, V, deepCopy, DEEP_COPY_STATS, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, M4024_MSG, M4020_MSG, hostArgToJs, hostRejectMessage, driveTreeGen, genOfValue } from './interp.js';
 import { compile, OP, BIN } from './compiler.js';
 import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './checker.js';
 import { MATH_IMPORTS } from './wasm.js';
@@ -66,10 +66,21 @@ const ITER_DONE = { done: true }; // 启动时读一次:每指令访问 process.
 //(冗余面:struct 值恒在 ctor 归一,见报告)。返回 null 形参/返回均不归一(旧产物)。
 function narrowSpecsOfFn(fn) {
   if (fn.narrowSpecs) return fn.narrowSpecs;
+  // 归一规格只由函数记录本身决定（编译期定型），按 fn 记录缓存一次；
+  // 此前每次 CALL/递归调用都会重建参数/返回规格数组并重走 declaredSpecOfTy。
+  const cached = NARROW_SPECS_CACHE.get(fn);
+  if (cached !== undefined) return cached;
   const sig = fn.entry?.sig;
-  if (!sig) return null;
-  return { params: (sig.params ?? []).map((p) => declaredSpecOfTy(p.type)), ret: declaredSpecOfTy(sig.ret) };
+  const built = sig
+    ? { params: (sig.params ?? []).map((p) => declaredSpecOfTy(p.type)), ret: declaredSpecOfTy(sig.ret) }
+    : null;
+  NARROW_SPECS_CACHE.set(fn, built);
+  return built;
 }
+const NARROW_SPECS_CACHE = new WeakMap();
+// 空 hostPendings 的只读哨兵：unwindBase 快照只在表非空时复制（unwindTo 始终再复制
+// 一层后才写回，绝不原地改快照）。普通同步调用热路径因此免去每 driver 一次 Map 分配。
+const EMPTY_HOST_PENDINGS = new Map();
 
 // v1.20.0(plan §16.1.3 / ADR-029 §5.3,R2):该编译函数是否是 async 帧(M4018 的计数面)。
 //   · 模块 fn:entry.decl 是 checker 原始声明(源码模式)→ decl.async;tryWasm 的 clone
@@ -101,6 +112,7 @@ export class VMInterp extends Interp {
     // tree 对照模式不进 execLoop,恒 0;初始化在 tree 早退之前,保证字段恒存在。
     this.statsConcat = 0;
     this.statsCallMethod = 0;
+    this.fnAuthCache = new WeakMap();
     if (this.tree) { this.compiled = null; return; }
     this.compiled = opts.precompiled ?? compile(checkResult);
     // 预解析常量池:避免每条 CONST 都做 __tag 解包
@@ -897,7 +909,14 @@ export class VMInterp extends Interp {
     const pspecs = fnSpecs?.params ?? [];
     const locals = new Array(fn.nLocals);
     for (let i = 0; i < fn.nParams; i++) {
-      let a = (noCopySelf && i === 0) ? args[i] : deepCopy(args[i]);
+      let a;
+      if (noCopySelf && i === 0) a = args[i];
+      else {
+        // 叶子值（不可变）深拷贝恒等；免逐参函数调用（MING_STATS 开启时仍走 deepCopy 计数）。
+        const av = args[i], at = av && av.t;
+        a = (!DEEP_COPY_STATS && (at === 'int' || at === 'float' || at === 'bool' || at === 'str' || at === 'unit' || at === 'range' || at === 'json' || at === 'handle' || at === 'fnref' || at === 'hostfuture'))
+          ? av : deepCopy(av);
+      }
       if (pspecs[i]) a = normBindValue(a, pspecs[i], span);
       locals[i] = a;
     }
@@ -922,18 +941,21 @@ export class VMInterp extends Interp {
     // §5 R5「数据配对」:把「推了哪些域 + 各域 prev 活指针」记在**帧对象**上,
     // leaveFrame 按记录还原——配对由数据保证,不再靠同一函数的局部变量。
     // 值 undefined = 该域透明继承调用方(不推);空集 [] = 全拒(fail-closed,照推)。
-    const authPushed = {};
+    let authPushed = null;
     if (auth.fs !== undefined) {
+      authPushed = {};
       authPushed.fs = { prev: this.fsAuth };
       this.fsAuthSaved.push(this.fsAuth);
       this.fsAuth = auth.fs;
     }
     if (auth.net !== undefined) {
+      if (!authPushed) authPushed = {};
       authPushed.net = { prev: this.netAuth };
       this.netAuthSaved.push(this.netAuth);
       this.netAuth = auth.net;
     }
     if (auth.exec !== undefined) {
+      if (!authPushed) authPushed = {};
       authPushed.exec = { prev: this.execAuth };
       this.execAuthSaved.push(this.execAuth);
       this.execAuth = auth.exec;
@@ -973,6 +995,8 @@ export class VMInterp extends Interp {
   // 分域口径的全部理由(本地函数副表优先 / artifact wire 字段 / fail-closed 守卫)
   // 见 enterFrame 内的授权栈注(ADR-028 §5 R5 后仅 enterFrame 调用本方法)。
   frameAuth(fn) {
+    const cached = this.fnAuthCache.get(fn);
+    if (cached !== undefined) return cached;
     const fsLocalKey = fn.local ? fn.modFile + '\u0000' + fn.name : null;
     const localEntry = (fn.local && this.localAuth && this.localAuth.has(fsLocalKey))
       ? this.localAuth.get(fsLocalKey) : undefined;
@@ -1018,7 +1042,9 @@ export class VMInterp extends Interp {
     } else {
       execAuth = execFrameAuth(fn.entry);
     }
-    return { fs: fsAuth, net: netAuth, exec: execAuth };
+    const auth = { fs: fsAuth, net: netAuth, exec: execAuth };
+    this.fnAuthCache.set(fn, auth);
+    return auth;
   }
 
   // ── 异常展开(ADR-028 §5 R3;X2 将 callCompiled 的快照与五步展开抽出)──────────
@@ -1049,7 +1075,7 @@ export class VMInterp extends Interp {
       // v1.23(plan §19.3 R1):**复制**一张表 —— 快照是 driver 入口状态,后续执行路径
       // 会 add/delete 原表;存引用等于快照跟着变(展开回滚不到入口)。
       // hostSuspendCount **不**回滚:它是累计量(H2 量纲),回滚等于放宽活锁护栏。
-      hostPendings: new Map(this.hostPendings),
+      hostPendings: this.hostPendings.size ? new Map(this.hostPendings) : EMPTY_HOST_PENDINGS,
       pauseReason: this.pauseReason,
       pendingPromise: this.pendingPromise,
     };
@@ -1272,19 +1298,20 @@ export class VMInterp extends Interp {
     const pool = bc.pool;
     const resolvedPool = this.resolvedPool;
     const spans = bc.spans;
+    const maxSteps = this.maxSteps;
+    const pauseAtStep = this.pauseAtStep;
     let code = frame.fn.code;
-
     for (;;) {
       // 挂起传播:本帧(或更深帧)已被暂停时,外层帧立刻退出,不再执行任何指令。
       // 放在循环顶 = 所有 opcode 统一覆盖,不需要在每处 CALL 后补检查。
       if (this.paused) return PROBE_PAUSE;
-      if (this.pauseArmed && this.steps >= this.pauseAtStep) {
+      if (this.pauseArmed && this.steps >= pauseAtStep) {
         this.pauseArmed = false;   // 单次触发;恢复后不再重复命中
         this.suspendHere(baseFrame); // R4/X7/X2 四件簿记(与宿主挂起共用同一份实现)
         return PROBE_PAUSE;
       }
-      if (++this.steps > this.maxSteps) {
-        throw new Panic('M4001', `执行步数超过上限 ${this.maxSteps}(可能是死循环;用 --max-steps 调整)`);
+      if (++this.steps > maxSteps) {
+        throw new Panic('M4001', `执行步数超过上限 ${maxSteps}(可能是死循环;用 --max-steps 调整)`);
       }
       // v0.32:墙钟熔断(每 16384 步轮询一次)
       if ((this.steps & 16383) === 0) this.checkTimeQuota(null);
@@ -1314,7 +1341,8 @@ export class VMInterp extends Interp {
           // 发射;0 = 无规格)。归一 = 按声明类型重标 V.int——上下文窄化字面量的 i64 标签
           // 在绑定处收窄,后续算术(fits 门/ADDI/BINSETI)据此在溢出时 panic。旧产物
           // c=0 → 不归一(旧语义照跑)。
-          const v = deepCopy(stack.pop());
+          const sv = stack.pop(), st = sv && sv.t;
+          const v = (!DEEP_COPY_STATS && (st === 'int' || st === 'float' || st === 'bool' || st === 'str' || st === 'unit' || st === 'range' || st === 'json' || st === 'handle' || st === 'fnref' || st === 'hostfuture')) ? sv : deepCopy(sv);
           const nv = ins[3] ? normBindValue(v, resolvedPool[ins[3]], this.spanOf(frame, ins)) : v;
           if (ins[1] === 0) frame.locals[ins[2]] = nv;
           else frame.captures[ins[2]] = nv;
@@ -1328,8 +1356,12 @@ export class VMInterp extends Interp {
           // bindPattern 值标签登记 + declaredNarrowTy 重赋值同口径)——`let mut a = 5u8;
           // a = 250;` 写入值是 i64 标签(上下文窄化字面量),不归一则后续窄型算术静默。
           // 现值非窄 int(宽槽/容器槽)→ 原路径,零变化。
-          const v = deepCopy(stack.pop());
-          const nv = ins[3] ? normBindValue(v, resolvedPool[ins[3]], this.spanOf(frame, ins)) : this.normBySlotTag(frame, ins, v);
+          const sv = stack.pop(), st = sv && sv.t;
+          const v = (!DEEP_COPY_STATS && (st === 'int' || st === 'float' || st === 'bool' || st === 'str' || st === 'unit' || st === 'range' || st === 'json' || st === 'handle' || st === 'fnref' || st === 'hostfuture')) ? sv : deepCopy(sv);
+          let nv;
+          if (ins[3]) nv = normBindValue(v, resolvedPool[ins[3]], this.spanOf(frame, ins));
+          else if (v && v.t === 'int' && typeof v.bits === 'number' && v.bits >= 64) nv = this.normBySlotTag(frame, ins, v);
+          else nv = v;
           if (ins[1] === 0) frame.locals[ins[2]] = nv;
           else frame.captures[ins[2]] = nv;
           break;
@@ -1346,7 +1378,28 @@ export class VMInterp extends Interp {
         }
         case OP.BIN: {
           const r = stack.pop(), l = stack.pop();
-          stack.push(this.binOp(ins[1], l, r, this.spanOf(frame, ins)));
+          const code = ins[1];
+          // 整数比较/加减乘快路径（等价 intBin/binopValues 的 bothNum 分支）：
+          // 只在两边均为 number 表示且结果安全且 fits 时直出（与 intBin 的
+          // `!Number.isSafeInteger(r) || !fits(...)` 回落条件逐条相同）；其余形态
+          // 原样走 binOp 慢路径（BigInt/窄型溢出/浮点/字符串/跨类型诊断）。
+          if (l.t === 'int' && r.t === 'int') {
+            const lv = l.v, rv = r.v;
+            if (code === 11) { stack.push(V.bool(lv === rv)); break; }
+            if (code === 12) { stack.push(V.bool(lv !== rv)); break; }
+            if (code === 13) { stack.push(V.bool(lv < rv)); break; }
+            if (code === 14) { stack.push(V.bool(lv <= rv)); break; }
+            if (code === 15) { stack.push(V.bool(lv > rv)); break; }
+            if (code === 16) { stack.push(V.bool(lv >= rv)); break; }
+            if (typeof lv === 'number' && typeof rv === 'number' && (code === 1 || code === 2 || code === 3)) {
+              const res = code === 1 ? lv + rv : code === 2 ? lv - rv : lv * rv;
+              if (Number.isSafeInteger(res) && ((l.bits === 64 && l.signed) || fits(res, l.bits, l.signed))) {
+                stack.push(V.int(res, l.bits, l.signed));
+                break;
+              }
+            }
+          }
+          stack.push(this.binOp(code, l, r, this.spanOf(frame, ins)));
           break;
         }
         case OP.UN: {
@@ -1459,7 +1512,8 @@ export class VMInterp extends Interp {
         }
         case OP.CALL: {
           const argc = ins[1];
-          const args = stack.splice(stack.length - argc, argc);
+          // 单参/零参高频形态免 splice 的通用路径分配（等价于从栈顶取 argc 个，保序）。
+          const args = argc === 1 ? [stack.pop()] : argc === 0 ? [] : stack.splice(stack.length - argc, argc);
           const callee = stack.pop();
           const span = this.spanOf(frame, ins);
           // ADR-028 §3.2(第 3b 步):① 解析 callee → ② wasm eligible 仍同步 ③ 其余
@@ -1497,7 +1551,7 @@ export class VMInterp extends Interp {
           if (STATS_ON) this.statsCallMethod++;
           const argc = ins[2];
           const name = pool[ins[1]].v;
-          let args = argc ? stack.splice(stack.length - argc, argc) : [];
+          let args = argc === 1 ? [stack.pop()] : argc === 0 ? [] : stack.splice(stack.length - argc, argc);
           let recv = stack.pop();
           // 前置分派:模块/类型接收者(树引擎在 evalCall Field 分支处理,这里等价)
           if (recv && recv.t === 'stdmod') {
@@ -1723,7 +1777,6 @@ export class VMInterp extends Interp {
           // v0.85 审查登记 ③:消息模板按增量符号选——`x -= 1` 走 '-' 模板
           // (整数-溢出:a - 1),与 tree(intBin('-', old, 1) → panicOverflow('-'))逐字一致。
           const old = frame.locals[ins[1]];
-          const span = this.spanOf(frame, ins);
           const d = ins[2];
           let r;
           if (typeof old.v === 'number') {
@@ -1734,7 +1787,7 @@ export class VMInterp extends Interp {
           }
           if (!fits(r, old.bits, old.signed)) {
             const op = d < 0 ? '-' : '+';
-            throw new Panic('M4002', `整数${op}溢出:${old.v} ${op} ${d < 0 ? -d : d} 超出 i${old.bits}${old.signed ? '' : 'u'} 范围`, span);
+            throw new Panic('M4002', `整数${op}溢出:${old.v} ${op} ${d < 0 ? -d : d} 超出 i${old.bits}${old.signed ? '' : 'u'} 范围`, this.spanOf(frame, ins));
           }
           frame.locals[ins[1]] = V.int(r, old.bits, old.signed);
           break;
@@ -1743,15 +1796,31 @@ export class VMInterp extends Interp {
           // a=槽,b=字面量池下标,c=BIN 码:等价 intBin/binopValues(local, lit)
           const old = frame.locals[ins[1]];
           const lit = resolvedPool[ins[2]];
-          frame.locals[ins[1]] = this.binOp(ins[3], old, lit, this.spanOf(frame, ins));
+          const code = ins[3];
+          if (old.t === 'int' && lit.t === 'int' && typeof old.v === 'number' && typeof lit.v === 'number' && (code === 1 || code === 2 || code === 3)) {
+            const res = code === 1 ? old.v + lit.v : code === 2 ? old.v - lit.v : old.v * lit.v;
+            if (Number.isSafeInteger(res) && ((old.bits === 64 && old.signed) || fits(res, old.bits, old.signed))) {
+              frame.locals[ins[1]] = V.int(res, old.bits, old.signed);
+              break;
+            }
+          }
+          frame.locals[ins[1]] = this.binOp(code, old, lit, this.spanOf(frame, ins));
           break;
         }
         case OP.BINSET2: {
           // a=dst 槽,b=打包(s1<<8|s2),c=BIN 码:先读后写(dst 可与 s1/s2 重合)
           const s1 = (ins[2] >> 8) & 0xFF;
           const s2 = ins[2] & 0xFF;
-          const r = this.binOp(ins[3], frame.locals[s1], frame.locals[s2], this.spanOf(frame, ins));
-          frame.locals[ins[1]] = r;
+          const l = frame.locals[s1], r = frame.locals[s2];
+          const code = ins[3];
+          if (l.t === 'int' && r.t === 'int' && typeof l.v === 'number' && typeof r.v === 'number' && (code === 1 || code === 2 || code === 3)) {
+            const res = code === 1 ? l.v + r.v : code === 2 ? l.v - r.v : l.v * r.v;
+            if (Number.isSafeInteger(res) && ((l.bits === 64 && l.signed) || fits(res, l.bits, l.signed))) {
+              frame.locals[ins[1]] = V.int(res, l.bits, l.signed);
+              break;
+            }
+          }
+          frame.locals[ins[1]] = this.binOp(code, l, r, this.spanOf(frame, ins));
           break;
         }
         default:
@@ -1907,12 +1976,13 @@ export class VMInterp extends Interp {
           next: () => {
             this.step();
             if (useNum) {
-              if (cur < hi) { const v = V.int(cur, it.lo.bits, it.lo.signed); cur = cur + 1; return { done: false, value: v }; }
-              return { done: true };
+              // 与 vec/tuple/str/map 迭代器同口径复用 ITER_VAL（ITERNEXT 立即消费）。
+              if (cur < hi) { ITER_VAL.value = V.int(cur, it.lo.bits, it.lo.signed); cur = cur + 1; return ITER_VAL; }
+              return ITER_DONE;
             }
             let c = BigInt(cur);
-            if (c < hi) { const v = V.int(c, it.lo.bits, it.lo.signed); cur = c + 1n; return { done: false, value: v }; }
-            return { done: true };
+            if (c < hi) { ITER_VAL.value = V.int(c, it.lo.bits, it.lo.signed); cur = c + 1n; return ITER_VAL; }
+            return ITER_DONE;
           },
         };
       }

@@ -2111,5 +2111,45 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
   - 产物 `dist/web/index.html` + `dist/web/ming-web.js` + `dist/web/app.wasm`(若有 eligible 函数)+ `dist/web/program.json`(导出函数元数据: 名称/参数/返回);HTML 自包含(无 CDN/无外网依赖),提供输入框调用导出函数并展示结果;输出确定性(构建时间不写入)。
   - **范围 v1(诚实登记)**:基于既有 wasm 资格分析——只支持 wasm-eligible 的纯函数(数值/str 等,无 io/fs/net;`main with io` 不参与 wasm);页面驱动导出函数(导出名映射自 `compiled.functions`);未被 wasm 覆盖的函数在 `program.json` 中标记 `wasm:false`。无 eligible 函数 → 具名错误 exit 1。GUIDE 写明子集边界。
   - **浏览器 glue**:实现 wasm 导入表所需的最小运行时(math/str/vec/map/panic→页面错误显示/alloc 配额),与 Node 侧 VM 的 wasm 宿主语义一致;需用 Node `WebAssembly` 验证产物(glue 为纯 JS,无 Node API;测试可直接在 Node import glue 调导出函数或模拟)。`examples/web_fib.ming` 示例。
-- **测试 §147**:build 产物文件存在/确定性、`program.json` 元数据、无 eligible 具名错误、HTML 无外网引用、用 Node 执行 glue 得到与 `ming run --tree` 一致的结果。
+  - **测试 §147**:build 产物文件存在/确定性、`program.json` 元数据、无 eligible 具名错误、HTML 无外网引用、用 Node 执行 glue 得到与 `ming run --tree` 一致的结果。
+
+## 27. C1 后续: SEA / 增量检查缓存 / VM 执行引擎优化(2026-12-18)
+
+> 维护者指示 "C1 后续:Node SEA、增量检查缓存、VM 执行引擎优化(冲 10x 的方向)。继续吧"。三项独立可回滚;诚实报告实测数字。
+
+### 27.1 增量检查缓存
+
+- `src/checkcache.js` + `bin/ming.js` 的 `check` 命令集成:
+  - **范围(保守)**:仅普通 `ming check` 显式文件输入(非 `--watch`、非目录模式、非项目模式(无参)、非 `--proof-report`/`--proof-format`/`--proof-manifest`/`--stub`/`--strict-wasm`);flags 仅允许 `{json, deny-warnings, warn-unproven-index}` 影响键;`--no-cache` 与 `MING_CHECK_CACHE=0` 禁用;默认开启(缓存写失败/损坏一律静默回退,不影响退出码/输出)。
+  - 缓存目录:`.ming-cache/check/`(相对 cwd;`.gitignore` 已有 `.ming-cache`? 确认)。记录 = `{schema, deps:[{path, sha256}], result:{exitCode, stdout, stderr}}`(deps = 入口文件 + 全部已加载模块 `result.modules` 的 absPath+源 sha256);key = sha256(schema + VERSION + cwd + 输入展示路径列表 + 影响输出的 flags 归一 + 模式)。
+  - **命中条件**:记录可解析 + schema/version 匹配 + 所有 dep 当前文件 sha256 与记录一致;命中 → 直接回放记录的 stdout/stderr/exit(不跑 parser/checker);未命中 → 正常运行(捕获 stdout/stderr)、写回记录(原子:临时文件+rename;上限 200 条按 mtime prune)。
+  - 可观测:env `MING_CHECK_CACHE_LOG=1` → stderr `[check-cache] hit|miss`(仅诊断;默认零输出);`--no-cache` 禁用。逐字等价:命中与未命中的 stdout/stderr/exit 完全相同。
+  - 测试 §148(PAR_GROUPS 组3 + 头注释):miss→hit 输出逐字一致;改入口/依赖失效;flag 变化不串用;`--json` 一致;缓存损坏回退;`--no-cache`/`MING_CHECK_CACHE=0`;proof/stub/strict-wasm/目录/项目模式 bypass;`MING_CHECK_CACHE_LOG` hit/miss 标注;缓存写失败不崩;并发/重复运行稳定;50k 文件命中耗时对比(仅报告,不做硬时间断言)。
+- 文档:GUIDE `check` 行/说明 + 修订记录;C1 实施状态;quickref 行内(≤400 行);README*/AGENTS 计数(若 §148 新增 N 条)。
+
+### 27.2 VM 执行引擎优化(冲 10x 方向)
+
+- 先 profile(`tests/bench.mjs` 代表程序 + 自建微基准:`fib(24)`、`循环累加 100 万`、`拷贝密集 10 万绑定`、`HOF 链`、`闭包调用 10 万次`、`字符串构造`),在 `docs/` 或报告里列热点(函数/opcode/GC/分配占比)。
+- 至少实施 2–3 项**语义等价**优化(候选:VM 主循环热点 opcode 特化/融合(比较/跳转/算术)、`intBin` 快路径、局部槽访问、调用帧/闭包开销、`deepCopy` 叶子快路径、Vec 方法/HOF 调用、字符串/池缓存等);每项给出同机 before/after 中位与保留/放弃结论;不得改语言语义/诊断/退出码/位置;不得引入随机/时间/依赖。
+- 约束:tree/VM/wasm/C 一致;`node tests/run.mjs --parallel` 全量绿(§1–§148);`node tests/fuzz.mjs --seed 44044 --count 40`(及更大 count/多种子)0 分歧;`node tests/tree_gen_skeleton.mjs --check` PASS(若改 interp/vm 方法结构需相应维护清单,须在报告说明);`tests/opt_gate.mjs`(若适用)通过。
+- 回归:`tests/vmopt_test.mjs` 独立脚本(≥15 条语义边界:溢出/除零/取负/窄型/闭包/深拷贝/污点/VM 融合指令/边界比较/等),不改 `tests/run.mjs` 既有断言;AVM 改动若影响 §132 静态清单须同步。
+- 目标:能到多少如实报告;若 10x 不可达给出差距分析(哪些成本是 JS 解释器固有、哪些需 wasm/C 等)。
+
+### 27.3 Node SEA(单可执行)
+
+- `scripts/build-sea.mjs`(可含 `scripts/` 辅助):
+  - 自写 ESM→单文件打包器(解析相对 import/export、动态 `import()`、`import.meta.url`/`fileURLToPath`、Node 内建 `node:*`),把 `bin/ming.js` 及所需 `src/*` 打成一个入口;
+  - 生成 SEA blob:`node --experimental-sea-config sea-config.json`;注入:Node ≥25.5 若有内置 `--build-sea` 优先;Node 24.11 用 `postject`(**构建期可选工具**,不在 package.json dependencies;可由脚本通过 npx/临时目录获取,缺失时具名提示;不得引入运行时依赖);产物 `dist/sea/ming.exe`(本机 win32;脚本尽量跨平台)。
+  - **支持面(诚实登记)**:不依赖仓库文件的核心命令应工作:`version`、`run`、`check`、`test`、`fmt`、`doc`、`api`、`explain`、`effects`、`lsp`、`repl`;依赖仓库文件的 `tools`/`build`/`doctor` 等在外置资源缺失时具名降级或文档说明(选择内嵌 assets(tools/*.ming 等)或明确外部目录约定;测试选取一种)。输入 `.ming` 文件走 cwd/绝对路径照常。
+  - **测量**:`dist/sea/ming.exe version`(及 `check`/`run`)vs `node bin/ming.js ...` 同机多次中位;如实报告 SEA 是否改善(以及多大)。
+  - 测试:构建脚本实跑(本机必须产出+验证 `version`/`run hello`/`check` 等),可放 `scripts/sea_test.mjs` 或 `tests/sea_test.mjs` 独立脚本(无 postject 环境可跳过但本机须实跑);文档 `docs/sea.md` + GUIDE 修订 + AGENTS 一行。
+- 备注: 若 Node 24 SEA 注入在当前环境不可行(如 postject 无法获取/网络不通),脚本仍交付并具名报告阻塞点与已尝试;不要伪造成功。
+
+### 27.4 状态(2026-12-18)
+
+| 项 | 状态 |
+|---|---|
+| 27.1 增量检查缓存 | ✅ 已交付:`src/checkcache.js`(167 行)+ `bin/ming.js` check 集成(`--no-cache`/`MING_CHECK_CACHE=0`/`MING_CHECK_CACHE_LOG=1`)+ §148 33 条;全量 2613/0;50k check miss 657ms → hit 199ms(3.3x);全量并发场景下组3 曾触 30 分钟看门狗,剩余节单独跑 164/0 合计 2613/0(最终单命令全量由 lead 复核) |
+| 27.2 VM 执行引擎优化 | ✅ 已交付:`src/vm.js` +96/−26、`src/interp.js` +55/−3、`tests/vmopt_test.mjs` 40 条、`docs/vm-optimization.md`;进程内纯执行核心 5 项几何平均 **1.26x**(fib 1.40x/HOF 1.37x/拷贝 1.25x/闭包 1.24x/循环 1.07–1.09x;字符串噪声);CLI 端到端 fib/循环仅 1.03x、HOF 1.29x、闭包 1.23x;诚实结论:单靠语义等价 JS VM 微优化不可达 10x(execLoopCore 逐指令分派/分配为解释器固有成本);全量 2613/0、fuzz 3 组 0 分歧、opt_gate 全过、tree_gen_skeleton PASS |
+| 27.3 Node SEA | ✅ 已交付:`scripts/esm-bundle.mjs`(自写 ESM→CJS 打包器,29 模块)、`scripts/build-sea.mjs`、`tests/sea_test.mjs` 46 条、`docs/sea.md`;本机 Node 24.11 + postject(构建期可选,缓存 `.ming-cache/sea-tools`,不入依赖)成功构建 `dist/sea/ming.exe`(90MB, 内嵌 29 模块 + 51 assets 运行时解包到 `os.tmpdir()/ming-sea/<hash>`);无仓库环境 `version/run/check/tools wc/...` 与 `node bin/ming.js` 逐字节一致;实测 `version` 基本持平(356 vs 357ms)、`run hello` 快 9.2%(424 vs 467ms)、`check` 快 2.6%;`perf` 在 SEA 下不可用(process.execPath 指向自身;文档登记);Node ≥25.5 内置 `--build-sea` 分支按文档实现未实跑 |
 - **实施状态(2026-12-18 已交付)**:`src/webtarget.js`(WEB_TARGET_VERSION=1 / WEB_FILES / WEB_NO_ELIGIBLE_MSG / WebTargetError / webExportList / renderWebTarget / buildWebTarget / formatWebManifest / typeLabel / readMingVersion / defaultWebOutDir;analyzeEligibility+tryCompileWasm 单一事实来源,克隆 spans 保确定性;index.html 自包含 + ming-web.js 纯 ESM 同一运行时 + app.wasm + program.json;运行时实现全部 82 项 `ming.*` 导入,tick/math_22/str/vec/map/res/panic/alloc 与 vm.js 逐条对齐,panic 消息与 tree/VM 逐字一致;无 eligible → `web 目标: 程序没有 wasm 可资格函数(需要纯数值/str 函数;无 io/fs/net)` 具名 exit 1 且不落盘;形状通过但发射期拒绝 → `MING_WEB_E_WASM_COMPILE`);`bin/ming.js` `build --target web [file.ming] [--out <目录>] [--title <文本>] [--json]`(文件/项目模式;默认 `<项目根或 cwd>/dist/web`;未知 target → `未知目标 "X"(可用: web)`;`--target` 仅 build/cc 接受,其余命令具名拒绝;`--clean-cache` 互斥 exit 1;`--with-source/--no-opt/--no-dist` 忽略并人读 stderr 注明;checker error 先诊断 exit 1;`--json` 纯 JSON `{ok:true,target:'web',out,files,diagnostics,manifest概要}` / 错误 `{ok:false,error}` 或诊断块);§147 新 22 条(登记 PAR_GROUPS 组 3)+ 独立 `tests/web_test.mjs` 104 断言;示例 `examples/web_fib.ming`;规范 `docs/web-target.md`;GUIDE §19 行 + 修订记录 v1.26.x C2 + quickref 行内(399 行)+ README/AGENTS 计数同步;诚实边界:无在线 playground 托管/无 TLS/panic 无行号/未真实浏览器端到端/严格 CSP 需允许 inline 或 ESM 托管;`docs_check` 26/26;全量 2580/0。

@@ -39,6 +39,10 @@ export function normInt(v) {
 }
 
 const SMALL_INT_CACHE = new Array(256);
+// bool 不可变（运行时从不原地改 bool 对象），真/假各驻留一个实例：比较/条件
+// 不再每次分配 { t:'bool', v }。非布尔实参保持原对象语义（防御性回退）。
+const BOOL_TRUE = { t: 'bool', v: true };
+const BOOL_FALSE = { t: 'bool', v: false };
 export class V {
   static int(v, bits = 64, signed = true) {
     const n = normInt(v);
@@ -53,7 +57,11 @@ export class V {
     return { t: 'int', bits, signed, v: n };
   }
   static float(v, bits = 64) { return { t: 'float', bits, v }; }
-  static bool(v) { return { t: 'bool', v }; }
+  static bool(v) {
+    if (v === true) return BOOL_TRUE;
+    if (v === false) return BOOL_FALSE;
+    return { t: 'bool', v };
+  }
   static str(v) { return { t: 'str', v }; }
   static unit() { return UNIT; }
   static vec(a = []) { return { t: 'vec', a }; }
@@ -81,7 +89,7 @@ export const UNIT = { t: 'unit' };
 // 内层调用,即"入口"口径)。未开启 MING_STATS=1 时仅一次模块级布尔判断(启动时读
 // 一次 env,不在热路径上碰 process.env),零对象分配;读数经 getDeepCopyCount /
 // resetDeepCopyCount 导出,bin/ming.js 的 MING_STATS 出口消费。
-const DEEP_COPY_STATS = process.env.MING_STATS === '1';
+export const DEEP_COPY_STATS = process.env.MING_STATS === '1';
 let deepCopyCount = 0;
 export function getDeepCopyCount() { return deepCopyCount; }
 export function resetDeepCopyCount() { deepCopyCount = 0; }
@@ -95,7 +103,19 @@ export function deepCopy(v) {
     // vec 对象 push/元素写归一不断档(标签是规格树数据,元素对象共享安全)。
     // 审查 B1(a):__taint(vec 级,字节化产物/源读取位打标)随拷贝保留——to_hex 从
     // 接收者保标的读取位跨绑定边界不断档。
-    case 'vec': return { t: 'vec', a: v.a.map(deepCopy), __elemTy: v.__elemTy, __taint: v.__taint };
+    case 'vec': {
+      // 常见形态：叶子元素（int/float/bool/str/unit/range/json/handle/fnref/hostfuture）
+      // deepCopy 本就原样返回——手写循环内联该判定，免去逐元素函数调用与 map 回调。
+      // MING_STATS 开启时保留旧 map(deepCopy) 路径，逐次递归计数口径逐项不变。
+      if (DEEP_COPY_STATS) return { t: 'vec', a: v.a.map(deepCopy), __elemTy: v.__elemTy, __taint: v.__taint };
+      const src = v.a, n = src.length, out = new Array(n);
+      for (let i = 0; i < n; i++) {
+        const x = src[i], t = x.t;
+        out[i] = (t === 'int' || t === 'float' || t === 'bool' || t === 'str' || t === 'unit' || t === 'range' || t === 'json' || t === 'handle' || t === 'fnref' || t === 'hostfuture')
+          ? x : deepCopy(x);
+      }
+      return { t: 'vec', a: out, __elemTy: v.__elemTy, __taint: v.__taint };
+    }
     // v0.87(ADR-009 S2):Slice 视图复制 = 复制视图引用(地址+偏移+长度),非数据拷贝
     // ——值语义世界的显式视图例外(ADR-009 §2.2);共享同一 base 数组,零数据拷贝。
     // checker 的 M3051 块内线性门禁保证视图不逃逸,深拷贝仅在解释器管线的值搬运位出现。
@@ -111,6 +131,15 @@ export function deepCopy(v) {
     // v0.88(§4.13.7):__spec(字段规格标签)随拷贝保留——结构体值跨边界后字段写
     // (assignTo Field / VM SETFIELD)归一不断档。
     case 'struct': {
+      if (!DEEP_COPY_STATS) {
+        const fields = new Map();
+        for (const [k, val] of v.fields) {
+          const t = val.t;
+          fields.set(k, (t === 'int' || t === 'float' || t === 'bool' || t === 'str' || t === 'unit' || t === 'range' || t === 'json' || t === 'handle' || t === 'fnref' || t === 'hostfuture')
+            ? val : deepCopy(val));
+        }
+        return { t: 'struct', def: v.def, name: v.name, fields, __spec: v.__spec };
+      }
       const fields = new Map();
       for (const [k, val] of v.fields) fields.set(k, deepCopy(val));
       return { t: 'struct', def: v.def, name: v.name, fields, __spec: v.__spec };
@@ -5618,6 +5647,15 @@ export class Interp {
       }
       case 'map': {
         const f = args[0];
+        // VM 快路径:字节码闭包(vclose)免 genOfValue/yield* 包装,直驱 callCompiled
+        // (与 callClosure 的 vclose 分支逐参同义;tree/Interp 无 callCompiled 仍走下方通用路径)。
+        if (f && f.t === 'vclose' && !this.tree && typeof this.callCompiled === 'function') {
+          const out = [];
+          const caps = f.captures ?? [];
+          for (const x of a) out.push(this.callCompiled(f.fnIdx, [x], span, false, caps));
+          this.chargeAllocBytes(out.length, span);
+          return V.vec(out);
+        }
         // v1.26.0(ADR-033 §6):`a.map(x => …)` → 显式 for(元素恰一次、结果序不变)
         const out = [];
         for (const x of a) out.push(yield* this.callClosure(f, [x], span));
@@ -5626,6 +5664,15 @@ export class Interp {
       }
       case 'filter': {
         const f = args[0];
+        if (f && f.t === 'vclose' && !this.tree && typeof this.callCompiled === 'function') {
+          const out = [];
+          const caps = f.captures ?? [];
+          for (const x of a) {
+            if (this.callCompiled(f.fnIdx, [x], span, false, caps).v) out.push(x);
+          }
+          this.chargeAllocBytes(out.length, span);
+          return V.vec(out);
+        }
         // v1.26.0(ADR-033 §6):`a.filter(x => …)` → 显式 for(元素恰一次、保序)
         const out = [];
         for (const x of a) {
@@ -5637,6 +5684,11 @@ export class Interp {
       case 'fold': {
         let acc = args[0];
         const f = args[1];
+        if (f && f.t === 'vclose' && !this.tree && typeof this.callCompiled === 'function') {
+          const caps = f.captures ?? [];
+          for (const x of a) acc = this.callCompiled(f.fnIdx, [acc, x], span, false, caps);
+          return acc;
+        }
         for (const x of a) acc = yield* this.callClosure(f, [acc, x], span);
         return acc;
       }

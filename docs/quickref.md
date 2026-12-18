@@ -329,7 +329,7 @@ test add_basics {
 | 命令 | 作用 |
 |------|------|
 | `ming run f.ming [-- args]` | 检查 → 编译 → 运行;`--tree` `--no-wasm` `--no-opt` `--strict-wasm` `--json` `--max-steps N` `--max-alloc N` `--max-ms N` `--mem-report` `--host 模块.mjs` |
-| `ming check f.ming\|目录 [--json] [--watch]` | 只检查;目录递归发现 .ming(跳 `.`/`_` 开头、node_modules/dist/.ming-cache/testdata);`--deny-warnings`(任意 W3xxx → exit 1);`--proof-report` `--warn-unproven-index` `--proof-format smt-lib\|cert` `--proof-manifest 路径` `--stub 目录`;`--watch`(仅 check,与 `--json` 互斥;开发期监听变更重检查:文件父目录/目录参数(递归)/项目模式项目根并重读清单,忽略 `_` 目录;只监听已存在输入;前置参数/配置/输入错误 exit 1 不挂起,源诊断 error 不退出,SIGINT exit 0) |
+| `ming check f.ming\|目录 [--json] [--watch] [--no-cache]` | 只检查;目录递归发现 .ming(跳 `.`/`_` 开头、node_modules/dist/.ming-cache/testdata);`--deny-warnings`(任意 W3xxx → exit 1);`--proof-report` `--warn-unproven-index` `--proof-format smt-lib\|cert` `--proof-manifest 路径` `--stub 目录`;`--watch`(仅 check,与 `--json` 互斥;开发期监听变更重检查:文件父目录/目录参数(递归)/项目模式项目根并重读清单,忽略 `_` 目录;只监听已存在输入;前置参数/配置/输入错误 exit 1 不挂起,源诊断 error 不退出,SIGINT exit 0);增量结果缓存:仅显式普通文件 + `--json`/`--deny-warnings`/`--warn-unproven-index` 默认启用 `<cwd>/.ming-cache/check`(键含 cwd/输入/旗标;deps=入口+use 模块 sha256,任一变化重检;命中回放 stdout/stderr/exit 且不加载 parser/checker,输出逐字一致;目录/项目/`--watch`/proof/stub/strict-wasm 等绕过;`--no-cache` 或 `MING_CHECK_CACHE=0` 禁用;`MING_CHECK_CACHE_LOG=1` → stderr `[check-cache] hit\|miss`) |
 | `ming test f.ming\|目录 [--json] [--filter 名]` | 运行 test 块(目录递归发现);`--deny-warnings`;资源门禁旗标同 run |
 | `ming fmt f.ming [--write\|--check]` | 唯一规范风格(4 空格、`;` 显式、保留注释与契约) |
 | `ming doc f.ming [--json] [--index]` | 提取 `///` 文档(`--json` 稳定 schema) |

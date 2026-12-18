@@ -161,13 +161,20 @@ async function lazyProofcert() {
   }
   return _proofcertMod;
 }
+// plan §27.1(C1 后续):增量检查缓存模块按需加载——仅 check 的缓存范围路径才 import;
+// 缓存命中时 bin 全程不加载 parser/checker(checkcache 自身只依赖 fs/path/crypto)。
+let _checkCacheMod = null;
+async function lazyCheckCache() {
+  if (!_checkCacheMod) _checkCacheMod = await import('../src/checkcache.js');
+  return _checkCacheMod;
+}
 
 const usage = `
 Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
 
 用法:
   ming run   [file.ming] [--json] [--tree] [--no-wasm] [--no-opt] [--strict-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [--mem-report] [--host <宿主模块.mjs>] [-- args...]
-  ming check [file.ming|目录...] [--json] [--watch] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
+  ming check [file.ming|目录...] [--json] [--watch] [--no-cache] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--strict-wasm]
   ming test  [file.ming|目录...] [--json] [--deny-warnings] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
   ming doctor [--json]   (环境自检:Node 版本/Ming 版本/核心模块/WebAssembly/C 编译器/docs_check/ming.toml)
   ming api   [std.<模块>|<模块>] [函数名] [--json]   (std API 查询:签名/效果/panics:/cost:)
@@ -202,6 +209,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * check/test 接受目录参数:递归扫描 .ming 文件(跳过 . 与 _ 开头目录、node_modules、dist、.ming-cache、testdata);check 目录模式末尾输出每文件与汇总(文件数/错误数/警告数);目录模式诊断归一/去重(被导入模块诊断只输出一次,per-file 计数按归属文件);全部输入展开后 0 文件 → exit 1,有其它有效输入时空目录仅告警
   * --watch(check 专用,开发期便利):先走一次与普通 check 相同的检查路径,随后监听变更并重新检查(每次先打印含 [watch] 的变更头);监听文件参数所在目录与目录参数(递归;项目模式监听 ming.toml 所在项目根并每次重读清单),只响应 .ming/ming.toml/已检查文件,忽略 ./_ 开头目录、node_modules、dist、.ming-cache、testdata;约 100ms 去抖;源诊断 error 不退出,SIGINT/SIGTERM 清理监听后退出 0(--strict-wasm 回落 exit 2 继续监听);只监听已存在输入路径(要监听新建文件请用已存在目录参数);前置参数/配置/输入错误(--proof-format/--proof-manifest/--stub/--strict-wasm 冲突等)进入监听前具名 exit 1;仅 check 接受 --watch 且与 --json 互斥(其他命令/help/version/无命令带 --watch 具名拒绝 exit 1);平台不支持递归监听时退化为该目录的非递归监听(不承诺跨平台完整递归);输出不承诺确定性
   * --deny-warnings(check/test):出现任意 W3xxx 警告即 exit 1(无 error 也算失败);人读模式在 stderr 给一句含警告数的提示;check --json 下 ok 反映"无 error 且无 warning",并附加 deny_warnings/warnings(目录模式另附 files/results/summary:{files,errors,warnings})
+  * 增量检查缓存(check,plan §27.1):仅显式普通文件输入且 flags 仅含 --json/--deny-warnings/--warn-unproven-index 时默认启用(键=schema+版本+cwd+输入展示路径列表+影响输出的旗标(含 stderr 是否 TTY);目录/项目模式/--watch/--proof-*/--stub/--strict-wasm/--mem-report 等一律绕过,行为与现状一致);缓存目录 <cwd>/.ming-cache/check,记录 {schema,key,deps:[{path,sha256}],result:{exitCode,stdout,stderr}};deps=入口文件+全部已加载模块(use 的直接/间接依赖)的源 sha256,任一变化/缺失或坏记录 → 未命中重检并覆盖写回(原子 rename,最多保留 200 条);命中直接回放记录的 stdout/stderr/exit(code),不加载 parser/checker,输出与未命中逐字一致(含 --json);缓存写失败/损坏静默回退不影响输出与退出码;--no-cache 或 MING_CHECK_CACHE=0 禁用(不读不写);MING_CHECK_CACHE_LOG=1 → stderr 打一行 [check-cache] hit|miss(默认零输出,不污染 --json stdout);模块/包缺文件等 M3022 结果不写缓存;GUIDE §19 / src/checkcache.js
   * ming doctor [--json]:逐项 ✓/⚠/✗;任一 ✗ → exit 1,C 编译器缺失/无 ming.toml 只告警;只接受 --json(未知旗标/位置参数/--host 具名拒绝)
   * ming api [模块] [函数名] [--json]:std 模块/函数 API 查询——模块名接受 std.net 或 net;签名/效果来自 src/checker.js STD_MODULES,panics:/cost: 来自 src/stdmeta.js;--json 输出 {ok,module(s),functions:[{name,signature,effects,panics,cost}]};未知模块/函数 exit 1(具名+最接近函数建议)
   * ming explain <file>:<line>[:<col>] [--json](位置 1 基):静态定位该位置最内层函数调用并给出 kind/callee/signature/effects/panics/cost;建模词法作用域(局部绑定遮蔽同名 std 模块/内建时不误报,返回 unresolved+note);解析同文件顶层 fn(同名重复 → unresolved)、host fn(→ hostfn,effects [host, async])、仅显式 use std.<mod> 绑定(含 as 别名)或 std.<mod>.<fn> 的 std 函数、块级本地 fn 与内建(未 use 的 <mod>.<fn> → unresolved + 未导入 note);无调用/位置格式错/文件不存在/语法错误 exit 1 具名错误;--json 输出同一结构(错误为 {ok:false,error});仅接受 --json
@@ -805,8 +813,18 @@ function panicDiag(p, result) {
 // projectDir(可选,v1.2.6 R-20):项目模式(main 无文件参数、entry 来自 ming.toml)下由
 // projectEntry 传入 ming.toml 所在目录 —— provenance manifest 的 sources 用它做项目相对化
 // (否则 entry 的解析后绝对路径会进入 manifest,违背协议 §4.5 "无绝对路径"承诺)。
-async function cmdCheck(files, flags, opts = {}, projectDir = null, status = null) {
+async function cmdCheck(files, flags, opts = {}, projectDir = null, status = null, cacheOut = null) {
   await loadCheckCore();
+  // plan §27.1:可选内部收集器(仅 cmdCheckCached 的未命中路径传入)——收集全部已加载模块
+  // 的 absPath+源文本供记录 deps;非缓存调用传 null,行为逐字不变。
+  const collectCacheModules = (checker) => {
+    if (!cacheOut) return;
+    for (const m of checker.modules) {
+      if (m && typeof m.absPath === 'string' && typeof m.src === 'string') {
+        cacheOut.modules.push({ absPath: m.absPath, src: m.src });
+      }
+    }
+  };
   const json = flags.has('json');
   // plan §25 B5 watch:可选 status 收集器区分「前置参数/配置/输入错误」(fatal → watch 不建监听)
   // 与「源诊断 error」(非 fatal → watch 继续监听)。非 watch 调用不传 status,行为逐字不变。
@@ -889,12 +907,14 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
     };
     try {
       const result = checker.run();
+      collectCacheModules(checker);
       for (const m of result.modules) cacheSourceLines(m.file, m.src);
       checked.push(result);
       const fm = collectMap();
       for (const d of result.diags) rawDiagEntries.push({ diag: d, fileMap: fm });
     } catch (e) {
       if (e instanceof MingError) {
+        collectCacheModules(checker);
         allOk = false;
         const fm = collectMap();
         for (const d of e.diags) rawDiagEntries.push({ diag: d, fileMap: fm });
@@ -938,6 +958,10 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
   let diags;
   if (dirMode) diags = dedupeDiagsWithFileMap(rawDiagEntries);
   else diags = sortDiags(rawDiagEntries.map(e => e.diag));
+  // §27.1 保守失效:M3022 含「找不到模块文件」「无法读取模块文件」等依赖文件系统现状的
+  // 错误——记录 deps 只覆盖已加载模块,缺失模块无法进入 deps;若把这类结果写进缓存,
+  // 之后补建/修复模块文件时入口源未变会被错误命中。故含 M3022 的结果一律不写缓存。
+  if (cacheOut && diags.some(d => d.code === 'M3022')) cacheOut.unreliable = true;
   const hasError = diags.some(d => d.severity === SEVERITY.ERROR);
   if (hasError) allOk = false;
   // §23 Wave 1 A1:--deny-warnings —— 任意 W3xxx(severity warning)即失败(exit 1)。
@@ -1077,6 +1101,165 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
   if (!json && warningsFail) process.stderr.write(`--deny-warnings: ${warningCount} 条警告导致失败(exit 1)\n`);
   if (wasmFallback) return 2;
   return (allOk && !warningsFail) ? 0 : 1;
+}
+
+// ---------- plan §27.1(C1 后续):ming check 增量结果缓存集成 ----------
+// 保守范围(见 GUIDE §19 / plan §27.1):只服务「显式普通文件输入 + 非项目模式」且
+// flags 仅含 {json, deny-warnings, warn-unproven-index, no-cache} 的普通 check。
+// 目录/项目/--watch/--proof-*/--stub/--strict-wasm/--mem-report 以及任何其它旗标
+// (含取值旗标 --stub/--proof-format/--proof-manifest 等进入 opts 的情形)一律绕过,
+// 直接走原 cmdCheck,输出/退出码逐字不变;禁用或绕过时不读不写缓存、不打日志。
+const CHECK_CACHE_ALLOWED_FLAGS = new Set(['json', 'deny-warnings', 'warn-unproven-index', 'no-cache']);
+
+function checkCacheEligible(files, flags, opts, projectDir) {
+  try {
+    if (projectDir) return false; // 项目模式(无文件参数,入口来自 ming.toml)
+    if (!Array.isArray(files) || files.length === 0) return false;
+    if (flags.has('watch')) return false;
+    if (flags.has('no-cache') || process.env.MING_CHECK_CACHE === '0') return false;
+    // --strict-wasm 与其 env 等价形式都绕过(strict 需要编译 wasm 分层,不属于纯检查输出)。
+    if (strictWasmOn(flags)) return false;
+    for (const f of flags) if (!CHECK_CACHE_ALLOWED_FLAGS.has(f)) return false;
+    if (opts && Object.keys(opts).length > 0) return false;
+    // 必须是全部已存在、可读的普通文件(目录参数/不存在/不可读 → 交既有错误路径)。
+    for (const f of files) {
+      let st;
+      try { st = fs.statSync(f); } catch { return false; }
+      if (!st.isFile()) return false;
+      try { fs.accessSync(f, fs.constants.R_OK); } catch { return false; }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// 捕获期替换 process.stdout.write / process.stderr.write 的 sink:仅接受 check 路径实际
+// 使用的字符串写入;Buffer/Uint8Array 按 UTF-8 解码以不丢字节;回调异步触发与流语义一致。
+function makeCaptureWrite(buf) {
+  return function write(chunk, encoding, cb) {
+    let s;
+    if (typeof chunk === 'string') s = chunk;
+    else if (chunk instanceof Uint8Array) s = Buffer.from(chunk).toString('utf8');
+    else s = String(chunk);
+    buf.value += s;
+    const callback = typeof encoding === 'function' ? encoding : cb;
+    if (typeof callback === 'function') queueMicrotask(callback);
+    return true;
+  };
+}
+
+// 普通 check 的缓存包装:命中 → 校验全部 deps 当前 sha256 → 回放 stdout/stderr/exit(不加载
+// parser/checker);未命中 → 捕获 cmdCheck 的 stdout/stderr 正常运行 → 以「入口 + 全部已加载
+// 模块」的源 sha256 为 deps 原子写回(写失败/异常静默回退,不影响输出与退出码)。
+async function cmdCheckCached(files, flags, opts, projectDir) {
+  if (!checkCacheEligible(files, flags, opts, projectDir)) {
+    return cmdCheck(files, flags, opts, projectDir);
+  }
+  const cc = await lazyCheckCache();
+  const cwd = process.cwd();
+  const dir = cc.cacheDir(cwd);
+  // 影响输出的归一旗标:允许的 3 个旗标 + stderr 是否 TTY(formatDiag 的颜色分支也影响输出,
+  // 纳入键以免 TTY 下的彩色诊断被回放到管道/文件,反之亦然)。
+  const keyFlags = {
+    json: flags.has('json'),
+    denyWarnings: flags.has('deny-warnings'),
+    warnUnprovenIndex: flags.has('warn-unproven-index'),
+    stderrTty: !!process.stderr.isTTY,
+  };
+  let key;
+  try {
+    key = cc.computeKey({ version: VERSION, cwd, inputs: files.slice(), flags: keyFlags });
+  } catch {
+    return cmdCheck(files, flags, opts, projectDir);
+  }
+  const log = process.env.MING_CHECK_CACHE_LOG === '1';
+  let record = null;
+  try {
+    record = cc.loadCache(dir, key);
+    if (record && !cc.verifyRecord(record, cc.hashFile)) record = null;
+  } catch {
+    record = null;
+  }
+  if (record) {
+    if (log) process.stderr.write('[check-cache] hit\n');
+    const res = record.result;
+    if (res.stdout) process.stdout.write(res.stdout);
+    if (res.stderr) process.stderr.write(res.stderr);
+    return res.exitCode;
+  }
+
+  // 未命中:捕获期间不调用任何缓存代码(避免递归/污染记录);try/finally 保证恢复原 write。
+  const capOut = { value: '' };
+  const capErr = { value: '' };
+  const cacheOut = { modules: [], unreliable: false };
+  const origOut = process.stdout.write;
+  const origErr = process.stderr.write;
+  let code;
+  let failure = null;
+  process.stdout.write = makeCaptureWrite(capOut);
+  process.stderr.write = makeCaptureWrite(capErr);
+  try {
+    code = await cmdCheck(files, flags, opts, projectDir, null, cacheOut);
+  } catch (e) {
+    failure = e;
+  } finally {
+    process.stdout.write = origOut;
+    process.stderr.write = origErr;
+  }
+  if (failure) {
+    // 保持异常路径的既有可见输出(先恢复 write,再回放已捕获部分,然后原样抛出)。
+    try {
+      if (capOut.value) origOut.call(process.stdout, capOut.value);
+      if (capErr.value) origErr.call(process.stderr, capErr.value);
+    } catch { /* 尽力而为 */ }
+    throw failure;
+  }
+
+  // 写回记录:任何异常吞掉,输出/退出码已由捕获内容决定。
+  try {
+    if (!cacheOut.unreliable) {
+      const srcByAbs = new Map();
+      for (const m of cacheOut.modules) {
+        const abs = path.resolve(m.absPath);
+        if (!srcByAbs.has(abs)) srcByAbs.set(abs, m.src);
+      }
+      const deps = [];
+      const seen = new Set();
+      const shaOfSrc = (src) => createHash('sha256').update(src, 'utf8').digest('hex');
+      // 入口文件:展示路径 → 绝对路径;源优先取已加载模块的 src(避免重复 IO),缺失时回退读文件。
+      for (const f of files) {
+        const abs = path.resolve(f);
+        if (seen.has(abs)) continue;
+        seen.add(abs);
+        const src = srcByAbs.get(abs);
+        deps.push({
+          path: abs,
+          sha256: typeof src === 'string' ? shaOfSrc(src) : cc.hashFile(abs),
+        });
+      }
+      // 全部已加载模块(use 的直接/间接依赖,含被导入模块):其 src 即 checker 实际读取内容。
+      for (const [abs, src] of srcByAbs) {
+        if (seen.has(abs)) continue;
+        seen.add(abs);
+        deps.push({ path: abs, sha256: shaOfSrc(src) });
+      }
+      const rec = {
+        schema: cc.CHECK_CACHE_SCHEMA,
+        key,
+        deps,
+        result: { exitCode: code, stdout: capOut.value, stderr: capErr.value },
+      };
+      if (cc.saveCache(dir, key, rec)) {
+        try { cc.pruneCache(dir, 200); } catch { /* 尽力而为 */ }
+      }
+    }
+  } catch { /* 缓存写回失败静默回退,不影响输出/退出码 */ }
+
+  if (log) process.stderr.write('[check-cache] miss\n');
+  if (capOut.value) process.stdout.write(capOut.value);
+  if (capErr.value) process.stderr.write(capErr.value);
+  return code;
 }
 
 // ---------- plan §25 Wave 2 B5:ming check --watch(开发期文件监听)----------
@@ -3353,7 +3536,8 @@ async function main() {
       const { files, error, proj } = await projectEntry('check', rest, flags.has('json'));
       if (error) return fail(error, flags.has('json'));
       if (!files) return 1; // 清单诊断已由 projectEntry 输出(exit 1)
-      return cmdCheck(files, flags, opts, proj?.dir ?? null);
+      // plan §27.1:仅在保守范围内启用增量检查缓存(内部自行判断;不满足时直调 cmdCheck)。
+      return cmdCheckCached(files, flags, opts, proj?.dir ?? null);
     }
     case 'test': {
       const { files, error } = await projectEntry('test', rest, flags.has('json'));
