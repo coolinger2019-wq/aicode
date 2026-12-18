@@ -1968,7 +1968,7 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 | §23 对照与方案落盘 | ✅ 2026-12-16 |
 | Wave 1 A1–A7 | ✅ 2026-12-16 已交付（A1–A4+A6 = `d14d74d`；A5+A7 = 后续提交；独立审查两轮/复核 APPROVE；全量 2306/0；docs_check 26/26） |
 | Wave 2 B1–B5 | ✅ 2026-12-17：B1 explain/effects/hover（§137）、B2 分配可观测（ADR-034/§138）、B5 check --watch（§139）已交付；B4 线性资源 ADR-035 已批准（建议推迟，待维护者裁决）；B3 std 补齐 ADR-036 已批准——T1 `std.base64`/`std.utf8`/`std.unicode` 已交付（§140）、T3 `std.compress` 已交付（§141）、T4 `std.flag` 已交付（§142）、T5 Vec 急切迭代器 `take/skip/enumerate/zip` 已交付（§143），现行 24 模块/142 函数/19 override；T2 collections **Option C** 已交付（§144：Vec 最大堆 `heap_push/heap_pop/heap_peek/heapify`、`Vec[u8]` 小端位操作 `bit_set/bit_clear/bit_test/bit_count`、Set-on-Map 文档化（键限 str/bool/f64；Map.add/remove 未做）；2510/0）；ADR-036 §5.10 fuzz 生成器扩展已交付（`tests/fuzz.mjs` wide 族 `tbase64`/`tutf8`/`tcompress`/`tflag`，主 rng 流不改、wasm/cc 族源码不变；`--stats` 输出形态覆盖；44044×40 与 20261109×120 0 分歧） |
-| Wave 3 C1–C4 | ⬜ 战略立项 |
+| Wave 3 C1–C4 | ✅ 2026-12-18：C1 `ming perf`（§145）、C3 `ming cc --target/--target-list`（§146）、C2 `ming build --target web`（§147）、C4 `ming-mcp`（`docs/mcp.md` + `tests/mcp_test.mjs` 73 项，独立脚本）已交付；全量 2580/0；C1/C3 独立审查 APPROVE，C4 首轮 REQUEST_CHANGES→修复→lead 复测通过，C2 模块/CLI 测试 104+22 且 lead 手工抽验通过（独立审查因 504 未完成） |
 
 ## 24. Wave 2 第一阶段: B1 调用点可见性(explain / effects / LSP hover)
 
@@ -2071,3 +2071,45 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 | 项 | 状态 |
 |---|---|
 | B5 `check --watch` | ✅ 2026-12-17 已交付（§139 13 check；全量 2401/0；两轮独立审查 APPROVE；含审查修复：前置 fatal 错误不进入监听、不存在输入路径 exit 1、项目模式支持 watch 并重读 ming.toml、`_` 目录忽略、坏清单 M5001 具名错误（顺带修 projectEntry 在 loadCore 前调 formatDiag 的 TypeError）、watcher 先建后首检消除追赶窗口） |
+
+## 26. Wave 3 执行契约: C1–C4(2026-12-18)
+
+> 维护者已批准 Wave 3 C1–C4(2026-12-18: "做吧")。每项独立可回滚;新增测试分节 §145(perf)/§146(crosstarget)/§147(web) 登记 `PAR_GROUPS` 组 3;C4 的 MCP 测试保持独立脚本 `tests/mcp_test.mjs`(未并入 run.mjs 分节,以免与 stdio 长驻会话/流式协议测试混杂)。
+
+### 26.1 C1 性能/内存预算
+
+- **新模块 `src/perf.js`** + `bin/ming.js perf [--json] [--quick] [--gate] [--write-baseline] [--count N] [--limit-startup-ms N] [--limit-check-ms N] [--limit-rss-mb N]`:
+  - metrics:`node_boot_ms`(`node -e 0` 中位)、`startup_ms`(`ming version` 中位)、`startup_overhead_ms`(=startup−node_boot)、`check_50k_ms`(生成确定性 50k 行 `.ming` 临时文件: 1 行 `let mut x = 0;` + 25,000 行 `x = x + i;` ≈ 25k 行? 定义为 **50,000 条赋值语句**的 fixture、`ming check` 中位)、`run_hello_ms`、`peak_rss_mb`(check 50k 子进程 `process.resourceUsage().maxRSS`,KB→MB; 由 bin/ming.js 的 `MING_PERF_RSS=1` 退出钩子或等效方式上报 stderr)。
+  - **基线/门禁**:`tests/perf.baseline.json`(日期/Node/Ming 版本/阈值,阈值=实测×余量);`--gate` 比较阈值→ breach exit 1 具名 FAIL,通过 exit 0;`--write-baseline` 重写(full 模式)。CI(`.github/workflows/ci.yml`)增加 perf 步骤。
+  - **测试 §145**:`perf --quick --json` 键集/正数/临时文件清理;`--gate` + `--limit-*` 注入极小值 → exit 1 具名失败、极大值 → exit 0;`--write-baseline <path>` 不写仓库默认路径(临时路径);不含时间戳干扰 JSON 稳定性(除 measured 数)。
+- **实测优化(必做,报告前后数字)**:
+  - 启动/内存:按命令惰性加载(plain `check` 不加载 interp/vm/compiler/artifact/proofsmt 等; `proofsmt` 从 loadCore 移出为 lazy; 按命令拆分 loadCore 绑定并保证所有调用点已 await);实测 RSS/启动改善。
+  - 热路径:对 check 50k / VM 循环做 profile 并至少实施 1–2 项可验证优化(必须保持 tree/VM 语义一致、§1–§148 全绿、fuzz 0 分歧)。若某项优化收益不足或风险高则放弃并如实报告。
+  - **诚实口径**: 本机 `node -e 0` ≈80ms 为硬底(不含 SEA);10x 仅在可达的环节争取,报告实测倍数,不夸大。
+
+  - **实施状态(2026-12-18 已交付)**:`src/perf.js` + `ming perf`(6 指标/基线/门禁/`--write-baseline`/`--limit-*`)+ `MING_PERF_RSS` 退出钩子;`tests/perf.baseline.json`(full 实测:date 2026-12-18/node v24.11.0/ming 1.26.0,limits startup 194/check_50k 705/peak_rss 323/run_hello 284/overhead 29/node_boot 165);§145 25 check;CI perf 步骤(`--quick --gate --json --limit-startup-ms 1500 --limit-check-ms 6000 --limit-rss-mb 1024`);惰性加载拆 `loadDiag/Parse/Check/Compile/Build/Run/ProofSmt`(plain check 不加载 interp/vm/compiler/artifact/wasm/proofsmt)+ checker 热路径两项(`exprIsLinear` 叶子快路径;`linOfExpr/linOfBoundExpr` 共享系数表/空表);同窗 HEAD A/B 7 轮中位(旧→新):`check hello` 115.0→108.3ms/RSS 48.8→47.0MB、`check 50k` 344.1→304.3ms/RSS 250.0→247.8MB、`version` 94.9→89.3ms、`run hello` 128.9→121.1ms、`doctor` 不变;warm `Checker.run(50k)` 207.6→179.9ms;未达 10x(`node -e 0` ≈82ms 为 Node 启动硬底,未做 SEA)。详见 GUIDE §19/§24 v1.26.x。
+
+### 26.2 C4 `ming-mcp`(独立 MCP 服务器)
+
+- **`bin/ming-mcp.js`**(零依赖,stdio MCP JSON-RPC 2.0,换行分隔 JSON;也容错 `Content-Length` 分帧):
+  - `initialize`(回显 protocolVersion + tools 能力 + serverInfo)/`notifications/initialized`/`ping`/`tools/list`/`tools/call`/未知方法 −32601/`notifications/cancelled`(忽略不杀会话)。
+  - 工具:`ming_check`(path/json/denyWarnings/strictWasm)、`ming_run`(path/args/tree/noWasm/timeoutMs/maxSteps/maxAlloc/maxMs)、`ming_test`(path/filter/denyWarnings)、`ming_api`(module/fn)、`ming_explain`(file/line/col)、`ming_effects`(file)、`ming_doctor`;每个 `tools/call` 返回 `{content:[{type:"text",text}],isError}`;stdout 仅协议行,日志走 stderr;子进程用 `spawnSync`(argv 数组,不过 shell)+ 超时 + 输出上限;路径基于服务器 cwd 解析。
+  - **`tests/mcp_test.mjs`**:spawn 服务器做 initialize→tools/list(≥7 工具且 schema 完整)→tools/call(check/run/api/explain/effects/doctor/test 各 1)→错误路径(未知工具/缺必填/不存在文件)→退出清理;退出码 0/1 + 计数输出。集成时并入 run.mjs §148 或独立脚本登记。
+
+**实施状态(C4,2026-12-18)**: 已交付。`bin/ming-mcp.js`(596 行)+ `tests/mcp_test.mjs`(73 项,独立脚本;lead 集成时未并入 run.mjs 分节,保持独立运行)`docs/mcp.md`(197 行);首轮独立审查 REQUEST_CHANGES(入站 JSON-RPC 校验/initialize 版本协商/env 污染/文档矛盾/Content-Length 超限丢帧)已全部修复并由 lead 手工复测通过(reviewer 复核因 504 未完成)。
+
+### 26.3 C3 交叉编译目标(`ming cc --target`)
+
+- **`src/crosstarget.js`**:`SUPPORTED_TARGETS`(x86_64-windows-gnu / x86_64-linux-gnu / aarch64-linux-gnu / x86_64-macos / aarch64-macos 等)、`hostTarget()`(由 process.platform/arch 推导)、`resolveCrossCC(target, env, probe)`(优先级:MING_CROSS_CC → zig cc(`-target <triple>`)→ `<triple>-gcc` → 同宿主本机 cc;不可用 → 具名错误列出已尝试编译器与目标)、`compilerArgs(target, cc)`。
+- **`bin/ming.js`**:`ming cc <file> --target <triple>`(`--target-list` 列出支持/宿主);无工具链/未知目标 → exit 1 具名错误,不产半成品;`--emit-c` 不受 target 影响(或注明);`MING_CC`/`MING_CROSS_CC` 规则文档化。
+- **测试 §146**:目标解析/主机推导/选择优先级单测;`--target-list`;未知 target exit 1 具名;无交叉工具链时具名错误;同宿主 target 用本机 gcc 完成编译并运行(有编译器时)。GUIDE + quickref 行内。
+- **实施状态(2026-12-18 已交付)**:`src/crosstarget.js`(SUPPORTED_TARGETS 7 目标含 x86_64-linux-musl / TARGET_INFO / targetList / hostTargetFor / hostTarget / resolveCrossCC / compilerArgs / describeTargetList;选择优先级 MING_CROSS_CC→同宿主 MING_CC/gcc/clang/cc/便携→交叉 zig cc→`<triple>-gcc`(mingw 别名)→`<triple>-clang`;未知目标/无工具链具名错误不产半成品);`bin/ming.js` cc 加 `--target <triple>`(VALUE_FLAGS)/`--target-list`(文本+JSON,不要求文件;--emit-c 忽略 target;输出后缀按 target windows `.exe`;`--no-run --json` additive target/cc/kind;无 --target 行为不变);§146 新 19 条(登记 PAR_GROUPS 组 3);集成修复 §78 v78.6 examples+tools 44→45(含 C2 examples/web_fib.ming);GUIDE §19 两行 + 修订记录 v1.26.x C3 + quickref 行内(399 行)+ README/AGENTS/plan 计数同步;docs_check 26/26;全量 2558/0。
+
+### 26.4 C2 Web 目标(`ming build --target web`)
+
+- **`src/webtarget.js`** + `bin/ming.js build --target web [file] [--out 目录] [--title 标题]`:
+  - 产物 `dist/web/index.html` + `dist/web/ming-web.js` + `dist/web/app.wasm`(若有 eligible 函数)+ `dist/web/program.json`(导出函数元数据: 名称/参数/返回);HTML 自包含(无 CDN/无外网依赖),提供输入框调用导出函数并展示结果;输出确定性(构建时间不写入)。
+  - **范围 v1(诚实登记)**:基于既有 wasm 资格分析——只支持 wasm-eligible 的纯函数(数值/str 等,无 io/fs/net;`main with io` 不参与 wasm);页面驱动导出函数(导出名映射自 `compiled.functions`);未被 wasm 覆盖的函数在 `program.json` 中标记 `wasm:false`。无 eligible 函数 → 具名错误 exit 1。GUIDE 写明子集边界。
+  - **浏览器 glue**:实现 wasm 导入表所需的最小运行时(math/str/vec/map/panic→页面错误显示/alloc 配额),与 Node 侧 VM 的 wasm 宿主语义一致;需用 Node `WebAssembly` 验证产物(glue 为纯 JS,无 Node API;测试可直接在 Node import glue 调导出函数或模拟)。`examples/web_fib.ming` 示例。
+- **测试 §147**:build 产物文件存在/确定性、`program.json` 元数据、无 eligible 具名错误、HTML 无外网引用、用 Node 执行 glue 得到与 `ming run --tree` 一致的结果。
+- **实施状态(2026-12-18 已交付)**:`src/webtarget.js`(WEB_TARGET_VERSION=1 / WEB_FILES / WEB_NO_ELIGIBLE_MSG / WebTargetError / webExportList / renderWebTarget / buildWebTarget / formatWebManifest / typeLabel / readMingVersion / defaultWebOutDir;analyzeEligibility+tryCompileWasm 单一事实来源,克隆 spans 保确定性;index.html 自包含 + ming-web.js 纯 ESM 同一运行时 + app.wasm + program.json;运行时实现全部 82 项 `ming.*` 导入,tick/math_22/str/vec/map/res/panic/alloc 与 vm.js 逐条对齐,panic 消息与 tree/VM 逐字一致;无 eligible → `web 目标: 程序没有 wasm 可资格函数(需要纯数值/str 函数;无 io/fs/net)` 具名 exit 1 且不落盘;形状通过但发射期拒绝 → `MING_WEB_E_WASM_COMPILE`);`bin/ming.js` `build --target web [file.ming] [--out <目录>] [--title <文本>] [--json]`(文件/项目模式;默认 `<项目根或 cwd>/dist/web`;未知 target → `未知目标 "X"(可用: web)`;`--target` 仅 build/cc 接受,其余命令具名拒绝;`--clean-cache` 互斥 exit 1;`--with-source/--no-opt/--no-dist` 忽略并人读 stderr 注明;checker error 先诊断 exit 1;`--json` 纯 JSON `{ok:true,target:'web',out,files,diagnostics,manifest概要}` / 错误 `{ok:false,error}` 或诊断块);§147 新 22 条(登记 PAR_GROUPS 组 3)+ 独立 `tests/web_test.mjs` 104 断言;示例 `examples/web_fib.ming`;规范 `docs/web-target.md`;GUIDE §19 行 + 修订记录 v1.26.x C2 + quickref 行内(399 行)+ README/AGENTS 计数同步;诚实边界:无在线 playground 托管/无 TLS/panic 无行号/未真实浏览器端到端/严格 CSP 需允许 inline 或 ESM 托管;`docs_check` 26/26;全量 2580/0。

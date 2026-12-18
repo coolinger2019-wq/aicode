@@ -22,12 +22,12 @@ node bin/ming.js test  f.ming                # 运行 test 块
 node bin/ming.js fmt   f.ming --write        # 唯一规范风格(不要手工对齐)
 node bin/ming.js doc   f.ming --json         # 提取 /// 文档
 node bin/ming.js build                       # 项目模式:dist 可移植产物
-node bin/ming.js cc    f.ming                # C 原生后端(需 gcc/clang)
+node bin/ming.js cc    f.ming [--target <triple>]  # C 原生后端(需 gcc/clang;--target-list 列目标)
 ```
 
 - 需要 Node.js ≥ 18,零第三方依赖;Windows 可用 `bin\ming.cmd`。
 - 不带文件参数时自动向上查找 `ming.toml`(项目模式);`ming init [项目名]` 建项目。
-- `run`/`check`/`test`/`doc`/`build`/`cc`/`bridge`/`init`/`doctor`/`api`/`explain`/`effects` 等结果类命令支持 `--json`;`fmt`/`tools`/`version` 不支持或忽略该旗标。诊断结构 `{code,name,severity,message,file,line,col,hint?,fix?}`。
+- `run`/`check`/`test`/`doc`/`build`/`cc`/`bridge`/`init`/`doctor`/`api`/`explain`/`effects`/`perf` 等结果类命令支持 `--json`;`fmt`/`tools`/`version` 不支持或忽略该旗标。诊断结构 `{code,name,severity,message,file,line,col,hint?,fix?}`。
 
 ## 2. 程序结构
 
@@ -337,8 +337,9 @@ test add_basics {
 | `ming effects <file> [--json]` | 列出顶层 fn/host fn 的声明 effects 与签名 |
 | `ming doctor [--json]` | 环境自检:Node 版本/Ming 版本/核心加载/WebAssembly/C 编译器/docs_check/ming.toml;✗ → exit 1 |
 | `ming api [std.<模块>\|<模块>] [函数名] [--json]` | std API 查询:签名/effects/`panics:`/`cost:`(panics/cost 来自 stdmeta) |
-| `ming build [--json] [--clean-cache] [--with-source]` | 项目模式生成 `dist/`(AOT 字节码 + launcher;内容寻址缓存);net / `with sync` / unsafe / eval / asm / async(含 host 端口)/ 含 `test` 块程序回退源码模式 |
-| `ming cc f.ming [--emit-c] [--no-run] [--out 目录]` | C 原生后端(需 gcc/clang;`--static`);不支持的形态 `C1` 具名拒绝 |
+| `ming perf [--json] [--quick] [--gate] [--write-baseline [path]] [--baseline <path>] [--count N] [--limit-startup-ms N] [--limit-check-ms N] [--limit-rss-mb N]` | 性能/内存预算实测(node_boot/startup/overhead/check_50k/run_hello/peak_rss);`--gate` 对比基线阈值(超限 exit 1 具名 FAIL;quick 只核 3 项);`--write-baseline` 写基线 |
+| `ming build [--json] [--clean-cache] [--with-source] [--no-opt] [--target web] [file.ming] [--out 目录] [--title 文本]` | 项目模式生成 `dist/`(AOT 字节码 + launcher;内容寻址缓存);net / `with sync` / unsafe / eval / asm / async(含 host 端口)/ 含 `test` 块程序回退源码模式;`--target web`(C2)把 wasm-eligible 纯函数打成离线静态站点 `dist/web`(index.html + ming-web.js + program.json + app.wasm,默认 `<项目根或 cwd>/dist/web`;无 eligible/未知 target/类型错具名 exit 1;`--clean-cache` 互斥) |
+| `ming cc f.ming [--emit-c] [--no-run] [--out 目录] [--target <triple>]` / `ming cc --target-list` | C 原生后端(需 gcc/clang;`--static`);`--target` 交叉编译(MING_CROSS_CC→zig→`<triple>-gcc`→`<triple>-clang`;仅 C 后端;`--emit-c` 忽略 target);不支持的形态 `C1` 具名拒绝 |
 | `ming bridge extract --from ts\|py\|rust 源 --out 目录` | 从 TS JSDoc / Python 注解 / Rust doc 提取 `.mingi` 契约桩;`check --stub` 核对(M3052/M3053) |
 | `ming tools [--list] <命令> ...` | 20 个 Ming 自写自举工具统一入口:`patch/edit/diff/diag/wc/tree/find/json/todo/log/rename/organize/certverify/treehash/semver/moltbook/csv2json/csv2xlsx/xnsni/xnopen` |
 | `ming lsp` / `ming repl` / `ming init` / `ming version` | 语言服务器(stdio JSON-RPC;诊断/hover/补全/跳转/符号/agent 协议)/ 交互式 REPL / 建项目 / 版本 |

@@ -20,6 +20,11 @@ import { linFromInt, linAdd, linMulConst, linIsConst, linEvalAt, proveImplicatio
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
 
+// C1(plan §26.1):线性形式的共享空系数表(只读)。linAdd/linMulConst/substLinearForm 等
+// 代数 helper 一律新建 Map(不原地改输入);linOfExpr/linOfBoundExpr 可直接复用已存形式的
+// 系数表/空表,免去每子表达式一次 Map 克隆(50k 语句 check 的 GC 热点)。
+const EMPTY_LIN_COEFFS = new Map();
+
 // ===================== 类型工具 =====================
 
 export const T_BOOL = { k: 'bool' };
@@ -3900,12 +3905,19 @@ export class Checker {
   // 否则会把分支内的赋值/返回当作直线路径,造成摘要采用错误后置条件或误报 M3041/M3042/M3045。
   exprIsLinear(e) {
     if (!e || typeof e.nt !== 'string') return true;
+    // C1(plan §26.1):叶子快路径 —— 大函数(50k 语句)检查时本函数被反复调用
+    // (实测 400k 次 / 150k 唯一节点),Ident/IntLit 等叶子占绝大多数;此前对叶子也走
+    // Object.keys+递归框架(每节点分配键数组)。叶子直接返回 true,语义逐字不变。
+    // (WeakMap/Symbol 记忆实测更慢:节点哈希/隐藏类变更开销 > Object.keys,故只用快路径。)
     switch (e.nt) {
       case 'If': case 'Match': case 'BlockExpr': case 'Loop': case 'LoopExpr':
       case 'Lambda': case 'FnStmt': case 'Return': case 'Assign':
       case 'Break': case 'Continue': case 'While': case 'For':
       case 'UnsafeBlock': case 'SyncScopeBlock':
         return false;
+      // 叶子字面量/标识符无子表达式(回调/插值等非叶子类型仍走通用遍历)
+      case 'Ident': case 'IntLit': case 'FloatLit': case 'BoolLit':
+        return true;
       default: break;
     }
     for (const k of Object.keys(e)) {
@@ -4438,13 +4450,13 @@ export class Checker {
     switch (e.nt) {
       case 'IntLit': {
         if (e.bits !== 64 || typeof e.v !== 'bigint') return null;
-        return linFromInt(e.v);
+        return { coeffs: EMPTY_LIN_COEFFS, c: e.v };
       }
       case 'Ident': {
-        if (e.name === 'result' && resultForm) return { coeffs: new Map(resultForm.coeffs), c: resultForm.c };
+        if (e.name === 'result' && resultForm) return { coeffs: resultForm.coeffs, c: resultForm.c };
         const f = varForms.get(e.name);
         if (!f) return null;
-        return { coeffs: new Map(f.coeffs), c: f.c };
+        return { coeffs: f.coeffs, c: f.c };
       }
       case 'Unary': {
         if (e.op !== '-') return null;
@@ -4725,10 +4737,10 @@ export class Checker {
   // 与 M3042 的 linOfExpr 平行,额外支持 x.len()(仅限被追踪的非 mut Vec 参数)→ 新符号 len$x。
   linOfBoundExpr(e, varForms, vecTracked) {
     switch (e.nt) {
-      case 'IntLit': return (e.bits === 64 && typeof e.v === 'bigint') ? linFromInt(e.v) : null;
+      case 'IntLit': return (e.bits === 64 && typeof e.v === 'bigint') ? { coeffs: EMPTY_LIN_COEFFS, c: e.v } : null;
       case 'Ident': {
         const f = varForms.get(e.name);
-        return f ? { coeffs: new Map(f.coeffs), c: f.c } : null;
+        return f ? { coeffs: f.coeffs, c: f.c } : null;
       }
       case 'Unary': {
         if (e.op !== '-') return null;

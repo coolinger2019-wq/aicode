@@ -54,6 +54,11 @@ jobs:
           node-version: ${{ matrix.node }}
       - name: Node 版本
         run: node --version
+      # C1(plan.md §26.1):性能/内存预算门禁 —— --quick 单次取样 + --gate 核对 3 项核心预算。
+      # CI runner 慢且共享,不把本机基线阈值(startup/check/rss)当跨机承诺:用固定宽松绝对上限覆盖
+      # (本机实测 ≈ startup 90–130ms / check 300–500ms / RSS ≈248MB;15x/12x/4x 余量)。超限 exit 1 且 stderr 具名 FAIL。
+      - name: 性能/内存预算门禁(ming perf --quick --gate)
+        run: node bin/ming.js perf --quick --gate --json --limit-startup-ms 1500 --limit-check-ms 6000 --limit-rss-mb 1024
       - name: wasm 分层存活(examples/fib.ming --strict-wasm;纯 Node,不依赖 gcc)
         run: node bin/ming.js run examples/fib.ming --strict-wasm
       - name: 全量回归(分节并行)

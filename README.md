@@ -72,6 +72,7 @@ node bin/ming.js test your.ming               # 运行 test 块
 node bin/ming.js fmt your.ming --write        # 规范格式化
 node bin/ming.js doc your.ming                # 提取 /// 文档
 node bin/ming.js cc your.ming                 # C 后端:编译为原生可执行(需 gcc/clang)
+node bin/ming.js build --target web examples/web_fib.ming --out dist/web   # Web 目标:离线静态站点
 ```
 
 Windows 下也可以用 `bin\ming.cmd`。
@@ -317,12 +318,12 @@ ADR 索引:ADR-001 serve · ADR-002 污点 · ADR-004 Untrusted[Json] · ADR-005
 | 项 | 值 |
 |----|----|
 | 当前版本 | **v1.26.0**(2026-12-11) |
-| 回归测试 | **2510 项全绿**(§1–§144;每次全量运行) |
+| 回归测试 | **2580 项全绿**(§1–§147;每次全量运行) |
 | 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
 | 覆盖率 | **95.1% 行 / 90.9% 函数**(v0.96 复测 2026-11-20;16 文件含 opt.js 99.3%/100%;vm.js 函数 76.6%) |
 | 自举工具 | **20 个**(Ming 自写;`ming tools` 统一入口) |
 | 能力矩阵 | 55 行 ≈85%([docs/capabilities.md](docs/capabilities.md)) |
 | 运行要求 | Node.js ≥ 18,零第三方依赖;C 后端需 gcc/clang |
-| 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming cc` C 原生可执行 |
+| 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
 
 下一步:外部消费者接触(证明工件与消费指南齐备,`examples/consumers/verify_cert.py` 可作任何第三方实现的验收参照)/ R-21 Alethe 观察项(门槛三条)/ 跨目录义务 id 消歧 / contracts b-full(非字面量实参,预支证明扩面门禁);按 [docs/plan.md](docs/plan.md) §4.22 推进。

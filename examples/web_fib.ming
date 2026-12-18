@@ -1,0 +1,32 @@
+// examples/web_fib.ming — Ming Web 目标示例(plan §26.4 / `ming build --target web`)。
+// 纯函数 fib / gcd / addf / greet 均 wasm-eligible,会被导出到 Web 页面;
+// main with io 不参与 wasm 导出,仅用于 `ming run` 演示(输出 55)。
+fn fib(n: i64) -> i64 {
+    if n <= 1 {
+        return n;
+    }
+    return fib(n - 1) + fib(n - 2);
+}
+
+fn gcd(a: i64, b: i64) -> i64 {
+    let mut x: i64 = a;
+    let mut y: i64 = b;
+    while y != 0 {
+        let t: i64 = x % y;
+        x = y;
+        y = t;
+    }
+    return x;
+}
+
+fn addf(a: f64, b: f64) -> f64 {
+    return a + b;
+}
+
+fn greet(name: str) -> str {
+    return "hi " + name;
+}
+
+fn main() with io {
+    print(str(fib(10)));
+}

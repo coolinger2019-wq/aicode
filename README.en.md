@@ -78,13 +78,13 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 | Item | Value |
 |------|-------|
 | Current version | **v1.26.0** (2026-12-11) |
-| Regression suite | **2510 checks, all green** (§1–§144; full run every time) |
+| Regression suite | **2580 checks, all green** (§1–§147; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 programs — 0 divergences; proof_fuzz 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (v0.96 refresh 2026-11-20; 16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
 | Self-hosted tools | **20** (written in Ming; unified `ming tools` entry) |
 | Capability matrix | 55 rows ≈85% ([docs/capabilities.md](docs/capabilities.md)) |
 | Requirements | Node.js ≥ 18, zero third-party deps; C backend needs gcc/clang |
-| Artifacts | `ming build` AOT bytecode (content-addressed cache); `ming cc` native C |
+| Artifacts | `ming build` AOT bytecode (content-addressed cache); `ming build --target web` offline static web target (`src/webtarget.js`, §147); `ming cc` native C |
 
 ## Version history (recent)
 

@@ -24,7 +24,7 @@
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146
 //      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
 //      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
@@ -41,6 +41,9 @@
 //      (§142 = ADR-036 Wave 2 B3 T4:std.flag(parse)= 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain/interp,无端口/无监听 → 组3)
 //      (§143 = ADR-036 Wave 2 B3 T5:Vec.take/skip/enumerate/zip 急切适配器 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 lsp/completionFor,无端口/无监听 → 组3)
 //      (§144 = ADR-036 Wave 2 B3 T2 Option C:Vec heap_*/bit_* 方法族 + Set-on-Map 文档化 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/interp/lsp,无端口/无监听 → 组3)
+//      (§145 = plan §26.1 C1:ming perf + 实测优化回归 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/perf.js,无端口/无监听 → 组3)
+//      (§146 = plan §26.3 C3:ming cc --target/--target-list = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/crosstarget.js,无端口/无监听 → 组3)
+//      (§147 = plan §26.4 C2:ming build --target web = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/webtarget.js/产物 ming-web.js,无端口/无监听 → 组3)
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -226,7 +229,7 @@ if (PAR_DRY || PARALLEL) {
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
     // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听;§136 fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144'],
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -16577,10 +16580,10 @@ secBegin('78');
       `exit=${res.code} json=${res.j !== null} M4005=${m.length} codes=${codes78(res).join(',')} 裸崩=${crash78(res)}`);
   }
 
-  // ---- v78.6:合法面不误伤——全部 examples + tools check exit 0(40 文件冒烟;v0.79 工具 12→14;v1.04.2 工具 14→17;v1.05.0 工具 17→18;v1.09.0 参数化效果批 examples 20→22:+fs_effect_demo/fs_effect_demo_denied——denied 语料是运行时 M3054 演示,check 面 exit 0 合法)----
+  // ---- v78.6:合法面不误伤——全部 examples + tools check exit 0(45 文件冒烟;v0.79 工具 12→14;v1.04.2 工具 14→17;v1.05.0 工具 17→18;v1.09.0 参数化效果批 examples 20→22:+fs_effect_demo/fs_effect_demo_denied——denied 语料是运行时 M3054 演示,check 面 exit 0 合法;Wave 3 C2 新增 examples/web_fib.ming 22→23;v1.15 无头浏览器 examples 23→25:browser_auto/browser_auto_batch;tools 20 个 → 共 45 文件)----
   {
     // 合法程序各域嵌套深度个位数~低两位,守卫阈值 450/950/1450/2000 远离;改前基线同。
-    // 本条同时锁"examples(22)+ 自举工具(18)= 40 文件"两个面(v1.04.2:certverify/treehash/semver;v1.05.0:moltbook;v1.09.0:+2 fs 效果演示)。
+    // 本条同时锁"examples(25)+ 自举工具(20)= 45 文件"两个面(v1.04.2:certverify/treehash/semver;v1.05.0:moltbook;v1.09.0:+2 fs 效果演示;v1.15.0:+2 浏览器编排;Wave 3 C2:+web_fib)。
     const dirs = ['examples', 'tools'];
     const files = [];
     for (const d of dirs) {
@@ -16593,8 +16596,8 @@ secBegin('78');
       const r = runMing(['check', f]);
       if (r.code !== 0 || crash78({ out: r.stdout + r.stderr })) bad.push(`${path.basename(path.dirname(f))}/${path.basename(f)}(exit=${r.code})`);
     }
-    check('v78.6:合法面不误伤——examples+tools 共 44 文件 check 全 exit 0,零裸栈崩溃(四域守卫阈值远离合法深度)',
-      files.length === 44 && bad.length === 0,
+    check('v78.6:合法面不误伤——examples+tools 共 45 文件 check 全 exit 0,零裸栈崩溃(四域守卫阈值远离合法深度)',
+      files.length === 45 && bad.length === 0,
       `n=${files.length} bad=${bad.join(',') || '无'}`);
   }
 
@@ -45212,6 +45215,744 @@ secBegin('144');
     same3_144(regRuns144, wantReg144), fmt3_144(regRuns144));
 
   try { fs.rmSync(v144, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+// ==================== §145(C1 性能/内存预算:ming perf + 实测优化回归;plan §26.1)====================
+secBegin('145');
+{
+  const perf = await import('../src/perf.js');
+  const {
+    PERF_KEYS, PERF_ASSIGN_LINES, PERF_BASELINE_SCHEMA, PERF_GATE_CORE,
+    makePerfFixture, writePerfFixture, measurePerf, evaluatePerf, computeLimits,
+    saveBaseline, loadBaseline, perfDate, formatPerfText, median,
+  } = perf;
+  const D145 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-sec145-'));
+  const T145 = (name) => path.join(D145, name);
+  const repoBaselinePath = path.join(ROOT, 'tests', 'perf.baseline.json');
+  const repoBaselineBefore = fs.readFileSync(repoBaselinePath, 'utf8');
+  const v145Version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+
+  // ---- 模块纯函数:fixture 确定性 ----
+  const f3 = makePerfFixture(3);
+  check('v145.1:makePerfFixture(3) 确定性形状(头部 2 行 + 3 条 x = x + (i%97) + print + } 共 7 行)',
+    f3 === ['fn main() with io {', '    let mut x = 0;', '    x = x + 0;', '    x = x + 1;', '    x = x + 2;', '    print(str(x));', '}', ''].join('\n'),
+    JSON.stringify(f3));
+  const fBigA = makePerfFixture(), fBigB = makePerfFixture();
+  check('v145.2:默认 fixture = 50,000 条赋值语句(50,004 行;同进程两次调用逐字节相等)',
+    PERF_ASSIGN_LINES === 50000 && fBigA === fBigB && fBigA.split('\n').length - 1 === 50004
+      && fBigA.startsWith('fn main() with io {\n    let mut x = 0;\n') && fBigA.endsWith('    print(str(x));\n}\n'),
+    `lines=${fBigA.split('\n').length - 1}`);
+  const wf145 = writePerfFixture(T145('fixdir'), 5);
+  check('v145.3:writePerfFixture(dir, N) 写 <dir>/perf50k.ming 且内容 = makePerfFixture(N)',
+    wf145.dir === T145('fixdir') && path.basename(wf145.file) === 'perf50k.ming'
+      && fs.readFileSync(wf145.file, 'utf8') === makePerfFixture(5));
+
+  // ---- 模块:measurePerf(注入 runner;不跑真实子进程)----
+  const mkRunner145 = (o = {}) => {
+    const calls = [];
+    const sleep = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+    const runner = (cmd, args, opt) => {
+      calls.push({ cmd, args, opt });
+      if (o.failCheck && args[1] === 'check') return { status: 1, stdout: '', stderr: '模拟失败' };
+      if (args[0] === '-e') { sleep(o.bootMs ?? 1); return { status: 0, stdout: '0', stderr: '' }; }
+      if (args[1] === 'version') { sleep(o.versionMs ?? 2); return { status: 0, stdout: 'Ming vX\n', stderr: '' }; }
+      if (args[1] === 'run') { sleep(o.runMs ?? 3); return { status: 0, stdout: 'hi\n', stderr: '' }; }
+      if (args[1] === 'check') {
+        sleep(o.checkMs ?? 4);
+        return { status: 0, stdout: '', stderr: o.noRss ? 'clear' : `warn-line\n${o.rssStderr ?? 'MING_PERF_RSS_KB=102400\n'}` };
+      }
+      return { status: 0, stdout: '', stderr: '' };
+    };
+    return { calls, runner };
+  };
+  {
+    const { calls, runner } = mkRunner145();
+    const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, runner });
+    const kinds = calls.map((c) => c.args[0] === '-e' ? 'boot' : c.args[1]);
+    const checkCall = calls.find((c) => c.args[1] === 'check');
+    const checkDir = checkCall ? path.dirname(checkCall.args[2]) : '';
+    check('v145.4:measurePerf(full 默认 3 次) = 12 次调用(4 类×3)、指标顺序/数值、RSS=102400KB→100MB、check env MING_PERF_RSS=1、cwd 透传、临时目录已清理',
+      calls.length === 12 && kinds.filter(k => k === 'boot').length === 3 && kinds.filter(k => k === 'version').length === 3
+        && kinds.filter(k => k === 'run').length === 3 && kinds.filter(k => k === 'check').length === 3
+        && JSON.stringify(Object.keys(m)) === JSON.stringify(PERF_KEYS)
+        && m.node_boot_ms > 0 && m.startup_ms > 0 && m.startup_overhead_ms >= 0 && m.check_50k_ms > 0 && m.run_hello_ms > 0
+        && m.peak_rss_mb === 100
+        && calls.every((c) => c.opt.cwd === D145 && c.cmd === process.execPath)
+        && calls.filter((c) => c.args[1] === 'check').every((c) => c.opt.env && c.opt.env.MING_PERF_RSS === '1')
+        && calls.filter((c) => c.args[1] !== 'check').every((c) => !c.opt.env)
+        && checkCall.args[0] === '/x/bin/ming.js' && checkCall.args[1] === 'check' && path.basename(checkCall.args[2]) === 'perf50k.ming'
+        && checkDir && !fs.existsSync(checkDir),
+      JSON.stringify({ m, kinds }));
+  }
+  {
+    const { calls, runner } = mkRunner145({ bootMs: 5, versionMs: 0, noRss: true });
+    const before = new Set(fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-')));
+    const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner });
+    const after = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-') && !before.has(n));
+    check('v145.5:measurePerf(quick)= 4 次调用(每类 1 次)、startup_overhead_ms 下限 0、RSS 缺失→null、无临时目录残留',
+      calls.length === 4 && m.peak_rss_mb === null && m.startup_overhead_ms >= 0 && after.length === 0,
+      JSON.stringify({ calls: calls.length, m, after }));
+  }
+  {
+    const { runner } = mkRunner145({ failCheck: true });
+    const before = new Set(fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-')));
+    let err = null, m = null;
+    try { m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner }); } catch (e) { err = e; }
+    const after = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-') && !before.has(n));
+    check('v145.6:measurePerf 子进程失败 → throw 具名错误(含 check 50k/exit 1/模拟失败)且 finally 清理临时目录',
+      m === null && err instanceof Error && /check 50k fixture/.test(err.message) && /exit 1/.test(err.message)
+        && err.message.includes('模拟失败') && after.length === 0,
+      err ? err.message : JSON.stringify(m));
+  }
+  {
+    const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, count: 2, runner: mkRunner145({ bootMs: 0, versionMs: 0, runMs: 0, checkMs: 0 }).runner });
+    check('v145.7:measurePerf(count:2) 每类 2 次 + 指标非负(获准值为 0 的测量不伪装为正)',
+      PERF_KEYS.every(k => typeof m[k] === 'number' && m[k] >= 0), JSON.stringify(m));
+  }
+
+  // ---- 模块:evaluatePerf / computeLimits ----
+  const M145 = { node_boot_ms: 100, startup_ms: 130, startup_overhead_ms: 30, check_50k_ms: 500, run_hello_ms: 200, peak_rss_mb: 250 };
+  const L145 = { startup_ms: 200, check_50k_ms: 700, peak_rss_mb: 300, run_hello_ms: 250, startup_overhead_ms: 40 };
+  const evOk145 = evaluatePerf(M145, L145);
+  const evEq145 = evaluatePerf(M145, { startup_ms: 130, check_50k_ms: 500, peak_rss_mb: 250 });
+  check('v145.8:evaluatePerf 通过:全部 checked、零 breaches、ok=true;value == limit 不算越界(严格 >)',
+    evOk145.ok === true && evOk145.breaches.length === 0 && evOk145.skipped.length === 0
+      && JSON.stringify(evOk145.checked) === JSON.stringify(['startup_ms', 'check_50k_ms', 'peak_rss_mb', 'run_hello_ms', 'startup_overhead_ms'])
+      && evEq145.ok === true && evEq145.breaches.length === 0,
+    JSON.stringify({ evOk145, evEq145 }));
+  {
+    const ev = evaluatePerf({ ...M145, startup_ms: 250, check_50k_ms: 800, peak_rss_mb: 301 }, L145);
+    const bStart = ev.breaches.find(b => b.metric === 'startup_ms');
+    const bCheck = ev.breaches.find(b => b.metric === 'check_50k_ms');
+    const bRss = ev.breaches.find(b => b.metric === 'peak_rss_mb');
+    check('v145.9:evaluatePerf 越界:breaches=[{metric,value,limit,ratio}] 三项具名、ratio 舍入两位、ok=false',
+      ev.ok === false && ev.breaches.length === 3
+        && bStart && bStart.value === 250 && bStart.limit === 200 && bStart.ratio === 1.25
+        && bCheck && bCheck.value === 800 && bCheck.limit === 700 && bCheck.ratio === 1.14
+        && bRss && bRss.value === 301 && bRss.limit === 300 && bRss.ratio === 1,
+      JSON.stringify(ev));
+  }
+  {
+    const evQuick = evaluatePerf({ ...M145, run_hello_ms: 999, startup_overhead_ms: 99 }, { ...L145, run_hello_ms: 1, startup_overhead_ms: 1 }, { quick: true });
+    const evNull = evaluatePerf({ ...M145, peak_rss_mb: null }, L145);
+    check('v145.10:evaluatePerf quick 只核对核心三项(忽略 extras 超限);缺指标(null)记 skipped 不越界;limit=0 时 ratio=null',
+      evQuick.ok === true && JSON.stringify(evQuick.checked) === JSON.stringify(PERF_GATE_CORE) && evQuick.breaches.length === 0
+        && evNull.ok === true && evNull.skipped.length === 1 && evNull.skipped[0].metric === 'peak_rss_mb' && !evNull.checked.includes('peak_rss_mb')
+        && evaluatePerf({ ...M145, startup_ms: 2 }, { startup_ms: 0 }).breaches[0].ratio === null,
+      JSON.stringify({ evQuick, evNull }));
+  }
+  {
+    const cl = computeLimits({ startup_ms: 130, check_50k_ms: 500, peak_rss_mb: 250, run_hello_ms: 200, startup_overhead_ms: 0, node_boot_ms: 100 });
+    check('v145.11:computeLimits 余量:startup/check/run/overhead ×1.5 ceil、peak_rss ×1.3 ceil、下限 1、缺指标省略',
+      cl.startup_ms === 195 && cl.check_50k_ms === 750 && cl.peak_rss_mb === 325 && cl.run_hello_ms === 300
+        && cl.startup_overhead_ms === 1 && cl.node_boot_ms === 150 && !('missing' in cl),
+      JSON.stringify(cl));
+  }
+
+  // ---- 模块:基线读写 / date / format ----
+  {
+    const bp = T145('nested/baseline.json');
+    const rep = { date: '2026-02-03', node: 'v0.0.0-test', ming: '9.9.9', quick: false, metrics: M145, limits: computeLimits(M145), gate: null };
+    const saved = saveBaseline(bp, rep);
+    const raw = JSON.parse(fs.readFileSync(bp, 'utf8'));
+    const loaded = loadBaseline(bp);
+    check('v145.12:saveBaseline/loadBaseline 往返:schema/date/node/ming/quick/metrics/budgets/limits 字段齐全且 limits=budgets=computeLimits',
+      saved.schema === PERF_BASELINE_SCHEMA && raw.schema === PERF_BASELINE_SCHEMA && raw.date === '2026-02-03' && raw.node === 'v0.0.0-test'
+        && raw.ming === '9.9.9' && raw.quick === false && JSON.stringify(raw.budgets) === JSON.stringify(raw.limits)
+        && raw.limits.startup_ms === 195 && raw.limits.peak_rss_mb === 325
+        && loaded && loaded.limits.startup_ms === 195 && loaded.limits.peak_rss_mb === 325 && loaded.metrics.check_50k_ms === 500
+        && raw.metrics.startup_overhead_ms === 30,
+      JSON.stringify(raw).slice(0, 300));
+  }
+  fs.writeFileSync(T145('bad.json'), '{not json', 'utf8');
+  fs.writeFileSync(T145('nodelims.json'), JSON.stringify({ date: 'x', limits: { foo: 1 } }), 'utf8');
+  check('v145.13:loadBaseline 缺失/坏 JSON/无合法 limits → null(不崩)',
+    loadBaseline(T145('missing.json')) === null && loadBaseline(T145('bad.json')) === null && loadBaseline(T145('nodelims.json')) === null);
+  check('v145.14:median 中位(奇/偶/null 过滤) + perfDate 尊重 MING_PERF_DATE、缺省 YYYY-MM-DD',
+    median([3, 1, 2]) === 2 && median([4, 1, 3, 2]) === 2.5 && median([1, null, 3, undefined]) === 2
+      && perfDate({ MING_PERF_DATE: '2026-12-18' }) === '2026-12-18' && /^\d{4}-\d{2}-\d{2}$/.test(perfDate({})));
+  {
+    const txtOk = formatPerfText({ date: '2026-12-18', node: process.version, ming: '1.26.0', quick: true, metrics: M145, limits: L145, gate: { ok: true, breaches: [], checked: PERF_GATE_CORE, skipped: [] } });
+    const txtBad = formatPerfText({ date: '2026-12-18', node: process.version, ming: '1.26.0', quick: false, metrics: { ...M145, peak_rss_mb: null }, limits: L145,
+      gate: { ok: false, breaches: [{ metric: 'startup_ms', value: 250, limit: 200, ratio: 1.25 }], checked: ['startup_ms'], skipped: [{ metric: 'peak_rss_mb', limit: 300 }] } });
+    const txtNull = formatPerfText({ date: '2026-12-18', node: process.version, ming: '1.26.0', quick: true, metrics: M145, limits: {}, gate: null });
+    check('v145.15:formatPerfText 人读:6 指标标签 + gate 未启用/✓ 通过/✗ 失败明细 + skipped 提示 + N/A',
+      PERF_KEYS.every(k => txtOk.includes(k)) && txtOk.includes('gate: ✓ 通过') && txtOk.includes('startup_ms')
+        && txtBad.includes('gate: ✗ 失败(1 项超阈值)') && txtBad.includes('✗ startup_ms: 250 > 200 (ratio 1.25)')
+        && txtBad.includes('跳过 1 项') && txtBad.includes('N/A') && txtNull.includes('gate: 未启用'),
+      JSON.stringify({ txtOk, txtBad }));
+  }
+
+  // ---- CLI:ming perf ----
+  const beforePerfDirs = new Set(fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-')));
+  const tA = Date.now();
+  const rA = runMing(['perf', '--quick', '--json']);
+  const elapsedA = Date.now() - tA;
+  let jA = null; try { jA = JSON.parse(rA.stdout); } catch { /* 断言报错 */ }
+  const newPerfDirs = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-') && !beforePerfDirs.has(n));
+  const keyShapeA = jA && JSON.stringify(Object.keys(jA)) === JSON.stringify(['date', 'node', 'ming', 'quick', 'metrics', 'limits', 'gate']);
+  const metricsA = jA && jA.metrics && JSON.stringify(Object.keys(jA.metrics)) === JSON.stringify(PERF_KEYS);
+  check('v145.16:CLI perf --quick --json:exit 0、键集固定、6 指标为正数(startup_overhead_ms 为 max(0,…) 可 0)、gate=null、limits={}、date/node/ming/quick 正确、无 ming-perf-* 残留、耗时合理',
+    rA.code === 0 && !rA.timedOut && keyShapeA && metricsA
+      && PERF_KEYS.every(k => typeof jA.metrics[k] === 'number' && (k === 'startup_overhead_ms' ? jA.metrics[k] >= 0 : jA.metrics[k] > 0))
+      && jA.gate === null && JSON.stringify(jA.limits) === '{}' && jA.quick === true
+      && /^\d{4}-\d{2}-\d{2}$/.test(jA.date) && jA.node === process.version && jA.ming === v145Version
+      && newPerfDirs.length === 0 && elapsedA < 60000,
+    JSON.stringify({ code: rA.code, elapsedA, jA, stderr: rA.stderr.slice(0, 300), newPerfDirs }));
+
+  const rB = runMing(['perf', '--quick', '--gate', '--json', '--limit-startup-ms', '999999', '--limit-check-ms', '999999', '--limit-rss-mb', '999999']);
+  let jB = null; try { jB = JSON.parse(rB.stdout); } catch { /* 断言报错 */ }
+  check('v145.17:CLI perf --quick --gate --json + 宽松 --limit-* 覆盖:exit 0、gate.ok=true、breaches=[]、quick 只核对核心三项、limits 为覆盖值',
+    rB.code === 0 && jB && jB.gate && jB.gate.ok === true && jB.gate.breaches.length === 0
+      && JSON.stringify(jB.gate.checked) === JSON.stringify(PERF_GATE_CORE)
+      && jB.limits.startup_ms === 999999 && jB.limits.check_50k_ms === 999999 && jB.limits.peak_rss_mb === 999999
+      && rB.stderr.trim() === '',
+    JSON.stringify({ code: rB.code, jB: jB && jB.gate, stderr: rB.stderr.slice(0, 300) }));
+
+  const rC = runMing(['perf', '--quick', '--gate', '--json', '--limit-startup-ms', '0.001', '--limit-check-ms', '999999', '--limit-rss-mb', '999999']);
+  let jC = null; try { jC = JSON.parse(rC.stdout); } catch { /* 断言报错 */ }
+  const bC = jC && jC.gate && jC.gate.breaches && jC.gate.breaches.find(b => b.metric === 'startup_ms');
+  check('v145.18:CLI breach:exit 1、stdout 仍为合法 JSON(gate.ok=false + breaches[{metric,value,limit,ratio}])、stderr 含具名 FAIL startup_ms 行',
+    rC.code === 1 && jC && jC.gate && jC.gate.ok === false && bC && bC.metric === 'startup_ms' && bC.limit === 0.001
+      && typeof bC.value === 'number' && bC.value > 0.001 && typeof bC.ratio === 'number'
+      && /^FAIL startup_ms: [\d.]+ > 0\.001 \(ratio [\d.]+\)$/m.test(rC.stderr),
+    JSON.stringify({ code: rC.code, jC: jC && jC.gate, stderr: rC.stderr.slice(0, 300) }));
+
+  const tmpBase145 = T145('cli-baseline.json');
+  const rW = runMing(['perf', '--quick', '--write-baseline', tmpBase145]);
+  let jW = null; try { jW = JSON.parse(fs.readFileSync(tmpBase145, 'utf8')); } catch { /* 断言报错 */ }
+  check('v145.19:CLI perf --quick --write-baseline <tmp>:exit 0、stdout 打印路径、临时文件可解析(含 limits/budgets/metrics)、阈值=实测×余量、quick:true、仓库默认基线未被改动',
+    rW.code === 0 && rW.stdout.includes(`基线已写入 ${tmpBase145}`) && jW && jW.schema === PERF_BASELINE_SCHEMA
+      && jW.quick === true && jW.node === process.version && jW.ming === v145Version
+      && JSON.stringify(Object.keys(jW.metrics)) === JSON.stringify(PERF_KEYS)
+      && jW.limits && Object.keys(jW.limits).length >= 5 && JSON.stringify(jW.budgets) === JSON.stringify(jW.limits)
+      && jW.limits.startup_ms === Math.max(1, Math.ceil(jW.metrics.startup_ms * 1.5))
+      && jW.limits.check_50k_ms === Math.max(1, Math.ceil(jW.metrics.check_50k_ms * 1.5))
+      && jW.limits.peak_rss_mb === Math.max(1, Math.ceil(jW.metrics.peak_rss_mb * 1.3))
+      && fs.readFileSync(repoBaselinePath, 'utf8') === repoBaselineBefore,
+    JSON.stringify({ code: rW.code, stdout: rW.stdout.slice(-200), jW, stderr: rW.stderr.slice(0, 200) }));
+
+  // 错误路径(均在测量前拒绝,毫秒级)
+  const rE1 = runMing(['perf', '--bogus', '--json']);
+  let jE1 = null; try { jE1 = JSON.parse(rE1.stdout); } catch { /* 断言报错 */ }
+  const rE2 = runMing(['perf', 'foo', '--json']);
+  let jE2 = null; try { jE2 = JSON.parse(rE2.stdout); } catch { /* 断言报错 */ }
+  const rE3 = runMing(['perf', '--quick', '--count', '0', '--json']);
+  let jE3 = null; try { jE3 = JSON.parse(rE3.stdout); } catch { /* 断言报错 */ }
+  const rE4 = runMing(['perf', '--limit-startup-ms', 'abc', '--quick']);
+  const rE5 = runMing(['perf', '--bogus']);
+  check('v145.20:CLI 旗标/参数纪律:未知旗标(--bogus)+ 位置参数 + --count 0 均 exit 1 JSON {ok:false,error} 具名;小数阈值非法值由 parseArgs 拒绝(--limit-startup-ms 需要非负数字);文本模式未知旗标走 stderr',
+    rE1.code === 1 && jE1 && jE1.ok === false && jE1.error.includes('perf 不识别旗标:--bogus')
+      && rE2.code === 1 && jE2 && jE2.ok === false && jE2.error.includes('perf 不接受位置参数')
+      && rE3.code === 1 && jE3 && jE3.ok === false && jE3.error.includes('--count 需要 1..50')
+      && rE4.code === 1 && rE4.stderr.includes('--limit-startup-ms 需要非负数字,得到 "abc"')
+      && rE5.code === 1 && rE5.stderr.includes('perf 不识别旗标:--bogus') && rE5.stdout === '',
+    JSON.stringify({ rE1: [rE1.code, jE1], rE2: [rE2.code, jE2], rE3: [rE3.code, jE3], rE4: [rE4.code, rE4.stderr.slice(0, 120)], rE5: rE5.code }));
+  const rH1 = runMing(['perf', '--host', 'x.mjs', '--json']);
+  let jH1 = null; try { jH1 = JSON.parse(rH1.stdout); } catch { /* 断言报错 */ }
+  const rHelp = runMing(['--help']);
+  check('v145.21:perf 不误判为未知命令;--help 含 perf 行与 --gate/--quick 说明;--host 经 HOST_IRRELEVANT_CMDS 具名拒绝 exit 1',
+    rH1.code === 1 && jH1 && jH1.ok === false && jH1.error.includes('--host 只用于 ming run') && jH1.error.includes('perf')
+      && rHelp.code === 0 && rHelp.stdout.includes('ming perf') && rHelp.stdout.includes('--gate') && rHelp.stdout.includes('--write-baseline')
+      && !rHelp.stdout.includes('未知命令') && rA.stdout && !rA.stdout.includes('未知命令'),
+    JSON.stringify({ host: [rH1.code, jH1], helpHasPerf: rHelp.stdout.includes('ming perf') }));
+
+  // ---- MING_PERF_RSS 退出钩子 ----
+  const rRss1 = runMing(['version'], { env: { MING_PERF_RSS: '1' } });
+  const rRss2 = runMing(['version']);
+  const mRss1 = rRss1.stderr.match(/^MING_PERF_RSS_KB=(\d+)$/m);
+  check('v145.22:MING_PERF_RSS=1 退出钩子:stdout 逐字不变(仅版本行)、stderr 恰一行 MING_PERF_RSS_KB=<正整数>;未设 env 时完全无该行',
+    rRss1.code === 0 && rRss1.stdout === `Ming v${v145Version}\n` && mRss1 && Number(mRss1[1]) > 0
+      && rRss1.stderr.trim().split(/\r?\n/).length === 1 && !rRss2.stderr.includes('MING_PERF_RSS_KB'),
+    JSON.stringify({ out: rRss1.stdout, err: rRss1.stderr, err2: rRss2.stderr }));
+  const rRss3 = runMing(['check', 'examples/hello.ming', '--json'], { env: { MING_PERF_RSS: '1' } });
+  let jRss3 = null; try { jRss3 = JSON.parse(rRss3.stdout); } catch { /* 断言报错 */ }
+  check('v145.23:MING_PERF_RSS=1 下 check --json:stdout 仍为纯合法 JSON(钩子只写 stderr,不污染协议)、stderr 含 RSS 标记',
+    rRss3.code === 0 && jRss3 && jRss3.ok === true && Array.isArray(jRss3.diagnostics) && /^MING_PERF_RSS_KB=\d+$/m.test(rRss3.stderr),
+    JSON.stringify({ code: rRss3.code, stdoutHead: rRss3.stdout.slice(0, 80), stderr: rRss3.stderr }));
+
+  // ---- 仓库基线 + 行为不变回归(checker 热路径优化:树/VM 输出一致 + 契约/循环语料)----
+  const repoBase = loadBaseline(repoBaselinePath);
+  check('v145.24:仓库 tests/perf.baseline.json 可解析:含 startup_ms/check_50k_ms/peak_rss_mb 正阈值与 date/node/ming 元数据',
+    repoBase && repoBase.limits.startup_ms > 0 && repoBase.limits.check_50k_ms > 0 && repoBase.limits.peak_rss_mb > 0
+      && typeof repoBase.date === 'string' && typeof repoBase.node === 'string' && repoBase.ming === v145Version,
+    JSON.stringify(repoBase && { date: repoBase.date, node: repoBase.node, ming: repoBase.ming, limits: repoBase.limits }));
+  const fReg145 = mingFile('reg145.ming', [
+    'fn addk(x: i64, k: i64) -> i64',
+    '    requires x >= 0 && k >= 0',
+    '    ensures result == x + k',
+    '{',
+    '    x + k',
+    '}',
+    'fn main() with io {',
+    '    let mut acc = 0;',
+    '    let mut i = 0;',
+    '    while i < 5 {',
+    '        if i == 2 { acc = acc + addk(i, 10); } else { acc = acc + addk(i, 1); }',
+    '        i = i + 1;',
+    '    }',
+    '    let xs: Vec[i64] = [1, 2, 3];',
+    '    let mut sum = 0;',
+    '    for j in 0..xs.len() {',
+    '        sum = sum + xs[j];',
+    '    }',
+    '    print(str(acc) + ":" + str(sum));',
+    '}',
+    '',
+  ].join('\n'));
+  const regVm145 = runMing(['run', fReg145]);
+  const regTree145 = runMing(['run', fReg145, '--tree']);
+  const regChk145 = runMing(['check', fReg145, '--json']);
+  let jChk145 = null; try { jChk145 = JSON.parse(regChk145.stdout); } catch { /* 断言报错 */ }
+  // acc: addk(i,1)=i+1(i=0,1,3,4 → 1+2+4+5) + addk(2,10)=12 = 24;sum=1+2+3=6
+  check('v145.25:checker 热路径优化行为回归:含 requires/ensures/while/if/for+索引的语料 check 零诊断,run 输出 "24:6",tree 与 VM 逐字一致',
+    regVm145.code === 0 && regTree145.code === 0 && regVm145.stdout === '24:6\n' && regTree145.stdout === regVm145.stdout
+      && regChk145.code === 0 && jChk145 && jChk145.ok === true && jChk145.diagnostics.length === 0,
+    JSON.stringify({ vm: [regVm145.code, regVm145.stdout, regVm145.stderr.slice(0, 200)], tree: [regTree145.code, regTree145.stdout], chk: jChk145 }));
+
+  try { fs.rmSync(D145, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+// ===================== 146. Wave 3 C3:交叉编译目标(ming cc --target,plan §26.3)=====================
+secBegin('146');
+{
+  const ct = await import('../src/crosstarget.js');
+  const D146 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-sec146-'));
+  const f146 = path.join(D146, 'prog.ming');
+  fs.writeFileSync(f146, [
+    'fn fib(n: i64) -> i64 {',
+    '    if n < 2 { return n; }',
+    '    return fib(n - 1) + fib(n - 2);',
+    '}',
+    'fn main() with io {',
+    '    print(str(fib(10)));',
+    '}',
+    '',
+  ].join('\n'));
+  const host146 = ct.hostTarget();
+  // PATH 指向空目录 + 清空 MING_*:交叉探测必失败(不依赖本机是否装有 zig/交叉 gcc)。
+  const emptyBin146 = path.join(D146, 'empty-bin');
+  fs.mkdirSync(emptyBin146, { recursive: true });
+  const noToolEnv146 = { PATH: emptyBin146, Path: emptyBin146, MING_CROSS_CC: '', MING_CROSS_CC_FLAGS: '', MING_CC: '', MING_CC_FLAGS: '' };
+
+  // ---- 模块纯函数 ----
+  const req146 = ['x86_64-windows-gnu', 'i686-windows-gnu', 'x86_64-linux-gnu', 'aarch64-linux-gnu', 'x86_64-macos', 'aarch64-macos'];
+  const list146 = ct.targetList();
+  check('v146.1:SUPPORTED_TARGETS 含 6 必需目标(另含 x86_64-linux-musl)、TARGET_INFO 完整(os/arch/abi/desc/exeSuffix)、targetList 返回副本',
+    req146.every(t => ct.SUPPORTED_TARGETS.includes(t)) && ct.SUPPORTED_TARGETS.length >= 6
+      && ct.SUPPORTED_TARGETS.includes('x86_64-linux-musl')
+      && list146.length === ct.SUPPORTED_TARGETS.length && list146.every(t => ct.SUPPORTED_TARGETS.includes(t))
+      && ct.SUPPORTED_TARGETS.every(t => {
+        const i = ct.TARGET_INFO[t];
+        return i && typeof i.os === 'string' && i.os && typeof i.arch === 'string' && i.arch
+          && typeof i.abi === 'string' && i.abi && typeof i.desc === 'string' && i.desc
+          && (i.os === 'windows' ? i.exeSuffix === '.exe' : i.exeSuffix === '');
+      })
+      && (() => { list146.push('X'); return ct.targetList().length === ct.SUPPORTED_TARGETS.length && !ct.targetList().includes('X'); })(),
+    JSON.stringify({ n: ct.SUPPORTED_TARGETS.length, targets: ct.SUPPORTED_TARGETS }));
+
+  const hp146 = ct.hostTargetFor;
+  const hostCases146 = [
+    ['win32', 'x64', 'x86_64-windows-gnu'],
+    ['win32', 'ia32', 'i686-windows-gnu'],
+    ['linux', 'x64', 'x86_64-linux-gnu'],
+    ['linux', 'arm64', 'aarch64-linux-gnu'],
+    ['darwin', 'x64', 'x86_64-macos'],
+    ['darwin', 'arm64', 'aarch64-macos'],
+    ['freebsd', 'x64', null],
+    ['win32', 'arm64', null],
+    ['linux', 'ia32', null],
+    ['darwin', 'ia32', null],
+  ];
+  const badHost146 = hostCases146.filter(([p, a, want]) => hp146(p, a) !== want);
+  check('v146.2:hostTargetFor 平台矩阵(win32 x64/ia32、linux x64/arm64、darwin x64/arm64、未知 → null)且 hostTarget() 与 process.platform/arch 一致',
+    badHost146.length === 0 && ct.hostTarget() === hp146(process.platform, process.arch),
+    JSON.stringify({ bad: badHost146, host: ct.hostTarget() }));
+
+  const probedU146 = [];
+  const rU146 = ct.resolveCrossCC('nope', { env: {}, probe: (c) => { probedU146.push(c); return true; }, host: 'x86_64-linux-gnu' });
+  check('v146.3:未知 target → ok:false、error 含 未知目标+可用列表,且不探测任何编译器',
+    rU146.ok === false && rU146.error.includes('未知目标') && rU146.error.includes('可用')
+      && ct.SUPPORTED_TARGETS.every(t => rU146.error.includes(t)) && probedU146.length === 0,
+    JSON.stringify(rU146));
+
+  const callsEnv146 = [];
+  const probeAll146 = (c, a) => { callsEnv146.push(c + ' ' + a.join(' ')); return true; };
+  const rEnv1 = ct.resolveCrossCC('x86_64-macos', { env: { MING_CROSS_CC: 'my-cross-cc', MING_CROSS_CC_FLAGS: '-fuse-ld=lld  -v' }, probe: probeAll146, host: 'x86_64-linux-gnu' });
+  const rEnv2 = ct.resolveCrossCC('x86_64-linux-gnu', { env: { MING_CROSS_CC: 'my-cross-cc' }, probe: probeAll146, host: 'x86_64-linux-gnu' });
+  check('v146.4:MING_CROSS_CC 最高优先(任意 target 含宿主,强制使用不探测)+ MING_CROSS_CC_FLAGS 空格切分附加参数',
+    rEnv1.ok === true && rEnv1.kind === 'env' && rEnv1.cc === 'my-cross-cc' && rEnv1.args.length === 2 && rEnv1.args[0] === '-fuse-ld=lld' && rEnv1.args[1] === '-v'
+      && rEnv2.ok === true && rEnv2.kind === 'env' && rEnv2.cc === 'my-cross-cc' && rEnv2.args.length === 0 && callsEnv146.length === 0,
+    JSON.stringify({ rEnv1, rEnv2, callsEnv146 }));
+
+  const seenMcHost146 = [];
+  const rMcHost146 = ct.resolveCrossCC('x86_64-linux-gnu', { env: { MING_CC: 'my-gcc' }, probe: (c) => { seenMcHost146.push(c); return c === 'my-gcc'; }, host: 'x86_64-linux-gnu' });
+  const seenMcCross146 = [];
+  const rMcCross146 = ct.resolveCrossCC('aarch64-linux-gnu', { env: { MING_CC: 'my-gcc' }, probe: (c) => { seenMcCross146.push(c); return c === 'my-gcc'; }, host: 'x86_64-linux-gnu' });
+  check('v146.5:MING_CC 仅同宿主目标生效(native,探测命中 my-gcc);非宿主交叉目标忽略 MING_CC → ok:false',
+    rMcHost146.ok === true && rMcHost146.kind === 'native' && rMcHost146.cc === 'my-gcc' && rMcHost146.args.length === 0 && seenMcHost146[0] === 'my-gcc'
+      && rMcCross146.ok === false && !seenMcCross146.includes('my-gcc') && rMcCross146.error.includes('没有可用于目标 aarch64-linux-gnu'),
+    JSON.stringify({ rMcHost146, rMcCross146, seenMcCross146 }));
+
+  const callsHost146 = [];
+  const rGcc146 = ct.resolveCrossCC('x86_64-linux-gnu', { env: {}, probe: (c) => { callsHost146.push(c); return c === 'gcc'; }, host: 'x86_64-linux-gnu' });
+  const callsNone146 = [];
+  const rNone146 = ct.resolveCrossCC('x86_64-linux-gnu', { env: {}, probe: (c) => { callsNone146.push(c); return false; }, host: 'x86_64-linux-gnu' });
+  check('v146.6:同宿主探测命中 gcc → native;全不可用 → ok:false 含 本机 C 编译器/MING_CC/Fix/--target-list',
+    rGcc146.ok === true && rGcc146.kind === 'native' && rGcc146.cc === 'gcc' && rGcc146.args.length === 0 && callsHost146[0] === 'gcc'
+      && rNone146.ok === false && rNone146.error.includes('没有可用于目标 x86_64-linux-gnu 的本机 C 编译器')
+      && rNone146.error.includes('MING_CC') && rNone146.error.includes('Fix') && rNone146.error.includes('--target-list')
+      && callsNone146.includes('clang') && callsNone146.includes('cc'),
+    JSON.stringify({ rGcc146, rNone146, callsHost146 }));
+
+  const rZig146 = ct.resolveCrossCC('x86_64-windows-gnu', { env: {}, probe: (c, a) => c === 'zig' && a[0] === 'version', host: 'x86_64-linux-gnu' });
+  check('v146.7:交叉目标探测命中 zig → kind:zig, cc:zig, args ["cc","-target",<triple>]',
+    rZig146.ok === true && rZig146.kind === 'zig' && rZig146.cc === 'zig'
+      && JSON.stringify(rZig146.args) === JSON.stringify(['cc', '-target', 'x86_64-windows-gnu']),
+    JSON.stringify(rZig146));
+
+  const rGccCross146 = ct.resolveCrossCC('aarch64-linux-gnu', { env: {}, probe: (c) => c === 'aarch64-linux-gnu-gcc', host: 'x86_64-linux-gnu' });
+  const rGccAlias146 = ct.resolveCrossCC('x86_64-windows-gnu', { env: {}, probe: (c) => c === 'x86_64-w64-mingw32-gcc', host: 'x86_64-linux-gnu' });
+  const rClangCross146 = ct.resolveCrossCC('aarch64-linux-gnu', { env: {}, probe: (c) => c === 'aarch64-linux-gnu-clang', host: 'x86_64-linux-gnu' });
+  check('v146.8:交叉探测 <triple>-gcc 命中 / windows 别名 x86_64-w64-mingw32-gcc 命中 / 回落 <triple>-clang 命中',
+    rGccCross146.ok === true && rGccCross146.kind === 'cross-gcc' && rGccCross146.cc === 'aarch64-linux-gnu-gcc'
+      && rGccAlias146.ok === true && rGccAlias146.kind === 'cross-gcc' && rGccAlias146.cc === 'x86_64-w64-mingw32-gcc'
+      && rClangCross146.ok === true && rClangCross146.kind === 'cross-clang' && rClangCross146.cc === 'aarch64-linux-gnu-clang',
+    JSON.stringify({ rGccCross146, rGccAlias146, rClangCross146 }));
+
+  const triedNo146 = [];
+  const rNo146 = ct.resolveCrossCC('x86_64-macos', { env: {}, probe: (c) => { triedNo146.push(c); return false; }, host: 'x86_64-linux-gnu' });
+  check('v146.9:交叉目标无工具链 → ok:false,具名错误含 target/已尝试 MING_CROSS_CC+zig+<triple>-gcc+<triple>-clang/host/Fix/--target-list',
+    rNo146.ok === false
+      && ['没有可用于目标 x86_64-macos 的交叉编译器', 'MING_CROSS_CC', 'zig', 'x86_64-macos-gcc', 'x86_64-macos-clang', 'host=x86_64-linux-gnu', 'Fix', '--target-list'].every(s => rNo146.error.includes(s))
+      && triedNo146.join(',') === 'zig,x86_64-macos-gcc,x86_64-macos-clang',
+    JSON.stringify({ rNo146, triedNo146 }));
+
+  const aWin146 = ct.compilerArgs('x86_64-windows-gnu', { args: ['cc', '-target', 'x86_64-windows-gnu'] }, { cfile: 'a.c', out: 'a.exe', staticLink: true });
+  const aLin146 = ct.compilerArgs('x86_64-linux-gnu', { args: [] }, { cfile: 'a.c', out: 'a' });
+  const aMac146 = ct.compilerArgs('aarch64-macos', { args: ['cc', '-target', 'aarch64-macos'] }, { cfile: 'a.c', out: 'a' });
+  check('v146.10:compilerArgs 形态(前缀 args + -O2 [--static] cfile -o out -lm [windows -lws2_32])与 targetExeSuffix(windows .exe/其余空)',
+    JSON.stringify(aWin146) === JSON.stringify(['cc', '-target', 'x86_64-windows-gnu', '-O2', '-static', 'a.c', '-o', 'a.exe', '-lm', '-lws2_32'])
+      && JSON.stringify(aLin146) === JSON.stringify(['-O2', 'a.c', '-o', 'a', '-lm'])
+      && JSON.stringify(aMac146) === JSON.stringify(['cc', '-target', 'aarch64-macos', '-O2', 'a.c', '-o', 'a', '-lm'])
+      && ct.targetExeSuffix('x86_64-windows-gnu') === '.exe' && ct.targetExeSuffix('i686-windows-gnu') === '.exe'
+      && ct.targetExeSuffix('x86_64-linux-gnu') === '' && ct.targetExeSuffix('x86_64-macos') === '' && ct.targetExeSuffix('nope') === '',
+    JSON.stringify({ aWin146, aLin146, aMac146 }));
+
+  const desc146 = ct.describeTargetList({ host: 'x86_64-windows-gnu' });
+  check('v146.11:describeTargetList 含宿主目标行与 [本机] 标记、全部 target、MING_CROSS_CC/zig/--emit-c 提示',
+    desc146.includes('宿主目标(host): x86_64-windows-gnu') && desc146.includes('[本机]')
+      && ct.SUPPORTED_TARGETS.every(t => desc146.includes(t))
+      && desc146.includes('MING_CROSS_CC') && desc146.includes('zig') && desc146.includes('--emit-c'),
+    desc146.slice(0, 200));
+
+  // ---- CLI ----
+  const rList146 = runMing(['cc', '--target-list']);
+  const rListJ146 = runMing(['cc', '--target-list', '--json']);
+  let jList146 = null; try { jList146 = JSON.parse(rListJ146.stdout); } catch { /* 断言报错 */ }
+  check('v146.12:CLI ming cc --target-list(文本 exit 0 含 host+全部 target;JSON ok:true/host/targets 全量且 host 标记恰 1 个)',
+    rList146.code === 0 && rList146.stdout.includes('宿主目标(host): ' + (host146 ?? 'unknown'))
+      && ct.SUPPORTED_TARGETS.every(t => rList146.stdout.includes(t))
+      && rListJ146.code === 0 && jList146 && jList146.ok === true && jList146.host === host146
+      && Array.isArray(jList146.targets) && jList146.targets.length === ct.SUPPORTED_TARGETS.length
+      && jList146.targets.filter(x => x.host).length === (host146 ? 1 : 0)
+      && jList146.targets.every(x => x.target && x.os && x.arch && x.abi && x.exeSuffix !== undefined),
+    JSON.stringify({ code: rList146.code, jcode: rListJ146.code, j: jList146 && { ok: jList146.ok, host: jList146.host, n: jList146.targets?.length }, err: rList146.stderr.slice(0, 120) }));
+
+  const rListFile146 = runMing(['cc', f146, '--target-list']);
+  check('v146.13:--target-list 带位置文件参数仍打印列表 exit 0(不要求/不检查文件)',
+    rListFile146.code === 0 && rListFile146.stdout.includes('x86_64-linux-gnu') && rListFile146.stdout.includes('宿主目标(host)'),
+    JSON.stringify({ code: rListFile146.code, out: rListFile146.stdout.slice(0, 120) }));
+
+  const outU146 = path.join(D146, 'out-unknown');
+  const rUk146 = runMing(['cc', f146, '--target', 'nope', '--out', outU146]);
+  const rUj146 = runMing(['cc', f146, '--target', 'nope', '--out', outU146, '--json']);
+  let jUj146 = null; try { jUj146 = JSON.parse(rUj146.stdout); } catch { /* 断言报错 */ }
+  check('v146.14:CLI 未知 --target → exit 1 具名(含 未知目标+可用),JSON {ok:false,error},不产生输出目录/exe',
+    rUk146.code === 1 && rUk146.stderr.includes('未知目标') && rUk146.stderr.includes('可用') && rUk146.stderr.includes('x86_64-windows-gnu')
+      && rUj146.code === 1 && jUj146 && jUj146.ok === false && typeof jUj146.error === 'string' && jUj146.error.includes('未知目标')
+      && !fs.existsSync(outU146),
+    JSON.stringify({ code: rUk146.code, err: rUk146.stderr.slice(0, 160), jcode: rUj146.code, j: jUj146, exists: fs.existsSync(outU146) }));
+
+  const crossTarget146 = (host146 && host146.endsWith('-macos')) ? 'x86_64-linux-gnu' : 'x86_64-macos';
+  const outX146 = path.join(D146, 'out-cross');
+  const exeX146 = path.join(outX146, 'prog' + ct.targetExeSuffix(crossTarget146));
+  const rXk146 = runMing(['cc', f146, '--target', crossTarget146, '--out', outX146], { env: noToolEnv146 });
+  const rXj146 = runMing(['cc', f146, '--target', crossTarget146, '--out', outX146, '--json'], { env: noToolEnv146 });
+  let jXj146 = null; try { jXj146 = JSON.parse(rXj146.stdout); } catch { /* 断言报错 */ }
+  check('v146.15:CLI 交叉目标无工具链(PATH 清空) → exit 1 具名(没有可用于目标...交叉编译器/Fix/--target-list),JSON ok:false,不生成输出目录/exe',
+    rXk146.code === 1 && rXk146.stderr.includes(`没有可用于目标 ${crossTarget146} 的交叉编译器`)
+      && rXk146.stderr.includes('MING_CROSS_CC') && rXk146.stderr.includes('zig') && rXk146.stderr.includes('Fix') && rXk146.stderr.includes('--target-list')
+      && rXj146.code === 1 && jXj146 && jXj146.ok === false && jXj146.error.includes(`没有可用于目标 ${crossTarget146}`)
+      && !fs.existsSync(outX146) && !fs.existsSync(exeX146),
+    JSON.stringify({ target: crossTarget146, code: rXk146.code, err: rXk146.stderr.slice(0, 200), jcode: rXj146.code, j: jXj146, exists: fs.existsSync(outX146) }));
+
+  const outE1 = path.join(D146, 'emit-target'), outE2 = path.join(D146, 'emit-plain');
+  const rE1 = runMing(['cc', f146, '--emit-c', '--target', 'x86_64-linux-gnu', '--out', outE1], { env: noToolEnv146 });
+  const rE2 = runMing(['cc', f146, '--emit-c', '--out', outE2], { env: noToolEnv146 });
+  const cE1 = path.join(outE1, 'prog.c'), cE2 = path.join(outE2, 'prog.c');
+  const cE1txt = fs.existsSync(cE1) ? fs.readFileSync(cE1, 'utf8') : '';
+  const cE2txt = fs.existsSync(cE2) ? fs.readFileSync(cE2, 'utf8') : '';
+  check('v146.16:--emit-c --target x86_64-linux-gnu(无工具链) exit 0 产 C 源且与无 target --emit-c 逐字节相同;不生成 exe',
+    rE1.code === 0 && rE2.code === 0 && cE1txt.length > 0 && cE1txt === cE2txt
+      && !fs.existsSync(path.join(outE1, 'prog')) && !fs.existsSync(path.join(outE1, 'prog.exe')),
+    JSON.stringify({ code1: rE1.code, code2: rE2.code, len: cE1txt.length, same: cE1txt === cE2txt, err: rE1.stderr.slice(0, 120) }));
+
+  const rMiss146 = runMing(['cc', f146, '--target']);
+  const rMiss146b = runMing(['cc', f146, '--target', '--json']);
+  check('v146.17:--target 缺值 → exit 1 具名 "--target 需要一个值"(不吞后续 --json 旗标)',
+    rMiss146.code === 1 && rMiss146.stderr.includes('--target 需要一个值')
+      && rMiss146b.code === 1 && rMiss146b.stderr.includes('--target 需要一个值'),
+    JSON.stringify({ a: [rMiss146.code, rMiss146.stderr.slice(0, 80)], b: [rMiss146b.code, rMiss146b.stderr.slice(0, 80)] }));
+
+  const detectHost146 = () => {
+    const cands = [];
+    if (process.env.MING_CC) cands.push(process.env.MING_CC);
+    cands.push('gcc', 'clang', 'cc');
+    for (const p of ['C:/w64devkit/bin/gcc.exe', 'C:/mingw64/bin/gcc.exe', 'C:/msys64/mingw64/bin/gcc.exe', 'C:/TDM-GCC-64/bin/gcc.exe']) {
+      if (fs.existsSync(p)) cands.push(p);
+    }
+    for (const c of cands) {
+      try { const r = spawnSync(c, ['--version'], { encoding: 'utf8', timeout: 15000 }); if (r.status === 0) return c; } catch { /* 试下一个 */ }
+    }
+    return null;
+  };
+  if (!host146) {
+    check('v146.18:CLI 宿主 target 用本机 cc 编译并运行(跳过)', true, 'skip: hostTarget()=null(平台不在支持列表)');
+  } else if (!detectHost146()) {
+    check('v146.18:CLI 宿主 target 用本机 cc 编译并运行(跳过)', true, 'skip: 无本机 C 编译器');
+  } else {
+    const localCC146 = detectHost146();
+    const outH146 = path.join(D146, 'out-host');
+    const rH146 = runMing(['cc', f146, '--target', host146, '--out', outH146, '--no-run', '--json'], { env: { MING_CROSS_CC: '', MING_CROSS_CC_FLAGS: '' } });
+    let jH146 = null; try { jH146 = JSON.parse(rH146.stdout); } catch { /* 断言报错 */ }
+    const exeH146 = path.join(outH146, 'prog' + ct.targetExeSuffix(host146));
+    const runH146 = fs.existsSync(exeH146) ? spawnSync(exeH146, [], { encoding: 'utf8', timeout: 60000 }) : { status: -1, stdout: '' };
+    const treeH146 = runMing(['run', f146, '--tree']);
+    check('v146.18:CLI 宿主 --target 走本机 cc:--no-run --json ok:true(target/cc/kind/exe 按平台后缀)、产物运行输出与 tree 一致',
+      rH146.code === 0 && jH146 && jH146.ok === true && jH146.target === host146 && jH146.cc === localCC146 && jH146.kind === 'native'
+        && jH146.exe === exeH146 && fs.existsSync(exeH146) && runH146.status === 0 && runH146.stdout === treeH146.stdout && runH146.stdout === '55\n',
+      JSON.stringify({ code: rH146.code, j: jH146, localCC146, exeExists: fs.existsSync(exeH146), run: [runH146.status, runH146.stdout], tree: treeH146.stdout, err: rH146.stderr.slice(0, 200) }));
+  }
+
+  const outForced146 = path.join(D146, 'out-forced');
+  const forcedTarget146 = host146 ?? 'x86_64-linux-gnu';
+  const exeForced146 = path.join(outForced146, 'prog' + ct.targetExeSuffix(forcedTarget146));
+  const badCross146 = path.join(D146, 'no-such-cross-cc' + (process.platform === 'win32' ? '.exe' : ''));
+  const rForced146 = runMing(['cc', f146, '--target', forcedTarget146, '--out', outForced146, '--no-run'], { env: { MING_CROSS_CC: badCross146, MING_CROSS_CC_FLAGS: '' } });
+  check('v146.19:MING_CROSS_CC 强制优先于本机探测(指向不存在编译器 → exit 1 编译失败,不回落本机 gcc、不生成 exe)',
+    rForced146.code === 1 && rForced146.stderr.includes('C 编译失败') && !fs.existsSync(exeForced146),
+    JSON.stringify({ code: rForced146.code, err: rForced146.stderr.slice(0, 160), exe: fs.existsSync(exeForced146) }));
+
+  try { fs.rmSync(D146, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+secBegin('147');
+{
+  // C2(plan §26.4):ming build --target web = CLI 文件/项目模式 + 产物 schema/确定性/无外链 +
+  // Node import 产物 ming-web.js 实例化 wasm 与 ming run --tree 对照 + 错误路径 + 非 build --target 拒绝 + AOT build 回归。
+  // 无端口/无监听 → PAR_GROUPS 组3。
+  const web147 = await import('../src/webtarget.js');
+  const D147 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-sec147-'));
+  const prog147 = path.join(D147, 'prog.ming');
+  const src147 = [
+    'fn fib(n: i64) -> i64 { if n <= 1 { return n; } return fib(n - 1) + fib(n - 2); }',
+    'fn gcd(a: i64, b: i64) -> i64 { let mut x: i64 = a; let mut y: i64 = b; while y != 0 { let t: i64 = x % y; x = y; y = t; } return x; }',
+    'fn addf(a: f64, b: f64) -> f64 { return a + b; }',
+    'fn greet(name: str) -> str { return "hi " + name; }',
+    'fn main() with io {',
+    '    print(str(fib(10)));',
+    '    print(str(fib(20)));',
+    '    print(str(gcd(48, 18)));',
+    '    print(str(addf(0.5, 0.25)));',
+    '    print(greet("ming"));',
+    '}',
+    '',
+  ].join('\n');
+  fs.writeFileSync(prog147, src147, 'utf8');
+  const TITLE147 = 'Sec147 <b>&"q"';
+  const FILES147 = ['index.html', 'ming-web.js', 'program.json', 'app.wasm'];
+
+  check('v147.1:webtarget 模块协议版本与 API(WEB_TARGET_VERSION=1 / buildWebTarget / renderWebTarget / webExportList)',
+    web147.WEB_TARGET_VERSION === 1 && typeof web147.buildWebTarget === 'function' && typeof web147.renderWebTarget === 'function' && typeof web147.webExportList === 'function');
+
+  // ---- CLI 文件模式 + --out + --title ----
+  const out1 = path.join(D147, 'out1');
+  const r1 = runMing(['build', '--target', 'web', prog147, '--out', out1, '--title', TITLE147]);
+  check('v147.2:CLI build --target web <file> --out <dir> --title 产出四件套(exit 0,人读清单含 index.html)',
+    r1.code === 0 && FILES147.every((n) => fs.existsSync(path.join(out1, n))) && r1.stdout.includes('web 目标构建通过')
+      && r1.stdout.includes('index.html') && r1.stdout.includes(path.join(out1, 'index.html')),
+    JSON.stringify({ code: r1.code, out: r1.stdout.slice(0, 200), err: r1.stderr.slice(0, 200) }));
+
+  const pj1 = JSON.parse(fs.readFileSync(path.join(out1, 'program.json'), 'utf8'));
+  const fn147 = (n) => pj1.functions.find((f) => f.name === n);
+  check('v147.3:program.json schema target/version/ming/title + 声明序 fib,gcd,addf,greet,main',
+    pj1.target === 'web' && pj1.version === 1 && pj1.ming === JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version
+      && pj1.title === TITLE147 && pj1.functions.map((f) => f.name).join(',') === 'fib,gcd,addf,greet,main',
+    JSON.stringify({ target: pj1.target, title: pj1.title, names: pj1.functions.map((f) => f.name) }));
+  check('v147.4:program.json 中 fib/gcd/addf/greet wasm:true(exportName/nParams/类型),main wasm:false',
+    fn147('fib')?.wasm === true && /^m\d+$/.test(fn147('fib').exportName) && fn147('fib').nParams === 1 && fn147('fib').params.join(',') === 'i64' && fn147('fib').ret === 'i64'
+      && fn147('gcd')?.wasm === true && fn147('gcd').nParams === 2 && fn147('gcd').params.join(',') === 'i64,i64'
+      && fn147('addf')?.wasm === true && fn147('addf').params.join(',') === 'f64,f64' && fn147('addf').ret === 'f64'
+      && fn147('greet')?.wasm === true && fn147('greet').params.join(',') === 'str' && fn147('greet').ret === 'str'
+      && fn147('main')?.wasm === false && fn147('main').reason === '不在 wasm 机会集合',
+    JSON.stringify(pj1.functions));
+
+  const html147 = fs.readFileSync(path.join(out1, 'index.html'), 'utf8');
+  const wasmB64_147 = Buffer.from(fs.readFileSync(path.join(out1, 'app.wasm'))).toString('base64');
+  check('v147.5:index.html 无外链/CDN、含 4 张函数卡片/按钮/输入与内联 app.wasm base64',
+    !/https?:\/\//i.test(html147) && !/<script[^>]*\bsrc=/i.test(html147) && !/<link[^>]*\bhref=/i.test(html147)
+      && (html147.match(/data-ming-fn="/g) || []).length === 4 && (html147.match(/<button type="submit">调用<\/button>/g) || []).length === 4
+      && (html147.match(/type="number"/g) || []).length === 5 && (html147.match(/type="text"/g) || []).length === 1
+      && html147.includes(`const WASM_BASE64 = "${wasmB64_147}";`),
+    JSON.stringify({ cards: (html147.match(/data-ming-fn="/g) || []).length, nNum: (html147.match(/type="number"/g) || []).length }));
+  check('v147.6:--title 自定义并 HTML 转义(< > & " 不原样进入标记;program.json 保留原值)',
+    html147.includes('Sec147 &lt;b&gt;&amp;&quot;q&quot;') && !html147.split('<script>')[0].includes('Sec147 <b>&"q"')
+      && pj1.title === TITLE147,
+    html147.slice(html147.indexOf('<h1>'), html147.indexOf('<h1>') + 120));
+
+  // ---- 确定性 + 忽略不适用旗标 ----
+  const out2 = path.join(D147, 'out2');
+  const r2 = runMing(['build', '--target', 'web', prog147, '--out', out2, '--title', TITLE147, '--with-source', '--no-opt', '--no-dist']);
+  const diff147 = r2.code === 0 ? FILES147.filter((n) => Buffer.compare(fs.readFileSync(path.join(out1, n)), fs.readFileSync(path.join(out2, n))) !== 0) : FILES147.slice();
+  check('v147.7:两次构建四件逐字节相同;--with-source/--no-opt/--no-dist 在 web 目标下忽略(stderr 注明,不崩)',
+    r2.code === 0 && diff147.length === 0 && r2.stderr.includes('[web] 忽略') && r2.stderr.includes('--with-source') && r2.stderr.includes('--no-opt') && r2.stderr.includes('--no-dist'),
+    JSON.stringify({ code: r2.code, diff: diff147, err: r2.stderr.slice(0, 160) }));
+
+  // ---- --json 协议 ----
+  const out3 = path.join(D147, 'out3');
+  const rJson147 = runMing(['build', '--target', 'web', prog147, '--out', out3, '--title', 'Json147', '--json']);
+  let j147 = null; try { j147 = JSON.parse(rJson147.stdout); } catch { /* 断言报错 */ }
+  check('v147.8:--json stdout 合法 JSON(ok:true/target:web/out/files 四件/manifest 概要含 wasm_functions:4),stderr 为空',
+    rJson147.code === 0 && j147 && j147.ok === true && j147.target === 'web' && path.resolve(j147.out) === path.resolve(out3) && Array.isArray(j147.files) && j147.files.length === 4
+      && j147.files.every((p) => fs.existsSync(p)) && j147.manifest && j147.manifest.title === 'Json147' && j147.manifest.wasm_functions === 4
+      && j147.manifest.total_functions === 5 && j147.manifest.functions.find((f) => f.name === 'fib')?.exportName && j147.manifest.functions.find((f) => f.name === 'main')?.wasm === false
+      && rJson147.stderr === '',
+    JSON.stringify({ code: rJson147.code, j: j147 && { ok: j147.ok, out: j147.out, files: j147.files?.length, manifest: j147.manifest && { title: j147.manifest.title, wf: j147.manifest.wasm_functions } }, err: rJson147.stderr.slice(0, 120) }));
+
+  // ---- Node import 产物运行时 ----
+  const glue147 = await import(pathToFileURL(path.join(out1, 'ming-web.js')).href + '?sec147=1');
+  const rt147 = glue147.createRuntime(fs.readFileSync(path.join(out1, 'app.wasm')));
+  const wmod147 = new WebAssembly.Module(fs.readFileSync(path.join(out1, 'app.wasm')));
+  const imp147 = WebAssembly.Module.imports(wmod147);
+  check('v147.9:Node import 产物 ming-web.js → createRuntime 实例化,全部 wasm imports(module=ming)由 glue 覆盖',
+    glue147.program && glue147.program.target === 'web' && rt147 && rt147.exports && rt147.memory instanceof WebAssembly.Memory
+      && imp147.length === 82 && imp147.every((i) => i.module === 'ming' && typeof rt147.imports[i.name] === 'function'),
+    JSON.stringify({ imports: imp147.length, missing: imp147.filter((i) => typeof rt147.imports[i.name] !== 'function').map((i) => i.name) }));
+  check('v147.10:web runtime fib(10)=55、fib(20)=6765、gcd(48,18)=6、addf(0.5,0.25)=0.75、greet("ming")="hi ming"',
+    rt147.call('fib', [10]) === '55' && rt147.call('fib', [20]) === '6765' && rt147.call('gcd', [48, 18]) === '6'
+      && rt147.call('addf', [0.5, 0.25]) === '0.75' && rt147.call('greet', ['ming']) === 'hi ming' && rt147.callRaw('fib', [10]) === 55n,
+    JSON.stringify({ fib: rt147.call('fib', [10]), gcd: rt147.call('gcd', [48, 18]), addf: rt147.call('addf', [0.5, 0.25]), greet: rt147.call('greet', ['ming']) }));
+
+  // ---- 端到端对比:web runtime vs ming run --tree / --no-wasm / 默认 ----
+  const rTree147 = runMing(['run', prog147, '--tree']);
+  const rNoWasm147 = runMing(['run', prog147, '--no-wasm']);
+  const rDef147 = runMing(['run', prog147]);
+  const treeLines147 = rTree147.stdout.replace(/\n$/, '').split('\n');
+  const rtLines147 = [rt147.call('fib', [10]), rt147.call('fib', [20]), rt147.call('gcd', [48, 18]), rt147.call('addf', [0.5, 0.25]), rt147.call('greet', ['ming'])];
+  check('v147.11:web runtime 输出逐行 = ming run --tree 输出(55/6765/6/0.75/hi ming)',
+    rTree147.code === 0 && JSON.stringify(treeLines147) === JSON.stringify(rtLines147) && JSON.stringify(treeLines147) === JSON.stringify(['55', '6765', '6', '0.75', 'hi ming']),
+    JSON.stringify({ tree: treeLines147, rt: rtLines147 }));
+  check('v147.12:--no-wasm 与默认 VM+wasm 输出均与 --tree 逐字一致(三引擎一致)',
+    rNoWasm147.code === 0 && rDef147.code === 0 && rNoWasm147.stdout === rTree147.stdout && rDef147.stdout === rTree147.stdout,
+    JSON.stringify({ tree: rTree147.stdout, nowasm: rNoWasm147.stdout, def: rDef147.stdout }));
+
+  // ---- 无 eligible 函数 ----
+  const noel147 = path.join(D147, 'noel.ming');
+  fs.writeFileSync(noel147, 'fn main() with io { print("hi"); }\n', 'utf8');
+  const noelOut = path.join(D147, 'noel-out');
+  const rNoel147 = runMing(['build', '--target', 'web', noel147, '--out', noelOut]);
+  const rNoelJ147 = runMing(['build', '--target', 'web', noel147, '--out', noelOut, '--json']);
+  let jNoel147 = null; try { jNoel147 = JSON.parse(rNoelJ147.stdout); } catch { /* 断言报错 */ }
+  check('v147.13:无 eligible 程序 → exit 1 具名"没有 wasm 可资格函数",JSON {ok:false,error},不产生输出目录/半成品',
+    rNoel147.code === 1 && rNoel147.stderr.includes('web 目标:') && rNoel147.stderr.includes('没有 wasm 可资格函数')
+      && rNoelJ147.code === 1 && jNoel147 && jNoel147.ok === false && jNoel147.error.includes('没有 wasm 可资格函数')
+      && !fs.existsSync(noelOut),
+    JSON.stringify({ code: rNoel147.code, err: rNoel147.stderr.slice(0, 160), j: jNoel147, exists: fs.existsSync(noelOut) }));
+
+  // ---- checker 诊断 error 前置 ----
+  const bad147 = path.join(D147, 'bad.ming');
+  fs.writeFileSync(bad147, 'fn f(x: i64) -> i64 { return "s"; }\nfn main() with io { print(str(f(1))); }\n', 'utf8');
+  const badOut147 = path.join(D147, 'bad-out');
+  const rBad147 = runMing(['build', '--target', 'web', bad147, '--out', badOut147]);
+  const rBadJ147 = runMing(['build', '--target', 'web', bad147, '--out', badOut147, '--json']);
+  let jBad147 = null; try { jBad147 = JSON.parse(rBadJ147.stdout); } catch { /* 断言报错 */ }
+  check('v147.14:类型错程序 → 诊断 M3002 exit 1(人读 stderr / --json {ok:false,diagnostics}),不产 web 产物/目录',
+    rBad147.code === 1 && rBad147.stderr.includes('M3002') && rBadJ147.code === 1 && jBad147 && jBad147.ok === false
+      && Array.isArray(jBad147.diagnostics) && jBad147.diagnostics.some((d) => d.code === 'M3002')
+      && !fs.existsSync(badOut147),
+    JSON.stringify({ code: rBad147.code, err: rBad147.stderr.slice(0, 120), j: jBad147 && { ok: jBad147.ok, codes: jBad147.diagnostics?.map((d) => d.code) }, exists: fs.existsSync(badOut147) }));
+
+  // ---- 未知 target / 缺值 / 旗标冲突 ----
+  const nopeOut147 = path.join(D147, 'nope-out');
+  const rNope147 = runMing(['build', '--target', 'nope', prog147, '--out', nopeOut147]);
+  const rNopeJ147 = runMing(['build', '--target', 'nope', prog147, '--out', nopeOut147, '--json']);
+  let jNope147 = null; try { jNope147 = JSON.parse(rNopeJ147.stdout); } catch { /* 断言报错 */ }
+  check('v147.15:--target nope → exit 1 具名"未知目标 "nope"(可用: web)";--json {ok:false,error};不产输出目录',
+    rNope147.code === 1 && rNope147.stderr.includes('未知目标 "nope"') && rNope147.stderr.includes('可用: web')
+      && rNopeJ147.code === 1 && jNope147 && jNope147.ok === false && jNope147.error.includes('未知目标')
+      && !fs.existsSync(nopeOut147),
+    JSON.stringify({ code: rNope147.code, err: rNope147.stderr.slice(0, 120), j: jNope147, exists: fs.existsSync(nopeOut147) }));
+  const rMiss147 = runMing(['build', '--target']);
+  const rMissJ147 = runMing(['build', '--target', '--json']);
+  const rEmpty147 = runMing(['build', '--target', 'web', '--out', path.join(D147, 'x'), '--title']);
+  check('v147.16:--target/--title 缺值 → exit 1 具名"需要一个值"(不吞后续 --json 旗标)',
+    rMiss147.code === 1 && rMiss147.stderr.includes('--target 需要一个值')
+      && rMissJ147.code === 1 && rMissJ147.stderr.includes('--target 需要一个值')
+      && rEmpty147.code === 1 && rEmpty147.stderr.includes('--title 需要一个值'),
+    JSON.stringify({ a: [rMiss147.code, rMiss147.stderr.slice(0, 80)], b: [rMissJ147.code, rMissJ147.stderr.slice(0, 80)], c: [rEmpty147.code, rEmpty147.stderr.slice(0, 80)] }));
+  const rCC147 = runMing(['build', '--target', 'web', prog147, '--out', path.join(D147, 'cc-out'), '--clean-cache']);
+  check('v147.17:--clean-cache 与 --target web 互斥 → exit 1 具名且不产目录',
+    rCC147.code === 1 && rCC147.stderr.includes('--clean-cache') && rCC147.stderr.includes('不适用') && !fs.existsSync(path.join(D147, 'cc-out')),
+    JSON.stringify({ code: rCC147.code, err: rCC147.stderr.slice(0, 140) }));
+  const rExF147 = runMing(['build', '--target', 'web', prog147, noel147, '--out', path.join(D147, 'extra-out')]);
+  check('v147.18:build --target web 多个位置参数 → exit 1 具名"最多接受一个入口文件",不产目录',
+    rExF147.code === 1 && rExF147.stderr.includes('最多接受一个入口文件') && !fs.existsSync(path.join(D147, 'extra-out')),
+    JSON.stringify({ code: rExF147.code, err: rExF147.stderr.slice(0, 120) }));
+
+  // ---- 项目模式(ming.toml 入口) ----
+  const P147 = path.join(D147, 'proj');
+  fs.mkdirSync(P147, { recursive: true });
+  fs.writeFileSync(path.join(P147, 'ming.toml'), '[project]\nname = "webproj147"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+  fs.writeFileSync(path.join(P147, 'main.ming'), 'fn sq(x: i64) -> i64 { return x * x; }\nfn main() with io { print(str(sq(7))); }\n', 'utf8');
+  const rProj147 = runMing(['build', '--target', 'web', '--title', 'Proj147'], { cwd: P147 });
+  const projWeb147 = path.join(P147, 'dist', 'web');
+  let pjProj147 = null; try { pjProj147 = JSON.parse(fs.readFileSync(path.join(projWeb147, 'program.json'), 'utf8')); } catch { /* 断言报错 */ }
+  check('v147.19:项目模式(build --target web 无位置参数 + ming.toml)→ 默认输出 <项目根>/dist/web 四件,sq wasm:true/main false',
+    rProj147.code === 0 && FILES147.every((n) => fs.existsSync(path.join(projWeb147, n)))
+      && pjProj147 && pjProj147.title === 'Proj147' && pjProj147.functions.find((f) => f.name === 'sq')?.wasm === true
+      && pjProj147.functions.find((f) => f.name === 'main')?.wasm === false,
+    JSON.stringify({ code: rProj147.code, out: rProj147.stdout.slice(0, 120), err: rProj147.stderr.slice(0, 160), exists: fs.existsSync(projWeb147) }));
+
+  // ---- 非 build/cc 命令带 --target 拒绝 ----
+  const rRunT147 = runMing(['run', prog147, '--target', 'web']);
+  const rChkT147 = runMing(['check', prog147, '--target', 'web']);
+  const rTestT147 = runMing(['test', prog147, '--target', 'web']);
+  check('v147.20:非 build/cc 命令带 --target → exit 1 具名拒绝(run/check/test 均不静默忽略)',
+    [rRunT147, rChkT147, rTestT147].every((r) => r.code === 1 && r.stderr.includes('--target 只用于') && r.stderr.includes('不支持 --target')),
+    JSON.stringify([rRunT147.stderr.slice(0, 80), rChkT147.stderr.slice(0, 80), rTestT147.stderr.slice(0, 80)]));
+
+  // ---- 既有 ming build(无 --target)回归 ----
+  const P147b = path.join(D147, 'proj-aot');
+  fs.mkdirSync(P147b, { recursive: true });
+  fs.writeFileSync(path.join(P147b, 'ming.toml'), '[project]\nname = "aot147"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+  fs.writeFileSync(path.join(P147b, 'main.ming'), 'fn main() with io { print("aot"); }\n', 'utf8');
+  const rOld147 = runMing(['build'], { cwd: P147b });
+  const rOldJ147 = runMing(['build', '--json'], { cwd: P147b });
+  let jOld147 = null; try { jOld147 = JSON.parse(rOldJ147.stdout); } catch { /* 断言报错 */ }
+  check('v147.21:既有 ming build(无 --target)行为不变:dist AOT 产物 + 退出码 0 + 文本/JSON 口径(cache_hit)',
+    rOld147.code === 0 && rOld147.stdout.includes('构建通过') && fs.existsSync(path.join(P147b, 'dist', 'app.bytecode.json'))
+      && fs.existsSync(path.join(P147b, 'dist', 'ming-app.mjs')) && fs.existsSync(path.join(P147b, 'dist', '.ming-dist.json'))
+      && rOldJ147.code === 0 && jOld147 && jOld147.ok === true && jOld147.cache === 'hit' && jOld147.cache_hit === true,
+    JSON.stringify({ code: rOld147.code, out: rOld147.stdout.slice(0, 120), j: jOld147 && { ok: jOld147.ok, cache: jOld147.cache }, err: rOld147.stderr.slice(0, 120) }));
+
+  // ---- 示例文件存在性与快速检查(§78 清单已由 C3 纳入) ----
+  const ex147 = path.join(ROOT, 'examples', 'web_fib.ming');
+  check('v147.22:examples/web_fib.ming 可 ming check 且示例 run --tree 输出 55',
+    fs.existsSync(ex147) && runMing(['check', ex147]).code === 0 && runMing(['run', ex147, '--tree']).stdout === '55\n',
+    JSON.stringify({ exists: fs.existsSync(ex147) }));
+
+  try { fs.rmSync(D147, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
 
 secEndAll();

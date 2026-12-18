@@ -1,0 +1,31 @@
+{
+  "schema": "ming-perf-baseline-v1",
+  "date": "2026-12-18",
+  "node": "v24.11.0",
+  "ming": "1.26.0",
+  "quick": false,
+  "metrics": {
+    "node_boot_ms": 109.7,
+    "startup_ms": 128.8,
+    "startup_overhead_ms": 19.1,
+    "check_50k_ms": 470,
+    "run_hello_ms": 189.3,
+    "peak_rss_mb": 248
+  },
+  "budgets": {
+    "node_boot_ms": 165,
+    "startup_ms": 194,
+    "startup_overhead_ms": 29,
+    "check_50k_ms": 705,
+    "run_hello_ms": 284,
+    "peak_rss_mb": 323
+  },
+  "limits": {
+    "node_boot_ms": 165,
+    "startup_ms": 194,
+    "startup_overhead_ms": 29,
+    "check_50k_ms": 705,
+    "run_hello_ms": 284,
+    "peak_rss_mb": 323
+  }
+}
