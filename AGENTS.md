@@ -7,7 +7,7 @@
 
 ## 1. 项目是什么
 
-Ming 是一门为 **AI 与人类协作** 设计的编程语言（当前 v1.26.0，1.0 已正式发布），目标是让生成式 AI 更难写出错的代码、更容易被验证。核心立场：
+Ming 是一门为 **AI 与人类协作** 设计的编程语言（当前 v1.27.0，1.0 已正式发布），目标是让生成式 AI 更难写出错的代码、更容易被验证。核心立场：
 
 - **显式**：无隐式转换、无 null、无真值化、无操作符重载、`mut` 显式声明
 - **效果系统**：副作用必须声明并逐层传播（`with io, fs, ffi`），门禁即安全边界
@@ -17,7 +17,7 @@ Ming 是一门为 **AI 与人类协作** 设计的编程语言（当前 v1.26.0�
 
 ## 2. 第一原则
 
-1. **先读文档再动手**：`docs/quickref.md`（单文件完整速查，≤400 行，先读这个）、`GUIDE.md`（使用指南与权威细节）、`docs/design.md`（设计哲学与北星）、`docs/diagnostics.md`（诊断码表）、`README.md`（状态与路线图）、`docs/plan.md` / `plan.md`（计划与执行弧线）、`docs/references.md`（参考语言跟踪）。
+1. **先读文档再动手**：`docs/quickref.md`（单文件完整速查，≤400 行，先读这个）、`GUIDE.md`（使用指南与权威细节）、`docs/design.md`（设计哲学与北星）、`docs/diagnostics.md`（诊断码表）、`docs/threat-model.md`（承诺面/可信基/已知洞——**不是形式化证明**；声称任何验证/安全性质前先读）、`skills/ming/SKILL.md`（Agent Skill 工作流 SOP，按需加载）、`README.md`（状态与路线图）、`docs/plan.md` / `plan.md`（计划与执行弧线）、`docs/references.md`（参考语言跟踪）。
 2. **计划落盘**：长期工作在 `docs/plan.md` 登记；已完成项移出。
 3. **用 Ming 写 Ming 工具**（维护者明确要求）：遇到不便的工具缺口，优先用 Ming 编写（见 `tools/`），工具的真实使用即语言验证——使用时发现的 bug 必须修复并补测试。
 4. **只承诺测过的**：设计文档 ≠ 已交付；任何声明必须能被 `node tests/run.mjs` 或差分模糊器证明。
@@ -29,7 +29,7 @@ bin/ming.js          CLI 入口（run/check/test/fmt/doc/build/cc/lsp/repl/api/d
 src/                 lexer → parser → checker → compiler → interp/vm/wasm/cbackend
                      diag（诊断码与格式化）· artifact（AOT 字节码产物）· fmt · lsp · repl · manifest
                      proofsmt（S-1 SMT-LIB 导出）· bridge（S-4 契约桥：extract/loadStubs/M3052）
-tests/run.mjs        回归套件（2613 项，含各版本分节 §1..§148；每次运行全量，无分节过滤）
+tests/run.mjs        回归套件（2649 项，含各版本分节 §1..§149；每次运行全量，无分节过滤）
 tests/mcp_test.mjs   MCP 服务器独立测试（`bin/ming-mcp.js`，73 项；`node tests/mcp_test.mjs`）
 tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 104 项；`node tests/web_test.mjs`）
 tests/sea_test.mjs   Node SEA 单可执行测试（`scripts/build-sea.mjs`，46 项；`node tests/sea_test.mjs`；`--bench` 复测启动）
@@ -46,7 +46,10 @@ tools/               自举工具（20 个，Ming 自写）：mingkit 文件补�
                      纪律：错误走 stderr、失败退出码 1；破坏性操作目录必须显式给出；全部 `ming fmt --check` 规范
 examples/            可运行示例
 docs/                design.md 设计 · diagnostics.md 诊断码 · capabilities.md 能力矩阵 · plan.md 计划
+docs/threat-model.md 威胁模型（承诺/不承诺、可信基 14 项、已知洞、AI 生成代码威胁；非形式化证明）
+docs/verdict.md      `ming check --verdict` 裁决协议（`src/verdict.js`，`ming-verdict/1`，§149 36 条）
 GUIDE.md             使用指南 + 修订记录（每次改动必须登记）
+skills/              Agent Skill（`ming/SKILL.md` 工作流 SOP + `README.md`；含 `--verdict` v1.27.0+）
 ```
 
 ## 4. 常用命令
@@ -90,7 +93,7 @@ node bin/ming.js tools tree . 2 | todo .             # 目录树限深 / 待办�
 ## 5. 测试与验证（提交前硬门槛）
 
 ```bash
-node tests/run.mjs                    # 全量回归，必须 0 失败（每次全量运行,无分节过滤;约 6 分钟）
+node tests/run.mjs                    # 全量回归，必须 0 失败（每次全量运行,无分节过滤;约 6–20 分钟）
 node tests/fuzz.mjs --seed 44044 --count 40   # 差分模糊（多后端必须 0 分歧）
 node tests/bench.mjs                 # 基准（信息性；无编译器时 C 腿自动跳过）
 ```
@@ -139,7 +142,7 @@ node tests/bench.mjs                 # 基准（信息性；无编译器时 C �
 - **`Json` 类型**：unify 曾有 json 缺失分支 bug（v0.44 修）；Json 值可赋值/传参，但结构体不自动序列化（M3033）。
 - **VM 操作数栈**：全帧共享 `valueStack`；`RET`/`?` 提前返回会截断到帧 `stackBase`（v0.44 修复 match-arm-return 残留）。
 - **fmt 需两遍到定点**：注释瀑布按源行距保留空行,一次 `--write` 后注释占行可能触发再排;跑到 `fmt --check` 全绿为止(2026-11-12 已登记 plan.md #20)。v0.56 起 else/else-if 头行尾注释已一遍到定点(#22),且 `requires`/`ensures`/`invariant` 不再被 fmt 丢弃(#36);契约 `else` 插值消息已由 `msgRaw` 原样保留(v0.56.0 修,#39;运行时消息语义不变)。
-- **strict-wasm 与解释器旗标互斥**：`--strict-wasm`（或 `MING_WASM_STRICT=1`）观测的正是 wasm 分层本身，与 `--tree`/`--no-wasm` 同时出现 → exit 1；strict 下 eligible>0 回落 → exit 2，非 strict 仍静默回落 exit 0（§57 v53.1-7 锁定）。
+- **strict-wasm 与解释器旗标互斥**：`--strict-wasm`（或 `MING_WASM_STRICT=1`）观测的正是 wasm 分层本身，与 `--tree`/`--no-wasm` 同时出现 → exit 1；strict 下 eligible>0 回落 → exit 2，非 strict 仍静默回落 exit 0（§57 v53.1-7 锁定）。**已知 N-1**：`net(host=)/scheme` 只校验初始 URL，3xx 重定向不重入 `netGate`（`docs/plan.md` §25，P1、登记未修，发布后优先修）——修复前不要把 `net(host=...)` 当完整出站限制。
 - **模糊器覆盖不等于语义证明**：v0.51.6 起生成器已含 `+=/-=/*=`（含 while 内）；VM 复合赋值窥孔 bug 曾因早期生成器不生成 `+=` 漏网。语义可疑时仍要写最小 .ming 复现跑 `--tree` 对照，别只信模糊绿。
 - **unsafe 仅 C 原生可用**：`with unsafe`/`Ptr`/`std.mem` 在 tree/VM（以及 wasm 回落 VM）以 **M4016** panic（exit 101，消息逐字）；`ming cc` 是唯一真实执行者（C5 旗标仅 cc 路径传入）。`std.mem.alloc` 的 malloc 失败复用 **M4011**（不返回空指针）。悬垂/越界解引用是进程级 UB，Ming 不捕获——写 unsafe 测试时不要制造越界访问（§58 黄金均用 1–3 字节分配且界内）。
 - **契约循环义务（v0.57）**：静态边界证明覆盖范围 for（`for i in lo..hi`，循环变量确定性符号 `i$<n>` + 半开区间假设入义务假设集）；**proven 不消除运行时 M4003**，`--warn-unproven-index` 对循环义务同口径（W3105）。脏循环（体内重赋值循环变量/改写外层可见变量/藏分支）、嵌套 for、`while`/`loop`、区间不可线性化一律静默放弃——"义务未采集"不等于"义务已证明"，别在文档或结论里混用。
@@ -149,8 +152,8 @@ node tests/bench.mjs                 # 基准（信息性；无编译器时 C �
 
 ## 10. 当前状态与下一步
 
-- **v1.00.0 GA → v1.26.0**（2026-11-23~12-11，**2613 项全绿**；§1–§148）：v1.02–v1.14 = 契约桥 1/2/3（ADR-018/019）+ Agent 原生协议（ADR-020）+ 参数化效果 fs/net/exec 与 C 后端 fs/net 发射（ADR-021–025）；v1.15–v1.17 = 无头浏览器自动化 + net 出站代理；v1.18–v1.26 = async v1（ADR-027/029，M3058/M3059/M4018）+ VM 蹦床化（ADR-028）+ 宿主 Future 桥（ADR-030）+ tree 同步宿主/多挂起点（ADR-031/032）+ tree 真挂起 = 求值器生成器化（ADR-033 第二步，M4021 退役）；Wave 3 C1（2026-12-18）= `ming perf` 性能/内存预算门禁 + 按命令惰性加载 + checker 热路径优化（§145）；Wave 3 C3（2026-12-18）= `ming cc --target <triple>` / `--target-list` 交叉编译目标（`src/crosstarget.js`，§146）；Wave 3 C2（2026-12-18）= `ming build --target web` 离线 Web 目标（`src/webtarget.js`，§147）；Wave 3 C4（2026-12-18）= `ming-mcp` MCP 服务器（`bin/ming-mcp.js`，`docs/mcp.md`，独立测试 `tests/mcp_test.mjs` 73 项，暴露 check/run/test/api/explain/effects/doctor 给 agent）；C1 后续（2026-12-18）= `ming check` 增量结果缓存（`src/checkcache.js`，§148：显式普通文件 + 仅 3 个允许旗标默认启用 `<cwd>/.ming-cache/check`，deps=入口+全部已加载模块 sha256，命中回放 stdout/stderr/exit 且不加载 parser/checker，`--no-cache`/`MING_CHECK_CACHE=0` 禁用，`MING_CHECK_CACHE_LOG=1` 观测，坏缓存/写失败静默回退）；C1 后续其余两项（2026-12-18）= VM 执行引擎热路径优化（`src/vm.js`/`src/interp.js`，`docs/vm-optimization.md`，独立回归 `tests/vmopt_test.mjs` 40 条；进程内纯执行核心 5 项几何平均 ≈1.26x，CLI 端到端 1.03–1.29x；结论：语义等价 JS VM 微优化不可达 10x）与 Node SEA 单可执行（`scripts/build-sea.mjs` + 自写打包器 `scripts/esm-bundle.mjs`，`docs/sea.md`，`tests/sea_test.mjs` 46 条；`version` 持平、`run hello` 快 ~9%、`check` 快 ~2.6%；`perf` 在 SEA 下不可用已登记）。
+- **v1.00.0 GA → v1.27.0**（2026-11-23~12-19，**2649 项全绿**；§1–§149）：v1.02–v1.14 = 契约桥 1/2/3（ADR-018/019）+ Agent 原生协议（ADR-020）+ 参数化效果 fs/net/exec 与 C 后端 fs/net 发射（ADR-021–025）；v1.15–v1.17 = 无头浏览器自动化 + net 出站代理；v1.18–v1.26 = async v1（ADR-027/029，M3058/M3059/M4018）+ VM 蹦床化（ADR-028）+ 宿主 Future 桥（ADR-030）+ tree 同步宿主/多挂起点（ADR-031/032）+ tree 真挂起 = 求值器生成器化（ADR-033 第二步，M4021 退役）；Wave 3 C1（2026-12-18）= `ming perf` 性能/内存预算门禁 + 按命令惰性加载 + checker 热路径优化（§145）；Wave 3 C3（2026-12-18）= `ming cc --target <triple>` / `--target-list` 交叉编译目标（`src/crosstarget.js`，§146）；Wave 3 C2（2026-12-18）= `ming build --target web` 离线 Web 目标（`src/webtarget.js`，§147）；Wave 3 C4（2026-12-18）= `ming-mcp` MCP 服务器（`bin/ming-mcp.js`，`docs/mcp.md`，独立测试 `tests/mcp_test.mjs` 73 项，暴露 check/run/test/api/explain/effects/doctor 给 agent）；C1 后续（2026-12-18）= `ming check` 增量结果缓存（`src/checkcache.js`，§148：显式普通文件 + 仅 3 个允许旗标默认启用 `<cwd>/.ming-cache/check`，deps=入口+全部已加载模块 sha256，命中回放 stdout/stderr/exit 且不加载 parser/checker，`--no-cache`/`MING_CHECK_CACHE=0` 禁用，`MING_CHECK_CACHE_LOG=1` 观测，坏缓存/写失败静默回退）；C1 后续其余两项（2026-12-18）= VM 执行引擎热路径优化（`src/vm.js`/`src/interp.js`，`docs/vm-optimization.md`，独立回归 `tests/vmopt_test.mjs` 40 条；进程内纯执行核心 5 项几何平均 ≈1.26x，CLI 端到端 1.03–1.29x；结论：语义等价 JS VM 微优化不可达 10x）与 Node SEA 单可执行（`scripts/build-sea.mjs` + 自写打包器 `scripts/esm-bundle.mjs`，`docs/sea.md`，`tests/sea_test.mjs` 46 条；`version` 持平、`run hello` 快 ~9%、`check` 快 ~2.6%；`perf` 在 SEA 下不可用已登记）；**v1.27.0（2026-12-19）= 对照 Rattle 的三项**：`docs/threat-model.md`（承诺/不承诺、可信基 14 项、已知洞；非形式化证明，复核发现 net 重定向不重入授权门（N-1，P1，docs/plan.md §25，登记未修，发布后优先修）等边界已登记）、`skills/ming/SKILL.md`（368 行 Agent Skill 工作流 SOP + skills/README.md）、`ming check --verdict [--verdict-out <path>]`（`src/verdict.js` + `docs/verdict.md`，确定性 `ming-verdict/1` 裁决/假设 JSON，§149 36 条，绕 check 缓存；互斥 `--watch`/`--proof-report`/`--proof-format`/`--proof-manifest`）。
 - **v0.44–v1.00 弧线**：诊断码稳定与 `--json` 修复处方、契约系统 + 静态边界证明（QF_LIA 四片）、污点 `Untrusted` 载体与污值代数（ADR-002/004/007/012）、std.fs / std.net 服务端（ADR-001）、C 后端 C1–C6（`ming cc`）、自举工具 20 个、LSP 补全/跳转/符号、`ming doc --json`、bridge extract、eval/asm/unsafe。
 - **计划权威**：`docs/plan.md` §4.20–§4.36（语言计划）、根目录 `plan.md` §1–§23（执行弧线；§23 = pomarlang 对照与下一步行动方案，Wave 1 项列于下一行）。
-- **下一步（plan §23 Wave 1 已全交付）**：A1–A7 全部已实现（`--deny-warnings`、`ming check/test <目录>`、`ming doctor`、`ming api`（`panics:`/`cost:`）、文档预算（本文件 + `docs/quickref.md` + `docs_check` 第 8 组）、fmt 写前往返守卫；v1.26.x 未发布；§134–§148 新分节）；Wave 2：B1 `ming explain`/`ming effects`/LSP hover 已交付（plan §24），B2 分配可观测已交付（ADR-034，`--mem-report` / `MING_ALLOC_TRACE=1`），B5 `ming check --watch` 已交付（plan §25），B4 线性资源 ADR-035 已批准（建议推迟实施，待维护者裁决），B3 std 补齐 ADR-036 已批准（T1 `std.base64`/`std.utf8`/`std.unicode` 已交付（§140）、T3 `std.compress` 已交付（§141）、T4 `std.flag` 已交付（§142）、T5 Vec 急切迭代器 `take/skip/enumerate/zip` 已交付（§143）、T2 collections **Option C** 已交付（§144：Vec 最大堆 `heap_*`、`Vec[u8]` 位操作 `bit_*`、Set-on-Map 文档化；`Map.add/remove` 未做、Set 仅承诺 str/bool/f64 键）；现行 **24 模块/142 函数/19 override**）；Wave 3：C1 `ming perf` 已交付（§145），C3 `ming cc --target`/`--target-list` 已交付（§146），C2 `ming build --target web` 已交付（§147），C1 后续 `ming check` 增量结果缓存已交付（§148）。
+- **下一步（plan §23 Wave 1 已全交付）**：A1–A7 全部已实现（`--deny-warnings`、`ming check/test <目录>`、`ming doctor`、`ming api`（`panics:`/`cost:`）、文档预算（本文件 + `docs/quickref.md` + `docs_check` 第 8 组）、fmt 写前往返守卫；v1.27.0 已发布；§134–§149 新分节）；Wave 2：B1 `ming explain`/`ming effects`/LSP hover 已交付（plan §24），B2 分配可观测已交付（ADR-034，`--mem-report` / `MING_ALLOC_TRACE=1`），B5 `ming check --watch` 已交付（plan §25），B4 线性资源 ADR-035 已批准（建议推迟实施，待维护者裁决），B3 std 补齐 ADR-036 已批准（T1 `std.base64`/`std.utf8`/`std.unicode` 已交付（§140）、T3 `std.compress` 已交付（§141）、T4 `std.flag` 已交付（§142）、T5 Vec 急切迭代器 `take/skip/enumerate/zip` 已交付（§143）、T2 collections **Option C** 已交付（§144：Vec 最大堆 `heap_*`、`Vec[u8]` 位操作 `bit_*`、Set-on-Map 文档化；`Map.add/remove` 未做、Set 仅承诺 str/bool/f64 键）；现行 **24 模块/142 函数/19 override**）；Wave 3：C1 `ming perf` 已交付（§145），C3 `ming cc --target`/`--target-list` 已交付（§146），C2 `ming build --target web` 已交付（§147），C1 后续 `ming check` 增量结果缓存已交付（§148）。
 - **已登记不做 / 待独立裁决（点名制，不预支）**：M4024 禁区（HOF 回调内挂起，需独立 ADR）、async 的 AOT wire 字段、tree 与基类宿主归一（独立 ADR）、`fs.metadata` 的 C 发射、`http_request`/`serve` 的 C 面、match-on-Result C 面、`Vec[u8]`/`Vec[str]` mut·for-in、https TLS 的 C 腿（独立 ADR）、proxy 仅 interp 面、lstat 语义批（rm_rf/rename）、桥 3（WIT）/ 桥 4（编排）、async net 与 select/join/race/超时/取消（v1 封闭）、语言出口候选（fs mode/no-replace/URL 编码/treehash sha256/凭证样板收编）、R-21 与第三方采用（真门槛）、M4022 四文本合并与 hostPorts 默认值（plan §22.9 故意不修）。

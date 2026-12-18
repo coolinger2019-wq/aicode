@@ -2641,3 +2641,30 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 2. 发现既有 bug：先最小复现 → 回归测试 → 修复 → 记录在修订记录（不静默修）。
 3. 自举优先：能用 Ming 写的工具不写别处；工具使用中发现的 bug 与语言 bug 同等对待。
 4. 只承诺测过的：任何性能/覆盖率数字必须来自可复现的命令。
+
+---
+
+## 25. v1.27.0 发布条目（2026-12-19）
+
+> 维护者指令：对照 `anthropics/rattle` 后"先把 1–3 项做了，更新 GitHub，更新 README.md，发版 1.27.0"。契约见根 `plan.md` §28；本条目为发布登记。
+
+### 25.1 内容
+
+- **`docs/threat-model.md`（157 行）**：承诺面/不承诺面、可信基 14 项、已知洞、AI 生成代码威胁模型、如何复核；明确"不是形式化证明"；已知洞引用 §5.1 台账（R2、#48/#49、#80、#60、#74/#75、#76、#77、#93/#94 等未修/边界；已修 #59/#71/#90 作回归锚）；复核后已订正 extern 规则（仅 `str` 返回需 `Untrusted[str]`）、#59/#71 状态、CI 事实与 §4.5 N-1 披露。
+- **`skills/ming/SKILL.md`（368 行）+ `skills/README.md`（33 行）**：Agent Skills 格式 YAML frontmatter（`name: ming` + 触发式 description）；工作流 SOP（先读什么 / 60 秒示例 / 写→check→修→test→fmt→门禁 / 语言硬规则 / 契约与证明口径 / `--verdict` / 退出码 / 常见陷阱 / 审查清单）；通用加载说明不绑定平台。
+- **`ming check --verdict [--verdict-out <path>]`**：`src/verdict.js`（474 行）+ `bin/ming.js` 集成 + `docs/verdict.md`（358 行协议规范）；`schema: ming-verdict/1`；诊断 / 义务（与 `--proof-report` 同源：proven/violated/unproven）/ 假设（stubs/extern_fns/host_fns/unsafe/asm/flags/scan/not_claimed/not_checked）/ engines（wasm 仅 strict 时、C 未运行不写结论）；确定性（无时间戳/PID/临时路径）；互斥 `--watch`/`--proof-report`/`--proof-format`/`--proof-manifest` 与 `-`（具名 exit 1）；绕 check 缓存；测试 §149 36 条（组 3）。零语言语义变更、零新增诊断码。
+- **发布**：`package.json`/`bin/ming.js` VERSION/GUIDE 头部 → v1.27.0；README.md/README.en.md/README.plain.md 版本+历史+链接（v1.27.0 行同时回顾 v1.26.x 期间 Wave 2/3/C1 后续交付）；AGENTS.md 版本/计数/结构/§10；`tests/run.mjs` 2638 项/§1–§149；`.github/workflows/release.yml` 打包追加 `skills`；tag `v1.27.0` 推送触发 Release workflow（zip 由维护者在 GitHub Releases 页手动创建——仓库纪律不自动创建 Release）。
+- **独立审查与处置（2026-12-19）**：`review-verdict` 首轮 REQUEST_CHANGES（3 MAJOR + 6 MINOR）→ impl-verdict 全修（`module` 字段 / `scan.complete` 收紧 / 统一 `verdictActive` / `--verdict-out` 碰撞守卫 / parseArgs 首等号 / 无命令守卫 / docs 统一 / §149 扩至 **36 条**）→ **review-verdict 复核 PASS**；`review-docs` 首轮 REQUEST_CHANGES（M1 #58/#59/#71 状态、M2 extern 仅 str 返回需 Untrusted[str]、M3 #80 例外、若干 MINOR）→ 已订正并新增用户面 N-1 披露 → **review-docs 复核 PASS**（N-1 的“登记 P1 + 用户面披露 + 发布后优先修”满足其发布最低条件，不阻塞本次发布；发布后优先修 N-1）。
+- **验证**：全量 `tests/run.mjs --parallel` **2649/0**（4 组 exit 0，149 节，§149 36/36，§145 25/25；墙钟 1093.5s；首轮 2648/1 仅 v145.24 基线 `ming` 元数据仍 1.26.0 → 已同步 v1.27.0 并修 perf 缓存干扰）；fuzz 44044×40 0 分歧；docs_check 26/26；tree_gen_skeleton --check PASS；vmopt_test 40/0；mcp_test 73/0；web_test 104/0；sea_test 46/0（重建）；`ming perf --gate` 通过。
+
+### 新登记（2026-12-19，v1.27.0 威胁模型复核发现；登记未修 / 待裁决）
+
+| # | 缺陷 | 严重度 | 状态 |
+|---|------|--------|------|
+| N-1 | **`net(host=...)` 重定向不重入 `netGate`**：`netGate` 只在 `callStd` 对调用点 URL 检查一次；`httpOpts` worker 用 `fetch(redirect:'follow')`，代理分支（`HTTPS_PROXY` 等）手工跟随 ≤6 跳重定向，均不再对中间/最终 URL 做 host/scheme 检查——即 host 授权约束首次 URL 而非重定向链目标（初始 host 可将请求导向未授权 host）；`net.serve` 不在出站门内；`urlHostOf` 端口被 `:` 截断、不做通配/子域；`exec` 只匹配 argv[0] 基名。见 `docs/threat-model.md` §4.5 | P1（安全边界） | **登记未修**（威胁模型如实记载；修复方向 = worker/代理循环每跳前按活跃授权复核 host+scheme，需独立安全审查+回归；发布后优先跟进） |
+| N-2 | **check 缓存键不含 `compilerSourceHash`**：`src/checkcache.js` 的 `computeKey` 只含 schema/VERSION/cwd/inputs/flags；同一 VERSION 下改 `src/`（开发期/未发版工作区）可能命中旧记录。构建缓存/工具缓存已含 compilerSourceHash | P3 | **登记未修**（缓存是优化，`--no-cache`/`MING_CHECK_CACHE=0` 可绕过；发版版本号变化即失效；候选修法 = 键纳入 compilerSourceHash 或 `src/` 摘要；见 `docs/threat-model.md` §3 #13） |
+| N-3 | **`fs` 授权是字面路径模式**：`fsPatternMatch` 不做 `..`/符号链接/大小写/短名规范化；`exec` 授权含参数未约束；裸 `with fs/net/proc` 无界；`Untrusted` 是编译期标签非运行时 taint；`--host` 是任意 Node 代码 | P3（模型边界，非遗漏） | **已文档化**（`docs/threat-model.md` §4.5；非本版修复范围；后续独立 ADR 裁决） |
+
+> N-1 是本轮写威胁模型时按代码复核发现的新边界（非本轮引入）；本版不静默修复，如实登记并在 `docs/threat-model.md` §4.5 披露。发布后优先修 N-1。
+>
+> - 发布验证补充（2026-12-19）：首轮全量 2648/1 仅 §145 `v145.24` 失败（`tests/perf.baseline.json` 的 `ming` 仍 1.26.0）→ 顺带发现 `ming perf` 的 50k check 3 次取样会命中 check 缓存而假快（464ms→147ms、RSS 248→48MB），已令 `src/perf.js` 在该取样传 `MING_CHECK_CACHE=0`，`tests/perf.baseline.json` 同步 `ming: 1.27.0`/`date: 2026-12-19`（其他数值保留 2026-12-18 实测），`perf --gate` 通过。

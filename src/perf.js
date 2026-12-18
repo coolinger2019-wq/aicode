@@ -118,7 +118,10 @@ export function measurePerf(opts = {}) {
     const check = [];
     const rssKb = [];
     for (let i = 0; i < runs; i++) {
-      const { ms, r } = once([mingPath, 'check', fixture], { env: { ...process.env, MING_PERF_RSS: '1' } });
+      // v1.27.0: 50k check 取样必须关闭检查缓存——同一 fixture 的 3 次取样若第 2/3 次命中
+      // <cwd>/.ming-cache/check,中位数会变成缓存回放耗时(~147ms / RSS 48MB 而非 ~470ms / 248MB),基线失真。
+      // perf 的目标是检查本身的耗时/内存,不是缓存命中;所以显式 MING_CHECK_CACHE=0(不读不写缓存)。
+      const { ms, r } = once([mingPath, 'check', fixture], { env: { ...process.env, MING_PERF_RSS: '1', MING_CHECK_CACHE: '0' } });
       mustOk(r, 'check 50k fixture');
       check.push(ms);
       const kb = parseRssKb(r.stderr);

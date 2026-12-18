@@ -2153,3 +2153,72 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 | 27.2 VM 执行引擎优化 | ✅ 已交付:`src/vm.js` +96/−26、`src/interp.js` +55/−3、`tests/vmopt_test.mjs` 40 条、`docs/vm-optimization.md`;进程内纯执行核心 5 项几何平均 **1.26x**(fib 1.40x/HOF 1.37x/拷贝 1.25x/闭包 1.24x/循环 1.07–1.09x;字符串噪声);CLI 端到端 fib/循环仅 1.03x、HOF 1.29x、闭包 1.23x;诚实结论:单靠语义等价 JS VM 微优化不可达 10x(execLoopCore 逐指令分派/分配为解释器固有成本);全量 2613/0、fuzz 3 组 0 分歧、opt_gate 全过、tree_gen_skeleton PASS |
 | 27.3 Node SEA | ✅ 已交付:`scripts/esm-bundle.mjs`(自写 ESM→CJS 打包器,29 模块)、`scripts/build-sea.mjs`、`tests/sea_test.mjs` 46 条、`docs/sea.md`;本机 Node 24.11 + postject(构建期可选,缓存 `.ming-cache/sea-tools`,不入依赖)成功构建 `dist/sea/ming.exe`(90MB, 内嵌 29 模块 + 51 assets 运行时解包到 `os.tmpdir()/ming-sea/<hash>`);无仓库环境 `version/run/check/tools wc/...` 与 `node bin/ming.js` 逐字节一致;实测 `version` 基本持平(356 vs 357ms)、`run hello` 快 9.2%(424 vs 467ms)、`check` 快 2.6%;`perf` 在 SEA 下不可用(process.execPath 指向自身;文档登记);Node ≥25.5 内置 `--build-sea` 分支按文档实现未实跑 |
 - **实施状态(2026-12-18 已交付)**:`src/webtarget.js`(WEB_TARGET_VERSION=1 / WEB_FILES / WEB_NO_ELIGIBLE_MSG / WebTargetError / webExportList / renderWebTarget / buildWebTarget / formatWebManifest / typeLabel / readMingVersion / defaultWebOutDir;analyzeEligibility+tryCompileWasm 单一事实来源,克隆 spans 保确定性;index.html 自包含 + ming-web.js 纯 ESM 同一运行时 + app.wasm + program.json;运行时实现全部 82 项 `ming.*` 导入,tick/math_22/str/vec/map/res/panic/alloc 与 vm.js 逐条对齐,panic 消息与 tree/VM 逐字一致;无 eligible → `web 目标: 程序没有 wasm 可资格函数(需要纯数值/str 函数;无 io/fs/net)` 具名 exit 1 且不落盘;形状通过但发射期拒绝 → `MING_WEB_E_WASM_COMPILE`);`bin/ming.js` `build --target web [file.ming] [--out <目录>] [--title <文本>] [--json]`(文件/项目模式;默认 `<项目根或 cwd>/dist/web`;未知 target → `未知目标 "X"(可用: web)`;`--target` 仅 build/cc 接受,其余命令具名拒绝;`--clean-cache` 互斥 exit 1;`--with-source/--no-opt/--no-dist` 忽略并人读 stderr 注明;checker error 先诊断 exit 1;`--json` 纯 JSON `{ok:true,target:'web',out,files,diagnostics,manifest概要}` / 错误 `{ok:false,error}` 或诊断块);§147 新 22 条(登记 PAR_GROUPS 组 3)+ 独立 `tests/web_test.mjs` 104 断言;示例 `examples/web_fib.ming`;规范 `docs/web-target.md`;GUIDE §19 行 + 修订记录 v1.26.x C2 + quickref 行内(399 行)+ README/AGENTS 计数同步;诚实边界:无在线 playground 托管/无 TLS/panic 无行号/未真实浏览器端到端/严格 CSP 需允许 inline 或 ESM 托管;`docs_check` 26/26;全量 2580/0。
+
+## 28. v1.27.0: 借鉴 Rattle 的三项(2026-12-19)
+
+> 维护者指示:对照 `anthropics/rattle` 后"先把 1–3 项做了,更新 GitHub,更新 README.md,发版 1.27.0"。
+> 三项 = ① 威胁模型文档 ② Agent Skill 资产 ③ 统一的 check 裁决/假设工件;并发布 v1.27.0。
+> 原则:Rattle 的 THREAT_MODEL/verdict/axioms/skills 只借"写法",不借不切实际的承诺;Ming 不宣称形式化证明,所有字段必须由既有 checker 数据推导、不发明"verdict"。
+
+### 28.1 `docs/threat-model.md`(威胁模型)
+
+- 参照 Rattle `docs/THREAT_MODEL.md` 的结构,写清楚 **Ming 的信任边界与已知洞**,中文(术语保留英文):
+  1. **承诺面**:只声称可被 `tests/run.mjs`/差分 fuzz/独立审查证实的性质(跨引擎一致、诊断稳定、未声明效果不可达、值语义、静态边界义务已采集者 proven、运行时契约 panic 等);**明确不承诺**:终止性、资源上界、一般功能正确性、无 UB 证明、侧信道、恶意源码/依赖/构建环境、硬件与 V8/Node 正确性、C 后端/libc/外部依赖正确性、wasm 宿主实现正确性、完整编译器正确性。
+  2. **可信基清单**(每条给出对应文件/位置与边界):Node.js/V8 运行时与 JS 语义(Number/IEEE-754、BigInt、GC、栈);随 Node 分发的内建模块(`node:zlib` 用于 `std.compress`、fs/net/child_process 等);tree 引擎 / VM 引擎 / wasm 分层 / C 后端 4 条执行路径;wasm 资格分析单一来源 `src/wasm.js`;host 桥(host fn、async/host future);`Untrusted` 污点模型(载体/效果签名/参数化效果 `fs/net/exec` 授权表);`extern fn`/FFI;`unsafe`/`asm`/`std.mem`(仅 C 原生真实执行);AOT 字节码产物与 `ming build`(含产物回退源码模式)、web 目标、Node SEA(仍链接 Node 运行时)、`ming-mcp`/LSP/REPL 工具面;`.ming-cache`(check 增量缓存/compile/build 缓存)可陈旧边界;`--stub` 桩契约(外部实现只被信任,不被证明)与桥提取。
+  3. **已知洞/不设防**:对照 `docs/plan.md` 已知缺陷登记引用而非复制全部;写明已登记未修项(R2 Map[i64] 键缺陷、str_cat 跨引擎差异等,以仓库中真实存在为准)、fuzz 覆盖 ≠ 语义证明、静态证明仅 QF_LIA 边界义务(proven 不消除运行时检查)、`--strict-wasm` 才让回落可见、C 面/宿主面不完整清单、测试环境假设(本机 Windows/Node 24;CI 矩阵 Node 18/20/22 × OS)、性能声明是实测非契约。
+  4. **AI 生成代码的威胁模型**:AI 是潜在不可信代码作者;Ming 能保证的是"未声明效果编译期不可达 + 运行时授权 + 诊断/裁决可审计";不保证 AI 写的逻辑正确;不防范恶意依赖/构建脚本/供应链。
+  5. **如何复核**:测试、fuzz、proof-format/cert、威胁模型自身修订记录、独立审查。
+- 要求:每条断言可在仓库找到依据;不得照抄 Rattle 的"无 UB/终止"等我们做不到的承诺;不得写"形式化验证"覆盖范围之外的词;篇幅适中(建议 150–300 行),与 `docs/sea.md`/`docs/vm-optimization.md` 同风格。
+- 交付:`docs/threat-model.md`;README/GUIDE/AGENTS 链接由 lead 整合(agent 不编辑 README/AGENTS/plan.md/docs/plan.md)。
+
+### 28.2 `skills/ming/SKILL.md`(Agent Skill 资产)
+
+- 参照 Agent Skills 格式(YAML frontmatter:`name`、`description`;正文 <500 行为宜),让 DSH/Claude/Codex 等 agent 可 **按需加载** Ming 工作法;与 `AGENTS.md`/`docs/quickref.md` 互补(quickref = 语法规格,SKILL = 工作流 SOP)。
+- 内容必须真实可用:何时使用;第一步读什么(`docs/quickref.md` → GUIDE);常用命令(`node bin/ming.js run/check/test/fmt/api/explain/effects/proof-report` 等,含 `--json`);工作回路(写 → check → 修 → test → fmt --check → 全量门禁);语言硬规则(无隐式转换/null/真值化、mut 显式、效果签名 `with io, fs, ...`、Untrusted 污点、值语义);诊断码处理(M 码表/GUIDE 查 hint,不猜);契约/边界证明的准确口径(proven 仅边界义务,不宣称功能正确性);退出码(0/1/2/101);常见陷阱(wasm 静默回落→`--strict-wasm`;fmt 两遍定点;本地函数四限制等,从 AGENTS §9 取精);`ming check --verdict [--verdict-out]` 用法;repo 内 `skills/ming/SKILL.md` 相对链接。
+- 交付:`skills/ming/SKILL.md`(可加 `skills/README.md` 说明安装/引用:把 `skills/` 复制到 agent 的 skills 目录或在仓库内加载)。不得编辑 README/AGENTS/plan.md/docs/plan.md。
+
+### 28.3 `ming check --verdict [--verdict-out <path>]`(统一裁决/假设工件)
+
+- 目标:一次 check 产出确定性的机器可读"裁决 JSON":说清楚 **check 了什么 / 证了什么 / 没证什么 / 信任了什么**;与 Rattle 的 verdict/axioms 同思路但只基于 Ming 已有数据。
+- CLI:
+  - `--verdict`:stdout 仅输出单个裁决 JSON(不混人读文本;`ok` 与退出码仍按 check 语义 0/1,strict-wasm 回落 2);与 `--json` 同用允许(`--verdict` 输出裁决文档)。
+  - `--verdict-out <path>`:把同一裁决 JSON **原子写**到文件(tmp+rename;失败具名 stderr、exit 1、不留半文件);不改变普通 check 的 stdout/exit;`-` 拒绝(与 manifest 相同理由);缺值走既有关参数错误。
+  - 互斥(具名 exit 1,不得静默忽略):`--verdict` 与 `--watch`;`--verdict`/`--verdict-out` 与 `--proof-report`、`--proof-format`、`--proof-manifest`(证明工件模式与裁决模式分开,裁决自身已含义务摘要);`--verdict-out` 与 `--watch`。其余 `--stub`、`--strict-wasm`、`--deny-warnings`、`--warn-unproven-index`、`--no-cache`、`--json` 允许并须在文档中写明语义。
+  - 与 check 增量缓存:含 `--verdict`/`--verdict-out` 的调用绕过缓存(不读不写,`MING_CHECK_CACHE_LOG` 不打 hit/miss);普通 check 缓存行为零变化。
+  - 帮助/usage:顶层 usage 的 check 行与 `--help` 增加两旗标说明。
+- JSON 契约(字段可扩展;键顺序稳定、LF、结尾换行、**无时间戳/随机/ABS 临时路径**;同输入+同旗标两次运行逐字节相同):
+  - `schema`: `"ming-verdict/1"`;`tool`: `{ "name": "ming", "version": VERSION }`;`ok`: boolean;`exit_code`: 0|1|2;`inputs`: 输入展示路径(按命令行顺序)。
+  - `diagnostics`: 与 check 诊断一致的稳定条目(code/severity/message/file/line/column 可用则给,缺失不伪造);`summary`: counts(errors/warnings/...),由实际数据计数。
+  - `obligations`: 来自既有证明数据(`collectProofs`/proof-report 同源):每条含 id、状态(proven/unproven/unknown)等既有稳定字段;并给 `proof_summary`(proven/unproven/unknown/total);**proven 只能是已采集的 QF_LIA 边界义务**。若本次 `--proof-report` 不适用/数据未采集,不得虚报 proven=0 之外的含义,在 `not_collected`/`notes` 中说明。
+  - `assumptions`: 本次检查实际依赖的信任项,至少覆盖并区分:`stubs`(`--stub`:路径/函数名;来自实际加载的桩契约)、`extern_fns`(ffi 声明;能列名则列)、`unsafe`/`asm`(源码中出现则记录;写清仅 C 原生真实执行)、`host_fns`(host fn 声明)、`flags`(本次显著的 `--strict-wasm`/`--deny-warnings`/`--warn-unproven-index`/`--no-cache` 等),以及恒有的 `not_claimed`(静态字符串数组:不证明终止/资源上界/一般功能正确性/运行时内存安全/外部实现正确性/硬件与 JS 运行时正确性;proven 仅指已采集边界义务)与 `not_checked`(如 "运行结果与 wasm/C 路径不在 check 裁决内")。无法可靠判断的项写 `unknown`/空并说明原因,不得编造。
+  - `engines` 或 `backend`: 至少记录 check 所见 wasm 状态(`--strict-wasm` 的回落/结果,可从既有 `wasm_status` 数据取)与 C 资格未运行口径;不伪造未执行的运行结果。
+- 实现:建议新模块 `src/verdict.js`(纯函数,便于单测/复用;保持 bin 里惰性加载),`bin/ming.js` 的 `cmdCheck` 集成与参数解析;不改 tree/VM/wasm/C 执行语义;不新增语言语义/诊断码(参数错误沿用既有 fatal 风格,提示具名)。
+- 测试 §149(tests/run.mjs,PAR_GROUPS 组3 + 头部注释 + 依赖审计一行;≥15 断言;临时目录一次性 CLI 子进程):JSON 可解析/schema/键;ok 文件 exit 0;有诊断错误 exit 1 且 `ok:false`、`exit_code:1`;`--strict-wasm` 回落 exit 2 且裁决如实记录;proven/unproven 义务计数与既有 proof-report 同源互推;`--stub` 假设列出;extern/ffi、unsafe/asm、host fn 假设(至少 extern 与 unsafe;有就真实列名否则 `unknown` 的契约测试);`--verdict-out` 落盘、与普通 check 输出一致、原子/失败不崩;两次运行逐字节相同、无时间戳;互斥组合具名 exit 1(`--watch`/`--proof-format`/`--proof-manifest`/`--proof-report`/`--verdict-out -`);`--verdict` 绕过缓存(日志无 hit);`--json --verdict` 行为;`--verdict-out` 与 `--json` 同用;`--help` 含新旗标。不得改既有断言;新增编号从 v149.x 起。
+- 文档:`docs/verdict.md`(协议规范:schema/字段/退出码/互斥/确定性/示例);GUIDE 修订记录新增 v1.27.0 条目 + check 命令说明;quickref 在既有 check 行内补 `--verdict`(保持 ≤400 行,不增行);AGENTS/README 计数由 lead 统一改。
+- 约束:仅 agent 负责 `src/verdict.js`、`bin/ming.js`、`tests/run.mjs`(只追加 §149 + 登记组)、`docs/verdict.md`、`GUIDE.md`(只追加修订条目与 check 说明)、`docs/quickref.md`(行内替换)。不得编辑 README*/AGENTS/plan.md/docs/plan.md/package.json;不要运行全量并发套件(lead 负责最终全量),用定向临时脚本/小样本自测。
+
+### 28.4 发布 v1.27.0 + README/GitHub(lead)
+
+- 版本三处:`package.json`、`bin/ming.js` VERSION、`GUIDE.md` 头部 → `1.27.0`;GUIDE 修订记录 v1.27.0(三项 + 发布);
+- README.md / README.en.md / README.plain.md:当前版本 v1.27.0 + 日期 2026-12-19;版本历史首行 v1.27.0(概括 Wave 2 B1/B2/B3/B5 + Wave 3 C1–C4 + C1 后续 + v1.27.0 三项,测试 = 新计数);补 `docs/threat-model.md`、`skills/ming/SKILL.md` 链接;README.md 状态行测试数 `N 项全绿` + `§1–§149`;README.en 对应;README.plain 自动测试数同步;
+- AGENTS.md:§1 版本行、§3 套件数 N 与 §1..§149、§3 结构/必读、§10 状态链头 v1.27.0 + 新段、`skills/`;总行数 ≤160(用行内合并,不超);
+- `docs/plan.md`:登记 v1.27.0 条目;plan.md §28.5 状态表;
+- 验证:docs_check 26/26(或更新后项数)、§149 定向、全量 `tests/run.mjs --parallel` 0 失败、fuzz 44044×40 0 分歧、`git status` 干净;commit + tag `v1.27.0` + push(含 tag);确认 GitHub 远端最新。
+- 独立审查:完成后派新 reviewer 复查三项(verdict 代码/测试、威胁模型与 SKILL 真实性),问题修掉再提交。
+
+### 28.5 状态(2026-12-19)
+
+| 项 | 状态 |
+|---|---|
+| 28.1 威胁模型 | ✅ 已交付 `docs/threat-model.md`(157 行):承诺面/不承诺面、可信基 14 项、已知洞(引用 docs/plan.md §5.1 台账)、AI 生成代码威胁模型、如何复核;明确"不是形式化证明";docs_check 不校验该文件(独立 reviewer 逐条核对)。复核发现并登记 N-1 net 重定向不重入 `netGate`(P1,发布后优先修)、N-2 check 缓存键不含 `compilerSourceHash`(P3)、N-3 fs/exec/污点/host 模型边界(已文档化)。 |
+| 28.2 Agent Skill | ✅ 已交付 `skills/ming/SKILL.md`(368 行,YAML frontmatter `name: ming` + 触发式 description;12 节工作流 SOP)+ `skills/README.md`(33 行,通用加载说明);`release.yml` 打包追加 `skills`。 |
+| 28.3 check --verdict | ✅ 已交付:`src/verdict.js`(474 行)+ `bin/ming.js` 集成 + `docs/verdict.md`(358 行规范)+ `tests/run.mjs` §149(36 条,组 3)+ GUIDE 修订/Q19 + quickref 行内(399 行)。`--verdict` stdout 单 JSON;`--verdict-out <path>` 原子写;schema `ming-verdict/1`;诊断/义务(与 proof-report 同源:proven/violated/unproven)/假设(stubs/extern_fns/host_fns/unsafe/asm/flags/scan/not_claimed/not_checked)/engines(wasm 仅 strict;C 未运行不写结论);确定性(无时间戳/PID/临时路径);互斥 watch/proof-report/proof-format/proof-manifest 与 `-`(具名 exit 1);绕 check 缓存;普通 check 输出/缓存零变化;零新诊断码。impl 抽取 §149 25/0;§57 31/0、§139 13/0、§148 33/0、§114 48/0 定向复跑;`--groups` 4 组/149 节通过;docs_check 26/26。 |
+| 28.4 发版 1.27.0 | ✅(提交/推送/tag 由 lead 执行):package.json/bin VERSION/GUIDE 头部 → 1.27.0;README*/AGENTS 同步(2649 项/§1–§149;v1.27.0 历史行并回顾 v1.26.x 期间 Wave2/3/C1 后续);docs/plan.md 新增 §25 发布条目及 N-1/N-2/N-3 登记;release.yml zip 含 skills。 |
+
+### 28.6 交付后记（2026-12-19）
+
+- 发布验证补充（2026-12-19）：首轮全量 2648/1 仅 §145 `v145.24` 失败（`tests/perf.baseline.json` 的 `ming` 仍 1.26.0）→ 顺带发现 `ming perf` 的 50k check 3 次取样会命中 check 缓存而假快（464ms→147ms、RSS 248→48MB），已令 `src/perf.js` 在该取样传 `MING_CHECK_CACHE=0`，`tests/perf.baseline.json` 同步 `ming: 1.27.0`/`date: 2026-12-19`（其他数值保留 2026-12-18 实测），`perf --gate` 通过。
+- 三项（威胁模型 / Agent Skill / `ming check --verdict`）已交付并随 v1.27.0 发布；实现者为三个并行 subagent，完成后由两名 fresh-context reviewer 独立审查（`review-verdict` 审代码/测试/协议，`review-docs` 审威胁模型/SKILL 事实）；发现项与处置见下方"审查回填"。
+- 复核新增登记（`docs/plan.md`）：**N-1** `net(host=...)` 重定向不重入 `netGate`（P1 安全边界，威胁模型 §4.5 如实披露；本版不修，发布后优先修）；**N-2** check 缓存键不含 `compilerSourceHash`（P3，`--no-cache` 可绕过）；**N-3** fs/exec/污点/host 模型边界（已文档化）。
+- 最终验证（lead，2026-12-19）：`tests/run.mjs --parallel` **2649 通过 / 0 失败**（4 组 exit 0；37+16+33+63=149 节；§145 25/25、§148 33/33、§149 36/36；墙钟 1093.5s；首轮 2648/1 仅 §145 `v145.24` 基线元数据版本未同步，修复后重跑全绿）；`tests/fuzz.mjs --seed 44044 --count 40` → 40 一致、C 腿 7、wasm 真实 24、**0 分歧 0 跳过**；`tests/docs_check.mjs` **26/26**；`tests/tree_gen_skeleton.mjs --check` PASS；`tests/vmopt_test.mjs` 40/0；`tests/mcp_test.mjs` 73/0；`tests/web_test.mjs` 104/0；`tests/sea_test.mjs` **46/0（重新构建 SEA exe）**；`ming perf --gate` 通过；`tests/run.mjs --groups` 4 组 / 149 节；`node --check` 全过。
+- 审查回填（2026-12-19）：`review-verdict` 首轮 REQUEST_CHANGES（3 MAJOR + 6 MINOR）→ impl-verdict 全修（scan 完整性/`module` 身份/统一 verdictActive 错误口径/`--verdict-out` 碰撞守卫/parseArgs 首等号/无命令守卫/docs/§149 扩至 36 条）→ **review-verdict 复核 PASS**(2026-12-19，原复现全部复跑通过、无新 BLOCKER/MAJOR/MINOR)；`review-docs` 首轮 REQUEST_CHANGES → 已订正 M1（#58/#59/#71 状态）、M2（extern 仅 str 返回需 `Untrusted[str]`）、M3（#80 例外）与 MINOR，并确认 B1/N-1（net 重定向不重入授权门，P1）——已登记 `docs/plan.md` §25 N-1 并在 GUIDE/quickref/diagnostics M3056/README*/AGENTS/threat-model §4.5 披露，发布后优先修 → **review-docs 复核 PASS**(2026-12-19；quickref extern 措辞已改)。

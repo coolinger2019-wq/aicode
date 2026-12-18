@@ -47,7 +47,7 @@ jobs:
         run: |
           mkdir -p dist-release
           zip -r "dist-release/ming-${{ github.ref_name }}.zip" \
-            bin src tools examples docs GUIDE.md README.md AGENTS.md package.json \
+            bin src tools skills examples docs GUIDE.md README.md AGENTS.md package.json \
             -x "*.ming-cache/*" "*.zcode/*" "*ming-cc-out/*" "*dist/*"
       - name: 包内容核对(zip 清单)
         run: |
