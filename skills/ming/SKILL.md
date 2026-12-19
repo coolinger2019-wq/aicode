@@ -128,7 +128,7 @@ node bin/ming.js fmt small.ming --check     # 已是规范格式；exit 0
 6. **全量门禁**（只写用户 `.ming` 程序做到 4–5 即可；改动编译器/运行时/标准库/工具链/测试时必须）：
 
    ```bash
-   node tests/run.mjs --parallel                  # 全量回归：必须 0 失败（v1.27.0 为 2638 项；串行约 6–20 分钟）
+   node tests/run.mjs --parallel                  # 全量回归：必须 0 失败（v1.27.x 为 2692 项；串行约 6–20 分钟）
    node tests/fuzz.mjs --seed 44044 --count 40    # 多后端差分模糊：必须 0 分歧
    node tests/docs_check.mjs                      # 文档一致性（v1.27.0 为 26 项断言）
    node tests/tree_gen_skeleton.mjs --check       # tree 生成器化静态清单锁
@@ -147,7 +147,7 @@ node bin/ming.js fmt small.ming --check     # 已是规范格式；exit 0
 - **`mut` 显式**：赋值、修改接收者的方法（`push`/`sort`/`set`/`delete` 等）要求 `let mut`（M3004）；参数默认不可变，需要就地修改参数写 `mut v: Vec[T]`（改的是副本）。要"修改外界"就返回新值。
 - **值语义深拷贝**：赋值、传参、返回、闭包捕获、集合存元素全部深拷贝，没有共享可变状态、没有引用参数。函数不能改调用方数据。**已知例外 #80**：`Vec.slice`/`Vec.filter` 未绑定的内联链式可能共享元素（见 §10）。
 - **效果签名**：副作用必须在签名里 `with io, fs, ...` 声明并**逐层传播**（缺声明 M3029；未知效果 M3030）。纯函数不加 `with`。`main` 声明自己用到的效果；`test` 块拥有全部效果；闭包在创建处继承所在函数的效果。效果全集见 quickref §7。
-  - 参数化授权：`fs("data/**")`、`net(host = "...", scheme = "https")`、`exec(allow = ["git"])`；越权运行时 panic（M3054–M3057，exit 101），静态包含检查 M3055。路径参数建议先过 `std.unstr.sanitize_path` / `sanitize_cli_path`。**已知边界 N-1**：`net(host=...)`/scheme 只校验初始 URL，3xx 重定向不重审（`docs/plan.md` §25，登记未修）——修复前不要把它当作完整出站限制，详见 [`docs/threat-model.md`](../../docs/threat-model.md) §4.5。
+  - 参数化授权：`fs("data/**")`、`net(host = "...", scheme = "https")`、`exec(allow = ["git"])`；越权运行时 panic（M3054–M3057，exit 101），静态包含检查 M3055。路径参数建议先过 `std.unstr.sanitize_path` / `sanitize_cli_path`。**N-1 已修（2026-12-19 后续提交）**：`net(host=...)`/scheme 在每次重定向逐跳复核 host+scheme（直连手动跟随 ≤20 跳 / 代理 ≤6 跳）；userinfo fail-closed；跨 origin 剥离 Authorization/Cookie/Proxy-Authorization；裸 net 不变；详见 [`docs/threat-model.md`](../../docs/threat-model.md) §4.5 与 `plan.md` §29。
 - **错误走 `Result`/`Option`**：用 `match`、`?`（失败提前返回同类型的 `None`/`Err`）、`unwrap_or`；`unwrap()` / `expect(msg)` 失败 panic M4006，只用于确证不可能失败。`panic("...")` 主动中止 → exit 101；`assert` / `assert_eq` 失败 → M4008。
 - **`Untrusted` 污点不可当 `str` 用**：外部来源（`argv`、`std.io.read_line`/`read_to_end`、`std.env.get`、`std.fs.read_*`/`list_dir`/`metadata`、`std.proc.exec` 的 stdout/stderr、`std.net.http_*` 响应、serve 请求）带 `Untrusted[...]` 标签（`str`/`Json`/`Vec[u8]`/`Map[str,str]`/`i64`）。
   - sink 门禁 **M3049**：任何期望净 `str`/`Json`/`Vec[u8]`/`i64` 的位置收到 `Untrusted` → 编译错误。**洗白禁止**（M3050）：`debug(u)`、插值 `\{u}`、`str(u)`、`as`。

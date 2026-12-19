@@ -24,7 +24,7 @@
 
 - **跨引擎一致**：`tree`（`--tree`）、字节码 VM（`--no-wasm`）、VM+wasm（默认）、C 后端（`ming cc`）在各自支持面上输出、panic 首行、退出码 101 一致；回归锚 `tests/run.mjs` 分节、`tests/fuzz.mjs`（树 / VM+wasm / VM-only / C 腿差分）、`tests/support_matrix/run.mjs` 逐格实测、`docs/support-matrix.md`。历史缺陷（如 #90 C 实参求值序）即由这些门抓出后修复（`docs/plan.md` §5.1）。
 - **诊断码稳定与协议**：已发布诊断码不改号；`--json` 字段只增不改；panic 退出码 101；`docs/stability-contract.md` §2 P1–P8（语法/类型、效果、内置签名、诊断码、CLI/`--json`、AOT wire、值语义/确定性/panic 首行、污点系统）。
-- **效果门禁**：无 `with` 的函数在类型层不可触达危险面；调用方须声明被调方效果，否则 M3029；闭包继承创建处效果（`docs/quickref.md` §7；`src/checker.js`）。参数化效果另有静态包含 M3055 与运行时强制 M3054/M3056/M3057（`src/interp.js`，C 已发射面见 §3）。
+- **效果门禁**：无 `with` 的函数在类型层不可触达危险面；调用方须声明被调方效果，否则 M3029；闭包继承创建处效果（`docs/quickref.md` §7；`src/checker.js`）。参数化效果另有静态包含 M3055 与运行时强制 M3054/M3056/M3057（`src/interp.js`，C 已发射面见 §3）。参数化 `net` 的 host/scheme 在初始门与每次重定向（直连手动跟随 ≤20 跳 / 代理 ≤6 跳；N-1 已修）都复核；userinfo `@` 一律 fail-closed；跨 origin 剥离 `Authorization`/`Cookie`/`Proxy-Authorization`（端口不进授权维度，同 host 跨 port 允许）。
 - **值语义与确定性**：赋值/传参/返回/闭包捕获/容器元素深拷贝；Map 插入序、求值序确定、整数溢出/除零/移位越界 panic（M4002/M4004）；无隐式转换、无 null、无真值化（`docs/quickref.md` §3–§4；stability P7）。**已知例外 #80**：`Vec.slice`/`Vec.filter` 返回容器在绑定前与源共享元素（未绑定的内联链式会写穿源 Vec），已裁决维持文档限制（§4.1；`GUIDE.md` §10）。
 - **污点门禁**：`Untrusted[T]` 编译期标签；污值进未显式接受 Untrusted 的槽 → M3049；洗白通道 → M3050；净化器只有 `std.unstr.sanitize_path` / `sanitize_cli_path`（`docs/quickref.md` §17；`src/checker.js` `mkUntrusted`/M3049 发射面）。
 - **静态边界义务**：仅对"已采集"的 QF_LIA 索引边界义务报 `proven`；`proven` 不消除运行时 M4003 检查；`--proof-format cert` 的线性证书可被第三方按 `docs/proof-protocol.md` §10.2 的冻结判据独立复核（`tests/cert_check.mjs`、`tests/z3_check.mjs`）。
@@ -104,7 +104,7 @@
 
 - **裸效果 = 无界**：`with fs` / `with net` / `with proc` 不写参数即无授权检查（`src/interp.js` `fsGate` 等仅在活跃授权集非 null 时触发；`docs/quickref.md` §7）。`io`/`time`/`env`/`rand`/`crypto`/`sync`/`eval` 等效果**没有**参数化授权表。
 - **fs 授权是字面路径模式**：`fsPatternMatch`（`src/interp.js`）只做精确相等/目录前缀/尾部 `/*`/`/**` 的字符串匹配；`docs/diagnostics.md` M3055 明言"逐字符前缀，按字面，**不做 `..` 或符号链接解析**"。因此它防的是"传了明显越权的路径字符串"，不是路径规范化后的真实文件目标；`sanitize_path` 也只做拒绝式校验（`docs/quickref.md` §17）。Windows 分隔符/大小写/短名等不在匹配模型内。
-- **net 授权是初始 URL 的 host（+可选 scheme）精确匹配**：`netGate` 用 `urlHostOf` 的字符串切片（`://` 后至首个 `/`、`?` 或 `:`），**端口被 `:` 截断、不在授权维度**，不做通配/子域；`net.serve` 不在出站门内（`src/interp.js` `NET_URL_ARGS`、`netGate` 注释）。**已登记 N-1（`docs/plan.md` §25，P1、登记未修、发布后优先修）——独立安全复核实跑确认**：`netGate` 只在 `callStd` 入口对调用点 URL 检查一次；`httpOpts` 随后用 `fetch(..., {redirect:'follow'})`，代理分支还手工跟随 ≤6 跳重定向（`src/interp.js` 的 worker 代码/`proxyOnce` 循环），跟随过程不重入 `netGate`（scheme 检查同）——`net(host=...)` 实际只约束**首次** URL，不是重定向链的每个目标；初始合法 host 的 3xx 可把请求导向未授权 host（或 https→http 降级）。修复方向 = worker/代理每跳解析 Location 后重核 host+scheme，并补回环回归；**修复前不要把 `net(host=...)`/scheme 当作完整出站限制**。
+- **net 授权（N-1 已修，2026-12-19 后续提交；§150）**：`netGate` 用 `urlHostOf` 的 authority 切片（`://` 后至首个 `/`、`?`、`#`；`@` userinfo 一律 fail-closed），端口不进授权维度，不做通配/子域；host/scheme 比较大小写不敏感（展示原文）。**初始门**在 `callStd` 连接前（worker 尚未创建）；**参数化 net** 的直连 worker 手动跟随（≤20 跳）与代理手工循环（≤6 跳）在**下一跳 fetch/proxyOnce 之前**对解析后的 `Location` 重核 host+scheme，失败由主线程复用 `netGate` 产生同码 M3056（span=调用点）；Location 空/缺失/不可解析 fail-closed；跨 origin（scheme/host/port 任一变化）剥离 `Authorization`/`Cookie`/`Proxy-Authorization`；裸 `net`（无参数）行为不变；C 后端不跟随重定向、`net.serve` 不在出站门内。历史：N-1（v1.27.0 披露的"仅初始 URL 检查"缺口）由独立安全复核实跑确认，修复后经 `review-netfix` 复核 PASS；userinfo 带端口绕过也在复核中闭环。
 - **exec 授权只看命令基名**：`execGate` 取 argv 首参基名（末 `/` 或 `\` 之后）在 allowlist 内精确匹配（`src/interp.js`；`docs/quickref.md` §7），**不限制参数**；授权了 `git`/`make` 等即可通过其参数触发任意文件/网络动作（再叠加该进程继承的 OS 权限）。空数组 = 全拒。
 - **运行时强制点覆盖**：tree/VM 的 `callStd` 单点；C 后端只对已真实发射的 fs/net 内建生成本地授权表并前置 `ming_fs_authorize`/`ming_net_authorize`（ADR-023/024/025；`src/cbackend.js`）；`proc.exec` 的 C 面不支持（C1）。wasm 路径不传 fs/net 旗标 → 带 fs/net 函数永不 wasm eligible；带 `with sync`/unsafe/eval/asm/async/host 的程序也有各自回退/拒绝口径。
 - **污点是编译期标签、运行时擦除**：不是运行时 taint tracking，也不跟踪跨进程/跨语言后的值；只识别 `docs/quickref.md` §17 列出的来源/sink/投影/净化器；`mark`/`mark_json` 只标脏；没有 `sanitize_json`/`assume_clean`；`eval` 的 `Untrusted[str]` 实参直接 M3049 且无净化器。类型系统不校验 FFI 语义（`GUIDE.md` §18）。
@@ -130,7 +130,7 @@
 - **AI 是潜在不可信的代码作者**。它可能语义写错、编造不存在的 API/诊断、只让测试表面通过、在满足类型与效果签名的前提下做出危险逻辑，或主动尝试绕过门禁。Ming 的设计把对抗点前移到"能力声明与授权"，而不是假定作者诚实。
 - **Ming 提供的是这四件事**（其余由人/测试负责）：
   1. **未声明效果编译期不可达**：函数须在签名写 `with io, fs, net, ...` 并逐层传播（M3029）；闭包/本地函数/间接调用同口径；`eval`/`extern`/`host fn` 有各自的门（`docs/quickref.md` §7；`src/checker.js`）。
-  2. **运行时授权**：参数化 `fs/net/exec` 的静态包含（M3055）+ 运行时强制（M3054/M3056/M3057，exit 101），覆盖 tree/VM 与 C 已发射面；裸效果为显式无界授权（§4.5），不是默认放行。
+  2. **运行时授权**：参数化 `fs/net/exec` 的静态包含（M3055）+ 运行时强制（M3054/M3056/M3057，exit 101），覆盖 tree/VM 与 C 已发射面；参数化 `net` 的 host/scheme 对每次重定向逐跳复核（N-1 已修）；裸效果为显式无界授权（§4.5），不是默认放行。
   3. **诊断/裁决可审计**：稳定码（M1xxx–M4xxx/W3xxx，不改号，`docs/diagnostics.md`）+ hint + `--json` + `ming explain`/`ming effects` / proof-report / SMT / cert / provenance manifest（哈希绑定）；模型/工具的判定可以被第三方用文档化判据复核（proof-protocol §10）。
   4. **值语义与确定性**：无别名、深拷贝、Map 插入序、求值序固定、溢出必 panic——消除一整类别名/顺序类 bug（`docs/quickref.md` §3–§4；stability P7），也让差分测试与复现更可信。**例外 #80**：`Vec.slice`/`Vec.filter` 的未绑定内联链式共享（§4.1），不要把"深拷贝"读成无例外。
 - **Ming 不保证**：
@@ -153,5 +153,6 @@
 | 版本/日期 | 范围 | 变更 | 复核 |
 |---|---|---|---|
 | 初版 2026-12-19（随 v1.27.0 发布；`plan.md` §28） | `docs/threat-model.md` | 建立承诺面/不承诺面、14 项可信基、已知洞（含 R2、#80、wasm 静默回落、证明边界、CI 矩阵按 workflow 校正为 Node 18/20/22、缓存陈旧边界、net 重定向不重入授权门 N-1）、AI 生成代码威胁模型与复核方法。review-docs 独立复核后订正：#58/#59/#71 状态、extern 仅 str 返回需 Untrusted[str]、#80 例外、CI Node 18 实际门禁、GUIDE §19 引用、N-1 升级为已登记 P1 并在用户面披露 | review-docs 独立复核（2026-12-19）；M1–M3/Minor 已修；B1/N-1 确认为真实 P1，登记未修并披露（发布后优先修） |
+| 安全修复 2026-12-19（v1.27.0 后续提交，未 bump 版本 / 未新 tag） | `docs/threat-model.md` §2.1/§4.5/§5/§7 | **N-1 关闭**：参数化 net 重定向逐跳复核 host+scheme（直连手动跟随 ≤20 跳 / 代理 ≤6 跳；下一跳连接前拒绝）；userinfo fail-closed；跨 origin 剥离 Authorization/Cookie/Proxy-Authorization；裸 net/C 后端不变；回归 §150 43 条。独立 `review-netfix` 首轮 1 BLOCKER（userinfo 带端口绕过）+ 4 MINOR → 全修后复核 PASS |
 
 > 引用口径提醒：本文写于 2026-12-19；`docs/plan.md` §5.1 的缺陷状态、`docs/support-matrix.md` 的实测快照、测试计数与 CI 矩阵都可能随后续提交变化。引用本文时请同时核对当前代码与上述单一事实来源。

@@ -1624,21 +1624,154 @@ const NET_PROXY_HELPER = [
   '    req.end();',
   '  });',
   '}',
+  // N-1(plan §29):参数化 net 授权的 worker 侧逐跳复核。host 提取口径与主线程
+  // urlHostOf 完全一致(字符串切片):先取 "://" 后至首个 "/"、"?"、"#" 的 authority,
+  // authority 含 "@" → null(userinfo fail-closed,防 `127.0.0.1:80@localhost` 被截成
+  // 授权集内 host 而 WHATWG 实际访问 localhost 的绕过);无 "@" 再按首个 ":" 截端口。
+  // host/scheme 比较统一 toLowerCase(WHATWG URL 规范化后 hostname/scheme 为小写,
+  // authSpec.hosts/schemes 由主线程传小写副本;声明文本仍用于主线程消息展示)。
+  // auth = workerData.auth({hosts, schemes}) 仅在主线程 netAuth !== null 时非空;
+  // auth 为 null 时以下函数全部短路(裸 net 零检查,行为逐字不变)。拒绝以专属错误对象
+  // (__netDeniedUrl) 抛出,由 worker 顶层 catch 走状态码 -2 把失败 URL 交回主线程,
+  // 主线程复用既有 netGate 生成逐字 M3056(三形态/当前函数名/span 同源)。
+  'function urlHostW(u) {',
+  '  const i = u.indexOf("://");',
+  '  if (i === -1) return null;',
+  '  const rest = u.slice(i + 3);',
+  '  let end = rest.length;',
+  '  for (let j = 0; j < rest.length; j++) {',
+  '    const c = rest[j];',
+  '    if (c === "/" || c === "?" || c === "#") { end = j; break; }',
+  '  }',
+  '  const authority = rest.slice(0, end);',
+  '  if (authority.indexOf("@") !== -1) return null;',
+  '  const cp = authority.indexOf(":");',
+  '  const host = cp === -1 ? authority : authority.slice(0, cp);',
+  '  return host || null;',
+  '}',
+  'function urlSchemeW(u) {',
+  '  const i = u.indexOf("://");',
+  '  if (i === -1) return null;',
+  '  return u.slice(0, i);',
+  '}',
+  'function netDenied(url) {',
+  '  const e = new Error("net auth denied");',
+  '  e.__netDeniedUrl = String(url === undefined || url === null ? "" : url);',
+  '  return e;',
+  '}',
+  'function authDenyUrl(u, auth) {',
+  '  if (!auth) return null;',
+  '  const h = urlHostW(u);',
+  '  if (h === null) return u;',
+  '  if (auth.hosts.indexOf(h.toLowerCase()) === -1) return u;',
+  '  if (auth.schemes !== null) {',
+  '    const s = urlSchemeW(u);',
+  '    if (s === null || auth.schemes.indexOf(s.toLowerCase()) === -1) return u;',
+  '  }',
+  '  return null;',
+  '}',
+  'function sameOriginW(a, b) {',
+  '  try {',
+  '    const x = new URL(a); const y = new URL(b);',
+  '    return x.protocol === y.protocol && x.hostname === y.hostname && x.port === y.port;',
+  '  } catch (e) { return false; }',
+  '}',
+  'function stripCredW(headers) {',
+  '  for (const k of Object.keys(headers)) {',
+  '    const lk = k.toLowerCase();',
+  '    if (lk === "authorization" || lk === "cookie" || lk === "proxy-authorization") delete headers[k];',
+  '  }',
+  '}',
   'async function netFetch(url, init) {',
+  '  const auth = workerData.auth || null;',
   '  let u;',
-  '  try { u = new URL(url); } catch (e) { return fetch(url, init); }',
+  '  try { u = new URL(url); } catch (e) { if (auth) throw netDenied(url); return fetch(url, init); }',
   '  const px = pickProxy(u);',
-  '  if (!px) return fetch(url, init);',
+  // 裸 net(auth === null):与引入 N-1 修复前逐字同路径(原生 fetch 自动跟随 / 原代理循环)。
+  '  if (!auth) {',
+  '    if (!px) return fetch(url, init);',
+  '    let cur = url;',
+  '    let method = init.method || "GET";',
+  '    let body = init.body;',
+  '    for (let i = 0; i < 6; i++) {',
+  '      const r = await proxyOnce(cur, { method: method, headers: init.headers, body: body, signal: init.signal, _proxy: px });',
+  '      const loc = r.headers && r.headers.location;',
+  '      const redir = [301, 302, 303, 307, 308].indexOf(r.status) !== -1;',
+  '      if (loc && redir && init.redirect !== "manual") {',
+  '        cur = new URL(loc, cur).href;',
+  '        if (r.status === 303 || ((r.status === 301 || r.status === 302) && method === "POST")) { method = "GET"; body = undefined; }',
+  '        continue;',
+  '      }',
+  '      return {',
+  '        status: r.status,',
+  '        headers: { forEach: (fn) => { const h = r.headers || {}; for (const k of Object.keys(h)) { const v = h[k]; fn(Array.isArray(v) ? v.join(", ") : String(v), k); } } },',
+  '        text: async () => r.text,',
+  '      };',
+  '    }',
+  '    throw new Error("too many redirects: " + url);',
+  '  }',
+  // 参数化 net + 直连(无代理):手动跟随,每跳 fetch 前先复核 host/scheme;最多 20 跳
+  // (fetch 默认);Location 空/不可解析 fail-closed(netDenied → 主线程 M3056);301/302/303
+  // 按 fetch 口径改 GET,307/308 保持 method/body;跨 origin(scheme/host/port 任一变化)
+  // 剥离 authorization/cookie/proxy-authorization(手动跟随须自担 fetch 原本的剥离)。
+  '  if (!px) {',
+  '    let cur = url;',
+  '    let method = init.method || "GET";',
+  '    let body = init.body;',
+  '    const headers = Object.assign({}, init.headers || {});',
+  '    let redirects = 0;',
+  '    for (;;) {',
+  '      const bad = authDenyUrl(cur, auth);',
+  '      if (bad !== null) throw netDenied(bad);',
+  '      const reqInit = { method: method, headers: headers, redirect: "manual", signal: init.signal };',
+  '      if (body !== undefined && body !== "" && method !== "GET" && method !== "HEAD") reqInit.body = body;',
+  '      const r = await fetch(cur, reqInit);',
+  '      const redir = [301, 302, 303, 307, 308].indexOf(r.status) !== -1;',
+  '      if (!redir || init.redirect === "manual") {',
+  '        return { status: r.status, headers: { forEach: (fn) => { r.headers.forEach((v, k) => fn(v, k)); } }, text: async () => await r.text() };',
+  '      }',
+  '      if (r.body) { try { await r.body.cancel(); } catch (e) { /* 释放重定向响应体,避免连接悬挂 */ } }',
+  '      const loc = r.headers.get("location");',
+  '      if (!loc) throw netDenied("");',
+  '      let next;',
+  '      try { next = new URL(loc, cur); } catch (e) { throw netDenied(loc); }',
+  '      if (redirects >= 20) throw new Error("too many redirects: " + url);',
+  '      redirects++;',
+  '      if (r.status === 303 || ((r.status === 301 || r.status === 302) && method === "POST")) {',
+  '        if (!(r.status === 303 && method === "HEAD")) {',
+  '          method = "GET"; body = undefined;',
+  '          for (const k of Object.keys(headers)) { const lk = k.toLowerCase(); if (lk === "content-length" || lk === "content-type") delete headers[k]; }',
+  '        }',
+  '      }',
+  '      const nextHref = next.href;',
+  '      if (!sameOriginW(cur, nextHref)) stripCredW(headers);',
+  '      cur = nextHref;',
+  '    }',
+  '  }',
+  // 参数化 net + 代理:≤6 跳保持;每跳 proxyOnce 前先复核;Location 解析/空 fail-closed;
+  // 跨 origin 同样剥离凭据头。
   '  let cur = url;',
   '  let method = init.method || "GET";',
   '  let body = init.body;',
+  '  const headers = Object.assign({}, init.headers || {});',
   '  for (let i = 0; i < 6; i++) {',
-  '    const r = await proxyOnce(cur, { method: method, headers: init.headers, body: body, signal: init.signal, _proxy: px });',
+  '    const bad = authDenyUrl(cur, auth);',
+  '    if (bad !== null) throw netDenied(bad);',
+  '    const r = await proxyOnce(cur, { method: method, headers: headers, body: body, signal: init.signal, _proxy: px });',
   '    const loc = r.headers && r.headers.location;',
   '    const redir = [301, 302, 303, 307, 308].indexOf(r.status) !== -1;',
-  '    if (loc && redir && init.redirect !== "manual") {',
-  '      cur = new URL(loc, cur).href;',
-  '      if (r.status === 303 || ((r.status === 301 || r.status === 302) && method === "POST")) { method = "GET"; body = undefined; }',
+  '    if (redir && init.redirect !== "manual") {',
+  '      if (!loc) throw netDenied("");',
+  '      let nextHref;',
+  '      try { nextHref = new URL(loc, cur).href; } catch (e) { throw netDenied(loc); }',
+  '      if (r.status === 303 || ((r.status === 301 || r.status === 302) && method === "POST")) {',
+  '        if (!(r.status === 303 && method === "HEAD")) {',
+  '          method = "GET"; body = undefined;',
+  '          for (const k of Object.keys(headers)) { const lk = k.toLowerCase(); if (lk === "content-length" || lk === "content-type") delete headers[k]; }',
+  '        }',
+  '      }',
+  '      if (!sameOriginW(cur, nextHref)) stripCredW(headers);',
+  '      cur = nextHref;',
   '      continue;',
   '    }',
   '    return {',
@@ -1652,9 +1785,12 @@ const NET_PROXY_HELPER = [
 ];
 
 // URL host 段提取(ADR-022 §2:MVP 字符串切片,不做完整 RFC 语义)——"://"之后至首个
-// "/"、"?"或":"(端口号随 ":" 截断,host 授权不看端口);无 "://" 或 host 为空 →
-// null(解析失败 = fail-closed)。已知边界(如实登记):IPv6 字面量(如 http://[::1]/)
-// 与 userinfo(user:pass@host)会被截断为不匹配的 host → 拒绝;MVP 按 ADR §4 不做。
+// "/"、"?"、"#" 的 authority;authority 含 "@" → null(userinfo fail-closed:否则
+// "http://127.0.0.1:80@localhost:T/x" 会在首个 ":" 截成授权集内的 "127.0.0.1",而
+// WHATWG URL 实际 hostname=localhost → 重定向/代理绕过;主线程与 worker urlHostW 同口径);
+// 无 "@" 时按 authority 内首个 ":" 截端口(host 授权不看端口);无 "://"、authority 或
+// host 为空 → null(解析失败 = fail-closed)。已知边界(如实登记):IPv6 字面量(如
+// http://[::1]/)仍按首个 ":" 截断为不匹配 host → 拒绝;MVP 按 ADR §4 不做。
 function urlHostOf(u) {
   const i = u.indexOf('://');
   if (i === -1) return null;
@@ -1662,15 +1798,19 @@ function urlHostOf(u) {
   let end = rest.length;
   for (let j = 0; j < rest.length; j++) {
     const c = rest[j];
-    if (c === '/' || c === '?' || c === ':') { end = j; break; }
+    if (c === '/' || c === '?' || c === '#') { end = j; break; }
   }
-  return rest.slice(0, end) || null;
+  const authority = rest.slice(0, end);
+  if (authority.includes('@')) return null;
+  const cp = authority.indexOf(':');
+  const host = cp === -1 ? authority : authority.slice(0, cp);
+  return host || null;
 }
 
 // URL scheme 段提取(v1.12.0,ADR-023 §3:MVP 字符串切片,同 host 口径)——"://"之前
 // 全段;无 "://" → null(host 门先行拒绝,本提取仅在 host 解析成功后调用,正常不可达,
-// 防御性返回 null = 拒绝方向)。scheme 比较 = 精确字符串相等,不大小写归一/不白名单
-//(RFC 大小写不敏感语义属"完整 RFC 语义"登记后续,ADR-022 §4 同款如实登记)。
+// 防御性返回 null = 拒绝方向)。scheme 比较 = 大小写不敏感精确相等(URL scheme 规范化
+// 小写;netGate 匹配与 worker authDenyUrl 同口径),不做通配/白名单。
 function urlSchemeOf(u) {
   const i = u.indexOf('://');
   if (i === -1) return null;
@@ -3400,14 +3540,17 @@ export class Interp {
 
   // M3056[net-host-denied] 具名 panic(exit 101,与 M3054 同族:违反自身声明的效果
   // 边界)。ADR-022 §2 batch 3:仅三 http 入口有出站 URL 语义(NET_URL_ARGS;serve 是
-  // 本地回环监听,无出站 URL,不在本门;switch 穷举无未知 net 内建)。**门在连接前**——
-  // 本方法 panic 时 httpOpts 的 worker 尚未创建,绝不发起真实网络请求。host 提取 =
-  // 字符串切片(urlHostOf);解析失败 fail-closed 同码。host 匹配 = 授权集内精确相等
-  //(MVP 不做通配/子域,ADR-022 §4)。仅在活跃帧链存在参数化 net 时可达(netAuth !==
-  // null 由 callStd 短路保证)。
+  // 本地回环监听,无出站 URL,不在本门;switch 穷举无未知 net 内建)。**初始门在连接前**——
+  // 本方法 panic 时 httpOpts 的 worker 尚未创建,绝不发起真实网络请求;参数化 net 的
+  // 3xx 重定向由 worker 手动跟随,在**下一跳连接前**逐跳复核(§150/plan §29),重定向
+  // 拒绝时首跳已发出(span=调用点,复用本方法生成逐字 M3056)。host 提取 =
+  // 字符串切片(urlHostOf);解析失败 fail-closed 同码(authority 含 userinfo "@" → null)。
+  // host 匹配 = 授权集内比较,大小写不敏感(与 WHATWG URL hostname 小写规范化、
+  // worker authDenyUrl 同口径;消息仍展示声明文本与 URL 原文;不做通配/子域)。仅在活跃
+  // 帧链存在参数化 net 时可达(netAuth !== null 由 callStd 短路保证)。
   // v1.12.0(ADR-023 §3,batch 4):host 检查后追加 scheme 检查——活跃授权数组带非枚举
-  // schemes 属性(netSchemesOf 非 null)时,请求 URL 的 scheme 段("://"之前,精确相等)
-  // ∈ scheme 授权集,否则同码 M3056 panic(仍在连接前);无 schemes 属性 = 未声明
+  // schemes 属性(netSchemesOf 非 null)时,请求 URL 的 scheme 段("://"之前,大小写不敏感)
+  // ∈ scheme 授权集,否则同码 M3056 panic(初始门仍在连接前);无 schemes 属性 = 未声明
   // scheme 键 = 任意 scheme 放行(裁决口径,既有程序零破坏锚——M3056 三既有消息形态
   // 逐字节不变)。scheme 活跃时 host 拒绝/scheme 拒绝两条消息均追加 scheme 信息段
   // `,请求 scheme "<s>",活跃 scheme 授权集 [net(scheme = "..."), ...]`(任务模板);
@@ -3427,7 +3570,8 @@ export class Interp {
         `net host 解析失败: 函数 ${curFn} 请求 URL "${u}"(fail-closed),活跃授权集 [${pats}];提示:URL 须形如 scheme://host/...,在 with net(host = "...") 声明中加入该 host`,
         span ?? null);
     }
-    if (!this.netAuth.includes(h)) {
+    const hL = h.toLowerCase();
+    if (!this.netAuth.some((x) => String(x).toLowerCase() === hL)) {
       const schemeSeg = schemes === null ? '' : `,请求 scheme "${urlSchemeOf(u)}",活跃 scheme 授权集 [${spats}]`;
       throw new Panic('M3056',
         `net host 未授权: 函数 ${curFn} 请求 host "${h}"(URL "${u}"),活跃授权集 [${pats}]${schemeSeg};提示:在 with net(host = "...") 声明中加入该 host`,
@@ -3435,7 +3579,8 @@ export class Interp {
     }
     if (schemes !== null) {
       const s = urlSchemeOf(u);
-      if (s === null || !schemes.includes(s)) {
+      const sL = s === null ? null : s.toLowerCase();
+      if (sL === null || !schemes.some((x) => String(x).toLowerCase() === sL)) {
         throw new Panic('M3056',
           `net scheme 未授权: 函数 ${curFn} 请求 URL "${u}",活跃授权集 [${pats}],请求 scheme "${s}",活跃 scheme 授权集 [${spats}];提示:在 with net(scheme = "...") 声明中加入该 scheme(不声明 scheme 键 = 任意 scheme 授权)`,
           span ?? null);
@@ -3789,16 +3934,18 @@ export class Interp {
         }
       }
       // ---- std.path(纯函数)----
-      case 'net.http_get': return this.httpOpts({ method: 'GET', url: args[0].v, headers: {}, body: '', timeoutMs: 35000, redirect: 'follow', withHeaders: false }, span);
+      // N-1(plan §29):_netFnName/_netArgs 供 worker 拒绝(status -2)回传失败 URL 后,主线程
+      // 复制 args、替换 URL 实参位,复用既有 netGate 生成逐字 M3056(当前函数名/授权集同源)。
+      case 'net.http_get': return this.httpOpts({ method: 'GET', url: args[0].v, headers: {}, body: '', timeoutMs: 35000, redirect: 'follow', withHeaders: false, _netFnName: 'http_get', _netArgs: args }, span);
       case 'net.http_request': {
         const hs = {};
         if (args[2].t === 'map') for (const [k, v] of args[2].m) hs[String(k)] = String(v.v);
-        return this.httpOpts({ method: args[0].v, url: args[1].v, headers: hs, body: args.length > 3 ? args[3].v : '', timeoutMs: 35000, redirect: 'follow', withHeaders: false }, span);
+        return this.httpOpts({ method: args[0].v, url: args[1].v, headers: hs, body: args.length > 3 ? args[3].v : '', timeoutMs: 35000, redirect: 'follow', withHeaders: false, _netFnName: 'http_request', _netArgs: args }, span);
       }
       case 'net.http_request_opts': {
         const hs = {};
         if (args[2].t === 'map') for (const [k, v] of args[2].m) hs[String(k)] = String(v.v);
-        return this.httpOpts({ method: args[0].v, url: args[1].v, headers: hs, body: args.length > 4 ? args[3].v : '', timeoutMs: Number(args[4].v), redirect: 'follow', withHeaders: true }, span);
+        return this.httpOpts({ method: args[0].v, url: args[1].v, headers: hs, body: args.length > 4 ? args[3].v : '', timeoutMs: Number(args[4].v), redirect: 'follow', withHeaders: true, _netFnName: 'http_request_opts', _netArgs: args }, span);
       }
       case 'net.serve': return this.netServe(args, span);
       // ---- std.mem(v0.54;原生存取)----
@@ -5258,6 +5405,15 @@ export class Interp {
     const CAP = 8 * 1024 * 1024;
     const HCAP = 64 * 1024;
     const sab = new SharedArrayBuffer(8 + CAP + HCAP);
+    // N-1(plan §29):仅参数化 net(netAuth !== null)下发授权集给 worker 做逐跳复核;
+    // 裸 net 为 null(worker 走原 fetch/原代理路径,逐字不变)。
+    const authOn = this.netAuth !== null;
+    const authSchemes = authOn ? netSchemesOf(this.netAuth) : null;
+    // 小写副本:WHATWG URL 的 hostname/scheme 规范化为小写,worker authDenyUrl 同口径
+    // 小写比较;声明原文 netAuth 仍留主线程 netGate 生成消息/授权集展示。
+    const authSpec = authOn
+      ? { hosts: [...this.netAuth].map((h) => String(h).toLowerCase()), schemes: authSchemes === null ? null : authSchemes.map((s) => String(s).toLowerCase()) }
+      : null;
     const workerCode = [
       "import { workerData, parentPort } from 'node:worker_threads';",
       ...NET_PROXY_IMPORTS,
@@ -5284,11 +5440,19 @@ export class Interp {
       '    Atomics.store(i32, 2, Math.min(hb.length, workerData.hcap));',
       '    clearTimeout(timer);',
       '  } catch (e) {',
-      '    const msg = Buffer.from("E:" + e.message, "utf8").slice(0, 500);',
-      '    Buffer.from(workerData.sab).set(msg, 8);',
       '    const i32e = new Int32Array(workerData.sab);',
-      '    Atomics.store(i32e, 0, -1);',
-      '    Atomics.store(i32e, 1, msg.length);',
+      '    if (e && typeof e === "object" && typeof e.__netDeniedUrl === "string") {',
+      '      const ub = Buffer.from(e.__netDeniedUrl, "utf8");',
+      '      const ul = Math.min(ub.length, workerData.cap);',
+      '      Buffer.from(workerData.sab).set(ub.slice(0, ul), 8);',
+      '      Atomics.store(i32e, 1, ul);',
+      '      Atomics.store(i32e, 0, -2);',
+      '    } else {',
+      '      const msg = Buffer.from("E:" + e.message, "utf8").slice(0, 500);',
+      '      Buffer.from(workerData.sab).set(msg, 8);',
+      '      Atomics.store(i32e, 0, -1);',
+      '      Atomics.store(i32e, 1, msg.length);',
+      '    }',
       '  }',
       '  Atomics.notify(new Int32Array(workerData.sab), 0);',
       "  parentPort.postMessage('done');",
@@ -5296,7 +5460,7 @@ export class Interp {
     ].join('\n');
     let worker;
     try {
-      worker = new Worker(workerCode, { eval: true, workerData: { sab, cap: CAP, hcap: HCAP, url: o.url, method: o.method, headers: o.headers, body: o.body, timeoutMs: o.timeoutMs, redirect: o.redirect } });
+      worker = new Worker(workerCode, { eval: true, workerData: { sab, cap: CAP, hcap: HCAP, url: o.url, method: o.method, headers: o.headers, body: o.body, timeoutMs: o.timeoutMs, redirect: o.redirect, auth: authSpec } });
     } catch (e) {
       return V.enumv('builtin-res', 'Err', [V.str('无法启动 HTTP worker: ' + e.message)]);
     }
@@ -5310,6 +5474,23 @@ export class Interp {
       return V.enumv('builtin-res', 'Err', [V.str('请求超时(' + Math.round(o.timeoutMs / 1000) + 's): ' + o.url)]);
     }
     const status = Atomics.load(int32, 0);
+    // N-1(plan §29):worker 逐跳复核拒绝 → 状态 -2,失败 URL 以 UTF-8 字节置于偏移 8
+    // (长度上限 CAP;不截断到 500 字节,避免 URL 失真)。主线程复制 args 并替换 URL 位,
+    // 调既有 netGate 生成 M3056(三形态/当前函数名/span/授权集逐字同源),随后 worker 已终止。
+    if (status === -2) {
+      worker.terminate();
+      const ulen = Atomics.load(int32, 1);
+      const badUrl = Buffer.from(sab, 8, ulen).toString('utf8');
+      const fnName = o._netFnName;
+      const rawArgs = o._netArgs;
+      if (this.netAuth !== null && typeof fnName === 'string' && NET_URL_ARGS[fnName] !== undefined && Array.isArray(rawArgs)) {
+        const gargs = rawArgs.slice();
+        gargs[NET_URL_ARGS[fnName]] = V.str(badUrl);
+        this.netGate(fnName, gargs, span);
+      }
+      // netGate 未抛(理论上仅授权集在回传间隙变化):仍 fail-closed 为 Err,不返回 3xx/body。
+      return V.enumv('builtin-res', 'Err', [V.str('net 授权复核失败: ' + badUrl)]);
+    }
     if (status < 0) {
       const elen = Atomics.load(int32, 1);
       const emsg = elen > 0 ? Buffer.from(sab, 8, elen).toString('utf8').replace(/^E:/, '') : o.url;
@@ -5331,69 +5512,19 @@ export class Interp {
   }
 
   httpRequest(method, url, headersVal, body, span) {
-    const CAP = 8 * 1024 * 1024;
-    const sab = new SharedArrayBuffer(8 + CAP);
-    // headers: Map[str, str] → 普通对象传给 worker
+    // N-1(plan §29):旧死方法(grep 无调用者,仅 tree_gen_inventory 登记)不再保留独立
+    // worker 路径——委托 httpOpts,共享 netGate 及参数化 net 的重定向逐跳复核/手动跟随/
+    // 跨 origin 剥离。签名与返回形状保持:`Ok((status: i64, body: str))`(withHeaders=false,
+    // 与旧实现同形);timeout 30s(旧实现 worker 30s / 主线程等 35s,此处沿用 30s 总超时)。
     const headersObj = {};
     if (headersVal && headersVal.t === 'map') {
       for (const [k, v] of headersVal.m) headersObj[String(k)] = String(v.v);
     }
-    const workerCode = [
-      "import { workerData, parentPort } from 'node:worker_threads';",
-      ...NET_PROXY_IMPORTS,
-      ...NET_PROXY_HELPER,
-      '(async () => {',
-      '  try {',
-      '    const ctrl = new AbortController();',
-      '    const timer = setTimeout(() => ctrl.abort(), 30000);',
-      '    const init = { method: workerData.method, redirect: \'follow\', signal: ctrl.signal };',
-      '    if (Object.keys(workerData.headers).length) init.headers = workerData.headers;',
-      "    if (workerData.body !== '' && workerData.method !== 'GET' && workerData.method !== 'HEAD') init.body = workerData.body;",
-      '    const resp = await netFetch(workerData.url, init);',
-      '    const status = resp.status;',
-      "    const bytes = Buffer.from(await resp.text(), 'utf8');",
-      '    const capped = bytes.slice(0, workerData.cap);',
-      '    Buffer.from(workerData.sab).set(capped, 8);',
-      '    const i32 = new Int32Array(workerData.sab);',
-      '    Atomics.store(i32, 0, status);',
-      '    Atomics.store(i32, 1, capped.length);',
-      '    clearTimeout(timer);',
-      '  } catch (e) {',
-      '    const msg = Buffer.from("E:" + e.message, "utf8").slice(0, 500);',
-      '    Buffer.from(workerData.sab).set(msg, 8);',
-      '    const i32e = new Int32Array(workerData.sab);',
-      '    Atomics.store(i32e, 0, -1);',
-      '    Atomics.store(i32e, 1, msg.length);',
-      '  }',
-      '  Atomics.notify(new Int32Array(workerData.sab), 0);',
-      "  parentPort.postMessage('done');",
-      '})();',
-    ].join('\n');
-    let worker;
-    try {
-      worker = new Worker(workerCode, { eval: true, workerData: { sab, url, cap: CAP, method, headers: headersObj, body } });
-    } catch (e) {
-      return V.enumv('builtin-res', 'Err', [V.str('无法启动 HTTP worker: ' + e.message)]);
-    }
-    const int32 = new Int32Array(sab);
-    // v0.60(#53):等待钳到剩余墙钟配额,唤醒后熔断检查(M4012)
-    const waitResult = Atomics.wait(int32, 0, 0, Math.max(0, Math.min(35000, this.remainingMs())));
-    this.checkTimeQuota(span);
-    if (waitResult === 'timed-out') {
-      worker.terminate();
-      return V.enumv('builtin-res', 'Err', [V.str('请求超时(35s): ' + url)]);
-    }
-    const status = Atomics.load(int32, 0);
-    if (status < 0) {
-      const elen = Atomics.load(int32, 1);
-      const emsg = elen > 0 ? Buffer.from(sab, 8, elen).toString('utf8').replace(/^E:/, '') : url;
-      return V.enumv('builtin-res', 'Err', [V.str(emsg)]);
-    }
-    const len = Atomics.load(int32, 1);
-    const bodyOut = Buffer.from(sab, 8, len).toString('utf8');
-    // v0.60(#52):响应体按 UTF-16 长度计费(外部输入边界;body 值构造处一次)
-    this.chargeAllocBytes(bodyOut.length, span);
-    return V.enumv('builtin-res', 'Ok', [V.tuple([V.int(BigInt(status)), V.str(bodyOut)])]);
+    const fnName = method === 'GET' ? 'http_get' : 'http_request';
+    const mArgs = method === 'GET'
+      ? [V.str(url)]
+      : [V.str(method), V.str(url), V.map(new Map()), V.str(body ?? '')];
+    return this.httpOpts({ method, url, headers: headersObj, body: body ?? '', timeoutMs: 30000, redirect: 'follow', withHeaders: false, _netFnName: fnName, _netArgs: mArgs }, span);
   }
 
   // ---------- 方法 ----------

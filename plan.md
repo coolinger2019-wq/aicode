@@ -2210,7 +2210,7 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 
 | 项 | 状态 |
 |---|---|
-| 28.1 威胁模型 | ✅ 已交付 `docs/threat-model.md`(157 行):承诺面/不承诺面、可信基 14 项、已知洞(引用 docs/plan.md §5.1 台账)、AI 生成代码威胁模型、如何复核;明确"不是形式化证明";docs_check 不校验该文件(独立 reviewer 逐条核对)。复核发现并登记 N-1 net 重定向不重入 `netGate`(P1,发布后优先修)、N-2 check 缓存键不含 `compilerSourceHash`(P3)、N-3 fs/exec/污点/host 模型边界(已文档化)。 |
+| 28.1 威胁模型 | ✅ 已交付 `docs/threat-model.md`(158 行):承诺面/不承诺面、可信基 14 项、已知洞(引用 docs/plan.md §5.1 台账)、AI 生成代码威胁模型、如何复核;明确"不是形式化证明";docs_check 不校验该文件(独立 reviewer 逐条核对)。复核发现并登记 N-1 net 重定向不重入 `netGate`(P1,发布后优先修)、N-2 check 缓存键不含 `compilerSourceHash`(P3)、N-3 fs/exec/污点/host 模型边界(已文档化)。 |
 | 28.2 Agent Skill | ✅ 已交付 `skills/ming/SKILL.md`(368 行,YAML frontmatter `name: ming` + 触发式 description;12 节工作流 SOP)+ `skills/README.md`(33 行,通用加载说明);`release.yml` 打包追加 `skills`。 |
 | 28.3 check --verdict | ✅ 已交付:`src/verdict.js`(474 行)+ `bin/ming.js` 集成 + `docs/verdict.md`(358 行规范)+ `tests/run.mjs` §149(36 条,组 3)+ GUIDE 修订/Q19 + quickref 行内(399 行)。`--verdict` stdout 单 JSON;`--verdict-out <path>` 原子写;schema `ming-verdict/1`;诊断/义务(与 proof-report 同源:proven/violated/unproven)/假设(stubs/extern_fns/host_fns/unsafe/asm/flags/scan/not_claimed/not_checked)/engines(wasm 仅 strict;C 未运行不写结论);确定性(无时间戳/PID/临时路径);互斥 watch/proof-report/proof-format/proof-manifest 与 `-`(具名 exit 1);绕 check 缓存;普通 check 输出/缓存零变化;零新诊断码。impl 抽取 §149 25/0;§57 31/0、§139 13/0、§148 33/0、§114 48/0 定向复跑;`--groups` 4 组/149 节通过;docs_check 26/26。 |
 | 28.4 发版 1.27.0 | ✅(提交/推送/tag 由 lead 执行):package.json/bin VERSION/GUIDE 头部 → 1.27.0;README*/AGENTS 同步(2649 项/§1–§149;v1.27.0 历史行并回顾 v1.26.x 期间 Wave2/3/C1 后续);docs/plan.md 新增 §25 发布条目及 N-1/N-2/N-3 登记;release.yml zip 含 skills。 |
@@ -2219,6 +2219,62 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 
 - 发布验证补充（2026-12-19）：首轮全量 2648/1 仅 §145 `v145.24` 失败（`tests/perf.baseline.json` 的 `ming` 仍 1.26.0）→ 顺带发现 `ming perf` 的 50k check 3 次取样会命中 check 缓存而假快（464ms→147ms、RSS 248→48MB），已令 `src/perf.js` 在该取样传 `MING_CHECK_CACHE=0`，`tests/perf.baseline.json` 同步 `ming: 1.27.0`/`date: 2026-12-19`（其他数值保留 2026-12-18 实测），`perf --gate` 通过。
 - 三项（威胁模型 / Agent Skill / `ming check --verdict`）已交付并随 v1.27.0 发布；实现者为三个并行 subagent，完成后由两名 fresh-context reviewer 独立审查（`review-verdict` 审代码/测试/协议，`review-docs` 审威胁模型/SKILL 事实）；发现项与处置见下方"审查回填"。
-- 复核新增登记（`docs/plan.md`）：**N-1** `net(host=...)` 重定向不重入 `netGate`（P1 安全边界，威胁模型 §4.5 如实披露；本版不修，发布后优先修）；**N-2** check 缓存键不含 `compilerSourceHash`（P3，`--no-cache` 可绕过）；**N-3** fs/exec/污点/host 模型边界（已文档化）。
+- 复核新增登记（`docs/plan.md`）：**N-1** `net(host=...)` 重定向不重入 `netGate`（P1 安全边界，威胁模型 §4.5 如实披露；v1.27.0 发布后已修，见 §29）；**N-2** check 缓存键不含 `compilerSourceHash`（P3，`--no-cache` 可绕过）；**N-3** fs/exec/污点/host 模型边界（已文档化）。
 - 最终验证（lead，2026-12-19）：`tests/run.mjs --parallel` **2649 通过 / 0 失败**（4 组 exit 0；37+16+33+63=149 节；§145 25/25、§148 33/33、§149 36/36；墙钟 1093.5s；首轮 2648/1 仅 §145 `v145.24` 基线元数据版本未同步，修复后重跑全绿）；`tests/fuzz.mjs --seed 44044 --count 40` → 40 一致、C 腿 7、wasm 真实 24、**0 分歧 0 跳过**；`tests/docs_check.mjs` **26/26**；`tests/tree_gen_skeleton.mjs --check` PASS；`tests/vmopt_test.mjs` 40/0；`tests/mcp_test.mjs` 73/0；`tests/web_test.mjs` 104/0；`tests/sea_test.mjs` **46/0（重新构建 SEA exe）**；`ming perf --gate` 通过；`tests/run.mjs --groups` 4 组 / 149 节；`node --check` 全过。
-- 审查回填（2026-12-19）：`review-verdict` 首轮 REQUEST_CHANGES（3 MAJOR + 6 MINOR）→ impl-verdict 全修（scan 完整性/`module` 身份/统一 verdictActive 错误口径/`--verdict-out` 碰撞守卫/parseArgs 首等号/无命令守卫/docs/§149 扩至 36 条）→ **review-verdict 复核 PASS**(2026-12-19，原复现全部复跑通过、无新 BLOCKER/MAJOR/MINOR)；`review-docs` 首轮 REQUEST_CHANGES → 已订正 M1（#58/#59/#71 状态）、M2（extern 仅 str 返回需 `Untrusted[str]`）、M3（#80 例外）与 MINOR，并确认 B1/N-1（net 重定向不重入授权门，P1）——已登记 `docs/plan.md` §25 N-1 并在 GUIDE/quickref/diagnostics M3056/README*/AGENTS/threat-model §4.5 披露，发布后优先修 → **review-docs 复核 PASS**(2026-12-19；quickref extern 措辞已改)。
+- 审查回填（2026-12-19）：`review-verdict` 首轮 REQUEST_CHANGES（3 MAJOR + 6 MINOR）→ impl-verdict 全修（scan 完整性/`module` 身份/统一 verdictActive 错误口径/`--verdict-out` 碰撞守卫/parseArgs 首等号/无命令守卫/docs/§149 扩至 36 条）→ **review-verdict 复核 PASS**(2026-12-19，原复现全部复跑通过、无新 BLOCKER/MAJOR/MINOR)；`review-docs` 首轮 REQUEST_CHANGES → 已订正 M1（#58/#59/#71 状态）、M2（extern 仅 str 返回需 `Untrusted[str]`）、M3（#80 例外）与 MINOR，并确认 B1/N-1（net 重定向不重入授权门，P1）——已登记 `docs/plan.md` §25 N-1 并在 GUIDE/quickref/diagnostics M3056/README*/AGENTS/threat-model §4.5 披露；v1.27.0 发布后已修（见 §29）→ **review-docs 复核 PASS**(2026-12-19；quickref extern 措辞已改)。
+
+## 29. 修 N-1: net 参数化授权重定向逐跳复核（2026-12-19）
+
+> 维护者指令："修 N-1（worker/代理每跳解析 Location 后重核 host+scheme，并补'允许 host 302 → 未授权 host 必须 M3056'的回环回归）"。
+> N-1 见 `docs/plan.md` §25：`net(host=...)`/scheme 只在 `callStd` 对初始 URL 查一次；`httpOpts` worker 的直连 `fetch(redirect:'follow')` 与代理手工 ≤6 跳循环均不重入 `netGate`，初始合法 host 的 3xx 可导向未授权 host（实测：允许 `localhost` 的 302 → `127.0.0.1` 得到 200 body；直接请求 M3056）。本任务修复并补回归。
+
+### 29.1 范围与语义
+
+- **仅参数化 net 生效面**（`this.netAuth !== null`，即 `with net(host=...)` / `with net(scheme=...)`）：
+  1. 直连 worker（`httpOpts` 的 `netFetch`，无代理时）：不再原生 `fetch(redirect:'follow')`，改**手动跟随**：每跳 `Location` 用 `new URL(loc, cur)` 解析为绝对 URL 后，**先**按活跃授权复核 host（及声明了 scheme 时的 scheme），不通过 → 主线程 **M3056 panic exit 101**（消息与 `netGate` 现有三形态逐字同源，当前函数名/授权集/请求 URL 正确）；通过才发下一跳。最多 20 跳（fetch 默认；超限 `Err` 同原方向，不静默）。
+  2. 代理路径（`HTTP(S)_PROXY`/`ALL_PROXY`，`proxyOnce` 手工 ≤6 跳循环）：每跳同样先复核 host+scheme，失败 → 同 M3056 panic；通过才 `proxyOnce` 下一跳；≤6 跳上限保持。
+  3. `net.http_get` / `net.http_request` / `net.http_request_opts` 三入口都要生效（都走 `httpOpts`；URL 实参位分别 0/1/1，当前函数名进消息）。
+- **裸 `net`（`netAuth === null`）行为不变**：仍原生 fetch/原代理循环；不新增检查/错误。
+- **重定向语义保持**：允许的同 host（端口不在授权维度）跳转继续可用；301/302/303/307/308 规则与 fetch 一致：303 改 GET（HEAD 除外），301/302 的 POST 改 GET，307/308 保持 method/body；跨 origin（scheme/host/port 任一变化）跳转须剥离 `authorization`/`cookie`/`proxy-authorization` 请求头（不得把凭据带到下一 origin；同 origin 保留）。
+- **安全失败面**：Location 无法解析/为空 → fail-closed（视为拒绝，M3056 host 解析失败形态或具名拒绝，不得当成正常 3xx 返回）；重定向目标解析后 host 空/新 URL 非 http(s) 且 host 授权不覆盖 → 拒绝；不先连接再判断（复核在下一跳 fetch/proxyOnce 之前）。
+- **不重入 `callStd` 的边界说明**：授权集在主线程取出（hosts 数组 + `netSchemesOf` 的 schemes 数组），传 workerData；worker 只做 host/scheme 复核（同一 `urlHostOf`/`urlSchemeOf` 口径：`://` 后至首个 `/`、`?`、`:`；scheme `://` 前精确串、不大小写归一）；拒绝时 worker 把失败 URL 交回主线程，由主线程调用既有 `netGate` 生成 M3056（复用三形态逐字消息，span=调用点，当前函数名从 callStack 取）。
+- `httpRequest`（约 5333 行的旧死方法；grep 无调用者）：不得留下可被误用的未复核重定向路径——委托到 `httpOpts` 或同等加门，加注释说明；`callStd` 三入口必须走已加固的 `httpOpts`。
+- 不改 C 后端（C 腿不跟随重定向，既有能力差登记）、不改语言语法/诊断码/默认 no-auth 行为。
+
+### 29.2 回归测试 §150（tests/run.mjs；`PAR_GROUPS` 组 0，端口/本地服务器；头注释+依赖审计行）
+
+- 本地回环 helper（独立 node 子进程，listen 0）：target（127.0.0.1:0，路由 `/ok`→200 "OK"、`/secret`→200 "SECRET"、`/redir-same`→302 `/ok`、`/redir-evil`→302 `http://localhost:<targetPort>/secret`、`/redir-https`→302 `https://127.0.0.1:<targetPort>/x`、`/redir-crossport`→302 `http://127.0.0.1:<otherPort>/same`、`/count`→返回 secret 命中计数等）、other（127.0.0.1:0，`/same`→200 "SAME"、`/echo-auth` 回显是否收到 authorization）、proxy（127.0.0.1:0，绝对 URI 转发到目标）。控制台打 `PORTS:T:B:P`。全部本地、零公网；结束杀 helper。
+- 断言（≥12，逐条实测；覆盖 tree / 默认 / `--no-wasm`，代理用例用 env `HTTP_PROXY=http://127.0.0.1:<P>`、`NO_PROXY=example.invalid`、其余代理变量清空——注意 runMing 合并 process.env 不能只删键）：
+  1. 基线：允许 `net(host = "127.0.0.1")` 的 `/redir-same` → exit 0、stdout `200\nOK\n`（允许的重定向仍跟随）。
+  2. 允许 `net(host="127.0.0.1")` 的 `/redir-crossport`（同 host 不同 port → other 的 `/same`）→ exit 0 `200\nSAME\n`（端口不在授权维度、端口变化仍算允许）。
+  3. **核心回归**：允许 `net(host="127.0.0.1")` 的 `/redir-evil`（302 → `http://localhost:<T>/secret`）→ **exit 101**、stdout 空、stderr 含 `M3056`、`host "localhost"`、请求 URL（含 `/secret`）、`活跃授权集 [net(host = "127.0.0.1")]`；默认、`--tree`、`--no-wasm` 三腿都拒绝（至少各跑一次；消息首行或关键段比对）。
+  4. 302 目标**未被实际请求**的证明：helper 记录 `/secret` 命中计数（`/count` 路由在测试后查询）→ 重定向拒绝后 `secretHits == 0`（证明门在下一跳前，不靠事后丢弃 body）。
+  5. scheme 逐跳：允许 `net(host="127.0.0.1", scheme="http")` 的 `/redir-https`（302 → `https://127.0.0.1:<T>/x`）→ exit 101、stderr `net scheme 未授权`、`请求 scheme "https"`、scheme 授权集 `[net(scheme = "http")]`；且 `https` 目标未被连接（无 TLS 报错，即先拒绝）。
+  6. scheme 允许时 `/redir-same`（http→http）仍成功 exit 0。
+  7. `http_request`（GET，空 headers）走 `/redir-evil` → exit 101 M3056（验证 URL 实参位 1 与当前函数名 main 的消息/门，非仅 http_get）。
+  8. `http_request_opts`（GET，空 headers，timeout 5000）走 `/redir-evil` → exit 101 M3056（第三个入口）。
+  9. **代理路径核心**：`HTTP_PROXY` 下允许 `net(host="127.0.0.1")` 的 `/redir-evil` → exit 101 M3056 `host "localhost"`；helper 记录的 secretHits==0（或等价证据）证明未请求未授权目标；默认引擎。
+  10. 代理允许的同 host `/redir-same` → exit 0 `200\nOK\n`（代理仍跟随允许重定向）。
+  11. 裸 `net`（无参数）`/redir-crossport` → exit 0 `200\nSAME\n`（无 auth 行为不变）。
+  12. 跨 origin 不泄凭据：允许 `net(host="127.0.0.1")`，初始请求带 `Authorization: Bearer X` 到 `/redir-crossport`，other 的 `/same` 回显是否收到 authorization → 必须**没有**（跨 port 属跨 origin，剥离）；同 origin `/redir-same` 保留（可选）。
+  13. 错误/边界：Location 无法解析 → 具名拒绝/Err 或 M3056，不崩栈；20+ 跳循环 → Err（exit 0、is_err true；不挂死，≤ 数秒）。视实现定。
+- 新分节编号 `§150`；`PAR_GROUPS` 必须把 `'150'` 加入组 0（本地监听端口）；`tests/run.mjs` 头注释补组 0 说明与依赖审计行（照 §148/§149 先例）；测试总数 = 2649 + 新增条数（报告准确数字，lead 同步 README*/AGENTS/plan）。
+
+### 29.3 文档（lead 随后同步；impl 只改代码+测试）
+
+- `docs/plan.md` §25 N-1 → ✅ 已修（写清修复与 §150 回归；题头/状态同步）；`docs/threat-model.md` §4.5 N-1 条目改为"已修复（重定向逐跳复核）"并更新 §2.1 承诺面/§7 修订记录；GUIDE net host 节 + ⚠ 段落/修订记录新增"v1.27.x 安全修复"；quickref §7 net 行；`docs/diagnostics.md` M3056 行重定向 N-1 文字；README*/AGENTS/SKILL 中 N-1 警示改写为"已修（逐跳复核）"或移除，release/版本历史说明保留；`skills/ming/SKILL.md` §6/§10。
+- 版本：不擅自 bump 版本号/tag（由维护者决定是否发 1.27.1）；GUIDE 修订条目用 `v1.27.x·未发布` 口径；提交规范 `fix(net): ...` 或 `Ming v1.27.1` 由 lead 定。
+
+### 29.4 验收
+
+- `tests/run.mjs` 新增 §150 全过（定向抽取 + 最终全量）；既有 §123/§125 等 net 测试 0 回归；全量 `--parallel` 0 失败；fuzz 44044×40 0 分歧；docs_check 26/26；`tests/tree_gen_skeleton.mjs --check` PASS；独立 reviewer（fresh）复核修复与测试；提交并推送 GitHub（是否 tag 由 lead 决定）。
+
+### 29.5 状态(2026-12-19)
+
+| 项 | 状态 |
+|---|---|
+| 29.1 实现(逐跳复核/手动跟随/代理/userinfo/大小写/凭据剥离) | ✅ 已交付:`src/interp.js`(相对 a44b55b +189/−89 行;`httpOpts` worker 授权集下发 + `NET_PROXY_HELPER` 逐跳复核/手动跟随/剥离 + 主线程 `-2` 通道复用 `netGate`;`urlHostOf`/`urlHostW` authority 含 `@` fail-closed;`httpRequest` 委托 `httpOpts`;裸 net/C 不变) |
+| 29.2 回归 §150 | ✅ **43 条**(v150.1–v150.43,`tests/run.mjs`,组 0,本地回环 target/other/proxy helper):允许 host 302→未授权 host 三腿 M3056+secretHits=0;scheme 逐跳;代理逐跳;userinfo 初始/重定向直连+代理;host/scheme 大小写;302/303/307 method/body;同/跨 origin 三敏感头;缺/空 Location;允许→拒绝链;代理 loop Err;§123 122/0、§125 5/0 回归。 |
+| 独立审查 | `review-netfix` 首轮 REQUEST_CHANGES(1 BLOCKER: 代理路径带端口 userinfo 绕过 + 4 MINOR: 大小写回归/helper timer/注释编号/覆盖缺口)→ impl 全修(新增 24 条断言)→ **复核 PASS**(原复现均转拒、三腿 exit 101 M3056、secretHits 0;24 场景定向夹具全过)。 |
+| 29.3 文档 | ✅ docs/threat-model.md §2.1/§4.5/§5/§7、GUIDE §14.3.1/§14.3.2/§19+修订条目、docs/quickref §7、docs/diagnostics M3056、README*/AGENTS/SKILL、docs/plan §25/§26、plan §28/§29 同步 N-1 已修;计数 2692 项/§1–§150;quickref 399 行;AGENTS 159 行。 |
+| 29.4 验收 | ✅ 全量 `tests/run.mjs --parallel` **2692/0**(4 组 exit 0,150 节,§150 43/43,墙钟 1141.5s);fuzz 44044×40 **0 分歧**;docs_check 26/26;tree_gen_skeleton --check PASS;sea_test 46/0(重建);§123 122/0、§125 5/0、§150 43/0 定向;review-netfix 复核 PASS;已提交 main(未 bump 版本/未新 tag;v1.27.0 tag 仍含旧缺口)。 |
