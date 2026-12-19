@@ -2,7 +2,7 @@
   "schema": "ming-perf-baseline-v1",
   "date": "2026-12-19",
   "node": "v24.11.0",
-  "ming": "1.27.0",
+  "ming": "1.27.1",
   "quick": false,
   "metrics": {
     "node_boot_ms": 109.7,

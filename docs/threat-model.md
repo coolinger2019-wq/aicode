@@ -1,6 +1,6 @@
 # Ming 威胁模型（Threat Model）
 
-> 适用范围：Ming 语言与工具链（v1.27.0 / `plan.md` §28，2026-12-19 初版）。覆盖 tree / VM / wasm 分层 / C 后端四条执行路径、AOT、web 目标、Node SEA、`ming-mcp`/LSP/REPL 工具面与 `.ming-cache`。
+> 适用范围：Ming 语言与工具链（v1.27.1 / `plan.md` §28–§31，2026-12-19 初版）。覆盖 tree / VM / wasm 分层 / C 后端四条执行路径、AOT、web 目标、Node SEA、`ming-mcp`/LSP/REPL 工具面与 `.ming-cache`。
 > 一句话：**Ming 面向 AI 生成代码，把 AI 当作潜在不可信的代码作者**；它由测试与差分 fuzz 支撑的承诺是"未声明效果编译期不可达 + 运行时授权 + 诊断/裁决可审计 + 值语义/确定性合同"，**不是**"程序一定正确"或"程序一定安全"。
 > **这不是形式化证明。** 本文件不声称终止性、资源上界、无 UB、一般功能正确性。带数学味道的只有 QF_LIA 边界义务与线性证书，其范围与受信基座见 §4.3 与 `docs/proof-protocol.md` §7、§10.7。
 > 约定：路径相对仓库根；每条能力陈述给出文件/符号/文档依据；任何一条若与代码不符，按 §6 修订本文，而不是把它读成承诺。
@@ -153,6 +153,6 @@
 | 版本/日期 | 范围 | 变更 | 复核 |
 |---|---|---|---|
 | 初版 2026-12-19（随 v1.27.0 发布；`plan.md` §28） | `docs/threat-model.md` | 建立承诺面/不承诺面、14 项可信基、已知洞（含 R2、#80、wasm 静默回落、证明边界、CI 矩阵按 workflow 校正为 Node 18/20/22、缓存陈旧边界、net 重定向不重入授权门 N-1）、AI 生成代码威胁模型与复核方法。review-docs 独立复核后订正：#58/#59/#71 状态、extern 仅 str 返回需 Untrusted[str]、#80 例外、CI Node 18 实际门禁、GUIDE §19 引用、N-1 升级为已登记 P1 并在用户面披露 | review-docs 独立复核（2026-12-19）；M1–M3/Minor 已修；B1/N-1 确认为真实 P1，登记未修并披露（发布后优先修） |
-| 安全修复 2026-12-19（v1.27.0 后续提交，未 bump 版本 / 未新 tag） | `docs/threat-model.md` §2.1/§4.5/§5/§7 | **N-1 关闭**：参数化 net 重定向逐跳复核 host+scheme（直连手动跟随 ≤20 跳 / 代理 ≤6 跳；下一跳连接前拒绝）；userinfo fail-closed；跨 origin 剥离 Authorization/Cookie/Proxy-Authorization；裸 net/C 后端不变；回归 §150 43 条。独立 `review-netfix` 首轮 1 BLOCKER（userinfo 带端口绕过）+ 4 MINOR → 全修后复核 PASS |
+| 安全修复 2026-12-19（v1.27.1 发布，2026-12-19） | `docs/threat-model.md` §2.1/§4.5/§5/§7 | **N-1 关闭**：参数化 net 重定向逐跳复核 host+scheme（直连手动跟随 ≤20 跳 / 代理 ≤6 跳；下一跳连接前拒绝）；userinfo fail-closed；跨 origin 剥离 Authorization/Cookie/Proxy-Authorization；裸 net/C 后端不变；回归 §150 43 条。独立 `review-netfix` 首轮 1 BLOCKER（userinfo 带端口绕过）+ 4 MINOR → 全修后复核 PASS |
 
 > 引用口径提醒：本文写于 2026-12-19；`docs/plan.md` §5.1 的缺陷状态、`docs/support-matrix.md` 的实测快照、测试计数与 CI 矩阵都可能随后续提交变化。引用本文时请同时核对当前代码与上述单一事实来源。
