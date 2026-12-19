@@ -94,7 +94,9 @@
 
 **优先顺序与触发条件**：先 ①，待资格面/支持矩阵/bench 与差分门禁稳定后，再评估 ②（需独立立项）；若某个具体用户场景的固定开销/热路径被量化证明是采用障碍（带最小复现与 profile），再优先对应一项；③ 始终保留。
 
-**本批未做**：未改 `src/vm.js`/`src/interp.js`/`src/wasm.js`/`src/cbackend.js`/`src/perf.js` 等任何性能代码；未实现 `--target native`；未新增基准或刷新 baseline；除上表 `perf --quick` 单次实测外未重测，其余数字均引自仓库既有文档/文件。
+**本批未做（评估批基线 7c6bd58）**：未改 `src/vm.js`/`src/interp.js`/`src/wasm.js`/`src/cbackend.js`/`src/perf.js` 等任何性能代码；未实现 `--target native`；未新增基准或刷新 baseline；除上表 `perf --quick` 单次实测外未重测，其余数字均引自仓库既有文档/文件。
+
+> **后续更新（同日晚些，`plan.md` §31）**：`ming build --target native` 初始版本已交付（[`docs/native-target.md`](native-target.md)；C 静态子集、不支持具名拒绝、非全语言 JIT）；`src/cbackend.js` 同时扩面：空 `Vec` 字面量（动态 `Vec[i64]` push 循环进入 C 子集，§153/§154）；`Vec[u8]` let 标注曾尝试扩面，但独立审查实测 u8 元素算术在 C/native 按 i64 静默执行（`[200,100]` 加法输出 300 vs tree/VM M4002），**已回退为 C1 拒绝**并加负例；容器 `==`/`!=` 改为具名 C1 拒绝（此前 `--emit-c` 输出非法 C）。五个 O0.2 bench 程序此前实测 `--strict-wasm` 已全过（`src/wasm.js` 未改）。本评估中「当前不存在 / 本批未实现」的表述均指评估批基线；交付状态以 `plan.md` §31 与 `docs/native-target.md` 为准。
 
 ---
 

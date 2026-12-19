@@ -67,14 +67,14 @@ Ming 已经 **1.0 正式发布**(2026-11-23),语义和工具会继续变,但"说
 | 项目 | 现状 |
 |------|------|
 | 当前版本 | **v1.27.0**(2026-12-19) |
-| 自动测试 | **2723 项全部通过** |
+| 自动测试 | **2755 项全部通过** |
 | 多引擎一致性 | 同一个程序会在好几套引擎上跑(解释器 / 字节码虚拟机 / WASM / C 原生),输出必须一字不差——每版都用差分模糊测试(随机生成程序对跑)验证 |
 | 覆盖率 | 95.0% 行 / 90.3% 函数 |
 | 自举工具 | 20 个工具是**用 Ming 自己写的**(写文件补丁、目录树、JSON 查询、证书校验、目录指纹、版本号管理……),工具即语言验证 |
 
 ## 最近做成了什么(挑重点)
 
-- **v1.27.x（未发布）**：`ming check --contract-coverage` —— 告诉你哪些函数写了契约（`requires`/`ensures`，覆盖率只是"写了没有"，不等于契约正确或被证明）；`scripts/verify-proof.mjs` —— 一条命令跑外部证书/SMT 复核（`cert_check` + Z3 可选 + Python 独立验证器）；4–6 项的评估（验证深度/性能路线/线性资源）见 [docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)。
+- **v1.27.x（未发布）**：`ming build --target native` 可以把 C 后端静态子集直接编译成本机可执行文件（默认 `dist/native/<名字>.exe`；空 `Vec[i64]` 字面量也能进 C 后端了，动态 push 循环可 AOT；不支持的程序会明确报错，不会偷偷降级——不是全语言 JIT）；`ming check --contract-coverage` —— 告诉你哪些函数写了契约（`requires`/`ensures`，覆盖率只是"写了没有"，不等于契约正确或被证明）；`scripts/verify-proof.mjs` —— 一条命令跑外部证书/SMT 复核（`cert_check` + Z3 可选 + Python 独立验证器）；4–6 项的评估（验证深度/性能路线/线性资源）见 [docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)。
 
 - **v1.27.0 三件新东西**:① 说清 Ming 到底"敢保证什么、不保证什么"的[威胁模型](docs/threat-model.md)(不是形式化证明);② 让 AI 助手按 Ming 工作流干活的 [Agent Skill](skills/ming/SKILL.md);③ `ming check --verdict` 裁决报告——一次检查说清楚**检查了什么、证了什么、没证什么、信任了什么**(`--verdict-out` 可写文件)。
 

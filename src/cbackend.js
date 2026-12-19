@@ -562,7 +562,14 @@ class CEmit {
         // '非 64 位字面量' 具名拒绝,ADR-024 §4 登记)。
         if (ty !== 'vi64' && ty !== 'vu8') throw new Unsupported('Vec 字面量位置');
         const n = e.elems.length;
-        if (n === 0) throw new Unsupported('空 Vec 字面量(需标注,先赋非空再用)');
+        if (n === 0) {
+          // v1.27.x(plan §31.1):期望载体为 vi64/vu8 时,空 Vec 字面量 = 零长度 ming_vec
+          // (ming_vec_lit(0, 0):cap=4 的空缓冲,与非空 lit 同值语义;后续 push/copy 安全)。
+          // 无标注/不可推断处仍拒绝(checker M3003 或 let 推导 null;不放宽)。
+          const t = this.newTmp(ctx, ty);
+          ctx.line(`${t} = ming_vec_lit(0, 0);`);
+          return t;
+        }
         const an = `__a${++this.tmpSeq}`;
         ctx.line(`long long ${an}[${n}];`);
         for (let i = 0; i < n; i++) ctx.line(`${an}[${i}] = ${this.emitExpr(e.elems[i], 'i64', ctx)};`);
@@ -740,6 +747,12 @@ class CEmit {
       if (!lt || !rt || lt !== rt) throw new Unsupported('比较两侧类型');
       // v1.14 联调批(独立审查 M-1):hs/rhs 载体上的 ==/!= 曾落到裸 struct 比较(gcc 硬错 'invalid operands')——checker/tree/VM 对元组相等合法,本批载体仅经 net.http_get 产生,字段比较登记载体泛化批;具名拒绝(batch 5 vs.get 先例,未支持形态不泛型)。基于 lt(与 emitArgTmp 同源)判定。
       if ((lt === 'hs' || lt === 'rhs') && (op === '==' || op === '!=')) throw new Unsupported('元组相等/不等(C 面载体仅经 net.http_get 产生;字段比较登记载体泛化批,ADR-025)');
+      // v1.27.x(审查 MINOR-5):容器载体(vi64/vu8/vs/mi64/oi64/ri64/rstr/rbool/rvec/rvecs/hs/rhs 等)
+      // 无 C 值比较发射——此前落到裸 struct 比较(gcc 报 invalid operands),现具名 C1 拒绝
+      // (条件位 emitCond 同门)。标量 i64/u64/f64/bool/str 与指针 Ptr 比较保持既有发射。
+      if (!['i64', 'u64', 'f64', 'bool', 'str', 'pu8', 'pcu8'].includes(lt)) {
+        throw new Unsupported('Vec/容器 ' + op + ' 比较(C 后端不支持 ' + lt + ' 值比较)');
+      }
       let text;
       if (lt === 'str') {
         // str 比较:字节序(UTF-8 保序;与 JS 的 UTF-16 序仅在非 BMP 与 U+E000..U+FFFF 交叉处可能不同)
@@ -1544,6 +1557,10 @@ class CEmit {
         if (!lt || !rt || lt !== rt) throw new Unsupported('条件两侧类型');
         // v1.14 联调批(独立审查 M-1,emitCond 位):hs/rhs 载体的 ==/!= 具名拒绝(同 emitExpr 位)。
         if ((lt === 'hs' || lt === 'rhs') && (e.op === '==' || e.op === '!=')) throw new Unsupported('元组相等/不等(C 面载体仅经 net.http_get 产生;字段比较登记载体泛化批,ADR-025)');
+        // v1.27.x(审查 MINOR-5):容器载体条件比较同 emitBin 具名 C1 拒绝(不再发射裸 struct 比较)。
+        if (!['i64', 'u64', 'f64', 'bool', 'str', 'pu8', 'pcu8'].includes(lt)) {
+          throw new Unsupported('Vec/容器 ' + e.op + ' 比较(C 后端不支持 ' + lt + ' 值比较)');
+        }
         if (lt === 'bool') {
           // v1.2.5(#93):bool 比较两侧按源码序物化(与 emitBin 数值面同门)
           const l = this.emitArgTmp(e.l, 'bool', ctx);

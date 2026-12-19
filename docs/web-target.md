@@ -104,7 +104,7 @@ const r = renderWebTarget({ check, compiled, title }); // → { html, glue, wasm
   try { const { files } = buildWebTarget({ check: result, compiled, outDir, title }); /* 打印 files */ }
   catch (e) { if (e instanceof WebTargetError) { console.error(e.message); return 1; } throw e; }
   ```
-- 已接入 CLI：`ming build --target web [file.ming] [--out <目录>] [--title <文本>] [--json]`（默认输出 `<项目根或 cwd>/dist/web`；`--json` 输出 `{ok:true,target:"web",out,files,diagnostics,manifest:{…}}`，错误为 `{ok:false,error}` 或诊断块；未知 target → `未知目标 "X"(可用: web)`；`--clean-cache` 与 web 互斥 exit 1；`--with-source/--no-opt/--no-dist` 忽略并在人读 stderr 注明；`--target` 仅 build/cc 接受，其他命令具名拒绝）。
+- 已接入 CLI：`ming build --target web [file.ming] [--out <目录>] [--title <文本>] [--json]`（默认输出 `<项目根或 cwd>/dist/web`；`--json` 输出 `{ok:true,target:"web",out,files,diagnostics,manifest:{…}}`，错误为 `{ok:false,error}` 或诊断块；未知 target → `未知目标 "X"(可用: web, native)`；`--clean-cache` 与 web 互斥 exit 1；`--with-source/--no-opt/--no-dist` 忽略并在人读 stderr 注明；`--target` 仅 build/cc 接受，其他命令具名拒绝）。
 - 语法/类型错误由 checker 前置负责（`diags`），webtarget 不二次诊断；`ming build --target web` 应在 checker 无 error 后调用。
 
 ## 4. 子集边界（如实登记）

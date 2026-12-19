@@ -204,7 +204,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   ming explain <file>:<line>[:<col>] [--json]   (调用点可见性:该位置调用的签名/效果/panics/cost)
   ming effects <file> [--json]   (文件顶层 fn 列表:签名 + 声明的 effects)
   ming perf  [--json] [--quick] [--gate] [--write-baseline [path]] [--baseline <path>] [--count N] [--limit-startup-ms N] [--limit-check-ms N] [--limit-rss-mb N]   (性能/内存预算:启动/check 50k/run hello/RSS 实测 + --gate 阈值门禁)
-  ming build [--json] [--clean-cache] [--with-source] [--no-dist] [--no-opt] [--target web] [file.ming] [--out <目录>] [--title <文本>]
+  ming build [--json] [--clean-cache] [--with-source] [--no-dist] [--no-opt] [--target web|native] [file.ming] [--out <目录>] [--title <文本>]
   ming cc    <file.ming> [--emit-c] [--no-run] [--static] [--out 目录|-o 目录] [--target <triple>] [--json] [-- args...]
   ming cc    --target-list [--json]   (列出支持的交叉编译目标与宿主目标)
   ming tools [--list] [--mem-report] <命令> [参数...]   (自举工具统一入口:patch/edit/diff/diag/wc/...)
@@ -241,7 +241,8 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * ming effects <file> [--json]:列出文件顶层 fn 与 host fn(声明序):line/signature/effects(声明序;host fn 为 [host, async];无效果函数为 []);--json 输出 {ok,file,functions:[{name,line,signature,effects}]};仅接受 --json
   * ming perf(C1,plan §26.1):实测 node_boot_ms(node -e 0)/startup_ms(ming version)/startup_overhead_ms(=startup−node_boot)/check_50k_ms(50,000 条赋值语句 fixture,ming check)/run_hello_ms(ming run examples/hello.ming)/peak_rss_mb(check 50k 子进程 maxRSS);人读多行;--json 输出 {date,node,ming,quick,metrics,limits,gate};--gate 对比基线阈值(tests/perf.baseline.json;quick 模式只核对 startup/check_50k/peak_rss 三项,超限 exit 1 且 stderr 具名 FAIL;通过 exit 0);--baseline <path> 指定基线;--write-baseline [path] 写基线(阈值=实测×余量:startup/check/run/overhead ×1.5,peak_rss ×1.3;缺省 tests/perf.baseline.json);--limit-startup-ms/--limit-check-ms/--limit-rss-mb 覆盖阈值(非负数字,可小数);--count N 取样次数;--quick 单次取样;只接受上述旗标
   * ming cc --target <triple> / --target-list(C3,plan §26.3):交叉编译目标解析(零依赖);支持 x86_64-windows-gnu/i686-windows-gnu/x86_64-linux-gnu/aarch64-linux-gnu/x86_64-linux-musl/x86_64-macos/aarch64-macos;选择优先级 MING_CROSS_CC(最高,任意目标,强制使用;MING_CROSS_CC_FLAGS 空格分隔附加参数)→ 同宿主目标(MING_CC → gcc/clang/cc → 已知便携位置)→ 交叉目标(zig cc -target <triple> → <triple>-gcc 含 mingw 别名 → <triple>-clang);MING_CC 仅用于同宿主目标;未知目标/无可用工具链 → exit 1 具名错误且不产半成品(--json 为 {ok:false,error});--emit-c 只发射 C 源并忽略 --target(不要求工具链);--target-list 打印目标列表(含宿主)exit 0;输出后缀按 target(windows → .exe);仅 C 后端,不自动下载工具链
-  * ming build --target web [file.ming] [--out <目录>] [--title <文本>] [--json](C2,plan §26.4):把 wasm-eligible 纯函数打包为离线自包含静态站点(默认输出 <项目根或 cwd>/dist/web:index.html / ming-web.js / program.json / app.wasm);无 eligible 函数 → exit 1 具名错误且不产半成品;未知 target → exit 1(可用: web);--clean-cache 与 --target web 互斥(exit 1);--with-source/--no-opt/--no-dist 在 web 目标下忽略(人读模式 stderr 注明);文档 docs/web-target.md;示例 examples/web_fib.ming
+  * ming build --target web [file.ming] [--out <目录>] [--title <文本>] [--json](C2,plan §26.4):把 wasm-eligible 纯函数打包为离线自包含静态站点(默认输出 <项目根或 cwd>/dist/web:index.html / ming-web.js / program.json / app.wasm);无 eligible 函数 → exit 1 具名错误且不产半成品;未知 target → exit 1(可用: web, native);--clean-cache 与 --target web 互斥(exit 1);--with-source/--no-opt/--no-dist 在 web 目标下忽略(人读模式 stderr 注明);文档 docs/web-target.md;示例 examples/web_fib.ming
+  * ming build --target native [file.ming] [--out <目录>] [--json](plan §31.2):C 后端静态类型子集 AOT——经与 ming cc 同一资格分析/C 发射源编译为本机可执行(默认输出 <项目根或 cwd>/dist/native/<base>.c + <base><exe后缀>;win32 为 .exe);不支持形态具名 C1 拒绝(不写 .c/exe);未知 target → exit 1(可用: web, native);--clean-cache 与 native 互斥(exit 1);--with-source/--no-opt/--no-dist/--title 在 native 目标下忽略(人读模式 stderr 注明);无构建缓存/无交叉编译/无 --static;需 gcc 或 clang(探测顺序同 ming cc/MING_CC);文档 docs/native-target.md
 `.trim();
 
 function parseArgs(argv) {
@@ -2841,11 +2842,135 @@ async function cmdBuildWeb(flags, opts, rest) {
   return 0;
 }
 
+// plan §31.2:`ming build --target native [file.ming] [--out <dir>] [--json]`
+// C 后端静态类型子集 AOT:资格/C 发射与 ming cc 同源(emitC + {unsafe,asm}),产出 .c +
+// 本机可执行。不做构建缓存/交叉编译/--static;不支持形态在写盘前具名 C1 拒绝。
+async function cmdBuildNative(flags, opts = {}, rest = []) {
+  const json = flags.has('json');
+  if (flags.has('clean-cache')) {
+    return fail('--clean-cache 不适用于 --target native(native 目标不做构建缓存,直接编译 C 源码;请去掉 --clean-cache)', json);
+  }
+  // v1.27.x(审查 MINOR-1):cc 专用旗标在 native 目标下不得静默忽略——具名拒绝、不产产物。
+  for (const f of ['static', 'emit-c', 'no-run', 'target-list']) {
+    if (flags.has(f)) return fail(`native 目标不支持 --${f}(该旗标仅用于 ming cc;请去掉 --${f} 或改用 ming cc)`, json);
+  }
+  if (rest.length > 1) return fail('build --target native 最多接受一个入口文件', json);
+  const ignored = ['with-source', 'no-opt', 'no-dist', 'title'].filter((f) => flags.has(f));
+  if (ignored.length && !json) {
+    process.stderr.write(`[native] 忽略不适用于 native 目标的旗标:${ignored.map((f) => '--' + f).join(' ')}\n`);
+  }
+  const { files, proj, error } = await projectEntry('build', rest, json);
+  if (error) return fail(error, json);
+  if (!files) return 1; // 清单诊断已由 projectEntry 输出(exit 1)
+  if (!files.length) {
+    return fail('build --target native 需要入口文件(用法:ming build --target native <file.ming>,或在含 ming.toml 的项目目录运行)', json);
+  }
+  // 入口路径原样传给 Checker(与 ming cc / ming run 同口径:诊断与运行时 panic 首行的
+  // 文件路径按用户给出的路径记录,不做绝对化以免相对路径下双引擎首行失配)。
+  const entry = files[0];
+  if (!fs.existsSync(entry)) return fail(`native 目标: 入口文件不存在:${entry}`, json);
+  await loadCompileCore();
+  const checker = new Checker(entry);
+  let result = null;
+  const diags = [];
+  try {
+    result = checker.run();
+    for (const m of result.modules) cacheSourceLines(m.file, m.src);
+    diags.push(...result.diags);
+  } catch (e) {
+    if (e instanceof MingError) diags.push(...e.diags);
+    else throw e;
+  }
+  const sorted = sortDiags(diags);
+  if (sorted.some((d) => d.severity === SEVERITY.ERROR)) {
+    if (json) process.stdout.write(JSON.stringify({ ok: false, exit_code: 1, diagnostics: diagJson(sorted) }, null, 2) + '\n');
+    else printDiags(sorted, false);
+    return 1;
+  }
+  if (!json) printDiags(sorted, false); // 仅警告
+  let compiled;
+  let emitted;
+  try {
+    compiled = compile(result);
+    // 与 ming cc 同一 C 静态子集/资格单源(unsafe/asm 旗标仅 C 原生路径传入)
+    const { emitC } = await lazyCbackend();
+    emitted = emitC(result, compiled, { unsafe: true, asm: true });
+  } catch (e) {
+    if (e instanceof Unsupported) {
+      return fail(`native 目标: 程序不在 C 后端静态类型子集内: C1 不支持该程序形态:${e.message}（完整语义请用 ming run 或 ming build 字节码 AOT）`, json);
+    }
+    if (e instanceof CompileError) return reportCompileError(e, json);
+    throw e;
+  }
+  const spawnSync = await lazySpawnSync();
+  const ccPath = detectCCompiler(json, spawnSync);
+  if (!ccPath) return fail('native 目标: 未找到 C 编译器(需要 gcc 或 clang;可设 MING_CC 指向编译器路径)', json);
+  const baseDir = proj && proj.dir ? proj.dir : process.cwd();
+  const outDir = opts.out ? path.resolve(opts.out) : path.join(baseDir, 'dist', 'native');
+  const base = path.basename(entry).replace(/\.ming$/i, '');
+  const cFile = path.join(outDir, base + '.c');
+  const exeSuffix = process.platform === 'win32' ? '.exe' : '';
+  const exeFile = path.join(outDir, base + exeSuffix);
+  const tmpExe = exeFile + '.tmp-' + process.pid;
+  // v1.27.x(审查 MAJOR-1):输出目录/文件系统错误(如 --out 指向已存在普通文件、权限失败)
+  // 必须走具名 fail(JSON {ok:false,error} 单行 / 文本 stderr),不得抛裸 Node 栈。
+  try {
+    fs.mkdirSync(outDir, { recursive: true });
+  } catch (e) {
+    return fail(`native 目标: 无法写入输出目录/文件 "${outDir}": ${e.message}`, json);
+  }
+  try {
+    fs.writeFileSync(cFile, emitted.code, 'utf8');
+  } catch (e) {
+    try { fs.rmSync(cFile, { force: true }); } catch { /* 尽力而为 */ }
+    return fail(`native 目标: 无法写入输出目录/文件 "${cFile}": ${e.message}`, json);
+  }
+  const ccArgs = ['-O2', cFile, '-o', tmpExe, '-lm', ...(process.platform === 'win32' ? ['-lws2_32'] : [])];
+  const build = spawnSync(ccPath, ccArgs, { encoding: 'utf8', timeout: 120000 });
+  if (build.error || build.status !== 0) {
+    try { fs.rmSync(tmpExe, { force: true }); } catch { /* 尽力而为 */ }
+    const detail = build.error ? String(build.error.message ?? build.error) : (build.stderr || build.stdout || 'C 编译失败');
+    process.stderr.write(detail + (detail.endsWith('\n') ? '' : '\n'));
+    return fail(`native 目标: C 编译失败(编译器 exit ${build.status ?? 'null'})`, json);
+  }
+  if (!fs.existsSync(tmpExe)) {
+    try { fs.rmSync(tmpExe, { force: true }); } catch { /* 尽力而为 */ }
+    return fail(`native 目标: C 编译声称成功但未生成产物:${tmpExe}(编译器异常?)`, json);
+  }
+  try {
+    if (fs.existsSync(exeFile)) fs.rmSync(exeFile, { force: true });
+    fs.renameSync(tmpExe, exeFile);
+  } catch (e) {
+    try { fs.rmSync(tmpExe, { force: true }); } catch { /* 尽力而为 */ }
+    return fail(`native 目标: 无法写入输出目录/文件 "${exeFile}": ${e.message}`, json);
+  }
+  if (json) {
+    fs.writeSync(1, JSON.stringify({
+      ok: true,
+      target: 'native',
+      entry,
+      out_dir: outDir,
+      c_file: cFile,
+      exe: exeFile,
+      eligible: emitted.eligible.size,
+      compiler: ccPath,
+      diagnostics: diagJson(sorted),
+    }, null, 2) + '\n');
+  } else {
+    process.stdout.write(`native 目标构建通过:${exeFile}(${emitted.eligible.size} 个 eligible 函数)\n`);
+    process.stdout.write(`  ${cFile}\n`);
+    process.stdout.write(`  ${exeFile}\n`);
+    process.stdout.write(`运行:${exeFile}\n`);
+  }
+  return 0;
+}
+
 async function cmdBuild(flags, opts = {}, rest = []) {
   if (flags.has('target')) {
     const target = opts.target;
-    if (target !== 'web') return fail(`未知目标 "${target ?? ''}"(可用: web)`, flags.has('json'));
-    return cmdBuildWeb(flags, opts, rest);
+    if (target === 'web') return cmdBuildWeb(flags, opts, rest);
+    if (target === 'native') return cmdBuildNative(flags, opts, rest);
+    return fail(`未知目标 "${target ?? ''}"(可用: web, native)`, flags.has('json'));
   }
   await loadBuildCore();
   // O1(v0.94 审查 m2):--no-opt 关闭字节码优化管线(与 run/test/tools 同口径;
@@ -3765,10 +3890,10 @@ async function main() {
   if (opts.host !== undefined && HOST_IRRELEVANT_CMDS.has(cmd)) {
     return fail(`--host 只用于 ming run(宿主端口由 run 的宿主驱动装配);${cmd} 不执行宿主端口,请去掉 --host`, flags.has('json') && !verdictActive && !contractCoverageActive);
   }
-  // C2(plan §26.4):--target 只用于 build(--target web)与 cc(--target <triple>,C3);
+  // C2(plan §26.4):--target 只用于 build(--target web|native)与 cc(--target <triple>,C3);
   // 其余命令具名拒绝(不静默忽略,保持未知旗标口径)。
   if (flags.has('target') && cmd !== 'build' && cmd !== 'cc') {
-    return fail(`--target 只用于 ming build --target web 与 ming cc --target <triple>;${cmd} 不支持 --target`, flags.has('json') && !verdictActive && !contractCoverageActive);
+    return fail(`--target 只用于 ming build --target web|native 与 ming cc --target <triple>;${cmd} 不支持 --target`, flags.has('json') && !verdictActive && !contractCoverageActive);
   }
 
   switch (cmd) {

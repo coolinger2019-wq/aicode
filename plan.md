@@ -2350,3 +2350,50 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 | 30.2 `scripts/verify-proof.mjs` | ✅ 已交付(224 行,零依赖;`docs/proof-protocol.md` §11;§152 7 条,组 3);实跑 `--json`: cert passed(7 语料/28 引用/12 恒等式/4 具名无证书/三负例 3/3)、z3 skipped(本机无 z3)、python passed(7 self + 2 paired);`--no-python --no-z3` 两项 skipped 且 ok;两次输出逐字节相同;失败摘要误导已修(cert 非零退出且行含 pass 时用具名失败摘要);审查假仓故障矩阵通过。 |
 | 30.3 评估落盘 | ✅ `docs/rattle-followup-eval.md`(154 行,4/5/6 三节)+ `docs/adr-035-linear-resources.md` 末尾补充(不改原裁决)+ `docs/proof-protocol.md` §11;数字经 review 复核(perf.baseline 实际值/vm-optimization/sea/bench.baseline/support-matrix 过期事实与 105 格复跑一致);4 不做证明助手化、5 不改性能代码、6 维持 ADR-035 Defer;rel links 有效。 |
 | 30.4 集成/验收 | ✅ 文档同步(GUIDE 新修订条目+check 表新行;quickref 399 行;README/EN/plain、AGENTS 160 行、docs/plan §27、release.yml 打包追加 scripts+tests 使 verify-proof 依赖闭包齐全)。最终全量 `tests/run.mjs --parallel` **2723/0**(4 组 exit 0,152 节,墙钟 829.2s);fuzz 44044×40 **0 分歧**;docs_check 26/26;tree_gen_skeleton --check PASS;sea_test 46/0(重建);`scripts/verify-proof.mjs --json` ok(cert passed/z3 skipped/python passed)。独立 `review-rattle46` **PASS**(无 BLOCKER/MAJOR;6 MINOR/NOTE 中 3 项顺手修:评估区间措辞、空目录例外文档、失败摘要;其余 3 项为非阻断记录)。提交 main(未 bump 版本、未新 tag)。 |
+
+## 31. 热点下沉:扩大 C 资格面 + `ming build --target native` 静态子集 AOT（2026-12-19）
+
+> 维护者指令："把热点路径下沉到 wasm/C 或 AOT 编译器（我们的 ming cc 已存在；继续扩大 C/wasm 资格面，做 --target native 的静态类型子集 AOT）"。
+> 依据 `docs/rattle-followup-eval.md` §5：停止 JS VM 微优化；走 wasm/C 扩面 + `--target native` 静态子集 AOT。**不改变语言语义/诊断码**；不支持形态具名拒绝、不静默降级；tree/VM 保持语义 oracle。未 bump 版本/未新 tag。
+
+### 31.1 C/wasm 资格面扩大（本批）
+
+- 现状（实测 2026-12-19）：五个 O0.2 bench 程序（拷贝密集/Map/HOF/字符串/闭包）在 `--strict-wasm` 全部 exit 0（wasm 已覆盖）；`ming cc` 仍全部拒绝：
+  - `拷贝密集`/`闭包调用` → `C1 let 推导 null`（struct/闭包值局部，C 无对应载体；**本批不做**）。
+  - `HOF 链` → `C1 空 Vec 字面量(需标注,先赋非空再用)`（`.map/.filter/.fold` 闭包也不在 C 面；仍不做闭包）。
+  - `Map 更新`/`字符串构造` → `let mut keys: Vec[str] = []` / `let parts: Vec[str] = [...]` 触发 `let 标注 Vec(C2 仅数值/str/Vec[i64])`（Vec[str] 标注/字面量/push/join 面不完整；**本批不做**，登记后续）。
+- **本批 C 资格扩面（`src/cbackend.js`，最小安全切片）**：
+  1. **空 Vec 字面量**：当期望载体类型为 `vi64`（Vec[i64]；以及已有 `vu8` 载体路径）时，`[]` 不再抛 `Unsupported('空 Vec 字面量...')`，发射空 `ming_vec`（`ming_vec_lit(0, 0)` 或等价零值，语义 = 空 Vec；malloc 失败既有 M4011 方向不削弱）；非空 VecLit 行为不变。
+  2. **`Vec[u8]` let 标注**：`annoTarget` 接受 `Vec[u8]`，`annoTy` 按元素给出 `vu8`（Vec[i64]→`vi64` 不变）；仅当既有 `vu8` 载体操作全部对齐时启用；若有语义风险，宁可只做第 1 条并在报告/文档登记（不得半成品）。`let mut v: Vec[i64] = []; v.push(...)` 的动态 push 循环因此可进入 C 后端。
+  3. 不改 `src/wasm.js` 资格规则（本批无 wasm 代码改动；如实报告 wasm 已覆盖五个 bench 程序）；不改 C 后端其它面（struct/闭包/Vec[str]/HOF 维持具名拒绝）。
+  4. 回归：既有 C 相关断言不变；新增 §153（组 3；含 gcc 时实跑，缺失优雅跳过）：动态空 Vec push 循环程序 `cc --emit-c` exit 0 且 C 源码含 ming_vec（不再是 C1 拒绝）；`cc --no-run` 编译并运行 exe 输出与 tree/VM 三腿一致；空 Vec 直接 len/循环/下标越界 M4003 行为与 tree 一致（至少基本）；`Vec[u8]` 标注（若实现）一条；不支持形态仍具名 `C1` 拒绝（防放宽过度）。
+
+### 31.2 `ming build --target native [entry.ming] [--out <目录>] [--json]`
+
+- CLI：`cmdBuild` 的 `--target` 接受 `native`（未知值消息改 `(可用: web, native)`）；顶层 `--target` 只用于 build/cc 的拒绝消息同步。
+- 流程（重用现有单源，不复制检查/资格逻辑）：
+  1. `projectEntry('build', rest, json)` 取入口（文件参数或 ming.toml；与 web 同口径）；最多 1 文件；入口不存在/清单错误具名 exit 1。
+  2. `Checker(entry).run()` → 诊断；有 error → 与 web 同形 JSON `{ok:false,exit_code:1,diagnostics}`（文本走 `printDiags`）exit 1，不产任何产物；警告照常输出。
+  3. `compile(result)`；`emitC(result, compiled, { unsafe: true, asm: true })`（与 `ming cc` 同一 C 静态子集/资格单源；`analyzeEligibility` 不另写规则）。
+     - `Unsupported` → 具名 `fail`：`native 目标: 程序不在 C 后端静态类型子集内: C1 不支持该程序形态:<原因>（完整语义请用 ming run 或 ming build 字节码 AOT）` exit 1；**不写 .c/exe**（emitC 在写盘前抛；out 目录不创建或为空）。
+  4. 工具链：复用 `detectCCompiler`（MING_CC → PATH gcc/clang/cc → 已知便携路径）；缺失 → `native 目标: 未找到 C 编译器(需要 gcc 或 clang;可设 MING_CC 指向编译器路径)` exit 1（不写产物、不创建 out 目录）。
+  5. 输出目录：`--out <目录>` 原样；缺省 `<baseDir>/dist/native`（baseDir = `proj?.dir ?? cwd`）；`mkdir -p`。文件名：`base = 入口 basename 去 .ming`；`<outDir>/<base>.c` + `<outDir>/<base><exeSuffix>`（exeSuffix：win32 `.exe`，其它空）。先写 .c（UTF-8），编译到 `<exe>.tmp-<pid>` / 失败清理；成功后 rename 为 exe（Windows 已存在先删；失败具名）。编译器参数：`-O2`, cFile, `-o`, tmpExe, `-lm`, win32 追加 `-lws2_32`（与 `ming cc` 本机口径同）。编译器错误原样 stderr + exit 1；编译器 exit 0 但产物缺失 → 具名失败（不谎报）。
+  6. `--json` 成功 stdout 仅 JSON：`{ok:true,target:'native',entry,out_dir,c_file,exe,eligible:<emitted.eligible.size>,compiler:<ccPath>,diagnostics:diagJson(sorted)}`（键序稳定；无时间戳）；文本：`native 目标构建通过:<exe>(<N> 个 eligible 函数)` + `  <c_file>`/`  <exe>` 行 + 运行提示 `<exe>`；exit 0。失败 JSON 走既有 `fail` 形（stdout 仅 `{ok:false,error}` 或 diagnostics 块；文本 stderr 具名）/exit 1。
+  7. 旗标纪律：`--clean-cache` 与 native 互斥具名 exit 1（同 web）；`--with-source/--no-opt/--no-dist/--title` 忽略并在非 json stderr 提示（同 web 先例）；`--out` 取值同 web；`--target` 只 build/cc。
+  8. project 模式：无文件参数且有 ming.toml → entry=清单入口、baseDir=proj.dir、默认 `<proj>/dist/native`；`--out` 覆盖。
+- 文档：新 `docs/native-target.md`（用法/输出/JSON/支持的静态子集与拒绝语义/与 `ming build` 字节码、`ming cc`、`--target web` 的关系/限制：非全语言 JIT、无缓存/无交叉编译/无 `--static`、C 子集列表、退出码、实测示例）；GUIDE 新修订条目 + `ming build` 行/说明；README 状态/链接；quickref build 行（≤400 行）；`docs/plan.md` 新节；plan.md §31 状态；AGENTS 计数（若加行需 ≤160；可只改既有行）。
+- 测试 §154（组 3；有 gcc 才跑，缺失优雅跳过）：用「空 Vec push 循环」程序（同时证明 31.1 的扩面）`build --target native <f> --out <tmp>/native --json` → exit 0、stdout 纯 JSON、`ok:true,target:'native'`、`exe/c_file` 存在、`eligible>=1`、`out_dir` 正确；运行 exe stdout 与 `ming run --tree`/`--no-wasm` 一致；默认 `--out`（省）落 `<cwd>/dist/native/<base><suffix>`（临时 cwd）；program 用 `fib`/循环/打印确认 AOT 执行；不支持形态（闭包 `let f = (x: i64) => x + 1;` 或 struct）→ exit 1、JSON/文本具名含 `native 目标`/`C1`、无 exe/c；check error → exit 1 diagnostics 且无产物；未知 target 报 `(可用: web, native)`；`--clean-cache` 互斥；`--help`/usage 含 native；错误 flags 不误伤普通 `build`/`cc`（既有全套回归）。可加 project 模式一条（ming.toml 临时项目 → 默认 dist/native）若实现可靠。
+- 计数：新增 §153、§154 断言数报告；当前 2723 项/§1–§152 → 更新 README*/AGENTS/plan 最终总数。
+
+### 31.3 验收（lead）
+
+- 独立 reviewer（fresh）审查 C 扩面（语义等价/原有 C 路径零回归）+ native target（错误路径/产物/JSON/子集拒绝/不静默降级）；首轮修→复核 PASS；最终全量 `tests/run.mjs --parallel` 0 失败、fuzz 44044×40 0 分歧、docs_check、tree_gen_skeleton --check、sea_test（bin 改动后重建）；提交并推送 main（不 bump 版本/不新 tag，除非维护者另行指示）。
+
+### 31.4 状态(2026-12-19)
+
+| 项 | 状态 |
+|---|---|
+| 31.1 C 资格扩面 | ✅ 已交付:`src/cbackend.js` 空 `Vec` 字面量（期望 vi64 及既有 vu8 分支）发射 `ming_vec_lit(0, 0)` → 动态 `Vec[i64]` push 循环进入 C 子集（§153 10 条）；**审查回退**:`Vec[u8]` let 标注曾试行,独立复核实测 `let v: Vec[u8] = [200,100]; v[0]+v[1]` C/native 输出 300 而 tree/VM M4002（u8 溢出）——**已完全回退**（`annoTarget/annoTy` 与 HEAD 一致;`Vec[u8]` 标注仍 C1 拒绝;§153 加 5 条 u8 算术/get 负例 + v154.22 native 负例）；同时修既有链式问题：`vi64/vu8/vs/mi64/oi64/...` 容器 `==`/`!=`/比较改为具名 C1 拒绝（此前 `cc --emit-c` exit0 输出非法 C;§153.10），标量/str/Ptr 比较不变；`src/wasm.js` 未改（五个 O0.2 bench 程序 `--strict-wasm` 实测全过）；struct/闭包/`Vec[str]`/HOF 仍 C1 拒绝。`docs/native-target.md` 321 行。 |
+| 31.2 `ming build --target native` | ✅ 已交付(`bin/ming.js` `cmdBuildNative`;§154 22 条):projectEntry→Checker→compile→`emitC(result,compiled,{unsafe:true,asm:true})`(与 ming cc 同源)→detectCCompiler→`<outDir>/<base>.c` + `<base><.exe>`;默认 outDir=`<项目根或 cwd>/dist/native`(文件模式实际 cwd;无位置参数项目模式项目根);`--out`/`-o`;`--json` 固定键序;不支持形态具名 C1 拒绝不写 .c/exe;check error diagnostics;编译失败透传+临时 exe 清理+新 .c 保留/旧 exe 保留;编译器缺失/未产生产物/rename 失败具名;`--out` 文件错误(MAJOR 修复后)具名 JSON/文本不抛裸栈;native 对 `--static/--emit-c/--no-run/--target-list` 具名拒绝;`--clean-cache` 互斥;`--with-source/--no-opt/--no-dist/--title` 忽略并提示;坏清单 JSON 形状与 web 一致;未知 target `(可用: web, native)`;无构建缓存/交叉编译/`--static`;**非全语言 JIT、不静默回退**。`docs/native-target.md` 321 行 + GUIDE/quickref/README/AGENTS。 |
+| 独立审查(review-native) | 首轮 REQUEST_CHANGES:1 BLOCKER(`Vec[u8]` let 标注致 u8 算术 C/native 与 tree/VM 分歧) + 1 MAJOR(`--out` 已存在文件抛未捕获异常/JSON 空) + 6 MINOR(cc-only 旗标静默、编译失败目录状态文档、坏清单 JSON 形状、web-target 文案、Vec 相等生成非法 C、测试缺口) → impl 全修（回退标注；fs 写盘错误具名化；cc-only 旗标拒绝；容器比较具名 C1 拒绝；假编译器/错误路径/回退负例测试；文档订正）→ **复核 PASS**（无 BLOCKER/MAJOR;仅文档行数/注释两处已顺手改）。 |
+| 31.3 验收 | ✅ `tests/run.mjs --parallel` **2755 通过 / 0 失败**(4 组 exit 0,154 节,§153 10/10,§154 22/22,墙钟 671.6s);fuzz 44044×40 **0 分歧**;docs_check 26/26;tree_gen_skeleton --check PASS;sea_test 46/0(重建 SEA exe);native 微基准(3M while+i%97,3 次中位,含进程启动,同机):tree 2962.8ms / VM(--no-wasm) 557.8ms / native exe 16.2ms → **原生约 34.5x vs VM / 183.3x vs tree**,三腿输出一致(`eligible:0` 仅指无独立 eligible 函数,main 已 AOT;单机微基准非泛化承诺);提交 main(未 bump 版本/未新 tag)。 |
