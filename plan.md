@@ -2278,3 +2278,75 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 | 独立审查 | `review-netfix` 首轮 REQUEST_CHANGES(1 BLOCKER: 代理路径带端口 userinfo 绕过 + 4 MINOR: 大小写回归/helper timer/注释编号/覆盖缺口)→ impl 全修(新增 24 条断言)→ **复核 PASS**(原复现均转拒、三腿 exit 101 M3056、secretHits 0;24 场景定向夹具全过)。 |
 | 29.3 文档 | ✅ docs/threat-model.md §2.1/§4.5/§5/§7、GUIDE §14.3.1/§14.3.2/§19+修订条目、docs/quickref §7、docs/diagnostics M3056、README*/AGENTS/SKILL、docs/plan §25/§26、plan §28/§29 同步 N-1 已修;计数 2692 项/§1–§150;quickref 399 行;AGENTS 159 行。 |
 | 29.4 验收 | ✅ 全量 `tests/run.mjs --parallel` **2692/0**(4 组 exit 0,150 节,§150 43/43,墙钟 1141.5s);fuzz 44044×40 **0 分歧**;docs_check 26/26;tree_gen_skeleton --check PASS;sea_test 46/0(重建);§123 122/0、§125 5/0、§150 43/0 定向;review-netfix 复核 PASS;已提交 main(未 bump 版本/未新 tag;v1.27.0 tag 仍含旧缺口)。 |
+
+## 30. Rattle 后续 4–6 项:评估与定向交付（2026-12-19）
+
+> 维护者指令："4–6 你评估下据需做呗"。4 = 验证深度量力而行（数组内容性质/循环不变量/契约覆盖率/外部检查脚本）；5 = 性能路线校准；6 = 线性/资源（ADR-035）。策略：**不做**证明助手化、不默认线性化；**做**契约覆盖率指标 + 外部证明验证可复现脚本 + 三项评估落盘；性能与线性暂只评估（不冒进改语义）。
+
+### 30.1 `ming check --contract-coverage`（契约覆盖率）
+
+- 形态：`check` 的**新增旗标**（不新增顶层命令）：`--contract-coverage`；与 `--json`/`--proof-report`/`--deny-warnings`/`--warn-unproven-index`/`--stub`/`--strict-wasm`/`--no-cache` 可同用；**互斥（具名 stderr exit 1）**：`--verdict`、`--verdict-out`、`--proof-format`、`--proof-manifest`、`--watch`；非 `check` 命令带该旗标 → 具名 stderr exit 1（镜像 verdict 的非 check 守卫）。含该旗标自动绕过 check 增量缓存（不在 `CHECK_CACHE_ALLOWED_FLAGS`）。
+- 新模块 `src/contractcoverage.js`（纯函数、零依赖、按需加载；`CONTRACT_COVERAGE_SCHEMA = 'ming-contract-coverage/1'`；可导出/复用 `src/verdict.js` 的 `moduleIdOf`）：
+  - 输入 = 本次 check 实际解析出的模块（`checker.modules`；成功与抛 `MingError` 的 checker 都收集，按 `absPath` 去重；不新增解析/检查）。
+  - 统计对象 = 有函数体的 `FnDecl`：顶层 `kind:"top"`、`impl` 内方法 `kind:"method"`、本地函数 `kind:"local"`；`extern fn`/`host fn`/trait 无体签名不计入（文档写明）。遍历 AST（迭代栈 + WeakSet 防环，跳过 `span`/`nameSpan`），记录 `requires`/`ensures` 是否非 null。
+  - 输出（JSON 字段 `contract_coverage`，**仅在带旗标时 additive 出现**；不带旗标时 `--json`/文本逐字不变）：
+    ```json
+    {
+      "schema": "ming-contract-coverage/1",
+      "summary": { "functions": 3, "with_requires": 2, "with_ensures": 1, "with_both": 1, "with_any": 2, "without_any": 1, "percent_with_any": 66.7 },
+      "functions": [
+        { "module": "proof.ming", "file": "proof.ming", "fn": "get", "kind": "top", "line": 1, "column": 1, "requires": true, "ensures": true, "has_contract": true }
+      ],
+      "complete": true,
+      "note": null,
+      "not_claimed": [ "覆盖率只统计源码中 requires/ensures 的声明;不代表契约充分、正确、被证明或运行时正确", "..." ]
+    }
+    ```
+    `percent_with_any` 一位小数；`functions===0` 时为 `null`。`module` 用相对 cwd 的归一化标识（verdict 同口径；cwd 外/跨盘保留绝对）；`file` 用展示路径（目录模式沿用诊断的绝对路径口径）；排序按 `module,line,column,fn` 稳定。`complete`/`note` 沿用 verdict 的完整性条件（M3022/M3025、M1/M2 解析错误、部分入口未完成检查/读取告警 → `complete:false` + 原因；仍列已加载 AST 的函数，可能遗漏）。`not_claimed` 恒含"不表示契约充分/被证明/运行时正确、未计入 extern/host/trait 签名/未加载模块"。
+  - 文本模式（不带 `--json`）：在既有输出后追加确定性块：
+    ```
+    contract-coverage: 函数 3, 有 requires 2, 有 ensures 1, 任一契约 2 (66.7%), 无契约 1
+      [top] proof.ming:1 fn get: requires=yes ensures=yes
+      ...
+    ```
+    `--json` 时仅 `contract_coverage` 对象；退出码语义不变（0/1/2 按 check 既有）；零新诊断码。
+- 测试 §151（`tests/run.mjs`，`PAR_GROUPS` 组 3，头注释/依赖审计登记；≥12 条，新增编号 v151.x）：顶层/impl 方法/本地函数三类；requires/ensures 计数与 per-function 真值；`functions===0` 百分比 null；无旗标 JSON/文本逐字不变；有旗标 JSON additive + 文本摘要；目录/多入口/共享模块去重；语法/加载不完整 `complete:false`；互斥（verdict/verdict-out/proof-format/proof-manifest/watch）与非 check 具名 exit 1；缓存绕过（`MING_CHECK_CACHE_LOG=1` 无 hit/miss）；`--proof-report --contract-coverage --json` 共存；`--help` 含旗标。
+- 文档：`docs/contract-coverage.md`（schema/口径/示例/不承诺面）；GUIDE check 行/说明 + v1.27.x 修订条目；quickref 既有 check 行内补旗标（≤400 行，不增行）；README*/AGENTS 由 lead 同步最终计数。
+
+### 30.2 `scripts/verify-proof.mjs`（外部 SMT/证书检查的可复现入口）
+
+- 独立脚本（零依赖，用户/CI 可跑）：`node scripts/verify-proof.mjs [--json] [--no-python] [--no-z3] [--help]`，退出码 0=全部通过（可选工具缺失记为 skipped 不失败）/1=任一必需检查失败或参数错误。
+- 执行（cwd=仓库根；子进程用 `process.execPath`；不修改仓库工件）：
+  1. **独立证书参考检查**：`node tests/cert_check.mjs`（必须；失败→fail；抓取末尾 `cert-check: ... pass/fail` 摘要）。
+  2. **SMT-LIB 面**：`node tests/z3_check.mjs`（fixture 黄金必须；输出含 `z3 不可用,跳过` → `status:"skipped"` 且不算失败；不含且 exit 0 → `passed`；exit≠0 → `failed`）。`--no-z3` 时跳过整项（status skipped，note）。
+  3. **第二语言独立验证器（Python）**：探测 `python`/`python3`（`--no-python` 跳过）；存在则：
+     - 7 个 `tests/cert_fixtures/*.cert` 各自仅自洽模式 `verify_cert.py <cert>` 必须 exit 0；
+     - 仓内仅有配对的两对做对照模式：`proven`、`loop`（`tests/proof_fixtures/<slug>.smt2`）必须 exit 0；**不要**把 `multifile.cert` 与 `multifile.smt2` 配对（README 已知配对陷阱，二者不是同一语料）。
+     缺失 python → `status:"skipped"`；任一失败 → failed。
+  4. 全部结果汇总。`--json` 输出确定性 JSON（无时间戳/临时路径）：`{schema:"ming-proof-verify/1", ok, checks:{cert:{status,summary}, z3:{status,summary,solver?}, python:{status,self_checked,paired,summary}}, notes:[...]}`；文本模式打印每项一行摘要 + 总结论。`--help` 打印用法/边界（证书只证编码后整数约束不可满足、不证编码忠实/运行时正确）。
+- 测试 §152（`tests/run.mjs`，组 3；≥5 条，v152.x）：`--json` schema/`ok===true`；`checks.cert.status==="passed"` 且 summary 含 pass；`z3.status` ∈ {passed,skipped}（本机无 z3 → skipped 且不失败）；`python.status` ∈ {passed,skipped}（有 python → passed、self_checked=7、paired=2）；`--no-python --no-z3` 时两项 skipped 且整体 ok；未知旗标/`--help` 退出码；`--no-z3` 后 cert 仍 passed。注意 §152 运行脚本约 4–6s。
+- 文档：`docs/proof-protocol.md` 在 §6/§10 附近加"可复现外部验证入口"一条（scripts/verify-proof.mjs 与现有 tests/z3_check、tests/cert_check、examples/consumers/verify_cert.py 的关系/边界）；GUIDE 修订条目/相关命令行；README 可选链接。
+
+### 30.3 评估落盘：`docs/rattle-followup-eval.md`（4–6 项的评估与裁决）
+
+- 中文，带仓库证据/实测数字，先结论后依据；**不做**代码语义变更（仅文档）。至少覆盖：
+  1. **4 验证深度**：现有 QF_LIA 边界证明（`docs/proof-protocol.md` §7/§10、`docs/vm-optimization` 不相关）能消化什么/不能消化什么；数组内容性质（排序/去重）与循环不变量自动推断为何不在本批做（缺序列/数组理论、量词、归纳/不变式推断；冻结的 SMT 协议 §3/§10 需版本化；可能的未来路径：显式循环 invariant 注解 + 独立 obligation 种类 + 外部 SMT/Why3 级验证；先做覆盖率与外部复核基建）。说明本批已交付 `--contract-coverage` 与 `scripts/verify-proof.mjs`。
+  2. **5 性能路线校准**：引用实测（`docs/vm-optimization.md` 1.26x/核心 5 项、CLI 端到端；`docs/sea.md`；`tests/perf.baseline.json` 当前实际文件：startup 128.8ms、check 50k 470ms、run hello 189.3ms、RSS 248MB、node boot 109.7ms（2026-12-19；本评估另做一次 `perf --quick` 单次取样，数值不同属噪声，均以文件/文档为准）；旧 `docs/bench-vs-baselines.md`）。区分固定开销（Node 启动/检查/编译/启动）与热路径；结论：不再堆解释器微优化；数量级路线 = ①扩大 wasm/C 资格面（`docs/support-matrix.md` 现状 + `src/wasm.js`/`src/cbackend.js` 资格分析单源）②`--target native` 静态子集 AOT（复用 cbackend 生成 C 再调 gcc/clang）③保持 tree/VM 为语义 oracle/回退。给出优先顺序、前置条件（支持矩阵刷新/bench 门禁/profiling）、本批不做与触发条件；明确 SEA 仍是 Node 运行时、不解决热路径。
+  3. **6 线性/资源**：Rattle "linear 默认 + Drop/Copy 显式" vs Ming 值语义深拷贝（`docs/stability-contract.md` P7、`docs/adr-035-linear-resources.md`）；为什么不能照搬（move 语义会破坏 P7/大量示例与测试；深拷贝下"线性"不自然；Rattle 依赖 MIR 证明/硬件模型，Ming 的保证是运行时/差分）；维持 ADR-035 `Defer`（不默认线性化、不新增关键字）；若未来重启，仍是"不透明句柄类型线性 + 显式 close/detach + 不引入 RAII/借用检查器"的 opt-in 路径，并列出重新评估的触发条件（具体 `std.fs.File` 流式句柄需求/维护者裁决）。
+- 文档末尾列参考（仓库文件/章节/命令）；`docs/adr-035` 末尾可加一小节 "2026-12-19 Rattle 对照评估补充"（不改原裁决，仅补评估）；`docs/proof-protocol.md` 可加交叉引用；GUIDE 修订记录 `v1.27.x` 条目提及本评估；README 文档列表/plan 状态由 lead 同步。
+- 约束：评估中引用的数字必须来自仓库当前文档/实测（可自己跑轻量 `node bin/ming.js perf --quick --json` 或从 `tests/perf.baseline.json` 取；不要编造或夸大为 10x）；明确“本批未改性能/线性代码”。
+
+### 30.4 集成与验收（lead）
+
+- 新文档/入口链接：README.md（+EN/plain 视需要）、AGENTS.md（若新增独立脚本/文档行，注意 ≤160 行）、GUIDE、quickref、docs/plan.md 新条目、plan.md §30 状态。
+- 独立 reviewer（fresh）审查覆盖/脚本/评估（首轮修复→复核 PASS）；最终验证：全量 `tests/run.mjs --parallel` 0 失败、fuzz 44044×40 0 分歧、docs_check 26/26、`scripts/verify-proof.mjs --json` 通过（无 z3 时 skipped）、tree_gen_skeleton --check；提交并推送 main；不 bump 版本、不新 tag（由维护者决定 1.27.1 发布）。
+- 计数：新增 §151/§152 断言数 N_total → README*/AGENTS/plan 同步（当前 2692 项/§1–§150 → 2692+N）。quickref 必须 ≤400 行。
+
+### 30.5 状态(2026-12-19)
+
+| 项 | 状态 |
+|---|---|
+| 30.1 `--contract-coverage` | ✅ 已交付:`src/contractcoverage.js`(188 行)+ `bin/ming.js`(+74/−11)+ `docs/contract-coverage.md`(370 行)+ §151 24 条(组 3);`node --check`/抽取 24/24;无旗标输出逐字不变(审查独立对 HEAD 23 用例对照字节相同);互斥/非 check/缓存绕过/完整性/去重/文本/JSON 全测。审查 MINOR(impl 方法体内本地 fn 的 kind 归 method——文档已写明优先规则;空目录前置错误不追加 coverage——文档已注明例外;§151 两条基线断言偏弱——审查已独立对 HEAD 验证无回归);不阻断。 |
+| 30.2 `scripts/verify-proof.mjs` | ✅ 已交付(224 行,零依赖;`docs/proof-protocol.md` §11;§152 7 条,组 3);实跑 `--json`: cert passed(7 语料/28 引用/12 恒等式/4 具名无证书/三负例 3/3)、z3 skipped(本机无 z3)、python passed(7 self + 2 paired);`--no-python --no-z3` 两项 skipped 且 ok;两次输出逐字节相同;失败摘要误导已修(cert 非零退出且行含 pass 时用具名失败摘要);审查假仓故障矩阵通过。 |
+| 30.3 评估落盘 | ✅ `docs/rattle-followup-eval.md`(154 行,4/5/6 三节)+ `docs/adr-035-linear-resources.md` 末尾补充(不改原裁决)+ `docs/proof-protocol.md` §11;数字经 review 复核(perf.baseline 实际值/vm-optimization/sea/bench.baseline/support-matrix 过期事实与 105 格复跑一致);4 不做证明助手化、5 不改性能代码、6 维持 ADR-035 Defer;rel links 有效。 |
+| 30.4 集成/验收 | ✅ 文档同步(GUIDE 新修订条目+check 表新行;quickref 399 行;README/EN/plain、AGENTS 160 行、docs/plan §27、release.yml 打包追加 scripts+tests 使 verify-proof 依赖闭包齐全)。最终全量 `tests/run.mjs --parallel` **2723/0**(4 组 exit 0,152 节,墙钟 829.2s);fuzz 44044×40 **0 分歧**;docs_check 26/26;tree_gen_skeleton --check PASS;sea_test 46/0(重建);`scripts/verify-proof.mjs --json` ok(cert passed/z3 skipped/python passed)。独立 `review-rattle46` **PASS**(无 BLOCKER/MAJOR;6 MINOR/NOTE 中 3 项顺手修:评估区间措辞、空目录例外文档、失败摘要;其余 3 项为非阻断记录)。提交 main(未 bump 版本、未新 tag)。 |

@@ -435,4 +435,21 @@ ming check f.ming --proof-format cert --proof-manifest m.json   # v1.03.1:manife
 
 ---
 
+## 11. 可复现外部验证入口(2026-12-19)
+
+`plan.md` §30.2 交付独立零依赖脚本 `scripts/verify-proof.mjs`(cwd 由脚本位置推导为仓库根,只读 fixtures/既有校验脚本,不改仓库工件),把 §6/§10 的外部复核动作收敛为一条命令:
+
+```bash
+node scripts/verify-proof.mjs [--json] [--no-python] [--no-z3] [--help]
+```
+
+- **cert — 独立证书参考检查**(必需):运行 `node tests/cert_check.mjs`(§9/§10:7 语料黄金 + 从 SMT 脚本重算归一/恒等式 + `uses_goal` 机械对应 + 三负例);exit 0 → `passed`,否则 `failed`;`summary` 取末尾 `cert-check:` 摘要行(本机实测:`cert-check: 7 语料,28 引用复核,12 恒等式,4 具名无证书,三负例 3/3 判失败——pass`)。
+- **z3 — SMT-LIB 面**(fixture 黄金必须,Z3 可选):运行 `node tests/z3_check.mjs`;输出含 `z3 不可用,跳过` → `skipped`(不失败;`solver:"unavailable"`);不含且 exit 0 → `passed`;exit≠0 → `failed`。`--no-z3` 跳过整项并记 `skipped` + note `--no-z3`。
+- **python — 第二语言独立验证器**:探测 `python`/`python3`(无则 `skipped`);存在时 7 个 `tests/cert_fixtures/*.cert` 各自仅自洽模式 `verify_cert.py <cert>` 必须 exit 0,仓内仅有的两对同源配对 `proven`/`loop`(`tests/cert_fixtures/<slug>.cert` + `tests/proof_fixtures/<slug>.smt2`)做 `--smt` 对照模式必须 exit 0。**不**把 `multifile.cert` 与 `multifile.smt2` 配对(语料不同源,见 `examples/consumers/README.md` 配对陷阱)。`--no-python` 跳过整项。
+- **输出**:文本模式每项一行摘要 + 末行 `verify-proof: 全部通过|失败 (cert=…, z3=…, python=…)`;`--json` 输出确定性 JSON(schema `ming-proof-verify/1`,`ok`,`checks.{cert,z3,python}` 的 `status`/`summary`,可选 `solver`/`note`/`self_checked`/`paired`,`notes[]`;无时间戳/临时路径)。
+- **退出码**:0 = 全部通过(非 skipped 项均为 `passed`);1 = 任一必需检查 `failed` 或未知参数(具名 stderr + 用法);`--help` 打印用法/边界并 exit 0。**跳过不是通过**:`skipped` 在输出中如实显示,不算失败也不冒充已由求解器/第二语言复核。
+- **边界**(与 §10.7 一致):证书只证「按本协议编码后的整数约束集在整数域不可满足」,不证编码忠实于源码(AST→线性形式、渲染、引用、源码→义务均属受信基座),也不证运行时安全(`proven` 不消除 M4003)或一般功能正确性。`ming check --contract-coverage` 是源码 `requires`/`ensures` 的**声明覆盖率指标**,不是证明、不是契约充分性/正确性判定,见 [`docs/contract-coverage.md`](contract-coverage.md)。
+
+---
+
 *本文档是 S-1/S-2/S-3a 切片的交付物之一;实现面变更必须同步修订本文档(AGENTS §6 纪律:文档 ≠ 已交付,任何声明必须可被 tests/run.mjs 证明)。*

@@ -69,7 +69,7 @@ function sortRecords(list, keys) {
 // 跨盘时保留(仍归一化分隔符);这样目录模式/多入口下不同目录的同名模块(display file 可能
 // 都是 "lib.ming")能被区分,同时 cwd 内的普通输入不引入绝对临时路径。仅作稳定标识,不是
 // 新的路径解析规则;同输入+同旗标+同 cwd 逐字节稳定。
-function moduleIdOf(absPath, file, cwd) {
+export function moduleIdOf(absPath, file, cwd) {
   const src = (typeof absPath === 'string' && absPath.length > 0)
     ? absPath
     : (typeof file === 'string' && file.length > 0 ? file : null);

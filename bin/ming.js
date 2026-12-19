@@ -184,13 +184,20 @@ async function lazyVerdict() {
   if (!_verdictMod) _verdictMod = await import('../src/verdict.js');
   return _verdictMod;
 }
+// plan §30.1(v1.27.x):--contract-coverage 契约覆盖率模块按需加载——仅带该旗标的 check
+// 才 import;普通 check/--verdict 不加载(行为与模块解析开销零变化)。
+let _contractCoverageMod = null;
+async function lazyContractCoverage() {
+  if (!_contractCoverageMod) _contractCoverageMod = await import('../src/contractcoverage.js');
+  return _contractCoverageMod;
+}
 
 const usage = `
 Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
 
 用法:
   ming run   [file.ming] [--json] [--tree] [--no-wasm] [--no-opt] [--strict-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [--mem-report] [--host <宿主模块.mjs>] [-- args...]
-  ming check [file.ming|目录...] [--json] [--watch] [--no-cache] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--verdict] [--verdict-out <path>] [--strict-wasm]
+  ming check [file.ming|目录...] [--json] [--watch] [--no-cache] [--deny-warnings] [--proof-report] [--warn-unproven-index] [--proof-format smt-lib|cert] [--proof-manifest <path>] [--stub <目录|文件>] [--verdict] [--verdict-out <path>] [--contract-coverage] [--strict-wasm]
   ming test  [file.ming|目录...] [--json] [--deny-warnings] [--filter 名称] [--tree] [--no-wasm] [--no-opt] [--max-steps N] [--max-alloc N] [--max-ms N]  (--strict-wasm 仅做互斥仲裁)
   ming doctor [--json]   (环境自检:Node 版本/Ming 版本/核心模块/WebAssembly/C 编译器/docs_check/ming.toml)
   ming api   [std.<模块>|<模块>] [函数名] [--json]   (std API 查询:签名/效果/panics:/cost:)
@@ -227,6 +234,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * --deny-warnings(check/test):出现任意 W3xxx 警告即 exit 1(无 error 也算失败);人读模式在 stderr 给一句含警告数的提示;check --json 下 ok 反映"无 error 且无 warning",并附加 deny_warnings/warnings(目录模式另附 files/results/summary:{files,errors,warnings})
   * 增量检查缓存(check,plan §27.1):仅显式普通文件输入且 flags 仅含 --json/--deny-warnings/--warn-unproven-index 时默认启用(键=schema+版本+cwd+输入展示路径列表+影响输出的旗标(含 stderr 是否 TTY);目录/项目模式/--watch/--proof-*/--stub/--strict-wasm/--mem-report 等一律绕过,行为与现状一致);缓存目录 <cwd>/.ming-cache/check,记录 {schema,key,deps:[{path,sha256}],result:{exitCode,stdout,stderr}};deps=入口文件+全部已加载模块(use 的直接/间接依赖)的源 sha256,任一变化/缺失或坏记录 → 未命中重检并覆盖写回(原子 rename,最多保留 200 条);命中直接回放记录的 stdout/stderr/exit(code),不加载 parser/checker,输出与未命中逐字一致(含 --json);缓存写失败/损坏静默回退不影响输出与退出码;--no-cache 或 MING_CHECK_CACHE=0 禁用(不读不写);MING_CHECK_CACHE_LOG=1 → stderr 打一行 [check-cache] hit|miss(默认零输出,不污染 --json stdout);模块/包缺文件等 M3022 结果不写缓存;GUIDE §19 / src/checkcache.js
   * --verdict / --verdict-out(check,plan §28.3/v1.27.0):统一裁决/假设工件(确定性 JSON,协议见 docs/verdict.md):--verdict 让 stdout 只输出单个裁决 JSON(schema "ming-verdict/1";ok/exit_code 仍按 check 语义 0/1,--strict-wasm 回落 2),stderr 默认空(人读诊断/proofs/strict-wasm 提示/空目录与读取告警/缓存日志均抑制,数据进 JSON);--verdict-out <path> 把同一 JSON 原子写文件(失败具名 stderr、exit 1、不留半文件;单独 "-"/空串拒绝;不能与任一输入或已加载模块源文件重合,否则具名 stderr exit 1 不写),对能完成检查的普通 check(文本/--json)stdout/stderr/exit 逐字不变(前置错误走 stderr、exit 1、stdout 空;写失败在正常输出后追加 stderr 行并 exit 1);等号形式只按第一个 "=" 切分(--verdict-out=a=b.json → a=b.json);两者互斥 --watch 与 --proof-report/--proof-format/--proof-manifest(--watch+--json+verdict 报 verdict×watch 互斥),仅在 check 接受(其他命令/无命令 ming --verdict 具名 stderr exit 1,含 --json 时不写 JSON 到 stdout);允许 --stub/--strict-wasm/--deny-warnings/--warn-unproven-index/--no-cache/--json(--verdict 同用时仍输出裁决文档);含这两个旗标的调用绕过增量缓存(不读不写、无 [check-cache] 日志);裁决含 diagnostics/summary、与 collectProofs 同源的 obligations/proof_summary(id=vc:<fn>:<n>,module 模块标识;目录模式 file 归一绝对路径;M3022/M3025/M1/M2/部分入口失败时 scan.complete=false 且 proof_summary.collected=false+not_collected/notes 说明不完整,部分成功的 obligations 仍保留)、assumptions(stubs/extern_fns/host_fns/unsafe/asm/flags/scan/not_claimed/not_checked;extern/host/unsafe/asm 带 file/module,unsafe/asm 只列实际块)与 engines(wasm 状态/C 未运行);proven 仅指已采集的 QF_LIA Vec 索引边界义务
+  * --contract-coverage(check,plan §30.1/v1.27.x):契约覆盖率指标(协议见 docs/contract-coverage.md):统计本次 check 实际解析出的模块中有函数体的 FnDecl(顶层/impl 方法/本地函数)是否声明 requires/ensures;--json 时 additive 输出 contract_coverage(schema "ming-contract-coverage/1":summary/functions/complete/note/not_claimed),文本模式在既有诊断与 --proof-report 证明报告之后、目录模式逐文件汇总之前输出确定性块(contract-coverage: ... + 每函数一行);退出码/诊断/证明语义不变,零新诊断码;仅 check 接受(其他命令/无命令具名 stderr exit 1);互斥 --verdict/--verdict-out/--proof-format/--proof-manifest/--watch(具名 stderr exit 1、stdout 空、不写文件;先于 proof-format 取值校验);允许 --json/--proof-report/--deny-warnings/--warn-unproven-index/--stub/--strict-wasm/--no-cache;含该旗标的调用绕过增量缓存(不读不写、无 [check-cache] 日志);覆盖率只统计源码 requires/ensures 声明,不等于契约充分/正确/被证明/运行时正确,未计入 extern/host/trait 无体签名/未加载模块;M3022/M3025/M1/M2/部分入口失败时 complete=false+note 说明原因及可能遗漏,仍统计已加载 AST;空函数列表 functions=[]、percent_with_any=null(文本显示 n/a)
   * ming doctor [--json]:逐项 ✓/⚠/✗;任一 ✗ → exit 1,C 编译器缺失/无 ming.toml 只告警;只接受 --json(未知旗标/位置参数/--host 具名拒绝)
   * ming api [模块] [函数名] [--json]:std 模块/函数 API 查询——模块名接受 std.net 或 net;签名/效果来自 src/checker.js STD_MODULES,panics:/cost: 来自 src/stdmeta.js;--json 输出 {ok,module(s),functions:[{name,signature,effects,panics,cost}]};未知模块/函数 exit 1(具名+最接近函数建议)
   * ming explain <file>:<line>[:<col>] [--json](位置 1 基):静态定位该位置最内层函数调用并给出 kind/callee/signature/effects/panics/cost;建模词法作用域(局部绑定遮蔽同名 std 模块/内建时不误报,返回 unresolved+note);解析同文件顶层 fn(同名重复 → unresolved)、host fn(→ hostfn,effects [host, async])、仅显式 use std.<mod> 绑定(含 as 别名)或 std.<mod>.<fn> 的 std 函数、块级本地 fn 与内建(未 use 的 <mod>.<fn> → unresolved + 未导入 note);无调用/位置格式错/文件不存在/语法错误 exit 1 具名错误;--json 输出同一结构(错误为 {ok:false,error});仅接受 --json
@@ -853,10 +861,13 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
   const verdict = flags.has('verdict');
   const verdictOut = opts['verdict-out'];
   const verdictActive = verdict || verdictOut !== undefined;
+  // plan §30.1(v1.27.x):--contract-coverage 契约覆盖率指标(仅 check 消费的纯观测旗标:
+  // 不改诊断/退出码/证明;构建模块按需加载,非旗标路径零开销/零行为变化)。
+  const contractCoverageOn = flags.has('contract-coverage');
   // plan §25 B5 watch:可选 status 收集器区分「前置参数/配置/输入错误」(fatal → watch 不建监听)
   // 与「源诊断 error」(非 fatal → watch 继续监听)。非 watch 调用不传 status,行为逐字不变。
   // verdict 模式的前置错误保持 stdout 干净(不混入 check --json 的 {ok:false,error}):只走 stderr 具名 exit 1。
-  const failFatal = (msg) => { if (status) status.fatal = true; return fail(msg, json && !verdictActive); };
+  const failFatal = (msg) => { if (status) status.fatal = true; return fail(msg, json && !verdictActive && !contractCoverageOn); };
   // 互斥(具名 exit 1,不得静默忽略;先于 --proof-format/--proof-manifest 取值校验)。
   if (verdictActive) {
     const conflicts = [];
@@ -864,6 +875,7 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
     if (flags.has('proof-format') || opts['proof-format'] !== undefined) conflicts.push('--proof-format');
     if (flags.has('proof-manifest') || opts['proof-manifest'] !== undefined) conflicts.push('--proof-manifest');
     if (flags.has('watch')) conflicts.push('--watch');
+    if (contractCoverageOn) conflicts.push('--contract-coverage');
     if (conflicts.length) {
       return failFatal(`--verdict/--verdict-out 与 ${conflicts.join('、')} 互斥(证明工件模式与裁决模式分开;裁决自身已含义务摘要;先去掉其中一方)`);
     }
@@ -872,6 +884,20 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
     }
     if (verdictOut === '') {
       return failFatal('--verdict-out 需要一个值(得到空串;请给出文件路径,如 --verdict-out verdict.json)');
+    }
+  }
+  // plan §30.1:--contract-coverage 互斥具名 exit 1(先于 --proof-format/--proof-manifest
+  // 取值校验与任何输出/写盘);failFatal 已让本模式的前置错误只走 stderr、stdout 保持干净。
+  if (contractCoverageOn) {
+    const conflicts = [];
+    if (flags.has('verdict') || opts['verdict-out'] !== undefined) {
+      conflicts.push(flags.has('verdict') ? '--verdict' : '--verdict-out');
+    }
+    if (flags.has('proof-format') || opts['proof-format'] !== undefined) conflicts.push('--proof-format');
+    if (flags.has('proof-manifest') || opts['proof-manifest'] !== undefined) conflicts.push('--proof-manifest');
+    if (flags.has('watch')) conflicts.push('--watch');
+    if (conflicts.length) {
+      return failFatal(`--contract-coverage 与 ${conflicts.join('、')} 互斥(契约覆盖率只读本次 check 的已解析 AST,不与裁决/证明工件/监听模式同用;先去掉其中一方)`);
     }
   }
   // v0.52 阶段 3:--proof-report 证明报告 + --warn-unproven-index W3105 观测旗标。
@@ -942,8 +968,8 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
   let allOk = true;
   const rawDiagEntries = []; // [{ diag, fileMap }] —— 目录模式统一归一/去重
   const checked = [];
-  // plan §28.3:仅 verdict 模式收集本次实际解析/加载出的模块(含抛 MingError 的 checker),
-  // 供 assumptions 的 extern/host/unsafe/asm 扫描;非 verdict 路径零额外开销/行为变化。
+  // plan §28.3/§30.1:仅 verdict 或 --contract-coverage 模式收集本次实际解析/加载出的模块
+  // (含抛 MingError 的 checker),供 assumptions 扫描 / 契约覆盖率统计;其余路径零额外开销/行为变化。
   const verdictModules = [];
   for (const f of checkFiles) {
     // proofAnnotate:仅 --proof-format smt-lib 生效时让 M3045/W3105 挂 proof_obligation_id/solver_status
@@ -960,7 +986,7 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
     try {
       const result = checker.run();
       collectCacheModules(checker);
-      if (verdictActive) for (const m of checker.modules) verdictModules.push(m);
+      if (verdictActive || contractCoverageOn) for (const m of checker.modules) verdictModules.push(m);
       for (const m of result.modules) cacheSourceLines(m.file, m.src);
       checked.push(result);
       const fm = collectMap();
@@ -968,7 +994,7 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
     } catch (e) {
       if (e instanceof MingError) {
         collectCacheModules(checker);
-        if (verdictActive) for (const m of checker.modules) verdictModules.push(m);
+        if (verdictActive || contractCoverageOn) for (const m of checker.modules) verdictModules.push(m);
         allOk = false;
         const fm = collectMap();
         for (const d of e.diags) rawDiagEntries.push({ diag: d, fileMap: fm });
@@ -1091,6 +1117,22 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
     ? `部分入口未完成检查(已完成 ${checked.length}/${checkFiles.length})`
     : (expanded.issues.length ? `部分输入读取告警(共 ${expanded.issues.length} 条)` : null);
   const verdictCollected = checked.length > 0 && !verdictParseErrors && !verdictLoadErrors && !verdictEntriesIncomplete;
+  // plan §30.1:--contract-coverage 契约覆盖率(仅在带旗标时构建;与 verdict 共用本次 check
+  // 的真实完整性条件与已加载模块;不新增解析/检查,不影响退出码/诊断/证明)。
+  let contractCoverage = null;
+  let contractCoverageText = null;
+  if (contractCoverageOn) {
+    const ccm = await lazyContractCoverage();
+    contractCoverage = ccm.collectContractCoverage(verdictModules, {
+      cwd: process.cwd(),
+      dirMode,
+      parseErrors: verdictParseErrors,
+      loadErrors: verdictLoadErrors,
+      incomplete: verdictEntriesIncomplete,
+      incompleteDetail: verdictIncompleteDetail,
+    });
+    contractCoverageText = ccm.renderContractCoverageText(contractCoverage);
+  }
   // v1.1 S-1:SMT-LIB 导出 —— 义务 VC(线性约束 + 逐方向内部判定)经 src/proofsmt.js 渲染;
   // 文本模式 stdout 承载脚本(诊断/摘要在 stderr 与既有行);JSON 模式 additive `proof_smt` 字段。
   const vcs = (proofSmt || proofCert) ? collectVcs(checked) : null;
@@ -1231,10 +1273,14 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
     if (proofManifest) out.proof_manifest = proofManifest;
     if (bridgeSummary) out.stub_contract = bridgeSummary;
     if (wasmAgg) out.wasm_status = wasmAgg;
+    if (contractCoverage) out.contract_coverage = contractCoverage;
     process.stdout.write(JSON.stringify(out, null, 2) + '\n');
   } else {
     printDiags(diags, false);
     if (proofs) printProofs(proofs);
+    // plan §30.1:文本块固定在既有诊断与 --proof-report 证明报告之后、目录模式汇总之前;
+    // 与 --proof-format/--proof-manifest 互斥,故不会与脚本/回执文本交错。
+    if (contractCoverage) process.stdout.write(contractCoverageText);
     if (smtScript !== null) process.stdout.write(smtScript);
     if (certText !== null) process.stdout.write(certText);
     // v1.2.6 审查 n4:回执在诊断之后(诊断先于回执;stdout 仍为纯脚本)。
@@ -1271,6 +1317,7 @@ async function cmdCheck(files, flags, opts = {}, projectDir = null, status = nul
 // 直接走原 cmdCheck,输出/退出码逐字不变;禁用或绕过时不读不写缓存、不打日志。
 // plan §28.3:含 --verdict 或 --verdict-out 的调用一律绕过(不 import 缓存模块、不读不写、
 // MING_CHECK_CACHE_LOG 不打 hit/miss);普通 check 的缓存行为零变化。
+// plan §30.1:--contract-coverage 同样不在允许表内 → 自动绕过(不读不写、无 [check-cache] 日志)。
 const CHECK_CACHE_ALLOWED_FLAGS = new Set(['json', 'deny-warnings', 'warn-unproven-index', 'no-cache']);
 
 function checkCacheEligible(files, flags, opts, projectDir) {
@@ -3649,6 +3696,10 @@ async function main() {
   const cmdVerdictFlag = cmd === '--verdict' || cmd === '--verdict-out'
     || (typeof cmd === 'string' && cmd.startsWith('--verdict-out='));
   const verdictActive = flags.has('verdict') || opts['verdict-out'] !== undefined || cmdVerdictFlag;
+  // plan §30.1:统一判定「调用带 --contract-coverage」——含无命令形态 `ming --contract-coverage`
+  // (argv[0] 即旗标,parseArgs 看不到);非 check 命令具名 stderr exit 1(镜像 verdict 守卫)。
+  const cmdCoverageFlag = cmd === '--contract-coverage';
+  const contractCoverageActive = flags.has('contract-coverage') || cmdCoverageFlag;
 
   // ADR-034 §5.1:--mem-report 正允许表拒绝守卫(必须在 help/version 早退之前判定,
   // 否则 `ming version --mem-report` 会静默吞旗标)。接受:run(有无文件参数均可,
@@ -3657,7 +3708,7 @@ async function main() {
     const allowed = cmd === 'run'
       || (cmd === 'tools' && rest.length > 0 && rest[0] !== 'list' && !flags.has('list'));
     if (!allowed) {
-      return fail(`--mem-report 只用于执行程序:ming run <file> 或 ming tools <tool>(${cmd} 不执行程序,请去掉该旗标)`, flags.has('json') && !verdictActive);
+      return fail(`--mem-report 只用于执行程序:ming run <file> 或 ming tools <tool>(${cmd} 不执行程序,请去掉该旗标)`, flags.has('json') && !verdictActive && !contractCoverageActive);
     }
   }
 
@@ -3666,7 +3717,11 @@ async function main() {
   if (flags.has('watch') || cmd === '--watch') {
     if (cmd !== 'check') {
       const where = cmd === '--watch' ? '缺少 check 命令(用法:ming check <inputs...> --watch)' : `${cmd} 不支持 --watch`;
-      return fail(`--watch 只用于 ming check(开发期文件监听);${where}`, flags.has('json') && !verdictActive);
+      return fail(`--watch 只用于 ming check(开发期文件监听);${where}`, flags.has('json') && !verdictActive && !contractCoverageActive);
+    }
+    // plan §30.1:--contract-coverage 与 --watch 互斥(先于 --watch × --verdict/--json 仲裁)。
+    if (contractCoverageActive) {
+      return fail('--contract-coverage 与 --watch 互斥(契约覆盖率是单次检查的静态指标,--watch 是持续监听模式;先去掉其中一方)', false);
     }
     // --watch × --verdict/--verdict-out 互斥优先于 --watch × --json(具名 stderr,stdout 不写 JSON)。
     if (verdictActive) {
@@ -3689,6 +3744,14 @@ async function main() {
     const where = cmd && !cmdVerdictFlag ? `${cmd} 不支持 ${which}` : `缺少 check 命令(用法:ming check <inputs...> ${which})`;
     return fail(`${which} 只用于 ming check(统一裁决/假设工件);${where}`, false);
   }
+  // plan §30.1:--contract-coverage 只服务 ming check(契约覆盖率是 check 的纯观测指标);
+  // 其他命令/无命令具名拒绝 exit 1,不静默忽略(与 --verdict/--watch 的正允许表同口径)。
+  if (contractCoverageActive && cmd !== 'check') {
+    const where = cmd && !cmdCoverageFlag
+      ? `${cmd} 不支持 --contract-coverage`
+      : '缺少 check 命令(用法:ming check <inputs...> --contract-coverage)';
+    return fail(`--contract-coverage 只用于 ming check(契约覆盖率统计);${where}`, false);
+  }
 
   if (!cmd || cmd === 'help' || cmd === '--help' || cmd === '-h') {
     process.stdout.write(usage + '\n');
@@ -3700,12 +3763,12 @@ async function main() {
   }
   // v1.21 旗标纪律:`--host` 只服务 run/tools(见 HOST_IRRELEVANT_CMDS),具名拒绝。
   if (opts.host !== undefined && HOST_IRRELEVANT_CMDS.has(cmd)) {
-    return fail(`--host 只用于 ming run(宿主端口由 run 的宿主驱动装配);${cmd} 不执行宿主端口,请去掉 --host`, flags.has('json') && !verdictActive);
+    return fail(`--host 只用于 ming run(宿主端口由 run 的宿主驱动装配);${cmd} 不执行宿主端口,请去掉 --host`, flags.has('json') && !verdictActive && !contractCoverageActive);
   }
   // C2(plan §26.4):--target 只用于 build(--target web)与 cc(--target <triple>,C3);
   // 其余命令具名拒绝(不静默忽略,保持未知旗标口径)。
   if (flags.has('target') && cmd !== 'build' && cmd !== 'cc') {
-    return fail(`--target 只用于 ming build --target web 与 ming cc --target <triple>;${cmd} 不支持 --target`, flags.has('json') && !verdictActive);
+    return fail(`--target 只用于 ming build --target web 与 ming cc --target <triple>;${cmd} 不支持 --target`, flags.has('json') && !verdictActive && !contractCoverageActive);
   }
 
   switch (cmd) {
@@ -3729,7 +3792,7 @@ async function main() {
         return await cmdCheckWatch(rest, flags, opts);
       }
       // --verdict 模式下前置清单/入口错误不混入 check --json 的 {ok:false,...}(stdout 保持干净)。
-      const checkEntryJson = flags.has('json') && !verdictActive;
+      const checkEntryJson = flags.has('json') && !verdictActive && !contractCoverageActive;
       const { files, error, proj } = await projectEntry('check', rest, checkEntryJson);
       if (error) return fail(error, checkEntryJson);
       if (!files) return 1; // 清单诊断已由 projectEntry 输出(exit 1)
