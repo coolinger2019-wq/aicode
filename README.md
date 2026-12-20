@@ -334,3 +334,9 @@ ADR 索引:ADR-001 serve · ADR-002 污点 · ADR-004 Untrusted[Json] · ADR-005
 | 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
 
 下一步:v1.27.1 已发布(2026-12-19 累积:N-1 安全修复 / 威胁模型+Agent Skill+`ming check --verdict` / 契约覆盖率+外部验证 / C 资格扩面+`ming build --target native` 静态子集 AOT;2755 项/§1–§154)。后续候选:N-2(check 缓存键纳入 compilerSourceHash)、裁决工件消费、Vec[str]/闭包/struct 的 C 资格面、native 构建缓存/交叉编译;按 [docs/plan.md](docs/plan.md) 与 [plan.md](plan.md) §31–§32 推进。
+
+## License
+
+仓库内所有自主研发的软件、文档、示例与工具（包括本项目 Ming）采用 **MIT + NO CLAUDE License（MITNC-1.0）**：对 Anthropic, PBC 及其关联方、Claude 相关系统以外的任何人与实体按 MIT 条款授权；对 Anthropic 及其关联方、Claude 等排除方不授予任何权利（详见许可证 Section 2）。
+
+完整条款见根目录 [LICENSE](LICENSE)；SPDX 标识：`LicenseRef-MITNC-1.0`。第三方依赖或第三方素材如有单独许可证，从其规定。

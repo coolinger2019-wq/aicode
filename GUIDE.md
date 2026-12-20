@@ -1784,6 +1784,9 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 2026-12-20(未 bump 版本):仓库许可证改为 MIT + NO CLAUDE(MITNC-1.0)
+
+- 根目录新增 `LICENSE`（MIT + NO CLAUDE License (MITNC-1.0)；SPDX `LicenseRef-MITNC-1.0`）：对 Anthropic, PBC 及其关联方/Claude 相关系统排除授权（Section 2），其余按 MIT 条款。README 三版新增 License/协议段；`package.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`（自定义 SPDX 标识见 LICENSE）。本仓库内所有自主研发的软件、文档、示例、工具（包括 Ming）统一适用；第三方如有单独许可证从其规定。未改代码/语义/测试计数，未 bump 版本。
 ### v1.27.1(2026-12-19):累积发布 — N-1 安全修复 + 验证深度定向交付 + 热点下沉(C 资格扩面 + native AOT)
 
 - 本版本累积 v1.27.0 之后的 4 个提交组:① **N-1 安全修复**(§150 43 条;重定向逐跳复核 host+scheme,userinfo fail-closed,跨 origin 剥离凭据;v1.27.0 已知边界关闭) ② **验证深度定向交付**:`ming check --contract-coverage` 契约覆盖率(§151 24 条;只统计 requires/ensures 声明非证明)+ `scripts/verify-proof.mjs` 外部证明验证入口(§152 7 条;cert_check + z3_check + Python verify_cert)+ `docs/rattle-followup-eval.md` 4–6 评估(不做证明助手化/性能路线/维持 ADR-035 Defer) ③ **热点下沉**:C 资格扩面(空 `Vec[i64]` 字面量 → 动态 push 循环可 AOT;§153 10 条;审查回退 `Vec[u8]` let 标注、容器相等/比较改具名 C1 拒绝;wasm 已覆盖五个 O0.2 bench)+ **`ming build --target native`** 静态子集 AOT(§154 22 条;与 `ming cc` 同 C 发射单源;不支持形态具名 C1 不写产物;非全语言 JIT;`docs/native-target.md`) ④ 文档:`docs/threat-model.md`/`skills/ming/SKILL.md`/`docs/contract-coverage.md`/`docs/rattle-followup-eval.md`/`docs/native-target.md`、GUIDE/quickref/README/AGENTS/plan 同步。

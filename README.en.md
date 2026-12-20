@@ -188,3 +188,9 @@ Strictly descending. Full table and per-version details: [README.md](README.md#�
 4. **Deterministic** — the same code always behaves the same way (including iteration order).
 5. **Optimized for the verification loop** — AI works as "generate → check → fix"; the toolchain exists to serve that loop.
 6. **One way to write it** — one structure, one syntax; `ming fmt` is the only style.
+
+## License
+
+All original software, documentation, examples, and tools in this repository — including Ming itself — are licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**: MIT terms for everyone except Anthropic, PBC, its affiliates, and Claude-related systems; no rights are granted to those excluded parties (see Section 2 of the license).
+
+The full terms are in [LICENSE](LICENSE); SPDX identifier: `LicenseRef-MITNC-1.0`. Third-party dependencies or materials, if any, keep their own licenses.
