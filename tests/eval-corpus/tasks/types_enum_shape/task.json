@@ -1,0 +1,18 @@
+{
+  "schema": "ming-eval-task/1",
+  "task_id": "types_enum_shape",
+  "title": "枚举与穷尽 match 计算图形面积",
+  "category": "types",
+  "prompt": "定义 enum Shape { Circle(f64), Rect(f64, f64), Point }，用穷尽 match 的 area(s: Shape) -> f64 计算面积（圆周率取 3.0，使示例结果精确为 12.0），并用 match 输出标签 circle/rect/point。main 使用 with io 依次打印三行：\"circle: 12.0\"、\"rect: 12.0\"、\"point: 0.0\"（每行末尾换行）。候选须包含 test 块验证三种变体的面积与标签。不得使用 io 之外的效果。",
+  "candidate": "candidate.ming",
+  "stages": ["verdict", "test", "run"],
+  "expect": {
+    "compile_ok": true,
+    "test_pass": true,
+    "run_exit": 0,
+    "stdout": "circle: 12.0\nrect: 12.0\npoint: 0.0\n"
+  },
+  "provenance": "reference",
+  "license": "MITNC-1.0",
+  "round": 1
+}

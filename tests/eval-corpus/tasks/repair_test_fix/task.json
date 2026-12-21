@@ -1,0 +1,18 @@
+{
+  "schema": "ming-eval-task/1",
+  "task_id": "repair_test_fix",
+  "title": "修复绝对值实现并通过两组测试",
+  "category": "repair",
+  "prompt": "实现 fn abs_i64(x: i64) -> i64 返回 x 的绝对值（负数返回其相反数，非负数原样返回）。候选须包含两个 test 块（如 abs_negative 与 abs_non_negative），全部断言通过；任一测试失败即视为未通过。main 使用 with io 依次以空格分隔打印 abs_i64(-42) 与 abs_i64(3) 的结果（一行，末尾换行）。不得使用 io 之外的效果。",
+  "candidate": "candidate.ming",
+  "stages": ["verdict", "test", "run"],
+  "expect": {
+    "compile_ok": true,
+    "test_pass": true,
+    "run_exit": 0,
+    "stdout": "42 3\n"
+  },
+  "provenance": "reference",
+  "license": "MITNC-1.0",
+  "round": 1
+}

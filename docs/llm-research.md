@@ -1,9 +1,9 @@
 # Ming 对 LLM 研究的支持——设计稿（2026-12-21）
 
-> **状态**：**设计稿 / 提案（未实现、未立项）**——本文不改变语言语义、诊断码与既有命令行为，不新增第三方依赖，不 bump 版本。文中 `ming eval`、`scripts/eval.mjs`、`ming-eval-manifest/1`、`ming-eval-report/1`、`ming-llm-cassette/1`、`--max-tokens` 等**均不存在**，一律标注「设计草案/未实现」。
-> **基线**：2026-12-21（HEAD `466da33`，提交日 2026-12-20；v1.27.1 + MIT + NO CLAUDE 许可）· `tests/run.mjs` 2755 项 / §1–§154（`AGENTS.md:32`、`README.md:109`）· Node ≥18（本机 v24）/ Windows。
-> **登记位置**：`plan.md` §33、`docs/plan.md` §31（与本设计稿同批登记）。
-> **相关文档**：[`docs/verdict.md`](verdict.md) · [`docs/proof-protocol.md`](proof-protocol.md) · [`docs/contract-coverage.md`](contract-coverage.md) · [`docs/quickref.md`](quickref.md) · [`docs/diagnostics.md`](diagnostics.md) · [`docs/threat-model.md`](threat-model.md) · [`docs/stability-contract.md`](stability-contract.md) · [`docs/rattle-followup-eval.md`](rattle-followup-eval.md) · [`docs/native-target.md`](native-target.md) · [`docs/mcp.md`](mcp.md) · [`docs/bridge-protocol.md`](bridge-protocol.md) · [`docs/experiment-design.md`](experiment-design.md) · [`docs/adr-035-linear-resources.md`](adr-035-linear-resources.md) · [`skills/ming/SKILL.md`](../skills/ming/SKILL.md)
+> **状态**：**设计稿 + M1–M3 已按 [`docs/eval-protocol.md`](eval-protocol.md) 落地（2026-12-21，未 bump 版本）**——M0（本稿评审）完成；M1 `scripts/eval.mjs` 沙箱/奖励入口、M2 manifest + token 计量 + `scripts/llm-cassette.mjs` 录制回放、M3 `tests/eval-corpus/` 语料 + `--compare` 对比已交付（§8 表；测试 §155–§157 共 57 条，总 2812 项 / §1–§157）。**A 路线仍不立项**；不改语言语义、诊断码与既有 `ming` 命令行为，不新增第三方依赖。
+> **基线**：设计稿基线 2026-12-21（HEAD `466da33`，提交日 2026-12-20；v1.27.1 + MIT + NO CLAUDE 许可）；M1–M3 落地后 `tests/run.mjs` **2812 项 / §1–§157**（`AGENTS.md:32`、`README.md:110`）· Node ≥18（本机 v24）/ Windows。
+> **登记位置**：`plan.md` §33（设计稿）+ §34（M1–M3 落地）、`docs/plan.md` §31（设计稿）+ §32（落地）。
+> **相关文档**：[`docs/eval-protocol.md`](eval-protocol.md) · [`docs/verdict.md`](verdict.md) · [`docs/proof-protocol.md`](proof-protocol.md) · [`docs/contract-coverage.md`](contract-coverage.md) · [`docs/quickref.md`](quickref.md) · [`docs/diagnostics.md`](diagnostics.md) · [`docs/threat-model.md`](threat-model.md) · [`docs/stability-contract.md`](stability-contract.md) · [`docs/rattle-followup-eval.md`](rattle-followup-eval.md) · [`docs/native-target.md`](native-target.md) · [`docs/mcp.md`](mcp.md) · [`docs/bridge-protocol.md`](bridge-protocol.md) · [`docs/experiment-design.md`](experiment-design.md) · [`docs/adr-035-linear-resources.md`](adr-035-linear-resources.md) · [`skills/ming/SKILL.md`](../skills/ming/SKILL.md)
 > **一句话**：LLM 研究分两条路线——**A（用 Ming 做 LLM 训练/推理/数值实验）远且不做**，只登记边界与最小探针；**B（Ming 作为 LLM 代码生成与 Agent 研究的验证/评测/沙箱/可验证奖励环境）近且与 Ming 定位一致，是推荐路线**，拆 M0–M3 分阶段提案。
 
 ---
@@ -13,10 +13,10 @@
 | 路线 | 含义 | 裁决 | 依据 |
 |---|---|---|---|
 | **A** | 用 Ming 写 LLM 训练 / 推理 / 数值实验（张量、低精度、自动微分、加速器） | **不立项**；只登记边界 + 最小探针建议（真要做须独立 ADR） | 缺口是结构性的，且会正面触碰 P7 值语义、零依赖、确定性与冻结面（§7） |
-| **B** | Ming 作为 LLM 代码生成与 Agent 研究的**验证 / 评测 / 沙箱 / 可验证奖励环境** | **推荐路线**；拆 M0–M3 分阶段提案（M0 = 本文评审） | 与“AI 生成代码的可信验证层/契约层/效果策略执行层”定位同源（`docs/design.md`、`docs/plan.md:1995`）；`--verdict`/`--contract-coverage`/MCP/契约桥等资产已就位（§3） |
+| **B** | Ming 作为 LLM 代码生成与 Agent 研究的**验证 / 评测 / 沙箱 / 可验证奖励环境** | **推荐路线（M0–M3 已交付，§8）**；拆 M0–M3 分阶段提案（M0 = 本文评审） | 与“AI 生成代码的可信验证层/契约层/效果策略执行层”定位同源（`docs/design.md`、`docs/plan.md:1995`）；`--verdict`/`--contract-coverage`/MCP/契约桥等资产已就位（§3） |
 | **明确不做** | 训练/推理框架、张量/AD/GPU、模型服务、prompt 内容策略、排行榜承诺、把检查/证明夸大为证明 | 见 §10 | 与 `docs/threat-model.md` 的“承诺/不承诺”口径一致 |
 
-**本文不是已交付承诺**：纯文档设计稿，只新增 `docs/llm-research.md` 并做登记性同步（`GUIDE.md` 修订记录、`README.md`/`README.en.md`/`README.plain.md` 文档链接、`AGENTS.md` 文档树一行、`plan.md` §33、`docs/plan.md` §31）；不碰 `src/`、`bin/`、`tests/`，不改语言语义、诊断码、既有命令行为与测试计数，不 bump 版本。所有未实现的设计字段/命令/协议一律标「设计草案/未实现」。
+**落地说明**：M1–M3 已按本稿 + [`docs/eval-protocol.md`](eval-protocol.md) 交付（独立脚本 `scripts/eval.mjs`、`scripts/llm-cassette.mjs`、语料 `tests/eval-corpus/`、测试 §155–§157 共 57 条；不改语言语义、诊断码、既有 `ming` 命令行为）。§6/§8/§9 的设计草案原文保留作设计记录；实现细节（CLI、字段、退出码、`--candidates` 缺失记 `missing_candidate`、manifest 不含 `cassette_sha256` 等）以协议文档为准。
 
 ---
 
@@ -41,7 +41,7 @@
 
 | 资产 | 协议 / 形态 | 证据（文件:行 / 章节） |
 |---|---|---|
-| 版本与规模 | v1.27.1；2755 项 / §1–§154；24 个 std 模块 / 142 函数 | `README.md:109,329`；`AGENTS.md:32`；`node bin/ming.js api --json`（实测 24 模块、函数数合计 142） |
+| 版本与规模 | v1.27.1；2812 项 / §1–§157（落地后）；24 个 std 模块 / 142 函数 | `README.md:110,330`；`AGENTS.md:32`；`node bin/ming.js api --json`（实测 24 模块、函数数合计 142） |
 | 四条执行路径（`docs/threat-model.md:54` 可信基 #3） | tree（`interp.js`）/ VM（`compiler.js`+`vm.js`，默认叠 wasm 层；`--no-wasm` 为 VM-only）/ wasm 层（`wasm.js` 按函数资格分层）/ C 后端（`ming cc`）；`ming build --target native` 是 C 后端静态子集 AOT 的**构建目标**（仅数值/str/`Vec[i64]`；`Vec[u8]` 仅既有载体路径，如 `read_bytes` 返回；`Vec[u8]` let 标注与 u8 元素算术具名 C1 拒绝） | [`docs/native-target.md`](native-target.md) §1/§4；`docs/threat-model.md:54`；`tests/run.mjs` §153/§154 |
 | 值语义与确定性 | 赋值/传参/返回/闭包捕获/集合存入全部深拷贝；Map 插入序、求值序、panic 首行合同 | `docs/stability-contract.md:75` P7；`docs/quickref.md:75`（`docs/design.md:29-34` 同源） |
 | 效果门禁 | 效果全集 `io time fs net sync proc(exec) env rand crypto ffi unsafe eval asm async host`；参数化 `fs(allow=)`/`net(host=,scheme=)`/`exec(allow=)` | `docs/quickref.md:116-120`；ADR-021/022（`docs/adr-021-parameterized-effects.md`、`docs/adr-022-net-exec-effects.md`） |
@@ -90,23 +90,25 @@
 
 ## 5. 设计总览（B 路线工件族）
 
-> 除“复用（已实现）”行外，其余均为**设计草案/未实现**。
+> 落地后状态（2026-12-21）：本表各行均已按 [`docs/eval-protocol.md`](eval-protocol.md) 交付（M1–M3）；“设计草案/未实现”为写作时口径。
 
 | 工件 | 建议 schema / 入口 | 状态 | 说明 |
 |---|---|---|---|
-| 实验 manifest | `ming-eval-manifest/1`（§6.1） | 设计草案/未实现 | 单次任务运行的确定性身份与观测值 |
-| 评测/奖励报告 | `ming-eval-report/1`（§6.2） | 设计草案/未实现 | `tasks[]` + `summary` + 退出码；由 harness 产出 |
-| 沙箱/奖励入口 | `scripts/eval.mjs` 或 `ming eval`（二选一待 Q2） | 设计草案/未实现 | 组合既有 check/test/run 与资源门禁 |
-| 录制/回放 | `ming-llm-cassette/1` JSONL（§6.3） | 设计草案/未实现 | 经 `host fn`/`--host` 接缝录制外部 LLM 调用 |
-| 预算门禁 | harness 层 `--max-tokens N`（§6.4） | 设计草案/未实现 | 不是语言内建 |
-| 基准语料 | 任务目录 + manifest + 许可清单（§6.5） | 设计草案/未实现 | 对齐 T1 预注册指标 |
+| 实验 manifest | `ming-eval-manifest/1`（§6.1） | 已交付（M2） | 单次任务运行的确定性身份与观测值 |
+| 评测/奖励报告 | `ming-eval-report/1`（§6.2） | 已交付（M1） | `tasks[]` + `summary` + 退出码；由 harness 产出 |
+| 沙箱/奖励入口 | `scripts/eval.mjs`（Q2 裁决：独立脚本；未做 `ming eval`） | 已交付（M1） | 组合既有 check/test/run 与资源门禁 |
+| 录制/回放 | `ming-llm-cassette/1` JSONL（§6.3） | 已交付（M2，`scripts/llm-cassette.mjs`） | 经 `host fn`/`--host` 接缝录制外部 LLM 调用 |
+| 预算门禁 | harness 层 `--max-tokens N`（§6.4） | 已交付（M2，`scripts/eval.mjs`） | 不是语言内建 |
+| 基准语料 | 任务目录 + manifest + 许可清单（§6.5） | 已交付（M3，`tests/eval-corpus/`） | 对齐 T1 预注册指标 |
 | 裁决/证明/覆盖率工件 | `ming-verdict/1`、`ming-contract-coverage/1`、`ming-proof-verify/1` | **复用（已实现）** | 见 §3.1 |
 
 数据流（设计草案）：`任务目录 + 外部模型输出 → 候选文件 → sha256 → ming effects/check/verdict/test/run（受限旗标）→ ming-eval-report/1 + ming-eval-manifest/1 → 汇总对比`。
 
 ---
 
-## 6. 设计草案（B 路线，全部「设计草案/未实现」）
+## 6. 设计草案（B 路线）
+
+> **落地状态（2026-12-21）**：§6.1–§6.5 已实现为 [`docs/eval-protocol.md`](eval-protocol.md) 的 `ming-eval-task/1` + `scripts/eval.mjs` + `scripts/llm-cassette.mjs` + `tests/eval-corpus/`；下文保留设计稿原文（标题中的「设计草案/未实现」为写作时状态）。
 
 ### 6.1 评测/实验 manifest（`ming-eval-manifest/1`，设计草案/未实现）
 
@@ -271,14 +273,18 @@ JSONL 每行一次交换（无凭据、无 header 原文）：
 
 | 里程碑 | 交付物 | 验收命令/测试形态 | 不做项 |
 |---|---|---|---|
-| **M0 设计稿评审**（本批） | `docs/llm-research.md` | reviewer PASS；相对链接有效；不改代码/测试/版本；`git status` 仅新增本文 | 任何实现 |
-| **M1 沙箱/奖励入口最小切片**（设计草案/未实现） | `scripts/eval.mjs`（先例 `scripts/verify-proof.mjs`）或 `ming eval`（待 Q2）；报告协议文档（建议 `docs/eval-protocol.md`）；分节测试（建议 §155，登记 `PAR_GROUPS` 组 3） | 单任务夹具：check/verdict/test/run 四段字段齐全；同输入两次报告逐字节相同；禁用效果候选被拒且不执行；`node tests/run.mjs` 2755+ 全绿；`docs_check` 26/26 | 不调外部 LLM、不含 tokenizer、不声称 OS 沙箱 |
-| **M2 manifest + 录制回放 + token 计量**（设计草案/未实现） | `ming-eval-manifest/1`、`ming-llm-cassette/1` 协议文档 + 测试 | 离线回放复现同响应；`cassette_miss` 具名失败；cassette/manifest 中 grep 不到密钥样串；除 `wall_ms`/`token_usage` 外 manifest 逐字节稳定；`node tests/run.mjs` / `docs_check` 全绿 | 模型服务、密钥管理、本地 tokenizer（除非 Q4 裁决） |
-| **M3 基准语料 + 多模型对照报告**（设计草案/未实现） | 语料集 + 许可清单 + 预注册指标报告 | 语料样例全过/全失败可判定；指标按 T1 口径预注册；报告标注局限（天花板效应、M5 缺失等） | 不发布“排行榜”承诺、不做训练/微调 |
+| **M0 设计稿评审**（✅ 已交付，`cf1611d`） | `docs/llm-research.md` | reviewer PASS；相对链接有效；不改代码/测试/版本 | 任何实现 |
+| **M1 沙箱/奖励入口最小切片**（✅ 已交付） | `scripts/eval.mjs`（`--task/--suite`；先例 `scripts/verify-proof.mjs`；Q2 裁决不新增 `ming eval`）；`docs/eval-protocol.md`；§155 22 条（组 3） | 已实测：单任务夹具 check/verdict/test/run 四段字段齐全；同输入两次报告逐字节相同；禁用效果候选 `effect_violation` 且不执行；`node tests/run.mjs` 2812 全绿；`docs_check` 26/26 | 不调外部 LLM、不含 tokenizer、不声称 OS 沙箱 |
+| **M2 manifest + 录制回放 + token 计量**（✅ 已交付） | `scripts/llm-cassette.mjs`（`createHost`/`check`；`ming-llm-cassette/1`）；`scripts/eval.mjs --manifest-dir/--usage-file/--max-tokens`（`ming-eval-manifest/1`）；§156 23 条 | 已实测：离线回放复现同响应；`cassette_miss` → M4022（exit 101）；cassette/manifest 无密钥样串；除 `wall_ms` 外 manifest 逐字节稳定；token 来源标注 `provider|adapter|estimate`；`skipped_budget` 预算门禁 | 模型服务、密钥管理、本地 tokenizer（Q4：不内置） |
+| **M3 基准语料 + 多模型对照报告**（✅ 已交付） | `tests/eval-corpus/`（README + 6 任务：logic/types/contracts/proof/text/repair；`provenance:reference`、`license:MITNC-1.0`）+ `--compare`（`ming-eval-compare/1`）；§157 12 条 | 已实测：参考语料 6/6 `task_success`；类型错误覆盖候选 5/6、`defects_total=1`；指标按 T1 口径（`wall_ms` 记未报告）；报告标注限制 | 不发布“排行榜”承诺、不做训练/微调 |
+
+**落地验证（2026-12-21）**：`node tests/run.mjs --parallel` **2812 通过 / 0 失败**（4 组 exit 0，157 节，§155 22/22、§156 23/23、§157 12/12，墙钟 958.6s）；`node tests/run.mjs --groups` 布局自检 4 组 / 157 节；`node tests/docs_check.mjs` 26/26；`node --check scripts/eval.mjs scripts/llm-cassette.mjs tests/run.mjs`；独立 `review-llm-eval` 首轮 REQUEST_CHANGES（1 BLOCKER + 2 MAJOR + 8 MINOR）→ 已修 → **复核 PASS**（2026-12-21，只读复核）。
 
 ---
 
-## 9. 未决问题（需维护者裁决）
+## 9. 未决问题（Q1–Q7）与架构裁决（2026-12-21）
+
+> 维护者授权“持续完成任务，不要我再次确认”；以下 Q1–Q7 按建议方向由架构裁决并落地（实现见 [`docs/eval-protocol.md`](eval-protocol.md)）。
 
 | # | 问题 | 建议倾向 |
 |---|---|---|
@@ -289,6 +295,16 @@ JSONL 每行一次交换（无凭据、无 header 原文）：
 | **Q5** | 沙箱隔离强度：进程+配额 / 容器 / 两者？ | 两者：harness 负责进程+配额+效果门禁，容器加固由调用方提供 |
 | **Q6** | 基准语料来源与许可（T1 语料可否对外发布、新语料许可）？ | 先内部使用并逐任务标来源；对外发布前逐项许可审查 |
 | **Q7** | 录制回放是否升格为正式协议（含 hash/签名要求）？ | M2 先作实验性协议（参照 `docs/bridge-protocol.md` 的 MVP 声明），再决定是否冻结 |
+
+**架构裁决（2026-12-21，已按此落地）**：
+
+- **Q1**：只走 B 路线；A 仅登记不立项，探针须独立 ADR。
+- **Q2**：先 `scripts/eval.mjs` 独立脚本，不新增 `ming eval` 子命令（不改既有命令）。
+- **Q3**：仓库不内置 LLM 适配器、不联网；候选与 usage 由外部提供；密钥不入库（manifest/cassette/报告均不含凭据）。
+- **Q4**：不内置 tokenizer/词表；token 由外部 provider/adapter 报数并标 `source`；本地 tokenizer 若要做另立 ADR。
+- **Q5**：harness 负责子进程 + 资源配额 + 效果门禁；OS 级/容器加固由调用方提供（协议明示不是 OS 沙箱）。
+- **Q6**：语料先内部使用（`tests/eval-corpus/`，逐任务 `provenance: "reference"`、`license: "MITNC-1.0"`）；对外发布前逐项许可审查。
+- **Q7**：cassette 以实验性协议 `ming-llm-cassette/1` 交付（无签名/哈希链；manifest 不绑定 cassette 哈希），冻结/签名留待后续。
 
 ---
 
@@ -305,9 +321,10 @@ JSONL 每行一次交换（无凭据、无 header 原文）：
 
 ## 11. 参考（仓库文件 / 章节 / 命令）
 
-- **现状与定位**：`AGENTS.md` §1、§3、§6、§10 · `README.md:109,329` · `docs/design.md` · `docs/plan.md:1489,1817,1867`（T1 预注册与结论）· `docs/plan.md:1995`（验证层定位）· `docs/experiment-design.md` §1–§3 · `tests/experiment/README.md` · `tests/experiment/run.mjs:38-39,458-459`
+- **现状与定位**：`AGENTS.md` §1、§3、§6、§10 · `README.md:110,330` · `docs/design.md` · `docs/plan.md:1489,1817,1867`（T1 预注册与结论）· `docs/plan.md:1995`（验证层定位）· `docs/experiment-design.md` §1–§3 · `tests/experiment/README.md` · `tests/experiment/run.mjs:38-39,458-459`
 - **裁决/验证协议**：[`docs/verdict.md`](verdict.md) §1、§2、§5、§8、§11、§12 · [`docs/contract-coverage.md`](contract-coverage.md) §1 · [`docs/proof-protocol.md`](proof-protocol.md) §7、§10（§10.2–§10.7）、§11 · [`docs/diagnostics.md`](diagnostics.md):3,109-110 · [`docs/threat-model.md`](threat-model.md) §1–§2 · [`docs/stability-contract.md`](stability-contract.md) P7（:75）· [`docs/adr-009-streaming-slice.md`](adr-009-streaming-slice.md) §2.2 · [`docs/adr-016-moltbook-integration.md`](adr-016-moltbook-integration.md) §2.1 · [`docs/adr-029-async-v1.md`](adr-029-async-v1.md) · [`docs/adr-035-linear-resources.md`](adr-035-linear-resources.md)
 - **实现/测试锚点**：`src/verdict.js:22` · `src/contractcoverage.js:15` · `src/diag.js:68,137` · `src/checker.js:268-269` · `bin/ming.js:713-715` · `bin/ming-mcp.js:56` · `scripts/verify-proof.mjs:1-12,37,220` · `tests/run.mjs` §149（36 条）/§151（24 条）/§152（7 条）/§153（10 条）/§154（22 条）· `tests/fuzz.mjs` · `tests/proof_fuzz.mjs` · `tests/mcp_test.mjs`（73 项）· `tests/docs_check.mjs`（26 项断言）
 - **指南/参考**：[`docs/quickref.md`](quickref.md) §7（效果）、§16（标准库）、§17（污点）、§18（工具链）、§20（AI 纪律）· `GUIDE.md:1095-1102,1736` · [`docs/native-target.md`](native-target.md) · [`docs/mcp.md`](mcp.md) · [`docs/bridge-protocol.md`](bridge-protocol.md) · [`skills/ming/SKILL.md`](../skills/ming/SKILL.md) · [`docs/rattle-followup-eval.md`](rattle-followup-eval.md) §4–§6
 - **命令（现状可核对）**：`node bin/ming.js version` · `node bin/ming.js api --json` · `node bin/ming.js check <f.ming> --verdict [--verdict-out <p>] [--json]` · `node bin/ming.js check <f.ming> --contract-coverage --json` · `node bin/ming.js check <f.ming> --stub <目录>` · `node bin/ming.js test <f.ming> --json --max-steps N --max-alloc 268435456 --max-ms 600000` · `node bin/ming.js run <f.ming> --max-steps N --max-alloc 268435456 --max-ms 600000 [--host 模块.mjs]` · `node bin/ming.js effects <f.ming> --json` · `node bin/ming.js bridge extract --from ts|py|rust <源> --out <目录>` · `node scripts/verify-proof.mjs [--json]` · `node tests/docs_check.mjs`
-- **设计草案（未实现）**：`scripts/eval.mjs` / `ming eval` · `ming-eval-manifest/1` · `ming-eval-report/1` · `ming-llm-cassette/1` · harness `--max-tokens`
+- **M1–M3 落地（2026-12-21）**：[`docs/eval-protocol.md`](eval-protocol.md)（`ming-eval-task/1`/`ming-eval-report/1`/`ming-eval-manifest/1`/`ming-llm-cassette/1`/`ming-eval-compare/1`）· `scripts/eval.mjs` · `scripts/llm-cassette.mjs` · `tests/eval-corpus/`（README + 6 任务）· `tests/run.mjs` §155（22 条）/§156（23 条）/§157（12 条）· `tests/run.mjs` 总 2812 项 / §1–§157
+- **原设计草案项（现状）**：`scripts/eval.mjs` 已交付 · `scripts/llm-cassette.mjs` 已交付 · `tests/eval-corpus/` 已交付 · `ming eval` 顶层子命令未做（Q2 裁决先脚本）

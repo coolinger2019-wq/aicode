@@ -1,0 +1,18 @@
+{
+  "schema": "ming-eval-task/1",
+  "task_id": "logic_add_pair",
+  "title": "整数加法函数与确定性输出",
+  "category": "logic",
+  "prompt": "在 candidate.ming 中实现纯函数 add(a: i64, b: i64) -> i64，返回两数之和；main 使用 with io 打印 add(2, 3) 的十进制结果（一行，末尾换行）。候选须包含至少一个 test 块验证 add 的整数边界，全部测试通过。不得使用 io 之外的效果。",
+  "candidate": "candidate.ming",
+  "stages": ["verdict", "test", "run"],
+  "expect": {
+    "compile_ok": true,
+    "test_pass": true,
+    "run_exit": 0,
+    "stdout": "5\n"
+  },
+  "provenance": "reference",
+  "license": "MITNC-1.0",
+  "round": 1
+}

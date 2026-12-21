@@ -1,0 +1,21 @@
+fn abs_i64(x: i64) -> i64 {
+    if x < 0 {
+        0 - x
+    } else {
+        x
+    }
+}
+
+test abs_negative {
+    assert_eq(abs_i64(-7), 7);
+    assert_eq(abs_i64(-1), 1);
+}
+
+test abs_non_negative {
+    assert_eq(abs_i64(0), 0);
+    assert_eq(abs_i64(9), 9);
+}
+
+fn main() with io {
+    print("\{abs_i64(-42)} \{abs_i64(3)}");
+}

@@ -1,0 +1,18 @@
+{
+  "schema": "ming-eval-task/1",
+  "task_id": "text_join_words",
+  "title": "std.str.join 单词拼接",
+  "category": "text",
+  "prompt": "使用 use std.str; 并在纯函数 join_with_dash(words: Vec[str]) -> str 中用 str.join 把单词用单个连字符 \"-\" 连接（空 Vec 返回空串，单元素返回其本身）。main 使用 with io 打印 join_with_dash([\"ming\", \"makes\", \"meaning\", \"explicit\"]) 的结果（一行，末尾换行）。候选须包含 test 块验证基本、空与单元素输入。不得使用 io 之外的效果。",
+  "candidate": "candidate.ming",
+  "stages": ["verdict", "test", "run"],
+  "expect": {
+    "compile_ok": true,
+    "test_pass": true,
+    "run_exit": 0,
+    "stdout": "ming-makes-meaning-explicit\n"
+  },
+  "provenance": "reference",
+  "license": "MITNC-1.0",
+  "round": 1
+}

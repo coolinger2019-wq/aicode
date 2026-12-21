@@ -1,0 +1,40 @@
+enum Shape {
+    Circle(f64),
+    Rect(f64, f64),
+    Point,
+}
+
+fn area(s: Shape) -> f64 {
+    match s {
+        Shape.Circle(r) => 3.0 * r * r,
+        Shape.Rect(w, h) => w * h,
+        Shape.Point => 0.0,
+    }
+}
+
+fn label(s: Shape) -> str {
+    match s {
+        Shape.Circle(_) => "circle",
+        Shape.Rect(_, _) => "rect",
+        Shape.Point => "point",
+    }
+}
+
+test shape_area_exact {
+    assert_eq(area(Shape.Circle(2.0)), 12.0);
+    assert_eq(area(Shape.Rect(3.0, 4.0)), 12.0);
+    assert_eq(area(Shape.Point), 0.0);
+}
+
+test shape_label {
+    assert_eq(label(Shape.Circle(1.0)), "circle");
+    assert_eq(label(Shape.Rect(1.0, 2.0)), "rect");
+    assert_eq(label(Shape.Point), "point");
+}
+
+fn main() with io {
+    let shapes: Vec[Shape] = [Shape.Circle(2.0), Shape.Rect(3.0, 4.0), Shape.Point];
+    for s in shapes {
+        print("\{label(s)}: \{area(s)}");
+    }
+}

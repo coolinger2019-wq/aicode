@@ -29,7 +29,7 @@ bin/ming.js          CLI 入口（run/check/test/fmt/doc/build/cc/lsp/repl/api/d
 src/                 lexer → parser → checker → compiler → interp/vm/wasm/cbackend
                      diag（诊断码与格式化）· artifact（AOT 字节码产物）· fmt · lsp · repl · manifest
                      proofsmt（S-1 SMT-LIB 导出）· bridge（S-4 契约桥：extract/loadStubs/M3052）
-tests/run.mjs        回归套件（2755 项，含各版本分节 §1..§154；每次运行全量，无分节过滤）
+tests/run.mjs        回归套件（2812 项，含各版本分节 §1..§157；每次运行全量，无分节过滤）
 tests/mcp_test.mjs   MCP 服务器独立测试（`bin/ming-mcp.js`，73 项；`node tests/mcp_test.mjs`）
 tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 104 项；`node tests/web_test.mjs`）
 tests/sea_test.mjs   Node SEA 单可执行测试（`scripts/build-sea.mjs`，46 项；`node tests/sea_test.mjs`；`--bench` 复测启动）
@@ -45,7 +45,7 @@ tools/               自举工具（20 个，Ming 自写）：mingkit 文件补�
                      todo_scan 待办扫描 · log_analyzer 日志计数 · batch_rename 批量改名（幂等）· file_organizer 按扩展名归档 · xnsni URL→xn-- 十六进制 SNI 改写助手 · xnopen 改写+自动探测+Chrome 启动（CCS 2026 §4.3；探测对比原/改写响应码；Chrome 无法改 Host 头的硬限制如实内置）· certverify 证书自洽校验（§10 冻结判据的 Ming 第二实现，仅自洽 MVP；对照 SMT 重算登记候选）· treehash 目录确定性指纹（逐文件行 + TREEHASH = sha256 拼接串；内容级 sha256 受污点契约所限——指纹 = 路径+字节长度，如实标注）· semver 语义化版本比较/bump/check（strict 数值段，不支持 prerelease）· moltbook moltbook 应用集成客户端（agent 注册/登录/查看/答复/查询八子命令；--base-url/--creds；api_key 永不打印；污点链经 sanitize_cli_path + body 出向透传，ADR-016）。
                      纪律：错误走 stderr、失败退出码 1；破坏性操作目录必须显式给出；全部 `ming fmt --check` 规范
 examples/            可运行示例
-docs/                design.md 设计 · diagnostics.md 诊断码 · capabilities.md 能力矩阵 · plan.md 计划 · llm-research.md LLM 研究支持设计稿(提案,未实现)
+docs/                design.md 设计 · diagnostics.md 诊断码 · capabilities.md 能力矩阵 · plan.md 计划 · llm-research.md LLM 研究支持设计稿(M1–M3 已交付) · eval-protocol.md 评测/奖励协议(scripts/eval.mjs、scripts/llm-cassette.mjs;不是 OS 沙箱)
 docs/threat-model.md 威胁模型（承诺/不承诺、可信基 14 项、已知洞、AI 生成代码威胁；非形式化证明）
 docs/verdict.md      `ming check --verdict` 裁决协议（`src/verdict.js`，`ming-verdict/1`，§149 36 条）
 docs/contract-coverage.md 契约覆盖率（`src/contractcoverage.js`，§151 24 条；只统计声明非证明）· docs/rattle-followup-eval.md Rattle 后续 4–6 项评估（§30）· docs/native-target.md native 目标（`build --target native`，§153/§154）

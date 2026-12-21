@@ -94,6 +94,7 @@ Windows 下也可以用 `bin\ming.cmd`。
 - **[docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)** — Rattle 后续 4–6 项评估(验证深度/性能路线/线性资源;含本批裁决与依据)
 - **[docs/native-target.md](docs/native-target.md)** — native 目标(`ming build --target native`):C 后端静态子集 AOT 本机可执行(与 `ming cc` 同资格单源;不支持形态具名拒绝;非全语言 JIT)
 - **[docs/llm-research.md](docs/llm-research.md)** — LLM 研究支持设计稿(设计稿/提案,未实现):A 数值栈不立项 / B 作为 LLM 代码生成与 Agent 研究的验证·评测·沙箱·可验证奖励环境(M0–M3)
+- **[docs/eval-protocol.md](docs/eval-protocol.md)** — 评测/奖励协议(实验性 v1):`scripts/eval.mjs`(沙箱/奖励入口 + `ming-eval-report/1` + manifest + `--compare`)、`scripts/llm-cassette.mjs`(LLM 调用录制/回放)、`tests/eval-corpus/` 语料(不是 OS 沙箱;不内置适配器/tokenizer)
 - **[skills/ming/SKILL.md](skills/ming/SKILL.md)** — Agent Skill:Ming 工作法(工作流 SOP,可按 Agent Skills 规范加载;说明见 [skills/README.md](skills/README.md))
 - **[docs/references.md](docs/references.md)** — 参考语言跟踪(Jenny / Blood)
 - **[examples/](examples/)** — 可运行的示例程序
@@ -326,7 +327,7 @@ ADR 索引:ADR-001 serve · ADR-002 污点 · ADR-004 Untrusted[Json] · ADR-005
 | 项 | 值 |
 |----|----|
 | 当前版本 | **v1.27.1**(2026-12-19) |
-| 回归测试 | **2755 项全绿**(§1–§154;每次全量运行) |
+| 回归测试 | **2812 项全绿**(§1–§157;每次全量运行) |
 | 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
 | 覆盖率 | **95.1% 行 / 90.9% 函数**(v0.96 复测 2026-11-20;16 文件含 opt.js 99.3%/100%;vm.js 函数 76.6%) |
 | 自举工具 | **20 个**(Ming 自写;`ming tools` 统一入口) |
@@ -334,7 +335,7 @@ ADR 索引:ADR-001 serve · ADR-002 污点 · ADR-004 Untrusted[Json] · ADR-005
 | 运行要求 | Node.js ≥ 18,零第三方依赖;C 后端需 gcc/clang |
 | 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
 
-下一步:v1.27.1 已发布(2026-12-19 累积:N-1 安全修复 / 威胁模型+Agent Skill+`ming check --verdict` / 契约覆盖率+外部验证 / C 资格扩面+`ming build --target native` 静态子集 AOT;2755 项/§1–§154)。后续候选:N-2(check 缓存键纳入 compilerSourceHash)、裁决工件消费、Vec[str]/闭包/struct 的 C 资格面、native 构建缓存/交叉编译;按 [docs/plan.md](docs/plan.md) 与 [plan.md](plan.md) §31–§32 推进。
+下一步:v1.27.1 已发布(2026-12-19 累积:N-1 安全修复 / 威胁模型+Agent Skill+`ming check --verdict` / 契约覆盖率+外部验证 / C 资格扩面+`ming build --target native` 静态子集 AOT);其后同版本追加 LLM 研究支持 M1–M3(`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`,§155–§157 57 条;2812 项/§1–§157)。后续候选:N-2(check 缓存键纳入 compilerSourceHash)、裁决工件消费、Vec[str]/闭包/struct 的 C 资格面、native 构建缓存/交叉编译;按 docs/plan.md §31–§32 与 plan.md §33–§34 推进。
 
 ## License
 

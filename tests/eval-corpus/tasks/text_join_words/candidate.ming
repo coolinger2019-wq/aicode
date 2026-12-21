@@ -1,0 +1,28 @@
+use std.str;
+
+fn join_with_dash(words: Vec[str]) -> str {
+    let mut parts: Vec[str] = [];
+    let mut first = true;
+    for w in words {
+        if first {
+            first = false;
+        } else {
+            parts.push("-");
+        }
+        parts.push(w);
+    }
+    str.join(parts)
+}
+
+test join_words_basic {
+    assert_eq(join_with_dash(["alpha", "beta", "gamma"]), "alpha-beta-gamma");
+}
+
+test join_words_empty_and_single {
+    assert_eq(join_with_dash([]), "");
+    assert_eq(join_with_dash(["solo"]), "solo");
+}
+
+fn main() with io {
+    print(join_with_dash(["ming", "makes", "meaning", "explicit"]));
+}

@@ -73,6 +73,7 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 - **[docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)** — follow-up evaluation of items 4–6 (verification depth / performance route / linear resources)
 - **[docs/native-target.md](docs/native-target.md)** — native target (`ming build --target native`): C-backend static-subset AOT to a local executable (same eligibility source as `ming cc`; unsupported shapes are named errors; not a whole-language JIT)
 - **[docs/llm-research.md](docs/llm-research.md)** — LLM research support design draft (draft / not implemented): A = numeric stack not pursued; B = Ming as a verification/evaluation/sandbox/verifiable-reward environment for LLM code-generation and agent research (M0–M3)
+- **[docs/eval-protocol.md](docs/eval-protocol.md)** — evaluation/reward protocol (experimental v1): `scripts/eval.mjs` (sandbox/reward entry + `ming-eval-report/1` + manifest + `--compare`), `scripts/llm-cassette.mjs` (LLM call record/replay), `tests/eval-corpus/` corpus (not an OS sandbox; no built-in adapter/tokenizer)
 - **[skills/ming/SKILL.md](skills/ming/SKILL.md)** — Agent Skill: Ming workflow SOP (loadable per Agent Skills; see [skills/README.md](skills/README.md))
 - **[examples/](examples/)** — runnable example programs
 - **[README.plain.md](README.plain.md)** — plain-language Chinese introduction
@@ -84,7 +85,7 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 | Item | Value |
 |------|-------|
 | Current version | **v1.27.1** (2026-12-19) |
-| Regression suite | **2755 checks, all green** (§1–§154; full run every time) |
+| Regression suite | **2812 checks, all green** (§1–§157; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 programs — 0 divergences; proof_fuzz 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (v0.96 refresh 2026-11-20; 16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
 | Self-hosted tools | **20** (written in Ming; unified `ming tools` entry) |

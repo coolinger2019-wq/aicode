@@ -67,7 +67,7 @@ Ming 已经 **1.0 正式发布**(2026-11-23),语义和工具会继续变,但"说
 | 项目 | 现状 |
 |------|------|
 | 当前版本 | **v1.27.1**(2026-12-19) |
-| 自动测试 | **2755 项全部通过** |
+| 自动测试 | **2812 项全部通过** |
 | 多引擎一致性 | 同一个程序会在好几套引擎上跑(解释器 / 字节码虚拟机 / WASM / C 原生),输出必须一字不差——每版都用差分模糊测试(随机生成程序对跑)验证 |
 | 覆盖率 | 95.0% 行 / 90.3% 函数 |
 | 自举工具 | 20 个工具是**用 Ming 自己写的**(写文件补丁、目录树、JSON 查询、证书校验、目录指纹、版本号管理……),工具即语言验证 |
@@ -107,6 +107,7 @@ Ming 已经 **1.0 正式发布**(2026-11-23),语义和工具会继续变,但"说
 - 想知道"做到哪了、还差什么" → [docs/plan.md](docs/plan.md)、[docs/capabilities.md](docs/capabilities.md)
 - 想知道 Ming 到底"敢保证什么、不保证什么" → [docs/threat-model.md](docs/threat-model.md)
 - 想看"怎么支持大语言模型研究"的设计稿 → [docs/llm-research.md](docs/llm-research.md)（设计稿/提案，未实现：不把 Ming 做成训练框架；主张做评测/沙箱/可验证奖励）
+- 想看"LLM 评测/奖励协议"（实验性 v1） → [docs/eval-protocol.md](docs/eval-protocol.md)：`scripts/eval.mjs` 沙箱/奖励入口 + manifest + 对比、`scripts/llm-cassette.mjs` 录制/回放、`tests/eval-corpus/` 语料（不是操作系统级沙箱，不内置模型适配器/分词器）
 - 让 AI 助手按 Ming 工作流干活 → [skills/ming/SKILL.md](skills/ming/SKILL.md)
 - 想看完整版本历史 → [README.md 版本历史](README.md#版本历史)
 

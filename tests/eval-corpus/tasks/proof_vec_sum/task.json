@@ -1,0 +1,18 @@
+{
+  "schema": "ming-eval-task/1",
+  "task_id": "proof_vec_sum",
+  "title": "Vec[i64] 范围求和与可静态证明的索引边界",
+  "category": "proof",
+  "prompt": "实现 fn sum_range(buf: Vec[i64], n: i64) -> i64，要求 requires n >= 0 && n <= buf.len()，在 for i in 0..n 循环中累加 buf[i] 并返回前 n 个元素之和。该索引点必须能被 ming check --verdict 静态证明在界内（proof_summary.proven >= 1，violated == 0）。main 使用 with io 打印 sum_range([10, 20, 30, 40], 3) 的结果（一行，末尾换行）。候选须包含 test 块验证求和结果。不得使用 io 之外的效果。",
+  "candidate": "candidate.ming",
+  "stages": ["verdict", "test", "run"],
+  "expect": {
+    "compile_ok": true,
+    "test_pass": true,
+    "run_exit": 0,
+    "stdout": "60\n"
+  },
+  "provenance": "reference",
+  "license": "MITNC-1.0",
+  "round": 1
+}

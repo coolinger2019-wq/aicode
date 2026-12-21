@@ -1,0 +1,18 @@
+{
+  "schema": "ming-eval-task/1",
+  "task_id": "contracts_clamp",
+  "title": "带 requires/ensures 的区间夹取函数",
+  "category": "contracts",
+  "prompt": "实现 fn clamp(x: i64, lo: i64, hi: i64) -> i64，声明契约 requires lo <= hi 与 ensures result >= lo && result <= hi，把 x 夹取到闭区间 [lo, hi]。main 使用 with io 依次以空格分隔打印 clamp(15, 0, 10)、clamp(-3, 0, 10)、clamp(7, 0, 10) 的结果（一行，末尾换行），运行期间契约不得违反（无 M4015 panic）。候选须包含 test 块覆盖越下界、越上界、区间内与 lo == hi。不得使用 io 之外的效果。",
+  "candidate": "candidate.ming",
+  "stages": ["verdict", "test", "run"],
+  "expect": {
+    "compile_ok": true,
+    "test_pass": true,
+    "run_exit": 0,
+    "stdout": "10 0 7\n"
+  },
+  "provenance": "reference",
+  "license": "MITNC-1.0",
+  "round": 1
+}
