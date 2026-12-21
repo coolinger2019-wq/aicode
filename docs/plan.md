@@ -2723,3 +2723,13 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 - 适用范围：本仓库内所有自主研发的软件、文档、示例与工具（包括本项目 Ming）。README.md / README.en.md / README.plain.md 新增 License/协议段；`package.json` `license` → `SEE LICENSE IN LICENSE`；GUIDE 修订记录新增本条；第三方依赖/素材如有单独许可证从其规定。
 - 许可证文本来源：canonical https://raw.githubusercontent.com/the-shop/mitnc/main/LICENSE （MITNC-1.0，2026-12-20 抓取；原 5168 字节 sha256 `2090f6c6012b88de074e5c60de0a0fcd54bccae4b6250be747ebe0e90c9dfb71`；本仓库仅替换版权行为 `Copyright (c) 2026 coolinger and Ming contributors`，其余正文不变，5191 字节）。
 - 仅文档/许可证变更：不改代码、语义、测试计数（仍 2755/§1–§154）；未 bump 版本。
+
+---
+
+## 31. LLM 研究支持设计稿（2026-12-21，未 bump 版本）
+
+> 维护者指示：问“要对大语言模型研究支持的话本项目需要扩展什么能力”，随后“先落一份设计稿吧”。纯文档设计稿，非交付承诺、不改代码。
+
+- **新增 `docs/llm-research.md`（313 行；设计稿/提案，未实现）**：先分清两条路线——**A 数值栈**（用 Ming 做训练/推理/数值实验）：不立项，只登记缺口（f32 仅标注/运算按 f64 精度存储、无 bf16/f16、无 N 维张量/自动微分、值语义深拷贝、无共享内存线程（`std.sync` 为 `worker_threads` 隔离子 VM）/SIMD/GPU、`--max-alloc` 默认 268435456、`read_bytes` 8MB 上限、native 仅 C 静态子集）与最小探针建议（须独立 ADR）；**B 验证/评测/沙箱/可验证奖励环境**（推荐）：复用 `ming check --verdict`（`ming-verdict/1`）、`--contract-coverage`（`ming-contract-coverage/1`）、QF_LIA 工件（`docs/proof-protocol.md` §7/§10）、`scripts/verify-proof.mjs`（`ming-proof-verify/1`）、MCP 七工具、契约桥、`tests/experiment/run.mjs`（T1 采集器，14 任务）；设计草案 `ming-eval-manifest/1`、`ming-eval-report/1`、`ming-llm-cassette/1`、harness 层 `--max-tokens`；工作流 W1–W5；里程碑 M0–M3；未决 Q1–Q7；明确不做（训练/推理框架、张量/AD/GPU、模型服务、prompt 内容策略、排行榜承诺）。
+- **登记同步**：README.md / README.en.md / README.plain.md 文档链接；AGENTS.md 文档树行（不增行，保持 160 行）；GUIDE.md 修订记录新增 2026-12-21 条目；`plan.md` §33。仅文档变更：不改 `src/`、`bin/`、`tests/`，不改语言语义/诊断码/测试计数（仍 2755 / §1–§154）；未 bump 版本（仍 1.27.1）。
+- **验证（lead，2026-12-21）**：`node tests/docs_check.mjs` 26/26；`git diff --check` 干净；相对链接有效；独立 `review-llm-doc` 首轮 REQUEST_CHANGES（2 MAJOR：native `Vec[u8]` 表述过宽、登记条目预写 PASS；2 MINOR：`无线程` 措辞、引用行号精度）→ 已修（“四条执行路径”与 `Vec[u8]` 口径、共享内存线程措辞、引用订正）→ **复核 PASS**（2026-12-21，只读复核；docs_check 26/26、链接/JSON 有效、diff 干净）。

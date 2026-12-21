@@ -106,6 +106,7 @@ Ming 已经 **1.0 正式发布**(2026-11-23),语义和工具会继续变,但"说
 - 想看例子 → [examples/](examples/)
 - 想知道"做到哪了、还差什么" → [docs/plan.md](docs/plan.md)、[docs/capabilities.md](docs/capabilities.md)
 - 想知道 Ming 到底"敢保证什么、不保证什么" → [docs/threat-model.md](docs/threat-model.md)
+- 想看"怎么支持大语言模型研究"的设计稿 → [docs/llm-research.md](docs/llm-research.md)（设计稿/提案，未实现：不把 Ming 做成训练框架；主张做评测/沙箱/可验证奖励）
 - 让 AI 助手按 Ming 工作流干活 → [skills/ming/SKILL.md](skills/ming/SKILL.md)
 - 想看完整版本历史 → [README.md 版本历史](README.md#版本历史)
 

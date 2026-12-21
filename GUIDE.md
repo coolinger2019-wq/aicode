@@ -1784,6 +1784,9 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 2026-12-21(未 bump 版本):LLM 研究支持设计稿 `docs/llm-research.md`(设计稿/提案,未实现)
+
+- 新增 `docs/llm-research.md`（设计稿，非承诺）：把“支持 LLM 研究”拆为两条路线——**A** 用 Ming 做训练/推理/数值实验（不立项，只登记 f32 仅按 f64 精度存储、无张量/自动微分/共享内存线程（`std.sync` 为 `worker_threads` 隔离子 VM）/SIMD/GPU、值语义深拷贝、`--max-alloc` 默认 268435456、`read_bytes` 8MB 上限等边界与最小探针建议）；**B** Ming 作为 LLM 代码生成与 Agent 研究的验证/评测/沙箱/可验证奖励环境（推荐；复用 `ming check --verdict`/`--contract-coverage`/证明工件/MCP/契约桥/`tests/experiment/run.mjs` 采集器，设计草案 `ming-eval-manifest/1`、`ming-eval-report/1`、`ming-llm-cassette/1`、harness `--max-tokens`，拆 M0–M3 与 Q1–Q7 未决问题）。仅新增文档并登记（README 三版/`AGENTS.md` 文档树/`plan.md` §33/`docs/plan.md` §31）；不改代码、语言语义、诊断码、既有命令与测试计数。
 ### 2026-12-20(未 bump 版本):仓库许可证改为 MIT + NO CLAUDE(MITNC-1.0)
 
 - 根目录新增 `LICENSE`（MIT + NO CLAUDE License (MITNC-1.0)；SPDX `LicenseRef-MITNC-1.0`）：对 Anthropic, PBC 及其关联方/Claude 相关系统排除授权（Section 2），其余按 MIT 条款。README 三版新增 License/协议段；`package.json` 的 `license` 改为 `SEE LICENSE IN LICENSE`（自定义 SPDX 标识见 LICENSE）。本仓库内所有自主研发的软件、文档、示例、工具（包括 Ming）统一适用；第三方如有单独许可证从其规定。未改代码/语义/测试计数，未 bump 版本。

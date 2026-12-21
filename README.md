@@ -93,6 +93,7 @@ Windows 下也可以用 `bin\ming.cmd`。
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — 契约覆盖率指标(`ming check --contract-coverage`;统计 requires/ensures 声明,不等于契约被证明)
 - **[docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)** — Rattle 后续 4–6 项评估(验证深度/性能路线/线性资源;含本批裁决与依据)
 - **[docs/native-target.md](docs/native-target.md)** — native 目标(`ming build --target native`):C 后端静态子集 AOT 本机可执行(与 `ming cc` 同资格单源;不支持形态具名拒绝;非全语言 JIT)
+- **[docs/llm-research.md](docs/llm-research.md)** — LLM 研究支持设计稿(设计稿/提案,未实现):A 数值栈不立项 / B 作为 LLM 代码生成与 Agent 研究的验证·评测·沙箱·可验证奖励环境(M0–M3)
 - **[skills/ming/SKILL.md](skills/ming/SKILL.md)** — Agent Skill:Ming 工作法(工作流 SOP,可按 Agent Skills 规范加载;说明见 [skills/README.md](skills/README.md))
 - **[docs/references.md](docs/references.md)** — 参考语言跟踪(Jenny / Blood)
 - **[examples/](examples/)** — 可运行的示例程序

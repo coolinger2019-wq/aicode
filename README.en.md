@@ -72,6 +72,7 @@ On Windows you can also use `bin\ming.cmd`. Editor integration: `node bin/ming.j
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — contract coverage metric (`ming check --contract-coverage`; counts `requires`/`ensures` declarations — coverage is not proof)
 - **[docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)** — follow-up evaluation of items 4–6 (verification depth / performance route / linear resources)
 - **[docs/native-target.md](docs/native-target.md)** — native target (`ming build --target native`): C-backend static-subset AOT to a local executable (same eligibility source as `ming cc`; unsupported shapes are named errors; not a whole-language JIT)
+- **[docs/llm-research.md](docs/llm-research.md)** — LLM research support design draft (draft / not implemented): A = numeric stack not pursued; B = Ming as a verification/evaluation/sandbox/verifiable-reward environment for LLM code-generation and agent research (M0–M3)
 - **[skills/ming/SKILL.md](skills/ming/SKILL.md)** — Agent Skill: Ming workflow SOP (loadable per Agent Skills; see [skills/README.md](skills/README.md))
 - **[examples/](examples/)** — runnable example programs
 - **[README.plain.md](README.plain.md)** — plain-language Chinese introduction

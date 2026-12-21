@@ -2404,3 +2404,10 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 - 发布同步：`package.json`/`bin/ming.js` VERSION → 1.27.1；GUIDE 头部 + 修订记录（`v1.27.x·未发布` → `v1.27.1` + 累积摘要）；README.md/README.en.md 当前版本 + v1.27.1 历史行（v1.27.0 行恢复为 tag 历史 2649 项）；README.plain/AGENTS/docs/threat-model/docs/plan §29；`tests/perf.baseline.json` ming → 1.27.1；测试计数保持 2755/§1–§154。
 - 最终验证：全量 2755/0（4 组 exit 0，154 节，墙钟 639.2s）；fuzz 44044×40 0 分歧；docs_check 26/26；tree_gen_skeleton --check PASS；sea_test 46/0；`scripts/verify-proof.mjs --json` ok。
 - 发布动作：commit + tag v1.27.1 → push origin main 与 tag（Release workflow 生成 zip artifact）。
+
+## 33. LLM 研究支持设计稿（2026-12-21，未 bump 版本）
+
+- 维护者指示：“先落一份设计稿吧”（前置问题：要对大语言模型研究支持的话本项目需要扩展什么能力）。纯文档：新增 `docs/llm-research.md`（313 行，设计稿/提案，未实现），不改代码/语义/测试计数。
+- 内容：A 路线（数值栈：f32 真舍入/bf16、N 维张量/自动微分、零拷贝缓冲区、共享内存线程（`std.sync` 为 `worker_threads` 隔离子 VM）/SIMD/GPU、大配额/流式）不立项，仅登记边界 + 最小探针建议（须独立 ADR）；B 路线（LLM 代码生成与 Agent 研究的验证/评测/沙箱/可验证奖励环境）推荐，复用 `ming-verdict/1`/`ming-contract-coverage/1`/QF_LIA 工件/`ming-proof-verify/1`/MCP/契约桥/`tests/experiment/run.mjs`，设计草案 `ming-eval-manifest/1`、`ming-eval-report/1`、`ming-llm-cassette/1`、harness `--max-tokens`，工作流 W1–W5、里程碑 M0–M3、未决 Q1–Q7、non-goals。
+- 登记：README.md/README.en.md/README.plain.md 文档链接；AGENTS.md 文档树行（160 行不变）；GUIDE.md 修订记录 2026-12-21 条目；`docs/plan.md` §31。
+- 验证：`tests/docs_check.mjs` 26/26；相对链接有效；独立 `review-llm-doc` 首轮 REQUEST_CHANGES（2 MAJOR：native `Vec[u8]` 表述过宽、登记条目预写 PASS；2 MINOR：`无线程` 措辞、引用行号精度）→ 已修 → **复核 PASS**（2026-12-21）。
