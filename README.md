@@ -1,17 +1,142 @@
-# Ming(明)编程语言
+<h1 align="center">Ming（明）编程语言</h1>
 
-> **明**——程序的含义必须和它写出来的一模一样。没有隐式转换,没有 null,没有静默溢出,没有隐藏的控制流。
+<p align="center">
+  <strong>简体中文</strong> · <a href="README.en.md">English</a> · <a href="README.plain.md">中文 · 人话版</a> · <a href="GUIDE.md">使用指南</a> · <a href="#version-updates">版本更新</a>
+</p>
 
-**语言 / Language:** **中文** · [English](README.en.md) · [中文 · 人话版](README.plain.md)
+<p align="center">
+  <a href="https://github.com/coolinger2019-wq/aicode/releases/latest"><img alt="Ming 版本" src="https://img.shields.io/github/v/release/coolinger2019-wq/aicode?label=Ming&amp;color=18181b" /></a>
+  <img alt="Node.js" src="https://img.shields.io/badge/Node.js-%E2%89%A518-339933" />
+  <img alt="Zero dependencies" src="https://img.shields.io/badge/dependencies-0-18181b" />
+  <img alt="Rust" src="https://img.shields.io/badge/Rust-2024-3776ab" />
+  <img alt="C backend" src="https://img.shields.io/badge/backend-C%20%2B%20WASM%20%2B%20VM-18181b" />
+  <a href="LICENSE"><img alt="许可" src="https://img.shields.io/badge/license-MITNC--1.0-18181b" /></a>
+</p>
 
-> **定位(能力边界三分,详见 [docs/design.md §4.1](docs/design.md))**:语言内核(语法/类型/效果/确定性,三引擎逐字一致) · 标准库(`std.*`,签名即权限) · 官方宿主驱动(边界窄、可门禁、可测;**Ming 只编排,不实现**)。
-> 无头浏览器属第三层——对外固定表述为「**Ming 编排 + 宿主浏览器驱动**」,不称「纯 Ming 无头浏览器」;驱动本体是独立 Node 进程(`examples/browser_auto_cdp.mjs`),编排层是 Ming(`examples/browser_auto*.ming`)。
+<p align="center"><strong>程序的含义，必须和它写出来的一模一样。</strong></p>
 
-Ming 是一门为 **AI 与人类协作** 设计的编程语言。它的每一个设计决定都在回答一个问题:*怎样让生成式 AI 更难写出错的代码,更容易被验证?*
+<p align="center">
+  Ming（明）是一门面向 <strong>AI 与人类协作</strong> 设计的编程语言：没有隐式转换，没有 null，没有静默溢出，没有隐藏的控制流；检测、验证与修复反馈都做成机器可消费的协议。
+</p>
 
-## 为什么要有 Ming
+## v1.27.1 更新 · 安全修复、验证基建与热点下沉
 
-AI 写代码的失败模式高度集中:隐式类型转换、真值化、null 传播、静默溢出、别名共享可变状态、忘不掉的分号歧义。人类语言的历史包袱把这些坑全部留给了 AI。Ming 从零开始,把这一整类问题**在语言层面消灭**,并把验证反馈做成机器可消费的协议:
+- **N-1 安全修复** — `net(host=...)`/scheme 授权在重定向每一跳重新校验 host + scheme（直连手动跟随 ≤20 跳 / 代理 ≤6 跳；userinfo fail-closed；跨 origin 剥离 `Authorization` / `Cookie` / `Proxy-Authorization`；§150 43 条回环回归）。
+- **验证深度定向交付** — `ming check --contract-coverage` 契约覆盖率（只统计 `requires`/`ensures` 声明，不等于证明）、`scripts/verify-proof.mjs` 外部证明验证入口、Rattle 后续 4–6 项评估文档。
+- **热点下沉** — C 后端资格扩面（空 `Vec[i64]` 字面量进入 AOT 子集）+ `ming build --target native` 静态子集 AOT 本机可执行（与 `ming cc` 同 C 发射单源；非全语言 JIT）。
+- **同版本追加 · LLM 研究支持 M1–M3** — `scripts/eval.mjs`、`scripts/llm-cassette.mjs`、`tests/eval-corpus/`、`docs/eval-protocol.md`（§155–§157 57 条；总 2812 项）。
+
+[查看完整版本更新 →](#version-updates)
+
+## 目录
+
+<p align="center">
+  <a href="#project">项目介绍</a> ·
+  <a href="#technology">技术原理</a> ·
+  <a href="#features">核心特性</a> ·
+  <a href="#quick-start">快速开始</a> ·
+  <a href="#agent">AI 协作</a> ·
+  <a href="#docs">文档</a> ·
+  <a href="#status">状态</a> ·
+  <a href="#version-updates">版本更新</a> ·
+  <a href="#community">社区与许可</a>
+</p>
+
+---
+
+<a id="project"></a>
+
+## 一分钟了解 Ming
+
+[快速上手](#quick-start) · [语言速查](docs/quickref.md) · [完整使用指南](GUIDE.md) · [示例程序](examples/) · [在线/发布版本](https://github.com/coolinger2019-wq/aicode/releases/latest)
+
+> **能力边界三分**（详见 [docs/design.md §4.1](docs/design.md)）：**语言内核**（语法 / 类型 / 效果 / 确定性，多引擎逐字一致）· **标准库**（`std.*`，签名即权限）· **官方宿主驱动**（边界窄、可门禁、可测；**Ming 只编排，不实现**）。
+> 无头浏览器属第三层——对外固定表述为「**Ming 编排 + 宿主浏览器驱动**」，不称「纯 Ming 无头浏览器」；驱动本体是独立 Node 进程（`examples/browser_auto_cdp.mjs`），编排层是 Ming（`examples/browser_auto*.ming`）。
+
+Ming 的每一个设计决定都在回答同一问题：*怎样让生成式 AI 更难写出错的代码，更容易被验证？*
+
+- **明确** — 无隐式类型转换，无 null（用 `Option[T]`），无 truthiness，无操作符重载，`mut` 显式声明。
+- **安全** — 整数溢出 / 除零 / 越界 / 缺键全部可预期地 panic，带位置与稳定错误码；磁盘 / 网络 / 进程等能力必须在签名上声明 `fs` / `net` / `exec` 效果；污点 `Untrusted[T]` 追踪到 sink。
+- **确定** — Map 保持插入序、从左到右求值、溢出行为有定义、`ming fmt` 唯一风格；同一程序在 tree / VM / WASM / C 后端上按契约逐字一致。
+- **可验证** — `requires` / `ensures` / `invariant` 运行时检查 + 静态验证 + QF_LIA 证明子集；`--proof-report`、`--proof-format smt-lib|cert`、`--verdict` 输出可独立复核的工件。
+- **机器友好** — 所有工具支持 `--json`；稳定诊断码（`M1xxx–M4xxx` / `W3xxx`）带 hint 与结构化修复处方；`ming doc` 提取 `///` 文档；LSP / Agent 协议 / Skill 原生协作。
+- **多后端** — 默认字节码 VM（含 WASM 分层）、引用语义 tree 遍历器、`ming cc` C 原生后端、`ming build --target native` 静态子集 AOT、离线 Web 目标。
+
+---
+
+<a id="technology"></a>
+
+## 技术原理
+
+```text
+  .ming 源文件
+     │
+     ├─ lexer → parser → checker ── 类型 / 效果 / 契约 / 污点 / 穷尽性
+     │                              │
+     │        ┌─────────────────────┼─────────────────────────┐
+     │        ▼                     ▼                         ▼
+     │   tree 遍历解释器       字节码 VM + WASM 分层       C 后端 (ming cc)
+     │   （语义参考）          （默认运行引擎）             └─ native 静态子集 AOT / Web 目标
+     │        └──────────── 差分测试 × fuzz：语义一致性合同 ──────────┘
+     ▼
+  诊断(M1xxx–M4xxx / W3xxx) · 证明/裁决工件 · LSP · Agent 协议 · REPL · 自举工具
+```
+
+Ming 把「语言语义」和「验证反馈」当作同一个产品的两面：
+
+- **多引擎一致性是合同，不只是实现细节**：tree 解释器作为可读参考，字节码 VM 提供默认执行，WASM 分层覆盖高频数值/容器形态，C 后端在明确资格子集内发射原生代码；每个引擎差异必须具名登记并用差分测试锁定。
+- **效果与能力默认最小**：`with io`、`with fs(...)`、`with net(...)`、`with exec(...)`、`with unsafe`、`with ffi` 等效果逐层传播；危险能力不声明就到不了。
+- **契约与证明分层**：运行时契约（M4015）永远保留；静态检查（M3040–M3042）给出可证反例；有限范围的线性算术证明（M3045 / W3105）只证明它能证明的，未证明绝不假设。
+- **污点从语言层出发**：`Untrusted[T]` 标记 argv / env / 文件 / 网络 / 进程等外部输入，`std.unstr` 提供显式净化器，在 sink 处以 M3049 拦截。
+- **诚实边界**：威胁模型与验证结论不是形式化证明；C / native / WASM 只覆盖资格子集，不支持处具名拒绝或回落；`eval` 载荷不是 OS 沙箱；VM 微优化约 1.26×，未达 10×。
+
+更多细节：[docs/design.md](docs/design.md) · [docs/threat-model.md](docs/threat-model.md) · [docs/proof-protocol.md](docs/proof-protocol.md) · [docs/verdict.md](docs/verdict.md) · [GUIDE.md](GUIDE.md)。
+
+---
+
+<a id="features"></a>
+
+## 核心特性
+
+| 特性 | 说明 |
+|---|---|
+| **明确** | 无隐式转换、无 null（`Option[T]`）、无 truthiness、无操作符重载、`mut` 显式声明 |
+| **效果系统** | 副作用必须显式声明并逐层传播：`fn f() with io, time { ... }`；纯函数是编译期可证明的 |
+| **契约与静态验证** | `requires` / `ensures` / `invariant`：运行时 M4015 + 静态反例 M3040–M3042 + 有限范围证明 M3045/W3105；跨函数摘要与循环/守卫敏感边界证明 |
+| **安全** | 溢出 / 除零 / 越界 / 缺键可预期 panic，带位置与错误码；能力默认不可达 |
+| **值语义** | 赋值、传参、捕获都是深拷贝；结构共享不可能发生，没有别名 bug，没有数据竞争 |
+| **trait + impl** | 用户类型方法定义在 trait 中；prelude 内置 `Eq` / `ToStr`；泛型 bound `[T: Eq]` 调用处校验 |
+| **确定性** | Map 保持插入序、从左到右求值、溢出行为有定义、`ming fmt` 唯一风格 |
+| **多引擎** | 默认字节码 VM（含 WASM 分层）、`--tree` 树遍历对照、`--no-wasm` 纯 VM、`ming cc` C 后端、`ming build --target native` / `web` 目标 |
+| **FFI** | `extern "库" fn 符号(...) -> T;` 声明；调用方必须声明 `ffi` 效果（M3029）；C 后端 dlopen/dlsym 真实调用，`ming cc --static` 静态链接 |
+| **受控不安全** | `with unsafe` 双门禁：签名声明 `with unsafe` + 指针读写/实参/容器载荷必须在 `unsafe { ... }` 块内（M3046）；仅 C 原生后端执行 |
+| **并发** | `spawn` / `spawn_all` / `join` / `sync scope`：确定性并行；Join 句柄禁入集合/struct（M3034） |
+| **污点** | `Untrusted[T]` 标记外部输入；`std.unstr` 净化器；sink 处 M3049；`Untrusted[Json]` / 响应头 / `argv` 等载体 |
+| **机器友好** | 全工具 `--json`；稳定诊断码 + hint + 结构化修复处方；`ming doc` 提取文档 |
+| **工程化** | `ming.toml` 项目模式、LSP 诊断/hover/补全/跳转定义/文档符号、REPL、自举工具 `ming tools`、Agent Skill 与 `ming-mcp` |
+| **可验证工件** | QF_LIA 证明协议、SMT-LIB 2.0 输出、自产线性证书、provenance manifest、`--verdict` 统一裁决 JSON |
+
+---
+
+<a id="quick-start"></a>
+
+## 快速开始
+
+需要 **Node.js ≥ 18**（Windows / macOS / Linux），零第三方依赖；C 后端需要 `gcc` / `clang`。
+
+```bash
+node bin/ming.js run examples/fizzbuzz.ming   # 运行
+node bin/ming.js check your.ming --json       # 类型检查（JSON 协议）
+node bin/ming.js test your.ming               # 运行 test 块
+node bin/ming.js fmt your.ming --write        # 规范格式化
+node bin/ming.js doc your.ming                # 提取 /// 文档
+node bin/ming.js cc your.ming                 # C 后端：编译为原生可执行
+node bin/ming.js build --target web examples/web_fib.ming --out dist/web   # Web 目标：离线静态站点
+```
+
+Windows 下也可以用 `bin\ming.cmd`。
+
+一个最小程序：
 
 ```ming
 fn main() with io {
@@ -20,87 +145,90 @@ fn main() with io {
     for i in 1..11 {
         total += i;
     }
-    print("你好, \{name}! 1..11 的和是 \{total}");
+    print("你好，\{name}！1..11 的和是 \{total}");
 }
 ```
 
 ```bash
 $ node bin/ming.js run examples/hello.ming
-你好, 世界! 1..11 的和是 55
+你好，世界！1..11 的和是 55
 
 $ node bin/ming.js check examples/hello.ming --json
 { "ok": true, "diagnostics": [] }
 ```
 
-## 核心特性
-
-| 特性 | 说明 |
-|------|------|
-| **明确** | 无隐式转换、无 null(用 `Option[T]`)、无真值化、无操作符重载、`mut` 显式声明 |
-| **效果系统** | 副作用必须显式声明并逐层传播:`fn f() with io, time { ... }`;纯函数是编译期可证明的 |
-| **跨函数契约摘要** | v0.55:纯函数 + 直线体 + 无环调用图上的 `requires`/`ensures` 摘要(被调方优先拓扑序 + 环检测);调用点 requires 可证违反 → M3041,已证后置条件才被调用方假设,链式 ensures 可静态证明;`--proof-report` 输出每函数契约状态与调用点统计(未证明绝不假设)。**v0.57 循环/守卫敏感边界证明**:范围 for 内 `buf[i]` 义务两向证明(半开区间假设入集;脏循环/嵌套/while 保守放弃;义务 additive `scope: body\|loop`;proven 不消除运行时 M4003) |
-| **安全** | 整数溢出/除零/越界/缺键全部 panic(可预期、有位置、有错误码);危险能力默认不可达——碰磁盘/网络的代码必须在签名声明 `fs`/`net` 效果 |
-| **值语义** | 赋值/传参/捕获都是深拷贝,结构共享不可能发生——没有别名 bug,没有数据竞争 |
-| **trait + impl** | 用户类型的方法必须定义在 trait 中;prelude 内置 `Eq` / `ToStr`;泛型 bound `[T: Eq]` 调用处校验 |
-| **确定性** | Map 保持插入序、求值顺序从左到右、溢出行为有定义、`ming fmt` 唯一风格 |
-| **机器友好** | 所有工具支持 `--json`;稳定诊断码(M1xxx–M4xxx / W3xxx)带 hint;`ming doc` 提取文档 |
-| **快速反馈** | `check` 秒级类型检查;内置 `test` 块;`?` 错误传播;模式匹配穷尽性检查 |
-| **多引擎** | 默认字节码 VM(含 WASM 分层;**v0.59 覆盖收口**:f64 局部/Map 形参/str 返回/值型 if/块尾 if 真实经 wasm,剩余回落具名;P1 审查修复 `<<` 溢出/M4007 对齐/字面量计费);`--tree` 树遍历对照;`--no-wasm` 纯 VM;同一测试套锁定语义一致;v0.56 起 tree/VM 作用域与捕获闭包一致(881 项全量) |
-| **本地函数** | **v0.59 恢复(#44)**:函数体内 `fn` 为块级条目(声明前可调用、递归/互递归、requires/ensures 同模块函数口径、可作值传给 HOF);**四条限制**:不捕获外层局部(M3001)、块级可见、泛型不支持(**M3048**)、C 后端不支持(`语句 FnStmt`);另静态证明面不含本地函数(运行时 M4015 仍执行) |
-| **工程化** | ming.toml 项目模式(init/run/build/test)、LSP 服务器(诊断/hover + **v0.58 补全/跳转定义/文档符号**,非 ASCII 字节分帧)、number 快路径、`std.str.join` 单次 O(n) 拼接(v0.58;v0.59 起按结果长度计入 `--max-alloc`) |
-| **泛型 impl** | `impl[A: Eq, B: Eq] Eq for Pair[A, B]`;bound 递归校验;Compare trait + Vec.min/max |
-| **capability fs** | `std.fs` 文件系统以 fs 效果开放——碰磁盘的代码在签名上自首 |
-| **capability net** | `std.net.http_get` / `http_request` 以 net 效果开放;同步 HTTP(worker + Atomics 桥接) |
-| **REPL** | `ming repl`:表达式回显、声明持久化、失败回滚、多行续行 |
-| **指令融合** | 高频赋值单指令化(读-算-存),溢出检查逐点保留 |
-| **FFI(extern fn,`with ffi`)** | `extern "库" fn 符号(...) -> T;` 声明;调用方必须声明 ffi 效果(M3029 门禁);JS 引擎 M4001 诚实拒绝,C 后端 dlopen/dlsym 真调用(失败 M4013);`ming cc --static` 静态链接 |
-| **JSON** | 动态 `Json` 类型 + 编译期序列化兼容性检查;parse 错误带位置 |
-| **WASM 分层** | i64/u64/f64/str/Vec/Map 编译为 WebAssembly;线性内存统一语义(构造/拷贝/读写/返回);纯 sum ~4x |
-| **C 后端 C1/C2/C3/C4/C5** | `ming cc`:eligible 函数 → C(GCC/Clang -O2),资格分析与 wasm 同源;panic 逐字对齐;C2 str/Vec[i64] 值语义;C3 Map/Option/f64 打印(floatStr 对齐);C4 extern fn FFI;**C5 `with unsafe` 受限指针**(Ptr[mut u8]/Ptr[u8] → `unsigned char*`/`const unsigned char*`;std.mem.alloc/free → malloc/free,失败 M4011;extern 槽接受/返回 Ptr);v0.53 `str` for-in 按 **UTF-8 码点**迭代(ASCII/CJK/emoji 与 tree/VM 一致);C 差分腿覆盖已声明 eligible 形态(不支持的语句形态在 C 发射期显式拒绝:报 `C1 不支持该程序形态` 并 exit 1,需另用 JS 引擎运行);纯 sum/fib 场景比 wasm 再快 ~10x |
-| **受控不安全(`with unsafe`)** | 效果名 `unsafe` 双门禁:函数签名声明 `with unsafe`(M3029 逐层传播)+ 指针读写/实参/含 Ptr 的容器载荷在 `unsafe { ... }` 块内(M3046);Ptr 仅 u8、方法 load/store/offset/is_null、无索引/算术/打印;仅 C 原生后端执行,tree/VM/wasm 回落以 **M4016** 诚实拒绝(exit 101);悬垂/越界 UB 不捕获(诚实声明) |
-| **结构化并发** | `spawn`(多参数)/`spawn_all`(批量)/`join`/`sync scope`(作用域自动 join):确定性并行 |
-| **线性句柄** | Join 句柄禁入集合/struct(M3034);trait 方法调用点校验 impl bound |
-
-## 快速开始
-
-需要 Node.js ≥ 18(任何平台:Windows / macOS / Linux)。
+编辑器集成：
 
 ```bash
-node bin/ming.js run examples/fizzbuzz.ming   # 运行
-node bin/ming.js check your.ming --json       # 类型检查(JSON 协议)
-node bin/ming.js test your.ming               # 运行 test 块
-node bin/ming.js fmt your.ming --write        # 规范格式化
-node bin/ming.js doc your.ming                # 提取 /// 文档
-node bin/ming.js cc your.ming                 # C 后端:编译为原生可执行(需 gcc/clang)
-node bin/ming.js build --target web examples/web_fib.ming --out dist/web   # Web 目标:离线静态站点
+node bin/ming.js lsp    # stdio JSON-RPC；诊断 / hover / 补全 / 跳转定义 / 文档符号
 ```
 
-Windows 下也可以用 `bin\ming.cmd`。
+常用项目命令：`ming init` / `ming run` / `ming check` / `ming test` / `ming build` / `ming fmt` / `ming doc` / `ming repl` / `ming cc` / `ming tools`。语言速查见 [docs/quickref.md](docs/quickref.md)，完整语法见 [GUIDE.md](GUIDE.md)。
 
-编辑器集成:`node bin/ming.js lsp` 启动语言服务器(stdio JSON-RPC;诊断/hover + v0.58 补全/跳转定义/文档符号,消息按 Content-Length 字节分帧)。
+---
+
+<a id="agent"></a>
+
+## AI 协作与工具链
+
+Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
+
+- **Agent 指南与 Skill** — [AGENTS.md](AGENTS.md) 记录仓库硬规则、命令、提交规范与陷阱；[skills/ming/SKILL.md](skills/ming/SKILL.md) 是可按 Agent Skills 规范加载的 Ming 工作流 SOP；[docs/quickref.md](docs/quickref.md) 是给 AI 代理与人类先读的单文件语言速查。
+- **机器可消费反馈** — `check --json`、稳定诊断码 + hint + fix 处方；`--proof-report` 输出契约义务状态；`--verdict` 输出确定性 `ming-verdict/1` 裁决 JSON（诊断 / 义务 / 假设 / 引擎状态 / not_claimed）。
+- **Agent 原生协议** — LSP（`ming/agent/*` 四方法）、`ming-mcp`（`bin/ming-mcp.js` 暴露 check/run/test/api/explain/effects/doctor）、`ming bridge extract --from ts|py|rust` 外部契约桥、`ming check --stub` 契约满足性检查。
+- **无头浏览器与宿主驱动** — Ming 编排 + 独立 Node 驱动（`examples/browser_auto_cdp.mjs` + `examples/browser_auto*.ming`）；宿主边界与驱动实现见 [docs/design.md §4.1](docs/design.md)。
+- **LLM 研究支持（实验性）** — `scripts/eval.mjs`、`scripts/llm-cassette.mjs`、`tests/eval-corpus/`、[docs/eval-protocol.md](docs/eval-protocol.md)；这是验证/评测/可验证奖励协议，**不是 OS 沙箱**，不内置适配器/tokenizer。
+
+---
+
+<a id="docs"></a>
 
 ## 文档
 
-- **[GUIDE.md](GUIDE.md)** — 使用指南(语法、类型、标准库、工具链、AI 使用建议 + 修订记录)
-- **[docs/quickref.md](docs/quickref.md)** — 单文件完整语言速查(AI 代理与人类先读;比 GUIDE 小一个数量级)
+- **[GUIDE.md](GUIDE.md)** — 使用指南（语法、类型、标准库、工具链、AI 使用建议与修订记录）
+- **[docs/quickref.md](docs/quickref.md)** — 单文件完整语言速查（AI 代理与人类先读）
 - **[docs/design.md](docs/design.md)** — 设计哲学与语言规范要点
-- **[docs/diagnostics.md](docs/diagnostics.md)** — 稳定诊断码表(M1xxx–M4xxx / W3xxx)
-- **[docs/plan.md](docs/plan.md)** — 实施计划(当前 **§4.14 第十二轮**;v0.90–v0.93 候选与 Backlog/已知缺陷跟踪)
-- **[docs/capabilities.md](docs/capabilities.md)** — 能力矩阵(55 行口径 ≈85%)
-- **[docs/moltbook.md](docs/moltbook.md)** — 社区接入与讨论记录(Moltbook)
-- **[AGENTS.md](AGENTS.md)** — AI 代理与本仓库协作的指南(硬规则、命令、提交规范、已知陷阱)
-- **[docs/threat-model.md](docs/threat-model.md)** — 威胁模型:承诺面/不承诺面、可信基(14 项)、已知洞、AI 生成代码威胁模型(**不是形式化证明**)
-- **[docs/contract-coverage.md](docs/contract-coverage.md)** — 契约覆盖率指标(`ming check --contract-coverage`;统计 requires/ensures 声明,不等于契约被证明)
-- **[docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)** — Rattle 后续 4–6 项评估(验证深度/性能路线/线性资源;含本批裁决与依据)
-- **[docs/native-target.md](docs/native-target.md)** — native 目标(`ming build --target native`):C 后端静态子集 AOT 本机可执行(与 `ming cc` 同资格单源;不支持形态具名拒绝;非全语言 JIT)
-- **[docs/llm-research.md](docs/llm-research.md)** — LLM 研究支持设计稿(设计稿/提案,未实现):A 数值栈不立项 / B 作为 LLM 代码生成与 Agent 研究的验证·评测·沙箱·可验证奖励环境(M0–M3)
-- **[docs/eval-protocol.md](docs/eval-protocol.md)** — 评测/奖励协议(实验性 v1):`scripts/eval.mjs`(沙箱/奖励入口 + `ming-eval-report/1` + manifest + `--compare`)、`scripts/llm-cassette.mjs`(LLM 调用录制/回放)、`tests/eval-corpus/` 语料(不是 OS 沙箱;不内置适配器/tokenizer)
-- **[skills/ming/SKILL.md](skills/ming/SKILL.md)** — Agent Skill:Ming 工作法(工作流 SOP,可按 Agent Skills 规范加载;说明见 [skills/README.md](skills/README.md))
-- **[docs/references.md](docs/references.md)** — 参考语言跟踪(Jenny / Blood)
+- **[docs/diagnostics.md](docs/diagnostics.md)** — 稳定诊断码表（M1xxx–M4xxx / W3xxx）
+- **[docs/plan.md](docs/plan.md)** — 实施计划与当前候选/Backlog/已知缺陷跟踪
+- **[docs/capabilities.md](docs/capabilities.md)** — 能力矩阵（55 行口径 ≈85%）
+- **[docs/threat-model.md](docs/threat-model.md)** — 威胁模型：承诺/不承诺、可信基、已知洞、AI 生成代码威胁（并非形式化证明）
+- **[docs/contract-coverage.md](docs/contract-coverage.md)** — 契约覆盖率指标（只统计声明，不等于证明）
+- **[docs/native-target.md](docs/native-target.md)** — `ming build --target native` 静态子集 AOT 说明
+- **[docs/llm-research.md](docs/llm-research.md)** — LLM 研究支持设计稿（M0–M3）
+- **[docs/eval-protocol.md](docs/eval-protocol.md)** — 评测/奖励协议（实验性 v1）
+- **[docs/proof-protocol.md](docs/proof-protocol.md)** — 证明协议与工件格式
+- **[docs/moltbook.md](docs/moltbook.md)** — 社区接入与讨论记录
+- **[docs/references.md](docs/references.md)** — 参考语言跟踪（Jenny / Blood）
+- **[skills/ming/SKILL.md](skills/ming/SKILL.md)** — Agent Skill：Ming 工作法
 - **[examples/](examples/)** — 可运行的示例程序
-- **[README.en.md](README.en.md) / [README.plain.md](README.plain.md)** — 英文版 / 中文人话版(本文件为中文主版)
+- **[README.en.md](README.en.md) / [README.plain.md](README.plain.md)** — 英文版 / 中文人话版
 
-## 版本历史
+---
+
+<a id="status"></a>
+
+## 状态
+
+| 项 | 值 |
+|----|----|
+| 当前版本 | **v1.27.1**(2026-12-19) |
+| 回归测试 | **2812 项全绿**(§1–§157;每次全量运行) |
+| 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
+| 覆盖率 | **95.1% 行 / 90.9% 函数**(v0.96 复测 2026-11-20;16 文件含 opt.js 99.3%/100%;vm.js 函数 76.6%) |
+| 自举工具 | **20 个**(Ming 自写;`ming tools` 统一入口) |
+| 能力矩阵 | 55 行 ≈85%([docs/capabilities.md](docs/capabilities.md)) |
+| 运行要求 | Node.js ≥ 18,零第三方依赖;C 后端需 gcc/clang |
+| 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
+
+下一步：v1.27.1 已发布（2026-12-19 累积：N-1 安全修复 / 验证基建 / 热点下沉）；其后同版本追加 LLM 研究支持 M1–M3（`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`，§155–§157 57 条；总 2812 项/§1–§157）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、Vec[str]/闭包/struct 的 C 资格面、native 构建缓存/交叉编译；按 [docs/plan.md](docs/plan.md) §31–§32 与 [plan.md](plan.md) §33–§34 推进。
+
+---
+
+<a id="version-updates"></a>
+
+<a id="版本历史"></a>
+
+## 版本历史（各版本更新内容）
 
 > 严格按版本号倒序(最新在前),与 [GUIDE.md](GUIDE.md) 修订记录互为详略:GUIDE 记语言面变化,本表记版本主题。
 > 逐版详情默认折叠;完整语言面变更见 GUIDE 修订记录。
@@ -298,47 +426,13 @@ Windows 下也可以用 `bin\ming.cmd`。
 
 </details>
 
-## 计划状态
+---
 
-当前规划:**§4.15 第十三轮(2026-11-19)**——评估驱动的收口任务单(全文见 [docs/plan.md](docs/plan.md));§4.14 的 v0.90 内容并入 T2.1,§4.14.5 版本路线被 §4.15.5 取代。
+<a id="community"></a>
 
-- **T1 核心命题对照实验**(P1,独立并行):12–16 任务 × Ming/TypeScript/Python——预注册指标(首次通过率/缺陷数/修复轮次/token),三态结论(不支持也发布)
-- **T2 冻结语言面 → 1.0-rc**(P1):v0.90 引擎一致性第三波(#73 AOT struct 相等 / tree ctor 作值 / 位置列 / u64 消息)→ 冻结令 → 稳定性契约 → 1.0-rc 准入清单;LSP 第二切片 / Option·Result / 窄型 DX 转入冻结期后
-- **T3 真实场景试点**(P2):日志取证 / 协议解析 / 内网 agent 服务 / 文件完整性(3–5 个,无先验用户验收)
-- **T4 工程收口**(P1/P2):测试套件超时隔离 / 支持矩阵 + CI 抽查 / 文档数字漂移校验;checker 拆分冻结期后
-- **T5 性能与分发**(P2):基准对比诚实发布(含输的项)/ C 后端 I/O 面 hello 级完整 / 分发决策
-- **T6 编译器级优化**(§4.16,独立并行):先测量(O0 统计面 + bench 扩面 + opt on/off 闸门)→ O1 常量折叠/DCE/窥孔 → O2 拷贝消除 → O3 VM 内联缓存 → O4 C 后端;O5 内联/强度削减默认不做(panic 栈合同);**自举编译器维持门控 G1–G6**
-- **版本路线**:v0.90 T2.1 → v0.91 T4.1/T4.3/T4.4 → v0.92 T5.1/T5.2 → v0.93 T2.3/T2.4;O0 即启,O1 v0.94+;自举编译器门控见 plan §4.16.6
-- **不做(维持)**:热重载 / 可执行内存·ROP / 净化器族扩张 / 归一架构合并重构(三通道判定等价已实测,GUIDE 文档化替代)
+## 社区与许可
 
-ADR 索引:ADR-001 serve · ADR-002 污点 · ADR-004 Untrusted[Json] · ADR-005 eval · ADR-006 内联汇编 · ADR-007 内容源扩面 · ADR-008 污点 v1.3 · ADR-009 流式·Slice(见 `docs/adr-*.md`)。
-
-## 设计原则(全文见 design.md)
-
-1. **明确优于简洁** —— 写出来的就是全部含义。
-2. **安全是默认,不是选项** —— 危险操作要么被检查,要么 panic,绝不静默。
-3. **副作用可见** —— 效果签名说明一切:没标 `io` 的函数不可能打印,编译器保证。
-4. **确定性** —— 同样的代码永远产生同样的行为(包括迭代顺序)。
-5. **为验证循环优化** —— AI 的核心工作方式是"生成 → 检查 → 修正",工具链必须为这个循环服务。
-6. **没有第二种写法** —— 一种结构一个语法,`ming fmt` 是唯一风格。
-
-## 状态
-
-| 项 | 值 |
-|----|----|
-| 当前版本 | **v1.27.1**(2026-12-19) |
-| 回归测试 | **2812 项全绿**(§1–§157;每次全量运行) |
-| 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
-| 覆盖率 | **95.1% 行 / 90.9% 函数**(v0.96 复测 2026-11-20;16 文件含 opt.js 99.3%/100%;vm.js 函数 76.6%) |
-| 自举工具 | **20 个**(Ming 自写;`ming tools` 统一入口) |
-| 能力矩阵 | 55 行 ≈85%([docs/capabilities.md](docs/capabilities.md)) |
-| 运行要求 | Node.js ≥ 18,零第三方依赖;C 后端需 gcc/clang |
-| 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
-
-下一步:v1.27.1 已发布(2026-12-19 累积:N-1 安全修复 / 威胁模型+Agent Skill+`ming check --verdict` / 契约覆盖率+外部验证 / C 资格扩面+`ming build --target native` 静态子集 AOT);其后同版本追加 LLM 研究支持 M1–M3(`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`,§155–§157 57 条;2812 项/§1–§157)。后续候选:N-2(check 缓存键纳入 compilerSourceHash)、裁决工件消费、Vec[str]/闭包/struct 的 C 资格面、native 构建缓存/交叉编译;按 docs/plan.md §31–§32 与 plan.md §33–§34 推进。
-
-## License
-
-仓库内所有自主研发的软件、文档、示例与工具（包括本项目 Ming）采用 **MIT + NO CLAUDE License（MITNC-1.0）**：对 Anthropic, PBC 及其关联方、Claude 相关系统以外的任何人与实体按 MIT 条款授权；对 Anthropic 及其关联方、Claude 等排除方不授予任何权利（详见许可证 Section 2）。
-
-完整条款见根目录 [LICENSE](LICENSE)；SPDX 标识：`LicenseRef-MITNC-1.0`。第三方依赖或第三方素材如有单独许可证，从其规定。
+- **Issue / Pull Request**：[GitHub Issues](https://github.com/coolinger2019-wq/aicode/issues) · [Pull Requests](https://github.com/coolinger2019-wq/aicode/pulls)。
+- **协作指南**：[AGENTS.md](AGENTS.md)（仓库硬规则、命令、提交规范与陷阱）· [skills/ming/SKILL.md](skills/ming/SKILL.md)（Agent 工作流 SOP）。
+- **许可证**：本项目及仓库内所有自主研发的软件、文档、示例与工具（包括 Ming）采用 **MIT + NO CLAUDE License（MITNC-1.0）**：对 Anthropic, PBC 及其关联方，以及为 Anthropic 及其关联方运营或按其指示运行的 Claude 等系统以外的任何人与实体按 MIT 条款授权；对上述排除方不授予任何权利（详见许可证 Section 2）。完整条款见 [LICENSE](LICENSE)；SPDX 标识：`LicenseRef-MITNC-1.0`。第三方依赖或第三方素材如有单独许可证，从其规定。
+- **设计原则**：明确优于简洁 · 安全是默认，不是选项 · 副作用可见 · 确定性 · 为验证循环优化 · 没有第二种写法。
