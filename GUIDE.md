@@ -1784,6 +1784,13 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 2026-12-27(未 bump 版本):过期基准快照历史标注 + docs/plan.md 版本头/计划归位 + 改进计划入库(docs_check 28→29;总 2840)
+
+- **快照状态标注**：`docs/coverage-baseline.md` 前 15 行加 `> 状态：历史快照（最近全量插桩 v0.96 / 2026-11-20；v1.27.1 之后未重测，当前版本覆盖率待 P1-2 刷新）`，两处含“当前”的旧快照标题改为“历史快照”（v0.96 全表 / v0.84 全表；数字表零改动）；`docs/bench-vs-baselines.md` 顶部加 `> 状态：历史快照（数据采集于 v0.92 / 2026-11-20；现行性能锚见 tests/perf.baseline.json）`。
+- **计划归位**：`docs/plan.md` 头部 `当前版本：**v0.100.0**` → `**v1.27.1**`（仅替换版本 token）；头部加分工行（`docs/plan.md` = 计划台账；根 `plan.md` = 执行弧线记录）；§33 指针节核对链接 `[improvement-plan.md](improvement-plan.md)` 并将 P0 状态更新至 P0-1..P0-6 已完成（P0-7/P0-8 待办）。`docs/improvement-plan.md` 已在库（P0-6 步骤勾选）；README.md / README.en.md 文档索引与 `AGENTS.md` §3 既有行补 `docs/improvement-plan.md`（AGENTS 维持 160 行）。
+- **docs_check 第 12 项**（`tests/docs_check.mjs` `checkPlanAndSnapshotStatus(pkgVersion)`；28→29 项断言）：(a) `docs/plan.md` 前 20 行 `当前版本：**vX**` 的 X == `package.json` version + 分工注记；(b) `docs/plan.md` 含 `improvement-plan.md` 链接且 `docs/improvement-plan.md` 存在非空；(c) `docs/coverage-baseline.md` 与 `docs/bench-vs-baselines.md` 前 20 行含 `状态：历史快照` 标记（旧 `历史快照` 字样不算）；文件缺失走 `fail` 不崩溃，成功仅计一次 `pass`。
+- **验证**：`node tests/docs_check.mjs` 29/29；`node tests/known_defects.mjs` 15 items ✓；`rg` 核对 `docs/plan.md` 无 `v0.100.0`、有 `v1.27.1`；快照均有 `状态：历史快照`；`AGENTS.md` 160 行；`git diff --check` 干净。未 bump 版本（仍 v1.27.1），未改 `tests/run.mjs`（总 2840）。
+
 ### 2026-12-27(未 bump 版本):支持矩阵刷新 + 新鲜度断言(docs_check 27→28;总 2840)
 
 - **支持矩阵刷新**：`node tests/support_matrix/run.mjs --json` 实测 `pass:true / failCount:0`（105 格全与 EXP 一致，无行为漂移，`tests/support_matrix/run.mjs` 零改动）；`--write` 重生成 `docs/support-matrix.md`，仅 `**生成时间**:2026-11-30 → 2026-12-27` 与 `**Ming**:v1.14.0 → v1.27.1` 两行变化；连续两次 `--write` 产物 sha256 一致（幂等）。

@@ -190,6 +190,7 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 - **[docs/design.md](docs/design.md)** — design philosophy and language specification highlights
 - **[docs/diagnostics.md](docs/diagnostics.md)** — stable diagnostic code table (M1xxx–M4xxx / W3xxx)
 - **[docs/plan.md](docs/plan.md)** — implementation plan and current candidates / backlog
+- **[docs/improvement-plan.md](docs/improvement-plan.md)** — v1.27.1 improvement plan (P0 correctness/docs/governance · P1–P3 roadmap)
 - **[docs/capabilities.md](docs/capabilities.md)** — capability matrix (55 rows, ≈85%)
 - **[docs/threat-model.md](docs/threat-model.md)** — threat model: claims/non-claims, trusted base, known holes, AI-code threats (**not a formal proof**)
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — contract coverage metric (declaration coverage, not proof)

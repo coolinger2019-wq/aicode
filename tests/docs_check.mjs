@@ -36,6 +36,11 @@
 //     documented-limit 有 docs/open·deferred 有 ruling;失败逐条报码。
 // 11. 支持矩阵新鲜度(docs/support-matrix.md 头部版本/生成时间):前 40 行 **Ming**:vX 的 X
 //     ↔ package.json version;**生成时间**:YYYY-MM-DD 格式存在(只校验格式,不与挂钟比新旧)。
+// 12. 计划归位与快照状态:docs/plan.md 前 20 行 当前版本：**vX** 的 X ↔ package.json version +
+//     分工注记(docs/plan.md = 计划台账;根 plan.md = 执行弧线记录);docs/plan.md 含
+//     [improvement-plan.md](improvement-plan.md) 链接且 docs/improvement-plan.md 存在非空;
+//     docs/coverage-baseline.md 与 docs/bench-vs-baselines.md 前 20 行含“状态：历史快照”标记
+//     (旧“历史快照”字样不算,否则未标注也假绿)。成功仅计一次 pass。
 //
 // 明确不校验(轻量一致性边界):文档数字与实际套件数的一致(需 6 分钟套件,CI 全量回归另行保证——
 // 第 6 项只保证 AGENTS/README 两处文档互一致)、coverage/bench 数字(随复测漂移,属 T5.1 口径)、
@@ -404,6 +409,75 @@ function checkSupportMatrixFreshness(pkgVersion) {
   }
 }
 
+// ---------- 12. 计划归位与快照状态(docs/plan.md 头部版本/分工/改进计划链接;快照历史标记) ----------
+// 快照文档是历史数据(不随版本重测);必须带“状态：历史快照”显式标记,避免与当前版本混用。
+function checkPlanAndSnapshotStatus(pkgVersion) {
+  console.log('[12] 计划归位与快照状态(docs/plan.md 头部版本/分工/改进计划链接;覆盖率/基准快照历史标注)');
+  let ok = true;
+  const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
+
+  // (a) docs/plan.md 前 20 行 当前版本：**vX** ↔ package.json version + 分工注记
+  const planFile = 'docs/plan.md';
+  if (!exists(planFile)) {
+    fail(planFile, null, '计划台账头部', `存在且前 20 行含 当前版本：**v${pkgVersion}** + 分工注记`, '文件不存在');
+    ok = false;
+  } else {
+    const planText = read(planFile);
+    const planHead = planText.split('\n').slice(0, 20).join('\n');
+    const verRe = /当前版本：\*\*v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.\-]+)?)\*\*/;
+    const vm = firstMatch(planHead, verRe);
+    if (!vm) {
+      fail(planFile, null, '头部当前版本', `当前版本：**v${pkgVersion}**`, '前 20 行未找到(缺失或格式漂移)');
+      ok = false;
+    } else if (vm.match[1] !== pkgVersion) {
+      fail(planFile, vm.line, '头部当前版本', `**v${pkgVersion}**`, `**v${vm.match[1]}**`);
+      ok = false;
+    }
+    const div = firstMatch(planHead, /分工[^：\n]*：docs\/plan\.md = 计划台账/);
+    if (!div) {
+      fail(planFile, null, '头部分工注记', '分工：docs/plan.md = 计划台账；根 plan.md = 执行弧线记录', '前 20 行未找到');
+      ok = false;
+    }
+    // (b) docs/plan.md 含 improvement-plan.md 链接
+    const link = firstMatch(planText, /\[(?:docs\/)?improvement-plan\.md\]\(improvement-plan\.md\)/);
+    if (!link) {
+      fail(planFile, null, '改进计划链接', '[improvement-plan.md](improvement-plan.md)', '未找到链接');
+      ok = false;
+    }
+  }
+
+  // (b) docs/improvement-plan.md 存在且非空
+  const planDoc = 'docs/improvement-plan.md';
+  if (!exists(planDoc)) {
+    fail(planDoc, null, '改进计划文档', '存在且非空', '文件不存在');
+    ok = false;
+  } else {
+    const t = read(planDoc);
+    if (!t.trim()) {
+      fail(planDoc, null, '改进计划文档', '存在且非空', '文件为空');
+      ok = false;
+    }
+  }
+
+  // (c) 快照文档前 20 行含“状态：历史快照”标记(旧“历史快照”字样不算)
+  for (const file of ['docs/coverage-baseline.md', 'docs/bench-vs-baselines.md']) {
+    if (!exists(file)) {
+      fail(file, null, '快照状态标注', '文件存在且前 20 行含「状态：历史快照」', '文件不存在');
+      ok = false;
+      continue;
+    }
+    const head = read(file).split('\n').slice(0, 20).join('\n');
+    if (!head.includes('状态：历史快照')) {
+      fail(file, null, '快照状态标注', '前 20 行含「状态：历史快照」', '未找到（旧「历史快照」字样不算）');
+      ok = false;
+    }
+  }
+
+  if (ok) {
+    pass(`docs/plan.md 头部版本 = v${pkgVersion} + 分工注记 + improvement-plan 链接(文档非空)+ 覆盖率/基准快照历史标记`);
+  }
+}
+
 // ---------- 主流程 ----------
 const pkg = JSON.parse(read('package.json'));
 const pkgVersion = pkg.version;
@@ -428,6 +502,8 @@ console.log('');
 checkKnownDefects();
 console.log('');
 checkSupportMatrixFreshness(pkgVersion);
+console.log('');
+checkPlanAndSnapshotStatus(pkgVersion);
 console.log('');
 if (errors.length > 0) {
   console.log(`docs_check: ${errors.length} 处数字漂移 ✗(见上;文档数字以脚本输出为唯一事实来源,修文档而不是改脚本)`);

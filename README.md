@@ -190,6 +190,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 - **[docs/design.md](docs/design.md)** — 设计哲学与语言规范要点
 - **[docs/diagnostics.md](docs/diagnostics.md)** — 稳定诊断码表（M1xxx–M4xxx / W3xxx）
 - **[docs/plan.md](docs/plan.md)** — 实施计划与当前候选/Backlog/已知缺陷跟踪
+- **[docs/improvement-plan.md](docs/improvement-plan.md)** — v1.27.1 改进计划（P0 正确性/文档/治理 · P1–P3 路线）
 - **[docs/capabilities.md](docs/capabilities.md)** — 能力矩阵（55 行口径 ≈85%）
 - **[docs/threat-model.md](docs/threat-model.md)** — 威胁模型：承诺/不承诺、可信基、已知洞、AI 生成代码威胁（并非形式化证明）
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — 契约覆盖率指标（只统计声明，不等于证明）

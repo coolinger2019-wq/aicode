@@ -401,14 +401,14 @@ git commit -m "docs(known-defects): 校正 #58/#93/#94 过期未修登记（已�
 - Create: `docs/improvement-plan.md`（本文件内容，含状态勾选列）
 - Modify: `docs/coverage-baseline.md`、`docs/bench-vs-baselines.md`、`docs/plan.md`（头部版本 + 指针节）、`README.md`/`README.en.md` 文档索引、`AGENTS.md` §3（只改既有行）、`tests/docs_check.mjs`（新增 `checkPlanAndSnapshotStatus(pkgVersion)`）
 
-- [ ] **Step 1: 快照状态标注**
-  - `docs/coverage-baseline.md` 顶部（前 15 行内）加 `> 状态：历史快照（最近全量插桩 v0.96 / 2026-11-20；v1.27.1 之后未重测，当前版本覆盖率待 P1-2 刷新）`；把含“当前”的旧快照标题改为“历史快照（v0.96）”。
+- [x] **Step 1: 快照状态标注**
+  - `docs/coverage-baseline.md` 顶部（前 15 行内）加 `> 状态：历史快照（最近全量插桩 v0.96 / 2026-11-20；v1.27.1 之后未重测，当前版本覆盖率待 P1-2 刷新）`；把含“当前”的旧快照标题改为“历史快照”（v0.96 / v0.84 两处）。
   - `docs/bench-vs-baselines.md` 顶部加 `> 状态：历史快照（数据采集于 v0.92 / 2026-11-20；现行性能锚见 tests/perf.baseline.json）`。
-- [ ] **Step 2: 计划文档归位**
-  - `docs/plan.md` 第 4 行 `当前版本：**v0.100.0**` → 当前 `package.json` 版本；头部加一行分工说明（`docs/plan.md` = 计划台账；根 `plan.md` = 执行弧线记录）。
-  - `docs/plan.md` 末尾已有 `## 33. 改进计划（2026-12-26）` 指针节（落盘时已建）：核对链接 `[docs/improvement-plan.md](improvement-plan.md)` 与 P0 状态表随任务勾选更新；README 文档索引与 AGENTS §3 既有行补 `docs/improvement-plan.md` 链接（注意 AGENTS ≤160 行）。
-- [ ] **Step 3: docs_check 断言**：`checkPlanAndSnapshotStatus(pkgVersion)`：（a）`docs/plan.md` 头部 `当前版本：**v${pkgVersion}**`；（b）`docs/plan.md` 含链接 `improvement-plan.md` 且 `docs/improvement-plan.md` 存在非空；（c）`docs/coverage-baseline.md` 与 `docs/bench-vs-baselines.md` 前 20 行含 `历史快照`；失败项逐条 fail；主流程调用后计数 +1。
-- [ ] **Step 4: 验收**：`node tests/docs_check.mjs` 绿（29 项）；`rg -n "当前版本：\\*\\*v0\\.100\\.0" docs/plan.md` 无匹配；`rg -n "历史快照" docs/coverage-baseline.md docs/bench-vs-baselines.md` 有匹配。提交 `docs(plan): 快照历史标注 + docs/plan.md 版本头 + 改进计划入库`。
+- [x] **Step 2: 计划文档归位**
+  - `docs/plan.md` 第 4 行 `当前版本：**v0.100.0**` → 当前 `package.json` 版本（v1.27.1）；头部加一行分工说明（`docs/plan.md` = 计划台账；根 `plan.md` = 执行弧线记录）。
+  - `docs/plan.md` 末尾 `## 33. 改进计划（2026-12-26）` 指针节：链接 `[improvement-plan.md](improvement-plan.md)` 核对 intact、P0 状态更新；README/README.en 文档索引与 AGENTS §3 既有行补 `docs/improvement-plan.md`（AGENTS 维持 160 行）。
+- [x] **Step 3: docs_check 断言**：`checkPlanAndSnapshotStatus(pkgVersion)`：（a）`docs/plan.md` 头部 `当前版本：**v${pkgVersion}**` + 分工注记；（b）`docs/plan.md` 含链接 `improvement-plan.md` 且 `docs/improvement-plan.md` 存在非空；（c）`docs/coverage-baseline.md` 与 `docs/bench-vs-baselines.md` 前 20 行含 `状态：历史快照` 标记（旧 `历史快照` 字样不算）；失败项逐条 fail；主流程调用后计数 +1。
+- [x] **Step 4: 验收**：`node tests/docs_check.mjs` 绿（29 项）；`rg -n "当前版本：\\*\\*v0\\.100\\.0" docs/plan.md` 无匹配；`rg -n "状态：历史快照" docs/coverage-baseline.md docs/bench-vs-baselines.md` 有匹配。提交 `docs(plan): 快照历史标注 + docs/plan.md 版本头 + 改进计划入库`。
 
 ---
 
