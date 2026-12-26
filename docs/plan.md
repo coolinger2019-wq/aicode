@@ -2744,3 +2744,14 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 - **M2 manifest + token + cassette（§156 23 条）**：`--manifest-dir` 写 `ming-eval-manifest/1`（键序固定；除 `wall_ms` 外逐字节稳定；`inputs` 路径/哈希/provenance）；`--usage-file`（`default`/`tasks`、`source ∈ provider|adapter|estimate`、`total=input+output`）；`--max-tokens N` 预算门禁（超限 → 后续 `skipped_budget`、`budget_exhausted`）；`scripts/llm-cassette.mjs`（`createHost` 经 `host fn`/`--host` 录制/回放；`ming-llm-cassette/1`；`cassette_miss` → M4022 exit 101；`check --json` 校验；录制/回放 VM 与 tree 均测；无密钥/原文入盘）。
 - **M3 语料 + 对比（§157 12 条）**：`tests/eval-corpus/`（README + 6 任务 `logic_add_pair`/`types_enum_shape`/`contracts_clamp`/`proof_vec_sum`/`text_join_words`/`repair_test_fix`，`provenance:reference`、`license:MITNC-1.0`；`proof_vec_sum` 实测 `proof_summary {total:1,proven:1}`）；`--compare`（`ming-eval-compare/1`，T1 指标 `first_pass_rate/defects_total/repair_rounds_mean/tokens_total/proven`，`not_reported:["wall_ms"]`，notes 标注非排行榜）。
 - **登记与验证**：`docs/eval-protocol.md`（新增）；README 三版文档链接 + 回归/自动测试计数 2812/§1–§157；AGENTS.md 文档树行与 §3（仍 160 行）；GUIDE.md 修订记录 2026-12-21 M1–M3 条目；`plan.md` §34。`node tests/run.mjs --parallel` **2812 通过 / 0 失败**（4 组 exit 0，157 节，§155 22/22、§156 23/23、§157 12/12，墙钟 958.6s）；`node tests/run.mjs --groups` 4 组/157 节；`docs_check` 26/26；`node --check` 新脚本；独立 `review-llm-eval` 审查：首轮 REQUEST_CHANGES（1 BLOCKER + 2 MAJOR + 8 MINOR）→ 已修 → **复核 PASS**（2026-12-21，只读复核）。未改语言语义/诊断码/既有命令；未 bump 版本（仍 1.27.1）。
+
+---
+
+## 33. 改进计划（2026-12-26）
+
+> 状态：P0 任务级计划已落盘，**尚未实施**；全文见 [improvement-plan.md](improvement-plan.md)。基线 v1.27.1（HEAD c851bcf）。
+> 分工：docs/plan.md = 计划台账；根 plan.md = 执行弧线记录。
+
+- **P0 任务**：P0-1 R2 Map 整数键（§158）· P0-2 known-defects 台账（§159）· P0-3 #77 const 拼接分配计费（§160）· P0-4 复核 #58/#93/#94 过期条目（复用 §90/§115）· P0-5 支持矩阵刷新 · P0-6 快照标注/计划归位 · P0-7 治理文件+包元数据 · P0-8 批次发布。
+- **P1–P3**：测试拆分/CI 覆盖率/类型检查/Node 24 · 元数据单源化/C-wasm 资格扩面/安全边界 · 分发/编辑器/外部验证。
+- 验收命令、分节映射与逐步 TDD 步骤见 docs/improvement-plan.md §1–§2；任务状态表随推进更新（当前全部待办）。

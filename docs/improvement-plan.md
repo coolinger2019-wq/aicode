@@ -1,0 +1,473 @@
+# Ming v1.27.1 改进计划 Implementation Plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** 在 v1.27.1 之后一个发布批次内清掉正确性欠账（R2、#77）、校正过期缺陷登记、建立机器可读的已知缺陷台账与文档新鲜度门禁、补齐开源治理文件；随后按 P1–P3 解决验证效率、多引擎维护成本与生态问题。
+
+**Architecture:** P0 = 3 个行为修复/测试分节（`tests/run.mjs` 新增 §158–§160）+ 1 个只读复核任务（#58/#93/#94 实际已修、文档过期，复用既有 §90/§115 断言）+ 3 组文档/治理门禁（扩展 `tests/docs_check.mjs`，不新增 § 分节）+ 1 个发布收尾任务。除 R2 与 #77 缺陷修复外不改语言语义、不新增诊断码、不引入依赖。P1 拆测试套件并把覆盖率/类型检查/Node 24/性质测试纳入 CI；P2 用单一元数据源与 C/wasm 资格扩面降低多引擎成本；P3 做分发、编辑器与外部验证。
+
+**Tech Stack:** Node.js ≥18（零运行时依赖）、纯 ESM JS（`src/`）、Ming 自举工具（`tools/`）、现有测试 harness（`tests/run.mjs` 分节 + `PAR_GROUPS`、`tests/docs_check.mjs`、`tests/support_matrix/run.mjs`、`tests/fuzz.mjs`）。
+
+**Spec:** 本文件 §0（v1.27.1 / HEAD `c851bcf` 不足分析与路线）；相关契约：`AGENTS.md`、`docs/threat-model.md`、`docs/stability-contract.md`、`docs/plan.md`、`docs/proof-protocol.md`。
+
+**落盘目标（仓库内）:** 新文档 `docs/improvement-plan.md`（本文件内容）；在 `docs/plan.md` 追加指针节；`docs/plan.md` 是计划台账，根 `plan.md` 是执行弧线记录，这一分工写入 `docs/plan.md` 头部一行。
+
+## Global Constraints
+
+- **语言语义与诊断码稳定**：已发布诊断码不改号、不复用；本批不新增 M 码。R2 是缺陷修复，必须先取得维护者/架构裁决并记录在 `docs/adr-036-std-expansion.md` §8；被黄金锁定的 v99.4 预期同步更新并在测试名与文档中说明原因。
+- **零第三方运行时依赖**：`package.json` 不新增 `dependencies`/`devDependencies`；`engines.node >=18` 不变；工具优先用 Ming 写（本计划 P0 不新增 `tools/` 工具）。
+- **测试纪律（AGENTS §5）**：每次变更 `node tests/run.mjs` 全量 0 失败。新增 § 必须（a）在 `tests/run.mjs` 文件头分节说明中登记；（b）加入 `PAR_GROUPS`（P0 的 §158–§160 全部入组 3：仅临时目录+一次性 CLI 子进程，无端口/无跨节标识符）；（c）同步更新 `README.md` 回归测试行（`| 回归测试 | **N 项全绿**(§1–§M;…) |`）、`README.plain.md` 自动测试行、`README.en.md` 对应行与 `AGENTS.md` §3 套件行（`回归套件（N 项，含各版本分节 §1..§M；…）`），否则 `docs_check` 失败。新用例使用全局 `check('v<§>.<n>:…', cond, detail)`，放在 `secEndAll();` 之前。
+- **文档纪律（AGENTS §7）**：每项改动在 `GUIDE.md` 修订记录登记（未发布条目；发布任务统一改版本）；`node tests/docs_check.mjs` 必须全绿；`AGENTS.md` ≤160 行、`docs/quickref.md` ≤400 行（预算由 `docs_check` 强制）。
+- **docs_check 计数**：基线 26 项断言；P0-2/P0-5/P0-6/P0-7 各新增 1 项 → 批次末 **30 项**（`passCount` 动态计数，不硬编码；文档中引用当前数时写 30/30，历史发布记录不改）。
+- **确定性**：测试不依赖时间、随机或哈希序；fuzz 固定种子可复现；快照文档统一由 harness 生成。
+- **C 腿条件**：涉及 `ming cc` 的用例沿用既有 `detectCC()`/`hasCC` 守卫；无 gcc/clang 环境跳过且套件保持绿，不得伪绿（跳过断言要在测试名/注释写明）。
+- **独立审查**：每个 task 完成后 fresh-context reviewer 只读审查 + 复跑验收命令；发现的反例先写测试再修。
+- **版本**：各 task 期间文档中以 `vNEXT` 指代本批发布号；P0-8 统一替换。提交按 task 独立提交（`fix(...)`/`docs(...)`/`test(...)`）。
+
+## Review Focus
+
+1. **Map 键类型边界**：`Map[f64,*]` 的整数值键（如 `1.0`）不得被误判为 int；`>2^53` 的 i64 键必须保持 bigint 路径；`json.as_obj` 与无标注推断路径不得因 `__keyTy` 缺失而回归。
+2. **值语义边界**：`keys()/items()/for-in` 返回的键值必须是独立值（修改它不影响 Map）；`deepCopy`/`clone()`/重赋值后 `__keyTy` 不丢；`Map[u8,str]` 的 v99.4 既有断言只改预期显示、不改语义意图。
+3. **分配计费边界（#77）**：`--max-alloc` 恰好等于/差 1 于计费总量、空串/单字符、同一模块 const 多次引用不得重复计费；tree / `--no-wasm` / 默认（VM+wasm）三腿必须同判；`--mem-report` 三腿数值一致。
+4. **复核任务不盲改文档**：#58/#93/#94 的"已修"结论先跑既有 §90/§115 断言与四腿探针确认；若既有断言与实现不符，按"文档是缺陷"处理但只改状态与证据，不削弱断言；`detectCC()` 为假时 C 腿断言沿用跳过模式。
+5. **文档/快照新鲜度**：历史快照必须带显式 `历史快照` 标记，不能与"当前"混用；新文档名/行内链接不得破坏 `docs_check` 的版本链解析与行数预算。
+
+---
+
+## 0. 全量路线总览
+
+### 0.1 已核实事实（2026-12-26 本机探针，Node v24.11.0 / win32-x64 / gcc 可用）
+
+| 项 | 实测 | 结论 |
+|---|---|---|
+| R2 | `v99.4` 既有黄金锁 `{1.0: "a", 200.0: "b"}`；`keyValue(number)` 恒返回 `V.float` | **未修**，需裁决 + 修复（§158） |
+| #77 | `const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";` + `--max-alloc 5`：`--tree` exit 101 M4011（第 1 行第 31 列，累计分配 20），`--no-wasm` 与默认 exit 0 | **未修**，VM 侧漏计费（§160） |
+| #58 | 越界写四腿（tree/--no-wasm/默认/cc）首行均为 `…:4:4: error M4003[…] 索引越界:长度 3,访问 5`（位置=target.span、无读后缀）；既有断言 v90.11/v90.12 在 **§90** | **已修**（v0.90.11–12）；`docs/threat-model.md` §4.1 仍列为未修 → **文档过期** |
+| #93 | 既有断言 v115.34–v115.38 在 **§115**（v1.02.5 源码序物化） | **已修**；威胁模型 §4.1 仍列为未修 → **文档过期** |
+| #94 | `x <<= 2` 解析期 M2001（语言不支持移位复合）；既有断言 v115.40 在 **§115** 锁定语法面不放开、cbackend/wasm 白名单无死分支 | **已修/已锁定**（v1.02.5）；威胁模型 §4.1 仍列为未修 → **文档过期** |
+
+> 结论：P0 的实现面只剩 **R2** 与 **#77** 两个真实行为缺陷；原来担心的 #58/#93/#94 是台账/威胁模型漂移，用一个复核任务校正（不新增 §）。
+
+### 0.2 P0（本次细化为任务级）
+
+| Task | 内容 | 测试归属 | 依赖 |
+|---|---|---|---|
+| P0-1 | R2 — Map 整数键类型保真（含 Set-on-Map[i64] 启用） | `tests/run.mjs` **§158** | 先取得 R2 裁决 |
+| P0-2 | 已知缺陷台账 `docs/known-defects.json` + 校验器 | **§159** + `docs_check` +1 | 建议在 P0-1 之后（将 R2 记为 fixed） |
+| P0-3 | #77 — 模块 const 字符串拼接分配计费三腿对齐 | **§160** | 无 |
+| P0-4 | 复核过期"未修"条目（#58/#93/#94）并修正威胁模型/台账 | 复用既有 **§90 / §115**（无新 §） | P0-2 台账落盘后 |
+| P0-5 | 支持矩阵刷新到 `vNEXT` + 新鲜度断言 | `docs_check` +1（无新 §） | 无 |
+| P0-6 | 过期基准快照标注 + `docs/plan.md` 版本头/计划归位 + 本计划入库 | `docs_check` +1（无新 §） | 无 |
+| P0-7 | 治理文件（SECURITY/CONTRIBUTING/CHANGELOG）+ `package.json` 元数据 | `docs_check` +1（无新 §） | 无 |
+| P0-8 | 批次发布：版本号/文档同步/全量门禁/tag | 全部既有门禁 | 以上全部完成 |
+
+执行顺序建议：P0-1 → P0-2 → P0-3 → P0-4 → P0-5/P0-6/P0-7 并行 → P0-8。
+
+### 0.3 P1–P3（路线级；进入前再写任务级计划）
+
+**P1 验证与 CI 效率（2–4 周）**
+
+- **P1-1 拆分 `tests/run.mjs`**（现 49,932 行、§1–§160 全在一个文件）：按领域拆成 `tests/sections/` 模块，由单一入口加载；`PAR_GROUPS` 改为从清单派生（保留 `--groups` 布局自检与 section 编号不变）；端口类分节继续组内串行但优先改为 `listen(0)` 动态端口。验收：`node tests/run.mjs --groups` 报 4 组/160 节；`node tests/run.mjs --parallel` 0 失败且 CI 墙钟 ≤ 360s（现 958.6s）；无 § 号变化。
+- **P1-2 覆盖率门禁**：新增 CI job 跑 `node tests/coverage.mjs`（先刷新 vNEXT 全量基线），对 `src/` 设不低于基线的棘轮；允许逐文件阈值表。验收：CI coverage job 绿；`docs/coverage-baseline.md` 增加 vNEXT 当前快照。
+- **P1-3 类型检查进 CI**：CI 单独 job 安装固定版本 TypeScript（仅开发工具，运行时仍零依赖）跑 `node scripts/typecheck.mjs`；先保持现有非 strict 配置通过，再对叶子模块（`diag.js`/`freenames.js`/`stdmeta.js`/`prover.js`）收紧 checkJs。验收：`node scripts/typecheck.mjs` exit 0 且 CI 出现该 step。
+- **P1-4 CI 矩阵**：`test` job 加入 Node 24（与本地测量一致）；对 Node 18（2025-04 EOL）二选一并写进 README/AGENTS：保留冒烟级并注明 EOL，或提升 `engines`（走稳定性契约流程）；nightly 使用随机种子 fuzz×120 + proof_fuzz×300，PR 保持固定种子 44044×25 / proof×100。验收：三 OS × Node 20/22/24 全量绿；nightly 绿且日志写出随机种子。
+- **P1-5 性质测试**（预留 **§161**）：fmt 幂等且不改 token/诊断、lexer→parser 往返、同一程序两次运行 stdout/stderr/退出码逐字节一致；新 std 函数注册到差分生成器资产表。验收：§161 入组 3；`node tests/run.mjs --parallel` 绿；`node tests/fuzz.mjs --seed 44044 --count 40` 0 分歧。
+- **P1-6 性能趋势**：`perf` 结果上传为 CI artifact，对同 runner 类历史的相对阈值（>20% 退化 WARN/FAIL），保留 CI 绝对上限防灾难；刷新 `tests/bench.baseline.json` 与 `docs/bench-vs-baselines.md` 到 vNEXT。验收：CI 出现 artifact；人为注入退化能在测试分支触发 WARN/FAIL（本地验证脚本即可）。
+
+**P2 引擎维护成本与支持面（1–2 个月，落地前每项独立 ADR/评审）**
+
+- **P2-1 语义元数据单源化（预留 §162）**：以 `src/stdmeta.js`（已是 24 模块/142 函数 panics/cost 的单一事实源，`docs_check` 已有 3 项覆盖）为基础，增加机器可读字段（effects、mut、参数化授权、wasm/C 资格旗标），由 checker/interp/vm/wasm/cbackend/`ming doc`/`explain` 共同消费；新增 std 函数只改“元数据 + 实现叶”。验收：§162 校验元数据 ↔ 各引擎表层一致；`node tests/docs_check.mjs` 绿；`ming api` 输出不变。
+- **P2-2 C/wasm 资格扩面（预留 §163+）**：按 `docs/rattle-followup-eval.md` §5.3，优先 `Vec[str]` 构造/拼接与 `Map` 更新等形态；每项配套正/负 C1、`--strict-wasm`、bench 形态 × 后端自动矩阵、类型化临时变量差分回归（防 `Vec[u8]` 类静默误译）。验收：`node tests/support_matrix/run.mjs` 全格一致且矩阵纳入 v1.15–v1.27 新形态；`node tests/bench.mjs` 不倒退超过 WARN 阈值；`ming build --target native` 运行结果与 tree/VM 一致。
+- **P2-3 安全边界加固（预留 §164+，逐项裁决、版本化语义）**：fs 授权路径规范化（`..`/符号链接策略/Windows 大小写与短名）；exec 可选 argv allowlist；为 io/time/env/rand/crypto/sync/eval 评估参数化授权或写明“无界”；MCP 增加超时、取消与沙箱旗标；每项更新 `docs/threat-model.md` 与回归测试。验收：新增 § 分节全绿；`node tests/fuzz.mjs` 三固定种子 0 分歧；威胁模型条目与实现同步。
+- **P2-4 标准库后续（预留 §165+）**：R2 关闭后实现 `Map.add/remove` 与 ADR-036 下评估 Deque/BinaryHeap/BitSet；ADR-035 维持 Defer（除非出现“长生命周期句柄”需求证据并满足其触发条件）。验收：`stdmeta` 与 docs_check 同步；三引擎差分测试。
+
+**P3 产品化与生态（长期，可并行）**
+
+- **P3-1 分发**：Win/Linux/macOS 可执行产物、npm 发布决策与元数据、交叉编译文档、基于 `--target web` 的在线 playground。验收：全新机器按 README 安装后 `ming version`/`ming run examples/hello.ming` 成功。
+- **P3-2 编辑器**：基于现有 LSP 的 VS Code 扩展（诊断/补全/跳转/hover）。验收：扩展在示例项目里展示 3 类功能且日志无错。
+- **P3-3 外部验证**：用真实外部 agent 跑 `scripts/eval.mjs` 语料并发布可复现 `ming-eval-report/1` 报告；推动 R-21 第三方采用与案例；关键文档英文版。验收：报告可在全新环境按 `docs/eval-protocol.md` 复现；至少 1 个第三方仓库引用。
+- **P3-4 验证深度（仅独立 ADR 后）**：显式循环 invariant 注解 + 外部 SMT/Why3 旁路；协议升版前不扩 QF_LIA 理论、不宣称数组内容性质。验收：ADR 通过后的单独计划。
+
+**明确不做**：JS VM 微优化（1.26x 平台期）；默认线性/`own` 或新增关键字；未升版协议扩证明理论/证书判据；LLM 数值栈（A 路线）；引入第三方运行时依赖。
+
+---
+
+## 1. 新测试分节与文件映射
+
+| 分节 | 内容 | 归属 | `PAR_GROUPS` | 预计 check 数 |
+|---|---|---|---|---|
+| §158 | R2 Map 整数键类型保真 + Set-on-Map[i64] | P0-1 | 组 3 | 7 |
+| §159 | 已知缺陷台账校验（正例 + 负例夹具） | P0-2 | 组 3 | 5 |
+| §160 | #77 模块 const 字符串拼接分配计费三腿对齐 | P0-3 | 组 3 | 3 |
+| 复用 §90 | #58 越界写四腿 panic 首行对齐（既有 v90.11/v90.12） | P0-4 只读复核 | 不变 | 0 |
+| 复用 §115 | #93 求值序 / #94 移位复合死分支（既有 v115.34–v115.40） | P0-4 只读复核 | 不变 | 0 |
+| §161+ | 预留：P1-5 性质测试、P2 各项 | P1/P2 | 无端口→组 3 | 批次内定 |
+
+**每新增一个 § 的固定动作（缺一不可）：**
+
+1. 在 `tests/run.mjs` 末尾 `secEndAll();` 之前插入 `secBegin('<N>');` 块，块头注释写明“覆盖（… → `PAR_GROUPS` 组 3）”。
+2. `PAR_GROUPS` 组 3 数组追加 `'<N>'`（`--groups` 自检会拒绝漏登记）。
+3. 更新 `tests/run.mjs` 文件头分节说明（末尾追加 §155–§157 之后的行）。
+4. 同步 4 处计数文档：`README.md` 回归测试行（N 项 / §1–§M）、`README.plain.md` 自动测试行、`README.en.md` 回归行、`AGENTS.md` §3 套件行；`node tests/docs_check.mjs` 验证。
+5. 在 `GUIDE.md` 修订记录（未发布条目）登记；在 `docs/known-defects.json` 对应条目更新 `tests`/`status`（P0-2 之后）。
+
+**预计目标状态**：批次完成时 `tests/run.mjs` 末节 = §160，总项数 = 基线 2812 + 本批新增 check 数（§158 7 条 + §159 5 条 + §160 3 条 = **约 2827**，以 `node tests/run.mjs --parallel` 输出总数为准并写入 4 处计数文档）。
+
+**验收命令约定（每个代码 task 末尾都跑）：**
+
+```bash
+node --check src/interp.js src/vm.js tests/run.mjs
+node tests/run.mjs --parallel                  # 0 失败；输出 §158–§160 各自 pass=N fail=0
+node tests/docs_check.mjs                      # 全绿（批次末 30 项）
+node tests/fuzz.mjs --seed 44044 --count 40    # 0 分歧
+```
+
+---
+
+## 2. P0 任务级计划
+
+### Task P0-1: R2 — Map 整数键类型保真（§158）
+
+**Files:**
+- Modify: `src/interp.js`（`keyValue` ~L236、`debugStr` map ~L226、`normKey` ~L398、`deepCopy` map ~L125–129、`normBindValue` map 规格分支 ~L1084–1098、map 字面量创建 ~L3180–3198、for-in ~L2965、`mapMethodImpl` keys/items ~L5924/5926）
+- Modify: `src/vm.js`（map 字面量创建 ~L1663、for-in ~L1990）
+- Test: `tests/run.mjs`（新增 §158；更新 v99.4 用例 ~L22669 的预期显示）
+- Docs: `docs/adr-036-std-expansion.md`、`GUIDE.md` §10/§18、`docs/threat-model.md` §4.1、`docs/plan.md`、`docs/known-defects.json`（台账落盘后回填）
+
+**Interfaces:**
+- Produces: `keyValue(k, keyTy = null)` — `keyTy ∈ {'int','float','bool','str',null}`；`'int'` → `V.int(k)`（bigint 或安全整数 number 均接受），`'float'` → `V.float(Number(k))`，`'bool'` → `V.bool(k)`，`'str'` → `V.str(k)`，`null` → 保持现行启发式。
+- Produces: Map 值新增标签字段 `__keyTy`（与既有 `__valTy` 并列），由 `spec.kt` 或字面量键全同类型推断得到；不改 `normKey` 的存储形态与 Map 相等语义。
+
+- [ ] **Step 0: 记录裁决（阻塞项）**
+
+在 `docs/adr-036-std-expansion.md` §8 追加 R2 裁决：整数键的 `keys()/values()/items()/debugStr/for-in` 一律按整数显示（`{1: "a", 200: "b"}`），`Map[f64,*]` 的整值键仍按浮点显示（`{1.0: "a"}`）；大 i64 键原样；Set-on-Map[i64,bool] 自此纳入承诺。裁决日期与裁决人入档。
+
+- [ ] **Step 1: 写失败测试（§158）**
+
+在 `tests/run.mjs` 末尾 `secEndAll();` 之前加 `secBegin('158');` 块并登记 `PAR_GROUPS` 组 3。夹具程序（三腿：`--tree` / `--no-wasm` / 默认）：
+
+```ming
+fn main() with io {
+    let m: Map[u8, str] = {1u8: "a", 200u8: "b"};
+    print(str(debug(m)));
+    print(str(debug(m.keys())));
+    print(str(debug(m.items())));
+    let mut s = "";
+    for (k, v) in m { s = s + str(k) + "=" + v + ";"; }
+    print(s);
+}
+```
+
+断言（`v158.1`–`v158.7`）：
+
+- `v158.1`：`Map[u8,str]` 三腿 stdout 逐字 `{1: "a", 200: "b"}\n[1, 200]\n[(1, "a"), (200, "b")]\n1=a;200=b;\n`。
+- `v158.2`：`Map[f64,str] = {1.0: "a", 200.0: "b"}` 仍输出 `{1.0: "a", 200.0: "b"}` 与 keys `[1.0, 200.0]`（防误转 int）。
+- `v158.3`：`Map[i64,str] = {9007199254740993: "x"}` 输出 `{9007199254740993: "x"}`（>2^53 路径）。
+- `v158.4`：Set-on-Map[i64]：`let mut s: Map[i64, bool] = {}; s.set(1, true); s.set(200, true); s.set(1, false);` → `debug(s)` 为 `{1: false, 200: true}`，`s.has(200)` true、`s.delete(1)` 后 `{200: true}`；三腿一致。
+- `v158.5`：标签经拷贝/重绑定保留：`let m2 = m.clone(); let m3: Map[u8, str] = m;` → 两者 `debug` 均 `{1: "a", 200: "b"}`。
+- `v158.6`：推断字面量 `let a = {1: "a", 2: "b"};` 显示 `{1: "a", 2: "b"}`；`let b = {1.0: "a"};` 显示 `{1.0: "a"}`。
+- `v158.7`：更新既有 `v99.4`（~L22669）预期：输出第 3 行由 `{1.0: "a", 200.0: "b"}` 改为 `{1: "a", 200: "b"}`（仅改预期，不改程序；测试名注明“R2 修复前为预存口径”）。另断言 `json.as_obj` 键（str）显示仍为字符串且不受 `__keyTy` 影响。
+
+- [ ] **Step 2: 运行测试确认失败**
+
+Run: `node tests/run.mjs --parallel`（或先 `node bin/ming.js run <tmp>/r2.ming --tree` 三腿快验）
+Expected: §158 的 v158.1/v158.3/v158.4/v158.5/v158.6/v158.7 失败（显示 `1.0` 等），v158.2 通过。
+
+- [ ] **Step 3: 实现**
+
+1. `src/interp.js` `keyValue(k, keyTy = null)`：按 `keyTy` 返回对应 `V.*`；`keyTy === null` 保持现行逻辑。
+2. Map 标签 `__keyTy`：`normBindValue` 的 Map 规格分支（`spec.kt !== undefined`）从 `spec.kt` 映射 `'int'|'float'|'bool'|'str'` 并写入返回的 map 对象；map 字面量创建（interp ~L3180–3198、vm ~L1663）在键全为同一标量类型时推断写入，否则 `null`；`deepCopy` map 分支（interp ~L129）复制 `__keyTy`；`normBindValue` 内 `keyValue(k)` 重标路径传 `v.__keyTy`。
+3. 所有渲染/迭代点传标签：`debugStr` map（interp ~L226）、for-in（interp ~L2965；vm ~L1990）、`mapMethodImpl` 的 `keys`/`items`（~L5924/5926）。
+4. 不改 `normKey` 存储（int 仍存 number/bigint 原语）、不改 `valueEquals`、不改检查器类型规则。
+
+- [ ] **Step 4: 运行验收 + 文档同步**
+
+Run:
+```bash
+node --check src/interp.js src/vm.js tests/run.mjs
+node tests/run.mjs --parallel
+node tests/docs_check.mjs
+node tests/fuzz.mjs --seed 44044 --count 40
+```
+Expected: 全量 0 失败且 §158 全过；docs_check 绿；fuzz 0 分歧。
+
+Docs：`GUIDE.md` §10/§18 把 R2 限制改为“已修（vNEXT）”并更新 Set-on-Map[i64] 承诺；`docs/adr-036-std-expansion.md` §1.3/§8 状态改已修；`docs/threat-model.md` §4.1 R2 移入已修回归锚；`docs/known-defects.json`（P0-2 落盘后）将 R2 置 `fixed`、`tests:["§158"]`；`GUIDE.md` 修订记录登记；README/AGENTS 计数同步（+7 个 check、§max→158 或当前最大值）。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add src/interp.js src/vm.js tests/run.mjs README.md README.en.md README.plain.md AGENTS.md GUIDE.md docs/adr-036-std-expansion.md docs/threat-model.md docs/plan.md
+git commit -m "fix(map): R2 整数键类型保真 — keys/items/for-in/debugStr 保留整型显示（§158）"
+```
+
+---
+
+### Task P0-2: 已知缺陷台账 `docs/known-defects.json` + 校验器（§159）
+
+**Files:**
+- Create: `docs/known-defects.json`、`tests/known_defects.mjs`
+- Modify: `tests/run.mjs`（新增 §159，组 3）、`tests/docs_check.mjs`（新增 `checkKnownDefects()` 并调用）
+- Docs: `docs/threat-model.md` §4.1/§6、`docs/plan.md` §5.1 段落、`AGENTS.md` §3 文档树（保持 ≤160 行，只改既有行文本）
+
+**Interfaces:**
+- Produces `tests/known_defects.mjs`:
+  - `export function validateKnownDefects(repoRoot) -> { ok: boolean, errors: {code: string, id?: string, message: string}[], counts: {total, open, fixed, 'documented-limit', deferred, wontfix} }`
+  - 读取 `<repoRoot>/docs/known-defects.json` 与 `<repoRoot>/tests/run.mjs`，校验 schema 与 `§N` 测试引用是否存在于 `secBegin('N')`。
+  - CLI：`node tests/known_defects.mjs` 打印 `known-defects: <N> items (open=… fixed=… documented-limit=… deferred=… wontfix=…) ✓` 并 exit 0；有错逐条打印 `code [id]: message` 并 exit 1。
+- `docs/known-defects.json` schema `ming-known-defects/1`：
+
+```json
+{
+  "schema": "ming-known-defects/1",
+  "updated": "2026-12-26",
+  "items": [
+    {
+      "id": "R2",
+      "title": "Map 整数键 keys/items/for-in/debugStr 显示为浮点",
+      "severity": "P0",
+      "status": "fixed",
+      "engines": ["tree", "vm", "wasm", "cc"],
+      "observable": "debug(m) 输出 {1.0: \"a\"}",
+      "docs": ["GUIDE.md", "docs/adr-036-std-expansion.md"],
+      "tests": ["§158"],
+      "ruling": "2026-12-26 裁决：整数键保持整型显示（ADR-036 §8）"
+    }
+  ]
+}
+```
+
+校验错误码（固定供 §159 负例断言）：`schema`、`duplicate-id`、`bad-status`、`bad-severity`、`missing-field`、`fixed-no-test`、`test-ref-missing`、`documented-limit-no-doc`、`open-no-ruling`。规则：`status ∈ {open, fixed, documented-limit, deferred, wontfix}`；`severity ∈ {P0,P1,P2,P3}`；`fixed` 必须至少 1 个 `§N`/路径测试引用且 `§N` 必须在 `tests/run.mjs` 存在；`documented-limit` 必须至少 1 个 `docs` 引用；`open`/`deferred` 必须非空 `ruling`。
+
+- [ ] **Step 1: 建台账初始条目**
+
+覆盖 `docs/threat-model.md` §4.1、`docs/plan.md` §22.9 #1–#3、`docs/adr-036-std-expansion.md` 点名的项，初始状态按 2026-12-26 事实填写：
+
+| id | status（初始） | tests / docs 与说明 |
+|---|---|---|
+| R2 | fixed（若 P0-1 已做）/ open（若未做） | `tests:["§158"]`；裁决见 ADR-036 §8 |
+| 80 | documented-limit | `docs:["GUIDE.md"]`（§10 例外说明） |
+| 74 | documented-limit | `docs:["GUIDE.md"]`（§7 ctor 重赋值假阳性） |
+| 76 | documented-limit | `docs:["GUIDE.md"]`（§19 C1 措辞） |
+| 77 | documented-limit → P0-3 后 fixed | `tests:["§160"]` |
+| 75 | open | `ruling`: 维持登记（用户不可见） |
+| 78 | open | `ruling`: 测试面缺口，冻结后首批补测候选（补测时同步 `tests`） |
+| 58 | **fixed** | `tests:["§90"]`；2026-12-26 四腿探针 + 既有 v90.11/v90.12（v0.90.11–12 已修；威胁模型 §4.1 误列为未修） |
+| 93 | **fixed** | `tests:["§115"]`；既有 v115.34–v115.38（v1.02.5 源码序物化；威胁模型 §4.1 误列为未修） |
+| 94 | **fixed** | `tests:["§115"]`；既有 v115.40（`<<=`/`>>=` 语法面 M2001，白名单死分支已删） |
+| 48-bmp | documented-limit | wasm `str_len` 码点 vs UTF-16 长度 |
+| 48-bump-heap | documented-limit | `--max-alloc` bump 堆不回收 |
+| host-port-width | open | plan §22.9 #1，需独立 ADR 裁决哪边对 |
+| m4022-texts | wontfix | plan §22.9 #2：文本本来就不同，合并会改消息 |
+| hostports-default | wontfix | plan §22.9 #3：值相同、无分歧 |
+
+- [ ] **Step 2: 写校验器 + 失败测试（§159）**
+
+先在 `tests/run.mjs` 加 `secBegin('159')` 块（组 3），断言：
+
+- `v159.1`：`validateKnownDefects(ROOT).ok === true` 且 `counts.total === items.length`、各状态计数之和等于 total。
+- `v159.2`：负例夹具（`fs.mkdtempSync` 下写 `docs/known-defects.json` + 最小 `tests/run.mjs`）：重复 id → `duplicate-id`；非法 status → `bad-status`；`fixed` 无 tests → `fixed-no-test`；`fixed` 引用不存在的 `§999` → `test-ref-missing`；`documented-limit` 无 docs → `documented-limit-no-doc`；`open` 无 ruling → `open-no-ruling`。
+- `v159.3`：仓库真实台账中每个 `fixed` 条目的 `§N` 引用都能在 `tests/run.mjs` 找到 `secBegin('N')`（含 §90/§115/§158/§160）。
+- `v159.4`：CLI `node tests/known_defects.mjs` exit 0，stdout 以 `known-defects:` 开头且含 `✓`；损坏的临时根（通过 `MING_KNOWN_DEFECTS_ROOT` 指向 tmp 布局）exit 1。
+- `v159.5`：`docs/known-defects.json` 可 `JSON.parse`，`updated` 为 `YYYY-MM-DD`，每个 item 的 `engines` 为非空数组。
+
+Run: `node tests/run.mjs --parallel` → §159 失败。实现 `validateKnownDefects` 与 CLI；`tests/docs_check.mjs` 顶部 `import { validateKnownDefects } from './known_defects.mjs';`，新增 `checkKnownDefects()` 并在主流程调用（`docs_check` 变 27 项）；失败时 `fail('docs/known-defects.json', null, '台账校验', 'ok', '<N> 条错误…')`。
+
+- [ ] **Step 3: 文档引用与计数同步**
+
+`docs/threat-model.md` §4.1“总台账”加一句“机器可读索引：`docs/known-defects.json`（`node tests/known_defects.mjs` 校验）”；`docs/plan.md` §5.1 文首加同句；AGENTS §3 文档树在既有行补文件名（不增行）；README 计数（+5 checks、§max）；GUIDE 修订记录；提交。
+
+Run:
+```bash
+node tests/known_defects.mjs
+node tests/run.mjs --parallel
+node tests/docs_check.mjs
+```
+Expected: CLI exit 0；§159 全过；docs_check 27 项绿。
+
+- [ ] **Step 4: 提交**
+
+```bash
+git add docs/known-defects.json tests/known_defects.mjs tests/run.mjs tests/docs_check.mjs docs/threat-model.md docs/plan.md AGENTS.md README.md README.en.md README.plain.md GUIDE.md
+git commit -m "docs(known-defects): 已知缺陷机器可读台账 + 校验器（§159）"
+```
+
+---
+
+### Task P0-3: #77 — 模块 const 字符串拼接分配计费三腿对齐（§160）
+
+**Files:**
+- Modify: `src/vm.js`（模块常量物化/常量池装载路径）、按需 `src/compiler.js`（const 装载指令）与 `src/interp.js`（参照计费口径；如需抽共享 helper）
+- Test: `tests/run.mjs`（新增 §160，组 3）
+- Docs: `GUIDE.md` §7 已知限制 #77、`docs/threat-model.md` §4.1、`docs/known-defects.json`、`docs/plan.md`
+
+**Interfaces:**
+- 口径与 tree 一致：模块 const 字符串拼接在**运行时物化点**按字符串计费单位调用 `chargeAllocBytes(n, span)` 一次（同一常量不得在多次读取时重复计费；数值以 tree 对同一程序的计算总量为准）。
+- 测试夹具：
+
+```ming
+const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";
+fn main() with io { print(BIG); }
+```
+
+- [ ] **Step 1: 写失败测试（§160）**
+
+- `v160.1`：`runMing(['run', f, ...eng, '--max-alloc', '5'])` 三腿（`--tree` / `--no-wasm` / 默认）均 exit 101、stderr 首行逐字相同且含 `M4011`（当前 tree 腿过：第 1 行第 31 列、累计分配 20；VM 两腿 exit 0 → 失败）。
+- `v160.2`：`--max-alloc 1000` 三腿 exit 0、stdout `aaaaaaaaaabbbbbbbbbb\n`、stderr 为空。
+- `v160.3`：`--mem-report` 下三腿对 `BIG` 的分配计费量一致（按报告中的分配条目解析比对；若 `--mem-report` 与 `--max-alloc` 组合受限，则对比 `MING_ALLOC_TRACE=1` 文本中的该常量条目）。边界补充：断言 `--max-alloc 20` 恰好等于 tree 计费总量时通过、`--max-alloc 19` 时失败（防 off-by-one）。
+
+- [ ] **Step 2: 运行确认失败**
+
+Run: `node bin/ming.js run <tmp>/const77.ming --tree --max-alloc 5`（exit 101 M4011）与 `node bin/ming.js run <tmp>/const77.ming --no-wasm --max-alloc 5`（exit 0）对照；再 `node tests/run.mjs --parallel` 确认 §160 失败。
+
+- [ ] **Step 3: 实现 VM 侧计费**
+
+定位 VM 模块常量物化路径（常量池字符串装入槽位/模块初始化处），对树侧会收费的 const 字符串物化调用 `chargeAllocBytes`（与 `--mem-report` 同一 sink），每常量恰一次；保证默认腿（VM+wasm）与 `--no-wasm` 同路径生效；不改 `--max-alloc` 单位与 `M4011` 文本。若优化器（`src/opt.js` 常量折叠）提前合并字符串，计费仍须在运行时物化点发生，与 tree 总量相等（tree 对同一程序为 20，位置列 31——若 VM 侧行/列与 tree 不同，按 tree 的 span 定位或以调用点对齐后再锁断言）。
+
+- [ ] **Step 4: 验收与文档**
+
+Run:
+```bash
+node --check src/vm.js src/interp.js src/compiler.js tests/run.mjs
+node tests/run.mjs --parallel
+node tests/docs_check.mjs
+node tests/fuzz.mjs --seed 44044 --count 40
+```
+Expected: §160 全过；全量 0 失败；docs_check 绿；fuzz 0 分歧。
+
+Docs：`GUIDE.md` §7 把 #77 从已知限制改为已修（vNEXT）并保留一句“计量口径=按运行时物化”；`docs/threat-model.md` §4.1 #77 移入已修回归锚；`docs/known-defects.json` #77 `fixed` + `tests:["§160"]`（裁决：与 tree 对齐）；`docs/plan.md` §5.1 状态更新；README/AGENTS 计数（+3、§max）；GUIDE 修订记录。
+
+- [ ] **Step 5: 提交**
+
+```bash
+git add src/vm.js src/interp.js src/compiler.js tests/run.mjs GUIDE.md docs/threat-model.md docs/known-defects.json docs/plan.md README.md README.en.md README.plain.md AGENTS.md
+git commit -m "fix(vm): #77 模块 const 字符串拼接分配计费与 tree 对齐（§160）"
+```
+
+---
+
+### Task P0-4: 复核过期"未修"条目（#58/#93/#94）并修正文档（无新 §）
+
+**Files:**
+- Modify: `docs/threat-model.md` §4.1（把 #58/#93/#94 从未修列表移入已修回归锚，注明证据节号/版本）、`docs/known-defects.json`（条目状态 `fixed` + `tests:["§90"]` / `["§115"]`）、`docs/plan.md` §5.1 / 旧索引处加一行“状态以 known-defects.json 为准”
+
+**Interfaces:** 只读复核 + 文档修订；不改 `src/` 任何行为、不改既有断言。
+
+- [ ] **Step 1: 确认既有断言与四腿行为**
+
+Run:
+```bash
+node tests/run.mjs --parallel     # §90 v90.11/v90.12、§115 v115.34–v115.40 必须全绿；若任一红 → 先登记为活缺陷，本任务暂停该条
+```
+另可用临时夹具手验（2026-12-26 已实测一致）：越界写 `v[i] = 9`（i=5）四腿首行 `…:4:4: error M4003[index-out-of-bounds]: 索引越界:长度 3,访问 5`（写 flavor 无读后缀）；`x <<= 2` 四腿均为解析期 M2001；`left() - right()` 左操作数先 panic。
+
+- [ ] **Step 2: 修订威胁模型与台账**
+
+`docs/threat-model.md` §4.1 从“已登记未修”清单移出 #58/#93/#94，加入“已修回归锚”并写明：`#58 = §90 v90.11/v90.12（v0.90.11–12）`、`#93/#94 = §115 v115.34–v115.40（v1.02.5）`；若发现旧版索引（如 docs/plan.md 旧条目）与之矛盾，在旧条目处加“状态以 `docs/known-defects.json` 为准”而不重写历史版本记录。`docs/known-defects.json` 三条 `fixed`，`tests:["§90"]` / `["§115"]`（§N 必须真实存在于 `tests/run.mjs`，由 §159 校验）。
+
+- [ ] **Step 3: 验收**
+
+```bash
+node tests/known_defects.mjs
+node tests/docs_check.mjs
+node tests/run.mjs --parallel
+```
+Expected: 台账校验 0 错；docs_check 27 项绿（本任务不加新断言）；全量 0 失败。
+
+- [ ] **Step 4: 提交**
+
+```bash
+git add docs/threat-model.md docs/known-defects.json docs/plan.md
+git commit -m "docs(known-defects): 校正 #58/#93/#94 过期未修登记（已修锚 §90/§115）"
+```
+
+---
+
+### Task P0-5: 支持矩阵刷新 + 新鲜度断言（docs_check +1）
+
+**Files:**
+- Modify: `docs/support-matrix.md`（由 harness 重新生成）、`tests/docs_check.mjs`（新增 `checkSupportMatrixFreshness(pkgVersion)`）
+- 视结果 Modify: `tests/support_matrix/run.mjs`（仅在实测行为变化时修 EXP，并记录理由）
+
+- [ ] **Step 1: 实测比对当前 EXP**：`node tests/support_matrix/run.mjs --json`；若 `pass:false`，逐格核对差异是真实行为漂移还是 EXP 过期，先写裁决记录再改 EXP（不得盲改）。
+- [ ] **Step 2: 重新生成文档**：`node tests/support_matrix/run.mjs --write`；确认 diff 仅为 `生成时间` 与 `**Ming**:v…` 版本行（预期 v1.14.0 → 当前版本；若行为漂移则 diff 含矩阵状态并随 Step 1 裁决说明）。
+- [ ] **Step 3: docs_check 断言**：`checkSupportMatrixFreshness(pkgVersion)` 读取 `docs/support-matrix.md`，断言首 40 行存在 `**Ming**:v${pkgVersion} ` 与 `**生成时间**:YYYY-MM-DD`；失败时 `fail('docs/support-matrix.md', line, '矩阵版本/生成时间', …)`；主流程调用后 docs_check 计数 +1。
+- [ ] **Step 4: 验收**：连续跑两次 `node tests/support_matrix/run.mjs --write` 第二次 `git diff --stat` 为空（幂等）；`node tests/support_matrix/run.mjs` exit 0；`node tests/docs_check.mjs` 绿（28 项）。提交 `docs(support-matrix): 刷新到 vNEXT + docs_check 新鲜度断言`。
+
+---
+
+### Task P0-6: 过期基准快照标注 + 计划归位 + 本计划入库（docs_check +1）
+
+**Files:**
+- Create: `docs/improvement-plan.md`（本文件内容，含状态勾选列）
+- Modify: `docs/coverage-baseline.md`、`docs/bench-vs-baselines.md`、`docs/plan.md`（头部版本 + 指针节）、`README.md`/`README.en.md` 文档索引、`AGENTS.md` §3（只改既有行）、`tests/docs_check.mjs`（新增 `checkPlanAndSnapshotStatus(pkgVersion)`）
+
+- [ ] **Step 1: 快照状态标注**
+  - `docs/coverage-baseline.md` 顶部（前 15 行内）加 `> 状态：历史快照（最近全量插桩 v0.96 / 2026-11-20；v1.27.1 之后未重测，当前版本覆盖率待 P1-2 刷新）`；把含“当前”的旧快照标题改为“历史快照（v0.96）”。
+  - `docs/bench-vs-baselines.md` 顶部加 `> 状态：历史快照（数据采集于 v0.92 / 2026-11-20；现行性能锚见 tests/perf.baseline.json）`。
+- [ ] **Step 2: 计划文档归位**
+  - `docs/plan.md` 第 4 行 `当前版本：**v0.100.0**` → 当前 `package.json` 版本；头部加一行分工说明（`docs/plan.md` = 计划台账；根 `plan.md` = 执行弧线记录）。
+  - `docs/plan.md` 末尾已有 `## 33. 改进计划（2026-12-26）` 指针节（落盘时已建）：核对链接 `[docs/improvement-plan.md](improvement-plan.md)` 与 P0 状态表随任务勾选更新；README 文档索引与 AGENTS §3 既有行补 `docs/improvement-plan.md` 链接（注意 AGENTS ≤160 行）。
+- [ ] **Step 3: docs_check 断言**：`checkPlanAndSnapshotStatus(pkgVersion)`：（a）`docs/plan.md` 头部 `当前版本：**v${pkgVersion}**`；（b）`docs/plan.md` 含链接 `improvement-plan.md` 且 `docs/improvement-plan.md` 存在非空；（c）`docs/coverage-baseline.md` 与 `docs/bench-vs-baselines.md` 前 20 行含 `历史快照`；失败项逐条 fail；主流程调用后计数 +1。
+- [ ] **Step 4: 验收**：`node tests/docs_check.mjs` 绿（29 项）；`rg -n "当前版本：\\*\\*v0\\.100\\.0" docs/plan.md` 无匹配；`rg -n "历史快照" docs/coverage-baseline.md docs/bench-vs-baselines.md` 有匹配。提交 `docs(plan): 快照历史标注 + docs/plan.md 版本头 + 改进计划入库`。
+
+---
+
+### Task P0-7: 治理文件 + package.json 元数据（docs_check +1）
+
+**Files:**
+- Create: `SECURITY.md`、`CONTRIBUTING.md`、`CHANGELOG.md`
+- Modify: `package.json`、`README.md`、`README.en.md`、`tests/docs_check.mjs`（新增 `checkGovernanceArtifacts(pkgVersion)`）
+
+- [ ] **Step 1: 写三个治理文件**
+  - `SECURITY.md`：支持版本（当前最新 minor；旧版不承诺修复）、私密披露渠道（GitHub Security Advisories：`https://github.com/coolinger2019-wq/aicode/security/advisories/new`；如维护者提供邮箱再加）、范围（`bin/`/`src/`/`scripts/`/`tools/` 与运行时）与不承诺面链接 `docs/threat-model.md`、响应不承诺 SLA、致谢方式。
+  - `CONTRIBUTING.md`：环境（Node ≥18，推荐 20/22/24；零 npm 运行时依赖；C 腿可选 gcc/clang）、本地回路（`node bin/ming.js check …`、`node tests/docs_check.mjs`、`node tests/run.mjs --parallel`、`node tests/fuzz.mjs --seed 44044 --count 40`）、新增 § 的 PAR_GROUPS/README/AGENTS 同步规则（指向 `AGENTS.md` §5/§7）、提交/PR/独立审查约定、许可说明（见 `LICENSE`）。
+  - `CHANGELOG.md`：`## [Unreleased]` + `## [v1.27.1] - 2026-12-19` 起头（摘要与 README 版本历史一致），注明更早版本见 README 版本历史；后续每版在 P0-8 发布任务追加。
+- [ ] **Step 2: package.json 元数据**：新增 `"files": ["bin/","src/","tools/","scripts/","docs/","examples/","GUIDE.md","README.md","README.en.md","README.plain.md","LICENSE"]`、`"repository": {"type":"git","url":"https://github.com/coolinger2019-wq/aicode.git"}`、`"homepage": "https://github.com/coolinger2019-wq/aicode#readme"`、`"bugs": {"url": "https://github.com/coolinger2019-wq/aicode/issues"}`、`"keywords": ["ming","programming-language","verification","effects","contracts","ai"]`；`"license"` 维持 `"SEE LICENSE IN LICENSE"`（除非维护者给出 SPDX 标识并要求改）。**不新增依赖字段**。
+- [ ] **Step 3: README 链接**：`README.md` 文档索引/底部与 `README.en.md` 对应处加 SECURITY / CONTRIBUTING / CHANGELOG 链接；AGENTS §3 既有行可补文件名（不超行数预算）。
+- [ ] **Step 4: docs_check 断言**：`checkGovernanceArtifacts(pkgVersion)`：三文件存在且非空；`CHANGELOG.md` 含 `v${pkgVersion}`；`SECURITY.md` 含 `docs/threat-model.md`；`README.md` 含 `SECURITY.md` 与 `CONTRIBUTING.md`；`package.json.repository.url === 'https://github.com/coolinger2019-wq/aicode.git'` 且 `files` 含 `'bin/'`、`'src/'`。主流程调用后 docs_check 计数 +1。
+- [ ] **Step 5: 验收**：`node tests/docs_check.mjs` 绿（**30 项**）；`node -e "const p=require('./package.json'); if(!Array.isArray(p.files)||!p.repository||!p.homepage||!p.bugs) process.exit(1); console.log('metadata ok')"`；若 npm 可用：`npm pack --dry-run` 不报错且清单含 `bin/ming.js`。提交 `docs(governance): SECURITY/CONTRIBUTING/CHANGELOG + 包元数据（docs_check 30）`。
+
+---
+
+### Task P0-8: 批次发布（vNEXT）
+
+**Files:**
+- Modify: `package.json`、`bin/ming.js`（`VERSION`）、`GUIDE.md`（头部 + 修订记录 `未发布` → `vNEXT`）、`README.md`/`README.en.md`/`README.plain.md`（当前版本 + 历史行 + 测试计数）、`AGENTS.md`（§1/§3/§10）、`docs/plan.md`（当前版本 + 状态表）、`docs/threat-model.md`（vNEXT 修订记录）、`docs/known-defects.json`（`updated`）、`tests/perf.baseline.json`（`ming` 字段，按 plan §32 清单）、`docs/improvement-plan.md`（任务勾选/状态）
+
+- [ ] **Step 1: 定版本号**：维护者确认 `vNEXT`（建议 `v1.27.2` 纯修复+治理；若视为 minor 则 `v1.28.0`）；全文替换 `vNEXT` 占位并保持三处版本一致（package.json / bin/ming.js / GUIDE 头部）。
+- [ ] **Step 2: 发布同步**：按 `plan.md` §32 清单更新所有版本引用与历史条目；`docs/plan.md` 指针节写入 P0 完成状态；`docs/known-defects.json` 中本批已修项（R2/#77）为 `fixed` 且 `tests` 指向 §158/§160，已校正项（#58/#93/#94）保持 fixed（§90/§115）。
+- [ ] **Step 3: 最终门禁（全部必须绿）**
+
+```bash
+node tests/run.mjs --parallel                 # 0 失败，总项数与 §max 已同步 4 处计数文档（末节 §160）
+node tests/docs_check.mjs                     # 30 项断言全部一致
+node tests/fuzz.mjs --seed 44044 --count 40   # 0 分歧
+node tests/fuzz.mjs --seed 777 --count 40     # 0 分歧
+node tests/fuzz.mjs --seed 20261 --count 40   # 0 分歧
+node tests/proof_fuzz.mjs --count 100         # 0 误报
+node tests/support_matrix/run.mjs             # 全格与 EXP 一致
+node scripts/verify-proof.mjs --json          # ok:true（无 z3/python 时 skipped 不失败）
+node bin/ming.js version                      # Ming vNEXT
+```
+
+- [ ] **Step 4: 提交、打标与发布**：单一发布提交（消息 `Ming vNEXT — <摘要>`，正文列要点/测试数/修复）；`git tag vNEXT`；`git push origin main` 与 tag（本机需 `GIT_CREDENTIAL_HELPER=false`）；GitHub Release workflow 产 zip，由维护者手动创建 Release 并附 zip；确认 Actions 全绿。
+
+### P0 完成定义（DoD）
+
+- `node tests/run.mjs --parallel` 全量 0 失败；末节为 §160；总项数在 README.md / README.en.md / README.plain.md / AGENTS.md §3 四处一致且 `docs_check` 通过。
+- 新增 §158–§160 各自通过；R2 与 #77 在 `docs/known-defects.json` 中为 `fixed` 并带 `§158`/`§160`；#58/#93/#94 为 `fixed` 且带 `§90`/`§115`，威胁模型 §4.1 不再把它们列为未修。
+- `node tests/docs_check.mjs` 30 项全绿；`docs/support-matrix.md` 版本 = 当前版本；`docs/coverage-baseline.md` 与 `docs/bench-vs-baselines.md` 带 `历史快照` 标记；`docs/plan.md` 头部版本正确且包含 `docs/improvement-plan.md` 链接。
+- `SECURITY.md` / `CONTRIBUTING.md` / `CHANGELOG.md` 存在；`package.json` 含 `files`/`repository`/`homepage`/`bugs`/`keywords`，运行时依赖为空。
+- fuzz 三种子各 40 均 0 分歧；`node tests/support_matrix/run.mjs` 通过；发布任务完成或已明确由维护者执行。
+
+---
+
+## 3. 风险与回退
+
+| 风险 | 触发点 | 回退/处置 |
+|---|---|---|
+| R2 修复改动 `__keyTy` 遗漏某条 Map 构造路径 → 键显示倒退 | §158 v158.2/v158.6/v158.7 或 fuzz 失败 | 保持 `keyValue(k, null)` 走旧路径；逐路径补标签并加断言；不得用“删黄金断言”过关 |
+| #77 修复导致重复计费/漏计费 | §160 三腿 `--mem-report` 不一致或既有 `--max-alloc` 用例红 | 不改变计量单位，只补 VM 物化点；以 tree 数值为准回归；回退到“保留文档限制”需维护者裁决并更新台账 `documented-limit` |
+| P0-4 复核发现某条既有断言其实是红的 | §90/§115 断言失败 | 该条按活缺陷重新登记（open）并单独开修复任务；不要在本批里删/松断言 |
+| docs_check 新断言过严影响后续刷新 | P1-2 把 coverage-baseline 刷新为当前时断言失败 | 断言按“当前版本或显式历史标记”二态设计，刷新时同步调整并在修订记录说明 |
+| 发布清单遗漏导致版本漂移 | `docs_check` 红 | 以 `docs_check` 输出为唯一事实源，逐条修正三处版本/README/AGENTS 链 |
