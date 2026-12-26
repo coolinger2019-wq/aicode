@@ -55,7 +55,7 @@
       "observable": "const S: str = \"aaaa\" + \"bbbb\" 配 --max-alloc 4：default/no-opt/no-wasm exit 0，tree exit 101 M4011",
       "docs": ["GUIDE.md"],
       "tests": [],
-      "ruling": "文档限制（GUIDE §7/§19 已知口径 #77）；P0-3 修复（§160）后转 fixed 并补 tests:[\"§160\"]"
+      "ruling": "文档限制（GUIDE.md §19 已知口径 #77；P0-3 修复时更新 GUIDE §7 并转 fixed + tests:[\"§160\"]）"
     },
     {
       "id": "75",
@@ -72,12 +72,12 @@
       "id": "78",
       "title": "O1 B1 回归面缺口（float wire spawn/join/spawn_all、Map 浮点键、嵌套 float、旧 v2 artifact、tools 缓存键 opt/no-opt）",
       "severity": "P3",
-      "status": "open",
+      "status": "fixed",
       "engines": ["tree", "vm", "wasm"],
       "observable": "产品探针通过但缺门禁断言（测试面缺口）",
-      "docs": ["docs/plan.md"],
-      "tests": [],
-      "ruling": "2026-12-26 复核：测试面缺口，冻结后首批补测候选（补测时同步 tests 字段）"
+      "docs": ["docs/plan.md", "GUIDE.md"],
+      "tests": ["§104"],
+      "ruling": "2026-12-26 复核：§5.1 行记载已于 v1.00.0-rc.1 后 R-2 批修复（§104 v104.16–21）；此前维持登记的 GUIDE 旧文为历史"
     },
     {
       "id": "58",

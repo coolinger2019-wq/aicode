@@ -50309,7 +50309,7 @@ secBegin('159');
   for (const it of items159) if (it && typeof it.id === 'string') byId159[it.id] = it;
   const expStatus159 = {
     'R2': 'fixed', '80': 'documented-limit', '74': 'documented-limit', '76': 'documented-limit', '77': 'documented-limit',
-    '75': 'open', '78': 'open', '58': 'fixed', '93': 'fixed', '94': 'fixed',
+    '75': 'open', '78': 'fixed', '58': 'fixed', '93': 'fixed', '94': 'fixed',
     '48-bmp': 'documented-limit', '48-bump-heap': 'documented-limit', 'host-port-width': 'open',
     'm4022-texts': 'wontfix', 'hostports-default': 'wontfix',
   };
@@ -50318,9 +50318,12 @@ secBegin('159');
     && byId159.R2.docs.includes('GUIDE.md') && byId159.R2.docs.includes('docs/adr-036-std-expansion.md')
     && Array.isArray(byId159.R2.tests) && byId159.R2.tests.includes('§158');
   const p77Ok159 = !!byId159['77'] && Array.isArray(byId159['77'].docs) && byId159['77'].docs.includes('GUIDE.md');
-  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；初始 15 项唯一 id 且状态/文档引用符合 2026-12-26 登记（R2 fixed/§158/ADR-036；#77 documented-limit + GUIDE.md）',
-    dateOk159 && enginesOk159 && items159.length === 15 && uniqIds159.size === ids159.length && statusOk159 && r2Ok159 && p77Ok159,
-    JSON.stringify({ updated: rawLedger159.updated, dateOk: dateOk159, items: items159.length, unique: uniqIds159.size, enginesOk: enginesOk159, statusOk: statusOk159, r2Ok: r2Ok159, p77Ok: p77Ok159 }));
+  const p78Ok159 = !!byId159['78'] && byId159['78'].status === 'fixed'
+    && Array.isArray(byId159['78'].tests) && byId159['78'].tests.includes('§104')
+    && Array.isArray(byId159['78'].docs) && byId159['78'].docs.includes('docs/plan.md') && byId159['78'].docs.includes('GUIDE.md');
+  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；初始 15 项唯一 id 且状态/文档引用符合 2026-12-26 登记（R2 fixed/§158/ADR-036；#77 documented-limit + GUIDE.md；#78 fixed/§104）',
+    dateOk159 && enginesOk159 && items159.length === 15 && uniqIds159.size === ids159.length && statusOk159 && r2Ok159 && p77Ok159 && p78Ok159,
+    JSON.stringify({ updated: rawLedger159.updated, dateOk: dateOk159, items: items159.length, unique: uniqIds159.size, enginesOk: enginesOk159, statusOk: statusOk159, r2Ok: r2Ok159, p77Ok: p77Ok159, p78Ok: p78Ok159 }));
 
   try { fs.rmSync(D159, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
