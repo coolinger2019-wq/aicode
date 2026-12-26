@@ -1,0 +1,171 @@
+{
+  "schema": "ming-known-defects/1",
+  "updated": "2026-12-26",
+  "items": [
+    {
+      "id": "R2",
+      "title": "Map 整数键 keys/items/for-in/debugStr 显示为浮点",
+      "severity": "P0",
+      "status": "fixed",
+      "engines": ["tree", "vm", "wasm", "cc"],
+      "observable": "debug(m) 输出 {1: \"a\"} 的整数键被显示为 {1.0: \"a\"}（keys/items/for-in 同）",
+      "docs": ["GUIDE.md", "docs/adr-036-std-expansion.md"],
+      "tests": ["§158"],
+      "ruling": "2026-12-26 裁决：整数键保持整型显示（ADR-036 §8）；P0-1 已修，§158 回归锁定"
+    },
+    {
+      "id": "80",
+      "title": "Vec.slice/Vec.filter 返回值浅拷贝元素（未绑定内联链式可写穿源 Vec）",
+      "severity": "P2",
+      "status": "documented-limit",
+      "engines": ["tree", "vm", "wasm", "cc"],
+      "observable": "v.slice(0,1)[0].push(2) 使源 v[0].len 变为 2（绑定变量后按值语义深拷贝隔离）",
+      "docs": ["GUIDE.md"],
+      "tests": [],
+      "ruling": "2026-11-22 裁决（R-3）：维持文档限制 W-4（GUIDE §10 方法返回值口径）；真实写穿用例 0 处"
+    },
+    {
+      "id": "74",
+      "title": "checker unify 无 ctor case：枚举构造值重赋值误报 M3002",
+      "severity": "P3",
+      "status": "documented-limit",
+      "engines": ["tree", "vm", "wasm", "cc"],
+      "observable": "let d = E.A; d = E.A; 报 M3002（目标是 E.A，值是 E.A）合法假阳性",
+      "docs": ["GUIDE.md"],
+      "tests": [],
+      "ruling": "维持文档限制（GUIDE §7 已知限制 #74）；修复待冻结后按 ctor 类型身份收口"
+    },
+    {
+      "id": "76",
+      "title": "print 插值段 Call 的 inferTy/emitCallRef 返回类型表不一致导致误导性 C1 拒绝",
+      "severity": "P3",
+      "status": "documented-limit",
+      "engines": ["cc"],
+      "observable": "m.delete(\"x\") 作插值段时 C 后端 C1 拒绝（该形态语句位 C 面可用）",
+      "docs": ["GUIDE.md"],
+      "tests": [],
+      "ruling": "维持文档限制（GUIDE §19 C1 措辞）；冻结期不扩 C 面"
+    },
+    {
+      "id": "77",
+      "title": "module const 字符串拼接绕过 VM 运行时 alloc 计费",
+      "severity": "P3",
+      "status": "documented-limit",
+      "engines": ["tree", "vm", "wasm"],
+      "observable": "const S: str = \"aaaa\" + \"bbbb\" 配 --max-alloc 4：default/no-opt/no-wasm exit 0，tree exit 101 M4011",
+      "docs": ["GUIDE.md"],
+      "tests": [],
+      "ruling": "文档限制（GUIDE §7/§19 已知口径 #77）；P0-3 修复（§160）后转 fixed 并补 tests:[\"§160\"]"
+    },
+    {
+      "id": "75",
+      "title": "内建/用户无载荷变体作值不对称（Option.None 与用户枚举无载荷变体）",
+      "severity": "P3",
+      "status": "open",
+      "engines": ["tree", "vm", "wasm"],
+      "observable": "Option.None 作值为 ctor，用户枚举无载荷变体 E.B 作值为枚举值（合法程序双引擎一致）",
+      "docs": ["docs/plan.md"],
+      "tests": [],
+      "ruling": "2026-12-26 复核：维持登记（用户不可见；合法程序中双引擎一致、无分歧；改动会破坏既有语义面，冻结期不做）"
+    },
+    {
+      "id": "78",
+      "title": "O1 B1 回归面缺口（float wire spawn/join/spawn_all、Map 浮点键、嵌套 float、旧 v2 artifact、tools 缓存键 opt/no-opt）",
+      "severity": "P3",
+      "status": "open",
+      "engines": ["tree", "vm", "wasm"],
+      "observable": "产品探针通过但缺门禁断言（测试面缺口）",
+      "docs": ["docs/plan.md"],
+      "tests": [],
+      "ruling": "2026-12-26 复核：测试面缺口，冻结后首批补测候选（补测时同步 tests 字段）"
+    },
+    {
+      "id": "58",
+      "title": "mut Vec 元素写越界 panic 位置列差 1（cc 侧残留；JS 引擎 v0.64 已修）",
+      "severity": "P3",
+      "status": "fixed",
+      "engines": ["tree", "vm", "wasm", "cc"],
+      "observable": "w[10]=x 越界时 VM 位置列号与 tree/wasm 差 1（cc 侧语句列/消息后缀残留）",
+      "docs": ["GUIDE.md", "docs/threat-model.md"],
+      "tests": ["§90"],
+      "ruling": "2026-12-26 四腿探针复核 + 既有 v90.11/v90.12 回归（v0.83 已修）；docs/threat-model.md §4.1 误列为未修，由 P0-4 订正"
+    },
+    {
+      "id": "93",
+      "title": "比较/f64/位运算二元操作数求值序未规定（C 后端单表达式残余登记）",
+      "severity": "P3",
+      "status": "fixed",
+      "engines": ["tree", "vm", "wasm", "cc"],
+      "observable": "C 后端数值比较/f64 + - * / 与位运算操作数求值序未按源码序物化（跨编译器未闭合）",
+      "docs": ["GUIDE.md", "docs/threat-model.md"],
+      "tests": ["§115"],
+      "ruling": "2026-12-26 复核：v1.02.5 源码序物化已修（§115 既有 v115.34–v115.38）；docs/threat-model.md §4.1 误列为未修，由 P0-4 订正"
+    },
+    {
+      "id": "94",
+      "title": "<<=/>>= 死分支（语法不支持但 cc/compiler/wasm 有分支）",
+      "severity": "P3",
+      "status": "fixed",
+      "engines": ["tree", "vm", "wasm", "cc"],
+      "observable": "<<= 与 >>= 在语法面报 M2001；实现残留白名单/编译死分支",
+      "docs": ["GUIDE.md", "docs/threat-model.md"],
+      "tests": ["§115"],
+      "ruling": "2026-12-26 复核：v1.02.5 已修（§115 既有 v115.40：<<=/>>= 语法 M2001 锁定，白名单死分支已删）"
+    },
+    {
+      "id": "48-bmp",
+      "title": "wasm str_len 按码点计长 vs interp UTF-16 长度（代理对每字符差 1）",
+      "severity": "P2",
+      "status": "documented-limit",
+      "engines": ["wasm"],
+      "observable": "非 BMP 字符（代理对）拼接分配量 wasm 按码点、interp 按 UTF-16 码元，每字符差 1",
+      "docs": ["GUIDE.md"],
+      "tests": [],
+      "ruling": "文档限制（GUIDE 修订记录 v0.59 记账口径注记）；v0.59 起如实登记，不改 wasm str_len 口径"
+    },
+    {
+      "id": "48-bump-heap",
+      "title": "--max-alloc bump 堆不回收，驻留随拼接总量增长",
+      "severity": "P2",
+      "status": "documented-limit",
+      "engines": ["wasm"],
+      "observable": "配额放大时 wasm 分配内存驻留随拼接总量增长（bump 堆不回收）",
+      "docs": ["GUIDE.md"],
+      "tests": [],
+      "ruling": "文档限制（GUIDE 修订记录 v0.59 内存风险注记）；v0.59 起如实登记"
+    },
+    {
+      "id": "host-port-width",
+      "title": "tree callHostPortTree ⑤⑥ 归一与基类 hostReadyValue 不等价（64 位宽度校验）",
+      "severity": "P2",
+      "status": "open",
+      "engines": ["tree", "vm"],
+      "observable": "某类宿主端口返回值 tree 经 64 位宽度校验报 M4002，VM 注入路径不做（Ok ↔ M4002 分歧）",
+      "docs": ["plan.md"],
+      "tests": [],
+      "ruling": "plan.md §22.9 #1：既有分歧，统一会改变语义，需独立 ADR 裁决哪边对；本轮故意不修"
+    },
+    {
+      "id": "m4022-texts",
+      "title": "M4022 四条文本仍分散在 interp.js（throw/读 .then/协议不符/越界）",
+      "severity": "P3",
+      "status": "wontfix",
+      "engines": ["tree", "vm"],
+      "observable": "除 throw 一条与 hostRejectMessage 逐字相同外，其余三条文本本来就不同",
+      "docs": ["plan.md"],
+      "tests": [],
+      "ruling": "plan.md §22.9 #2：文本本来就不同，合并会改消息，维持不修（wontfix）"
+    },
+    {
+      "id": "hostports-default",
+      "title": "hostPorts 默认值仍两处（interp.js 与 vm.js 都是 ?? null）",
+      "severity": "P3",
+      "status": "wontfix",
+      "engines": ["tree", "vm"],
+      "observable": "两处默认值相同、无行为分歧",
+      "docs": ["plan.md"],
+      "tests": [],
+      "ruling": "plan.md §22.9 #3：值相同、无分歧，合并只是整洁不带来安全，维持不修（wontfix）"
+    }
+  ]
+}

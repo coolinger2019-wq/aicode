@@ -70,7 +70,7 @@
 
 ### 4.1 已登记的语义缺陷与跨引擎差异（以仓库台账为准）
 
-- **总台账**：`docs/plan.md` §5.1（2026-11-11 起的 code-review/安全审计/多轮审查逐项登记，已修项保留为回归锚；**仍有"登记未修"行**）；`plan.md` §22.9（本轮故意不修的已知项）。本文不复述全部，只列威胁模型相关的代表项，引用前请以仓库当前文本核实（部分行号/状态会随修复演进）。
+- **总台账**：`docs/plan.md` §5.1（2026-11-11 起的 code-review/安全审计/多轮审查逐项登记，已修项保留为回归锚；**仍有"登记未修"行**）；`plan.md` §22.9（本轮故意不修的已知项）。**机器可读索引**：`docs/known-defects.json`（`node tests/known_defects.mjs` 校验；§159；状态以该台账为准）。本文不复述全部，只列威胁模型相关的代表项，引用前请以仓库当前文本核实（部分行号/状态会随修复演进）。
 - **#80 — `Vec.slice`/`Vec.filter` 浅拷贝元素（已裁决维持文档限制，R-3/2026-11-22）**：返回容器在绑定前与源 Vec 共享元素；绑定变量后按值语义深拷贝隔离；未绑定的内联链式使用（如 `v.slice(0,1)[0].push(2)`）会写穿源 Vec（`GUIDE.md` §10；`docs/plan.md` §5.1 #80）。因此"所有操作都深拷贝"是**有例外**的简化表述。
 - **wasm/C 与解释器差异（已修与残留）**：`docs/plan.md` §5.1 #48/#49 的 wasm `str_cat`/`std.str.join` 分配计费不一致已修（v0.59.0），但同条目登记的 **BMP 口径差异**（wasm `str_len` 码点数 vs interp UTF-16 长度，代理对每字符差 1）与 **`--max-alloc` bump 堆不回收、驻留随拼接总量增长**继续有效；已登记未修行包括 **#58 的 cc 侧残留**（JS 引擎 v0.64 已修——compiler SETINDEX span 对齐、三引擎 panic 位置逐字；cc 侧语句列/后缀差仍登记）、#74/#75（ctor 值重赋值假阳性、无载荷变体作值不对称）、#76（print 插值段 Call 被 C1 误拒）、#77（module const 字符串拼接绕过 VM 分配计费）、#93/#94（C 二元操作数求值序残余登记、`<<=`/`>>=` 死分支）等。**#59**（wasm→wasm 直调 panic 栈缺内层 Ming 帧；v0.65 已修，三引擎完整 stderr 逐字）与 **#71**（lambda 体内 `continue`/`break` 的 checker 漏洞；v0.79 已修，§82 有回归）属**已修回归锚**，不再算未修。**R2**（`Map[i64,*]` 键迭代/显示；vNEXT 已修，§158 回归，`docs/adr-036-std-expansion.md` §8 裁决；整数键显示为整型并保留窄键位宽/符号、`Map[f64,*]` 整值键仍浮点、wire `kt` 使 AOT/spawn 跨边界保型而旧 wire 缺省保持旧行为、`Set-on-Map[i64,bool]` 自此纳入承诺）同列已修回归锚。已修项（如 #90 C 调用实参求值序、#48/#49 wasm 分配计费）保留回归断言。
 - **tree 与 VM 的 host port 差异**：`plan.md` §22.9 #1——tree 的 `callHostPortTree` 与基类 `hostReadyValue` 对返回值的 64 位宽度校验**不等价**（tree 做校验、VM 注入路径不做），统一会改变语义，需独立 ADR 裁决；不是"已保证三引擎一致"的面。
@@ -141,10 +141,10 @@
 
 ## 6. 如何复核本模型
 
-- **回归与差分**：`node tests/run.mjs`（或 `--parallel`；全量、每次全跑）；`node tests/fuzz.mjs --seed 44044 --count 40`（另两种子 777/20261 见 README 状态）；`node tests/proof_fuzz.mjs --count 100`；独立脚本 `tests/web_test.mjs`、`tests/mcp_test.mjs`、`tests/sea_test.mjs`、`tests/vmopt_test.mjs`、`tests/opt_gate.mjs`、`tests/docs_check.mjs`；有编译器时 `node tests/support_matrix/run.mjs`；有 z3 时 `node tests/z3_check.mjs`。`tests/run.mjs` 的子进程统一 120s 超时（`docs/release-checklist.md` 清单第 4 项 / `docs/plan.md` v0.91 T4.1）；本机全量历史实测约 6–21 分钟（随并行负载/机器而异；2026-12-18 单次 1227.5s），CI 并行实测见 `docs/release-checklist.md`。
+- **回归与差分**：`node tests/run.mjs`（或 `--parallel`；全量、每次全跑）；`node tests/fuzz.mjs --seed 44044 --count 40`（另两种子 777/20261 见 README 状态）；`node tests/proof_fuzz.mjs --count 100`；独立脚本 `tests/web_test.mjs`、`tests/mcp_test.mjs`、`tests/sea_test.mjs`、`tests/vmopt_test.mjs`、`tests/opt_gate.mjs`、`tests/known_defects.mjs`、`tests/docs_check.mjs`；有编译器时 `node tests/support_matrix/run.mjs`；有 z3 时 `node tests/z3_check.mjs`。`tests/run.mjs` 的子进程统一 120s 超时（`docs/release-checklist.md` 清单第 4 项 / `docs/plan.md` v0.91 T4.1）；本机全量历史实测约 6–21 分钟（随并行负载/机器而异；2026-12-18 单次 1227.5s），CI 并行实测见 `docs/release-checklist.md`。
 - **证明工件**：`ming check f.ming --proof-report --json`（义务与 `solver_status`）；`--proof-format smt-lib`（QF_LIA 脚本，结构不变式冻结于 proof-protocol §3）；`--proof-format cert`（线性负环证书，判据冻结于 §10.2，`node tests/cert_check.mjs` 逐字节黄金 + 独立复核）；`--proof-manifest <path>`（provenance，哈希绑定）；外部 z3 消费与内部判定逐块对照（`tests/z3_check.mjs`）。先读 `docs/proof-protocol.md` §7、§10.5–§10.7 再解读结果。
 - **独立审查**：仓库流程为"实现者 → fresh-context reviewer（只读 diff/代码并独立复跑）→ 修复 → 复核"（`plan.md` 多轮记录、`docs/release-checklist.md`）；审查重点包括证伪、复跑实跑、数字与主张核对。**诚实边界**：流程记录也承认个别任务 reviewer 返回空、由 lead 自验并自行修复的缺口（`plan.md` 第 282 行附近）；独立审查是过程期望，不是数学保证。本文件自身与 §28.1 的新增内容应接受独立 reviewer 逐条对照仓库核对。
-- **文档漂移门**：`node tests/docs_check.mjs`（版本三处、README 最新版本、工具数、能力矩阵计数、quickref ≤400 行等）；但本文件**不在** docs_check 的自动数字校验范围，新增/修改时必须人工核对引用与事实。`docs/support-matrix.md` 由 `tests/support_matrix/run.mjs --write` 机器生成，重跑即可刷新。
+- **文档漂移门**：`node tests/docs_check.mjs`（版本三处、README 最新版本、工具数、能力矩阵计数、quickref ≤400 行等）；但本文件**不在** docs_check 的自动数字校验范围，新增/修改时必须人工核对引用与事实。`docs/support-matrix.md` 由 `tests/support_matrix/run.mjs --write` 机器生成，重跑即可刷新。已知缺陷台账 `docs/known-defects.json` 由 `node tests/known_defects.mjs` 校验（`docs_check` 第 10 项复用同一校验器；schema `ming-known-defects/1`，`fixed` 的 `§N` 引用须在 `tests/run.mjs` 找到 `secBegin('N')`）。
 - **本文件的修订**：任何受信基座、已知洞、承诺面的变化都应更新对应条目并在下面登记；删改结论需要同步更新测试/文档依据、独立复核；若发现代码与本文不一致，按"文档是缺陷"处理（`docs/stability-contract.md` §7 的口径）——先修代码/测试，或在独立审查确认后修本文并登记理由。
 
 ## 7. 修订记录
@@ -153,5 +153,6 @@
 |---|---|---|---|
 | 初版 2026-12-19（随 v1.27.0 发布；`plan.md` §28） | `docs/threat-model.md` | 建立承诺面/不承诺面、14 项可信基、已知洞（含 R2、#80、wasm 静默回落、证明边界、CI 矩阵按 workflow 校正为 Node 18/20/22、缓存陈旧边界、net 重定向不重入授权门 N-1）、AI 生成代码威胁模型与复核方法。review-docs 独立复核后订正：#58/#59/#71 状态、extern 仅 str 返回需 Untrusted[str]、#80 例外、CI Node 18 实际门禁、GUIDE §19 引用、N-1 升级为已登记 P1 并在用户面披露 | review-docs 独立复核（2026-12-19）；M1–M3/Minor 已修；B1/N-1 确认为真实 P1，登记未修并披露（发布后优先修） |
 | 安全修复 2026-12-19（v1.27.1 发布，2026-12-19） | `docs/threat-model.md` §2.1/§4.5/§5/§7 | **N-1 关闭**：参数化 net 重定向逐跳复核 host+scheme（直连手动跟随 ≤20 跳 / 代理 ≤6 跳；下一跳连接前拒绝）；userinfo fail-closed；跨 origin 剥离 Authorization/Cookie/Proxy-Authorization；裸 net/C 后端不变；回归 §150 43 条。独立 `review-netfix` 首轮 1 BLOCKER（userinfo 带端口绕过）+ 4 MINOR → 全修后复核 PASS |
+| 2026-12-26（P0-2 台账批次） | `docs/threat-model.md` §4.1/§6/§7 | 增机器可读已知缺陷台账索引 `docs/known-defects.json`（`node tests/known_defects.mjs` 校验；§159；`docs_check` 第 10 项复用校验器）；未改任何缺陷状态结论（R2 已由 P0-1 记入 §4.1；#58/#93/#94 状态订正归 P0-4、#77 修复归 P0-3） | 待独立复核 |
 
 > 引用口径提醒：本文写于 2026-12-19；`docs/plan.md` §5.1 的缺陷状态、`docs/support-matrix.md` 的实测快照、测试计数与 CI 矩阵都可能随后续提交变化。引用本文时请同时核对当前代码与上述单一事实来源。

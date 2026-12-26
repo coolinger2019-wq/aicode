@@ -20,11 +20,11 @@
 // 每个子进程有独立 mkdtemp TMP。组内分节按文件顺序串行执行;末尾总计口径与串行一致
 // (`${passed} 通过,${failed} 失败`,失败 > 0 → exit 1;编排配置错误 → exit 2)。
 // 分节计时行两种模式统一为 `§N x.xs pass=P fail=F`,P/F 为**本节自身**通过/失败数(串行为增量输出,断言零改动)。
-// 组布局(4 组 / 158 节,覆盖全部分节;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
+// 组布局(4 组 / 159 节,覆盖全部分节;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125 150
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157 158
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157 158 159
 //      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
 //      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
@@ -54,6 +54,7 @@
 //      (§156 = docs/eval-protocol.md M2:manifest/token usage/预算门禁 + scripts/llm-cassette.mjs 录制回放 = 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§157 = docs/eval-protocol.md M3:tests/eval-corpus 语料库 + --compare 对比报告 = 临时目录(含语料只读)+ 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§158 = R2 Map 整数键类型保真:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
+//      (§159 = 已知缺陷台账 docs/known-defects.json + 校验器 tests/known_defects.mjs:临时目录 + 一次性 CLI 子进程 + 进程内导入,无端口/无监听 → 组3)
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -85,6 +86,7 @@
 //      §155–§157:评测协议 M1–M3 夹具/报告/manifest/cassette 全部在各自独立 mkdtemp 内(只读
 //      tests/eval-corpus 语料),仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
 //      §158:R2 Map 整数键夹具/输出全部在独立 mkdtemp 内,仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
+//      §159:known-defects 负例夹具在独立 mkdtemp 内 + 进程内导入 tests/known_defects.mjs + 一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
 
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -257,7 +259,7 @@ if (PAR_DRY || PARALLEL) {
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
     // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听;§136 fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147', '148', '149', '151', '152', '153', '154', '155', '156', '157', '158'],
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147', '148', '149', '151', '152', '153', '154', '155', '156', '157', '158', '159'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -50199,6 +50201,128 @@ secBegin('158');
   }
 
   try { fs.rmSync(D158, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+secBegin('159');
+// ============================================================================
+// §159 — 已知缺陷机器可读台账（docs/known-defects.json + tests/known_defects.mjs 校验器）
+// 覆盖（临时目录 + 一次性 CLI 子进程 + 进程内导入 tests/known_defects.mjs，无端口/无监听 → PAR_GROUPS 组3）:
+//   v159.1 真实台账 validateKnownDefects(ROOT).ok === true 且 counts.total === items.length、五状态计数之和 === total
+//   v159.2 负例夹具（独立临时根）:schema/duplicate-id/bad-status/bad-severity/missing-field/
+//           fixed-no-test/test-ref-missing/documented-limit-no-doc/open-no-ruling + 正例 ok
+//   v159.3 真实台账每个 fixed 条目的 §N 引用都能在 tests/run.mjs 找到 secBegin('N')（通用校验，不硬编码具体节号）
+//   v159.4 CLI 正例 exit 0（known-defects: 前缀 + ✓）；MING_KNOWN_DEFECTS_ROOT 指向损坏根 → exit 1 + code [id]: message
+//   v159.5 JSON 可解析/updated YYYY-MM-DD/engines 非空数组/初始 15 项状态与文档引用
+// ============================================================================
+{
+  const D159 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v159-'));
+  const { validateKnownDefects } = await import(pathToFileURL(path.join(ROOT, 'tests', 'known_defects.mjs')).href);
+  const rawLedger159 = JSON.parse(fs.readFileSync(path.join(ROOT, 'docs', 'known-defects.json'), 'utf8'));
+  const res159 = validateKnownDefects(ROOT);
+  const cnt159 = res159 && res159.counts ? res159.counts : {};
+  const sum159 = ['open', 'fixed', 'documented-limit', 'deferred', 'wontfix'].reduce((a, k) => a + (cnt159[k] || 0), 0);
+  check('v159.1:真实台账 validateKnownDefects(ROOT).ok === true；counts.total === items.length 且五状态计数之和 === total',
+    !!res159 && res159.ok === true && Array.isArray(res159.errors) && res159.errors.length === 0
+      && Array.isArray(rawLedger159.items) && cnt159.total === rawLedger159.items.length && sum159 === cnt159.total,
+    JSON.stringify({ ok: res159 && res159.ok, errors: res159 && res159.errors, counts: cnt159, items: rawLedger159.items && rawLedger159.items.length }));
+
+  // ---- v159.2 负例夹具（独立临时根：docs/known-defects.json + 最小 tests/run.mjs） ----
+  const fxRoot159 = (name, ledger, runSrc = "secBegin('90');\nsecBegin('115');\n") => {
+    const root = path.join(D159, name);
+    fs.mkdirSync(path.join(root, 'docs'), { recursive: true });
+    fs.mkdirSync(path.join(root, 'tests'), { recursive: true });
+    fs.writeFileSync(path.join(root, 'docs', 'known-defects.json'), typeof ledger === 'string' ? ledger : JSON.stringify(ledger, null, 2), 'utf8');
+    fs.writeFileSync(path.join(root, 'tests', 'run.mjs'), runSrc, 'utf8');
+    return root;
+  };
+  const baseItem159 = (over = {}) => Object.assign({
+    id: 'X1', title: '夹具缺陷', severity: 'P2', status: 'open', engines: ['tree'],
+    observable: '夹具可观察行为', docs: [], tests: [], ruling: '夹具裁决',
+  }, over);
+  const ledgerOf159 = (items) => ({ schema: 'ming-known-defects/1', updated: '2026-12-26', items });
+  const codesOf159 = (root) => {
+    const r = validateKnownDefects(root);
+    return { ok: r.ok, codes: (r.errors || []).map((e) => e.code) };
+  };
+  const pos159 = codesOf159(fxRoot159('valid', ledgerOf159([
+    baseItem159({ id: 'O1', status: 'open', ruling: '待复核' }),
+    baseItem159({ id: 'F1', status: 'fixed', tests: ['§90'] }),
+    baseItem159({ id: 'D1', status: 'documented-limit', docs: ['GUIDE.md'] }),
+    baseItem159({ id: 'W1', status: 'wontfix', ruling: '不修' }),
+  ])));
+  const dup159 = codesOf159(fxRoot159('dup', ledgerOf159([baseItem159({ id: 'DUP' }), baseItem159({ id: 'DUP' })])));
+  const badStatus159 = codesOf159(fxRoot159('bad-status', ledgerOf159([baseItem159({ status: 'resolved' })])));
+  const badSev159 = codesOf159(fxRoot159('bad-sev', ledgerOf159([baseItem159({ severity: 'P9' })])));
+  const missing159 = codesOf159(fxRoot159('missing', ledgerOf159([(() => { const o = baseItem159(); delete o.title; return o; })()])));
+  const fixedNoTest159 = codesOf159(fxRoot159('fixed-notest', ledgerOf159([baseItem159({ status: 'fixed', tests: [] })])));
+  const testRef159 = codesOf159(fxRoot159('test-ref', ledgerOf159([baseItem159({ status: 'fixed', tests: ['§999'] })])));
+  const dlNoDoc159 = codesOf159(fxRoot159('dl-nodoc', ledgerOf159([baseItem159({ status: 'documented-limit', docs: [] })])));
+  const openNoRuling159 = codesOf159(fxRoot159('open-noruling', ledgerOf159([baseItem159({ status: 'open', ruling: '   ' })])));
+  const badSchema159 = codesOf159(fxRoot159('bad-schema', { schema: 'ming-known-defects/999', updated: '2026-12-26', items: [] }));
+  const has159 = (r, code) => r.ok === false && r.codes.includes(code);
+  check('v159.2:负例夹具 — 正例 ok；重复 id→duplicate-id；非法 status→bad-status；非法 severity→bad-severity；缺字段→missing-field；fixed 无 tests→fixed-no-test；fixed 引用 §999→test-ref-missing；documented-limit 无 docs→documented-limit-no-doc；open 无 ruling→open-no-ruling；schema 错→schema',
+    pos159.ok === true && pos159.codes.length === 0
+      && has159(dup159, 'duplicate-id') && has159(badStatus159, 'bad-status') && has159(badSev159, 'bad-severity')
+      && has159(missing159, 'missing-field') && has159(fixedNoTest159, 'fixed-no-test') && has159(testRef159, 'test-ref-missing')
+      && has159(dlNoDoc159, 'documented-limit-no-doc') && has159(openNoRuling159, 'open-no-ruling') && has159(badSchema159, 'schema'),
+    JSON.stringify({ pos: pos159, dup: dup159, badStatus: badStatus159, badSev: badSev159, missing: missing159, fixedNoTest: fixedNoTest159, testRef: testRef159, dlNoDoc: dlNoDoc159, openNoRuling: openNoRuling159, badSchema: badSchema159 }));
+
+  // ---- v159.3 真实台账 fixed 条目的 §N 引用通用存在于 tests/run.mjs secBegin('N') ----
+  const runSrc159 = fs.readFileSync(path.join(ROOT, 'tests', 'run.mjs'), 'utf8');
+  const secLabels159 = new Set();
+  for (const line of runSrc159.split('\n')) {
+    const m = line.match(/^secBegin\('([^']+)'\);\s*$/);
+    if (m) secLabels159.add(m[1]);
+  }
+  const fixedItems159 = (rawLedger159.items || []).filter((it) => it && it.status === 'fixed');
+  const refs159 = [];
+  for (const it of fixedItems159) {
+    for (const t of (Array.isArray(it.tests) ? it.tests : [])) {
+      if (typeof t === 'string' && t.startsWith('§')) refs159.push({ id: it.id, ref: t, found: secLabels159.has(t.slice(1)) });
+    }
+  }
+  check("v159.3:真实台账每个 fixed 条目的每个 §N 测试引用都能在 tests/run.mjs 找到 secBegin('N')（通用校验，不硬编码具体节号）",
+    fixedItems159.length >= 1 && fixedItems159.every((it) => Array.isArray(it.tests) && it.tests.length >= 1)
+      && refs159.length >= 1 && refs159.every((x) => x.found),
+    JSON.stringify({ fixed: fixedItems159.map((x) => x.id), refs: refs159 }));
+
+  // ---- v159.4 CLI 正例 + 损坏临时根(MING_KNOWN_DEFECTS_ROOT) ----
+  const cliArgs159 = [path.join(ROOT, 'tests', 'known_defects.mjs')];
+  const cli159 = spawnT(process.execPath, cliArgs159, { cwd: ROOT, timeout: 30000 });
+  const brokenRoot159 = fxRoot159('cli-broken', ledgerOf159([baseItem159({ id: 'B1', status: 'bogus' })]));
+  const cliBad159 = spawnT(process.execPath, cliArgs159, { cwd: ROOT, env: { ...process.env, MING_KNOWN_DEFECTS_ROOT: brokenRoot159 }, timeout: 30000 });
+  const firstLine159 = (cli159.stdout || '').split('\n')[0] || '';
+  check("v159.4:CLI node tests/known_defects.mjs → exit 0、stdout 以 known-defects: 开头且含 ✓；MING_KNOWN_DEFECTS_ROOT 指向损坏根 → exit 1、stderr 含 bad-status [B1]: message",
+    cli159.code === 0 && cli159.stdout.startsWith('known-defects:') && cli159.stdout.includes('✓')
+      && /^known-defects: \d+ items \(open=\d+ fixed=\d+ documented-limit=\d+ deferred=\d+ wontfix=\d+\) ✓/.test(firstLine159)
+      && cliBad159.code === 1 && /bad-status \[B1\]: /.test(cliBad159.stderr),
+    JSON.stringify({ ok: [cli159.code, cli159.stdout.slice(0, 200), cli159.stderr.slice(0, 200)], bad: [cliBad159.code, cliBad159.stderr.slice(0, 240)] }));
+
+  // ---- v159.5 JSON 可解析/updated/engines/初始条目状态与引用 ----
+  const dateOk159 = /^\d{4}-\d{2}-\d{2}$/.test(rawLedger159.updated || '') && !Number.isNaN(Date.parse(rawLedger159.updated + 'T00:00:00Z'));
+  const items159 = Array.isArray(rawLedger159.items) ? rawLedger159.items : [];
+  const enginesOk159 = items159.length > 0 && items159.every((it) => Array.isArray(it.engines) && it.engines.length > 0
+    && it.engines.every((e) => typeof e === 'string' && e.length > 0));
+  const ids159 = items159.map((it) => it && it.id);
+  const uniqIds159 = new Set(ids159);
+  const byId159 = {};
+  for (const it of items159) if (it && typeof it.id === 'string') byId159[it.id] = it;
+  const expStatus159 = {
+    'R2': 'fixed', '80': 'documented-limit', '74': 'documented-limit', '76': 'documented-limit', '77': 'documented-limit',
+    '75': 'open', '78': 'open', '58': 'fixed', '93': 'fixed', '94': 'fixed',
+    '48-bmp': 'documented-limit', '48-bump-heap': 'documented-limit', 'host-port-width': 'open',
+    'm4022-texts': 'wontfix', 'hostports-default': 'wontfix',
+  };
+  const statusOk159 = Object.keys(expStatus159).every((id) => byId159[id] && byId159[id].status === expStatus159[id]);
+  const r2Ok159 = !!byId159.R2 && Array.isArray(byId159.R2.docs)
+    && byId159.R2.docs.includes('GUIDE.md') && byId159.R2.docs.includes('docs/adr-036-std-expansion.md')
+    && Array.isArray(byId159.R2.tests) && byId159.R2.tests.includes('§158');
+  const p77Ok159 = !!byId159['77'] && Array.isArray(byId159['77'].docs) && byId159['77'].docs.includes('GUIDE.md');
+  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；初始 15 项唯一 id 且状态/文档引用符合 2026-12-26 登记（R2 fixed/§158/ADR-036；#77 documented-limit + GUIDE.md）',
+    dateOk159 && enginesOk159 && items159.length === 15 && uniqIds159.size === ids159.length && statusOk159 && r2Ok159 && p77Ok159,
+    JSON.stringify({ updated: rawLedger159.updated, dateOk: dateOk159, items: items159.length, unique: uniqIds159.size, enginesOk: enginesOk159, statusOk: statusOk159, r2Ok: r2Ok159, p77Ok: p77Ok159 }));
+
+  try { fs.rmSync(D159, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
 
 secEndAll();

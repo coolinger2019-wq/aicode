@@ -31,6 +31,9 @@
 // 9. std API 元数据覆盖(plan.md §23 Wave 1 A5):src/stdmeta.js 的 STD_META 与
 //    src/checker.js 的 STD_MODULES 模块/函数集合一一对应(无缺无多),且每个函数
 //    panics/cost 为非空字符串(ming api 的元数据来源;缺一条则「ming api」输出不完整)。
+// 10. 已知缺陷台账(docs/known-defects.json;§159):validateKnownDefects(ROOT)(tests/known_defects.mjs)
+//     校验 schema/id 唯一/状态与严重度/必填字段/fixed 的 §N 引用存在于 tests/run.mjs/
+//     documented-limit 有 docs/open·deferred 有 ruling;失败逐条报码。
 //
 // 明确不校验(轻量一致性边界):文档数字与实际套件数的一致(需 6 分钟套件,CI 全量回归另行保证——
 // 第 6 项只保证 AGENTS/README 两处文档互一致)、coverage/bench 数字(随复测漂移,属 T5.1 口径)、
@@ -39,6 +42,7 @@
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { validateKnownDefects } from './known_defects.mjs';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
@@ -355,6 +359,19 @@ async function checkStdMeta() {
   }
 }
 
+// ---------- 10. 已知缺陷台账(docs/known-defects.json;§159) ----------
+function checkKnownDefects() {
+  console.log('[10] 已知缺陷台账(docs/known-defects.json ↔ tests/known_defects.mjs 校验器;§159)');
+  const r = validateKnownDefects(ROOT);
+  if (!r.ok) {
+    const detail = r.errors.slice(0, 5).map((e) => `${e.code}${e.id ? ' [' + e.id + ']' : ''}: ${e.message}`).join('; ');
+    fail('docs/known-defects.json', null, '台账校验', 'ok', `${r.errors.length} 条错误:${detail}`);
+  } else {
+    const c = r.counts;
+    pass(`docs/known-defects.json 台账校验 = ${c.total} items(open=${c.open} fixed=${c.fixed} documented-limit=${c['documented-limit']} deferred=${c.deferred} wontfix=${c.wontfix};§N 引用存在于 tests/run.mjs)`);
+  }
+}
+
 // ---------- 主流程 ----------
 const pkg = JSON.parse(read('package.json'));
 const pkgVersion = pkg.version;
@@ -375,6 +392,8 @@ console.log('');
 checkDocBudgets();
 console.log('');
 await checkStdMeta();
+console.log('');
+checkKnownDefects();
 console.log('');
 if (errors.length > 0) {
   console.log(`docs_check: ${errors.length} 处数字漂移 ✗(见上;文档数字以脚本输出为唯一事实来源,修文档而不是改脚本)`);
