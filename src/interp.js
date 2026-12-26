@@ -124,7 +124,7 @@ export function deepCopy(v) {
     case 'map': {
       // v0.89(§4.13.7):__valTy(值规格标签)随拷贝保留——跨 let/传参/clone 边界的
       // map 对象 set/下标写归一不断档(与 vec __elemTy 同款;键存储为 JS 原语)。
-      // R2(vNEXT):__keyTy(键类型标签 int/float/bool/str)随拷贝保留——跨边界键显示保型。
+      // R2(v1.27.2):__keyTy(键类型标签 int/float/bool/str)随拷贝保留——跨边界键显示保型。
       const m = new Map();
       for (const [k, val] of v.m) m.set(k, deepCopy(val));
       return { t: 'map', m, __valTy: v.__valTy, __keyTy: v.__keyTy };
@@ -234,7 +234,7 @@ export function debugStr(v) {
   }
 }
 
-// keyTy(R2,vNEXT):Map 键类型标签——normKey 只存 JS 原语(number 同时承载 i64 安全
+// keyTy(R2,v1.27.2):Map 键类型标签——normKey 只存 JS 原语(number 同时承载 i64 安全
 // 整数与 f64),无标签时 int 键会被启发式误判为 float(1.0);且键运算须保留声明宽度/
 // 符号(u8 溢出 M4002、u64 无符号大整数)。标签形态(纯 JSON 数据,wire 携带):
 //   {kind:'int', bits:8|16|32|64, signed:boolean} | {kind:'float', bits:32|64}
@@ -953,7 +953,7 @@ export function declaredSpecOfTyAst(t, depth = 0) {
     if (t.name === 'Map' && t.args.length === 2) {
       const kt = declaredSpecOfTyAst(t.args[0], depth + 1);
       const vt = declaredSpecOfTyAst(t.args[1], depth + 1);
-      // R2(vNEXT):Map 键类型标签(整/浮/布/串 + 窄宽/符号)——kt 保持既有窄键归一叶,
+      // R2(v1.27.2):Map 键类型标签(整/浮/布/串 + 窄宽/符号)——kt 保持既有窄键归一叶,
       // ktag 独立携带键类型标签(含 i64/u64/f32/f64 宽度与符号)。未知键型(泛型/别名)留 null。
       const ktag = keyTagOfAstTy(t.args[0]);
       return (kt || vt || ktag) ? { kt, vt, ktag } : null;
@@ -1024,7 +1024,7 @@ export function declaredSpecOfTy(t, depth = 0) {
   if (t.k === 'map') {
     const kt = declaredSpecOfTy(t.kt, depth + 1);
     const vt = declaredSpecOfTy(t.vt, depth + 1);
-    // R2(vNEXT):Map 键类型标签(与 declaredSpecOfTyAst 同口径;checker 类型面)。
+    // R2(v1.27.2):Map 键类型标签(与 declaredSpecOfTyAst 同口径;checker 类型面)。
     const ktag = keyTagOfCheckerTy(t.kt);
     return (kt || vt || ktag) ? { kt, vt, ktag } : null;
   }
@@ -1062,7 +1062,7 @@ function specEq(a, b) {
   if (a.kt !== undefined || a.fn !== undefined || b.kt !== undefined || b.fn !== undefined) {
     if (a.kt !== undefined && b.kt !== undefined) {
       if (!specEq(a.kt, b.kt) || !specEq(a.vt, b.vt)) return false;
-      // R2(vNEXT):Map 规格附带键标签 ktag;旧规格(无 ktag)与新规格不等(缺省=旧行为)。
+      // R2(v1.27.2):Map 规格附带键标签 ktag;旧规格(无 ktag)与新规格不等(缺省=旧行为)。
       if (a.ktag === undefined && b.ktag === undefined) return true;
       return keyTagEq(a.ktag ?? null, b.ktag ?? null);
     }
@@ -1126,7 +1126,7 @@ export function normBindValue(v, spec, span = null) {
   // 注释口径:窄键经 normKey 存储为 number 原语,叶规格对 float 直返——键位守门在
   // checker 的越界键字面量 M3002,运行时防御 panic 对实际键表示不可达;{kt} 位为
   // 文档性声明)。重建 = 语义;调用面均为窄值 map,规模小。
-  // R2(vNEXT):键位同携带键类型标签(__keyTy,由 spec.ktag 取;旧规格无 ktag → null
+  // R2(v1.27.2):键位同携带键类型标签(__keyTy,由 spec.ktag 取;旧规格无 ktag → null
   // 保持旧行为)——keyValue 按来源 __keyTy 重标后 normKey 仍落原语存储;新 map 标签
   // 恒按声明规格重建(含窄宽/符号,键迭代/算术保型)。
   if (spec.kt !== undefined) {
@@ -1166,7 +1166,7 @@ export function uniformNarrowSpec(items) {
   return spec;
 }
 
-// R2(vNEXT):Map 键类型标签基础设施(单一事实来源;tree/VM/compiler/wasm/wire 共用)。
+// R2(v1.27.2):Map 键类型标签基础设施(单一事实来源;tree/VM/compiler/wasm/wire 共用)。
 // AST 类型标注名 → 键标签(仅裸 TName 标量类型;别名/泛型/容器 → null)。
 function keyTagOfAstTy(t) {
   if (!t || t.nt !== 'TName' || (t.args && t.args.length)) return null;
@@ -3318,7 +3318,7 @@ export class Interp {
         }
         // v0.89(§4.13.7 M1b):推断 Map 值标签驱动打标——值统一窄标签 → __valTy
         // (set/下标写归一生效;键位不参与——键存储为原语)。
-        // R2(vNEXT):键全为同一标量类型 → __keyTy(整键显示为整型,浮点键保持浮点)。
+        // R2(v1.27.2):键全为同一标量类型 → __keyTy(整键显示为整型,浮点键保持浮点)。
         const vspec = uniformNarrowSpec(vals);
         const kty = uniformKeyTag(keys);
         if (vspec || kty) {
@@ -6583,7 +6583,7 @@ export function vToWire(v) {
     // 审查 B1(c) vec 侧:污 vec 的 wire 值带 t 键(净 vec 无 t 键 → 形态逐字不变)
     case 'vec': return { w: 'vec', a: v.a.map(vToWire), t: v.__taint ? 1 : undefined };
     case 'map': {
-      // R2(vNEXT):可选 kt = 键类型标签(纯 JSON 数据);缺省/旧 wire 保持旧启发式行为。
+      // R2(v1.27.2):可选 kt = 键类型标签(纯 JSON 数据);缺省/旧 wire 保持旧启发式行为。
       const w = { w: 'map', e: [...v.m.entries()].map(([k, val]) => [wireKey(k), vToWire(val)]) };
       if (v.__keyTy) w.kt = v.__keyTy;
       return w;
@@ -6652,7 +6652,7 @@ export function wireToV(w) {
       const m = new Map();
       for (const [k, val] of w.e) m.set(unwireKey(k), wireToV(val));
       const outM = V.map(m);
-      // R2(vNEXT):旧 wire 缺 kt → 旧启发式显示行为;新 wire kt 存在则恢复键类型标签。
+      // R2(v1.27.2):旧 wire 缺 kt → 旧启发式显示行为;新 wire kt 存在则恢复键类型标签。
       if (w.kt !== undefined && w.kt !== null) outM.__keyTy = w.kt;
       return outM;
     }

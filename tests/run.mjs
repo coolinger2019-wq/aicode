@@ -50324,7 +50324,7 @@ secBegin('159');
   const p78Ok159 = !!byId159['78'] && byId159['78'].status === 'fixed'
     && Array.isArray(byId159['78'].tests) && byId159['78'].tests.includes('§104')
     && Array.isArray(byId159['78'].docs) && byId159['78'].docs.includes('docs/plan.md') && byId159['78'].docs.includes('GUIDE.md');
-  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；初始 15 项唯一 id 且状态/文档引用符合当前登记（R2 fixed/§158/ADR-036；#77 fixed/§160/GUIDE.md（vNEXT 修复）；#78 fixed/§104）',
+  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；初始 15 项唯一 id 且状态/文档引用符合当前登记（R2 fixed/§158/ADR-036；#77 fixed/§160/GUIDE.md（v1.27.2 修复）；#78 fixed/§104）',
     dateOk159 && enginesOk159 && items159.length === 15 && uniqIds159.size === ids159.length && statusOk159 && r2Ok159 && p77Ok159 && p78Ok159,
     JSON.stringify({ updated: rawLedger159.updated, dateOk: dateOk159, items: items159.length, unique: uniqIds159.size, enginesOk: enginesOk159, statusOk: statusOk159, r2Ok: r2Ok159, p77Ok: p77Ok159, p78Ok: p78Ok159 }));
 
@@ -50333,7 +50333,7 @@ secBegin('159');
 
 secBegin('160');
 // ============================================================================
-// §160 — #77 模块 const 字符串拼接分配计费三腿对齐（vNEXT；tree/--no-wasm/默认）
+// §160 — #77 模块 const 字符串拼接分配计费三腿对齐（v1.27.2；tree/--no-wasm/默认）
 // 覆盖（临时目录 + 一次性 CLI 子进程 + 进程内导入 artifact/vm，无端口/无监听 → PAR_GROUPS 组3）:
 //   v160.1 失败三腿：const BIG = "aaaaaaaaaa" + "bbbbbbbbbb"; --max-alloc 5 → 三腿 exit 101,
 //          stderr 首行逐字相同含 M4011 / :1:31 / 累计分配 20 超过上限 5，stdout 空

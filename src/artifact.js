@@ -200,7 +200,7 @@ export function serializeArtifact(compiled, opts = {}) {
     functions,
     pool: compiled.pool.map(poolItemToWire),
     spans: compiled.spans.map(sp => sp ? { ...sp, file: relFile(sp.file) } : sp),
-    // #77(vNEXT):模块 const 运行时物化计费事件(additive 可选;无分配 const/旧产物缺省
+    // #77(v1.27.2):模块 const 运行时物化计费事件(additive 可选;无分配 const/旧产物缺省
     // → 旧行为)。span.file 与 spans 同口径相对化,保持产物可移植/确定性。
     ...(compiled.constBilling && Array.isArray(compiled.constBilling.byPool) && compiled.constBilling.byPool.length > 0
       ? {
@@ -276,7 +276,7 @@ function validateArtifact(a) {
           checkWire(pair[0], `${at}.e[${i}].k`);
           checkWire(pair[1], `${at}.e[${i}].v`);
         });
-        // R2(vNEXT):可选键标签 kt(旧产物缺省 = 旧启发式行为);出现则必须是合法标签。
+        // R2(v1.27.2):可选键标签 kt(旧产物缺省 = 旧启发式行为);出现则必须是合法标签。
         if (w.kt !== undefined && !isWireKeyTag(w.kt)) bad(`非法 map 键标签 ${JSON.stringify(w.kt)}(${at})`);
         return;
       case 'opt': case 'res':
@@ -293,7 +293,7 @@ function validateArtifact(a) {
     }
   };
   for (let pi = 0; pi < a.pool.length; pi++) checkWire(a.pool[pi], `池条目 #${pi}`);
-  // #77(vNEXT):可选 constBilling(旧产物缺失 = 旧行为,接受)。出现则须满足运行时重放
+  // #77(v1.27.2):可选 constBilling(旧产物缺失 = 旧行为,接受)。出现则须满足运行时重放
   // 形状:byPool 非空条目 { pool(池下标合法且唯一), events(非空数组,每项 owner 非负整数、
   // n 正整数、span 为 null 或 {file:string|null, line/col 整数}) }。损坏统一稳定诊断族。
   if (a.constBilling !== undefined) {
@@ -433,7 +433,7 @@ export function deserializeArtifact(a) {
     functions,
     pool: a.pool.map(poolItemFromWire),
     spans: a.spans,
-    // #77(vNEXT):还原可选 constBilling(缺失 = 旧产物无运行时物化计费)。
+    // #77(v1.27.2):还原可选 constBilling(缺失 = 旧产物无运行时物化计费)。
     ...(a.constBilling
       ? {
           constBilling: {

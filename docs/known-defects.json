@@ -55,7 +55,7 @@
       "observable": "const S: str = \"aaaa\" + \"bbbb\" 配 --max-alloc 4：default/no-opt/no-wasm exit 0，tree exit 101 M4011",
       "docs": ["GUIDE.md"],
       "tests": ["§160"],
-      "ruling": "vNEXT 修复（§160）：编译期 const 求值捕获 constBilling（owner 标记的分配事件序列），VM 运行时首次 OP.CONST 物化按序重放到同一 chargeAllocBytes sink（每 owner 一次）；计量口径=按运行时首次物化/与 tree 一致；优化器守卫带计费池下标；AOT artifact additive 携带；测试锁 §160"
+      "ruling": "v1.27.2 修复（§160）：编译期 const 求值捕获 constBilling（owner 标记的分配事件序列），VM 运行时首次 OP.CONST 物化按序重放到同一 chargeAllocBytes sink（每 owner 一次）；计量口径=按运行时首次物化/与 tree 一致；优化器守卫带计费池下标；AOT artifact additive 携带；测试锁 §160"
     },
     {
       "id": "75",

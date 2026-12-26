@@ -19,12 +19,19 @@
   Ming is a programming language designed for <strong>AI–human collaboration</strong>: no implicit conversions, no null, no silent overflow, no hidden control flow — and verification feedback exposed as machine-consumable protocols.
 </p>
 
+## v1.27.2 Update · P0 batch: correctness fixes and governance gates
+
+- **R2 · Map integer-key type fidelity** — integer keys in `keys` / `values` / `items` / `debugStr` / `for-in` display as integers and keep narrow width/sign (`Map[u8,str]` → `{1: "a", 200: "b"}`; `Map[f64,*]` integer-valued keys stay float `{1.0: "a"}`; i64 keys >2^53 stay exact); wire/AOT `kt` preserves the key tag across tasks while old wire/artifacts keep the old heuristic (§158, 11 checks; ruling in `docs/adr-036-std-expansion.md` §8).
+- **#77 · Module const allocation billing parity** — compile-time `constBilling` capture + VM replay on first `OP.CONST` materialization into the same `chargeAllocBytes` sink; `--max-alloc` and `--mem-report` agree across tree / `--no-wasm` / default (VM+wasm); optimizer guards + additive AOT artifact `constBilling` (§160, 12 checks).
+- **Machine-readable known-defects ledger** — `docs/known-defects.json` + validator `tests/known_defects.mjs` (§159, 5 checks; `docs_check` item 10); stale "unfixed" entries #58 (§90 v90.11/v90.12, v0.83 cc residual) and #93/#94 (§115 v115.34–v115.40, v1.02.5) corrected to fixed regression anchors.
+- **Docs and governance gates** — support-matrix refresh + freshness assertion (`docs_check` item 11), historical snapshot markers + `docs/plan.md` header/plan placement (item 12), `SECURITY.md` / `CONTRIBUTING.md` / `CHANGELOG.md` + package metadata (item 13), `docs/improvement-plan.md`; `docs_check` 26 → 30 assertions; regression suite **2840 checks** (§1–§160).
+
 ## v1.27.1 Update · Security Fix, Verification Infrastructure and Hot-Path Offload
 
 - **N-1 security fix** — `net(host=...)` / scheme authorization re-checks host + scheme on every redirect hop (manual follow ≤20 hops / proxy ≤6; userinfo fail-closed; cross-origin strips `Authorization` / `Cookie` / `Proxy-Authorization`; §150, 43 loopback checks).
 - **Targeted verification work** — `ming check --contract-coverage` (counts `requires`/`ensures` declarations, not proof), `scripts/verify-proof.mjs` external proof verification entry, and the Rattle follow-up 4–6 evaluation.
 - **Hot-path offload** — C-backend eligibility expanded (empty `Vec[i64]` literal enters the AOT subset) + `ming build --target native` static-subset AOT executable (same C emission source as `ming cc`; not a whole-language JIT).
-- **Same-version addendum · LLM research support M1–M3** — `scripts/eval.mjs`, `scripts/llm-cassette.mjs`, `tests/eval-corpus/`, `docs/eval-protocol.md` (§155–§157, 57 checks; 2812 total).
+- **Same-version addendum · LLM research support M1–M3** — `scripts/eval.mjs`, `scripts/llm-cassette.mjs`, `tests/eval-corpus/`, `docs/eval-protocol.md` (§155–§157, 57 checks; 2812 total at release / §1–§157; later expanded to 2840 checks / §1–§160 by §158–§160).
 
 [See full version history →](README.md#version-updates)
 
@@ -213,7 +220,7 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 
 | Item | Value |
 |------|-------|
-| Current version | **v1.27.1** (2026-12-19) |
+| Current version | **v1.27.2** (2026-12-27) |
 | Regression suite | **2840 checks, all green** (§1–§160; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 — 0 divergences; proof_fuzz 100 cases, 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
@@ -222,7 +229,7 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 | Requirements | Node.js ≥ 18, zero third-party deps; C backend needs gcc/clang |
 | Artifacts | `ming build` AOT bytecode (content-addressed cache); `ming build --target web` offline static Web target (`src/webtarget.js`, §147); `ming cc` native C |
 
-Next: v1.27.1 is released (2026-12-19 cumulative: N-1 security fix / verification infrastructure / hot-path offload), with LLM research support M1–M3 added under the same version (`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`, §155–§157 57 checks; 2812 total / §1–§157). Candidates: N-2 (include compilerSourceHash in check cache key), verdict artifact consumers, C eligibility for Vec[str]/closures/structs, native build cache/cross compilation ([docs/plan.md](docs/plan.md) §31–§32, [plan.md](plan.md) §33–§34).
+Next: v1.27.2 is released (2026-12-27: P0 batch — R2 Map integer-key type fidelity / #77 module const allocation billing parity / machine-readable known-defects ledger / docs and governance gates; 2840 checks / §1–§160). v1.27.1 is released (2026-12-19 cumulative: N-1 security fix / verification infrastructure / hot-path offload), with LLM research support M1–M3 added under the same version (`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`, §155–§157). Candidates: N-2 (include compilerSourceHash in check cache key), verdict artifact consumers, C eligibility for Vec[str]/closures/structs, native build cache/cross compilation, improvement-plan P1–P3 ([docs/improvement-plan.md](docs/improvement-plan.md)); see [docs/plan.md](docs/plan.md) §31–§33 and [plan.md](plan.md) §33–§34.
 
 ---
 
@@ -234,6 +241,7 @@ The full release history with per-version details is maintained in the Chinese R
 
 | Version | Date | Theme | Tests |
 |---|---|---|---|
+| v1.27.2 | 2026-12-27 | **P0 batch (correctness fixes + ledger + docs/governance gates)**: R2 Map integer-key type fidelity (`__keyTy` tag; narrow width/sign; wire/AOT `kt`; §158, 11 checks); #77 module const allocation billing parity with tree (`constBilling` replay on first `OP.CONST`; `--max-alloc`/`--mem-report` agree across three legs; optimizer guards + additive AOT artifact; §160, 12 checks); machine-readable known-defects ledger `docs/known-defects.json` + validator (§159, 5 checks) with #58/#93/#94 corrected to fixed anchors; support-matrix refresh + freshness assertion, snapshot markers + plan header, `SECURITY.md`/`CONTRIBUTING.md`/`CHANGELOG.md` + package metadata (`docs_check` 26→30). No new diagnostic codes | 2840 |
 | v1.27.1 | 2026-12-19 | **Cumulative release after 1.27.0**: N-1 redirect-hop authorization fix; contract coverage + external proof verification; C eligibility expansion + `ming build --target native`; LLM research support M1–M3 added under same version | 2755 |
 | v1.27.0 | 2026-12-19 | Threat model + Agent Skill + unified `ming check --verdict`; retrospective of Wave 2/3/C1 follow-ups | 2649 |
 | v1.26.0 | 2026-12-11 | Tree truly suspends: interpreter generatorization (ADR-033), M4021 retired | 2224 |

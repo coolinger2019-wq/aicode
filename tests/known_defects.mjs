@@ -10,7 +10,7 @@
 //   成功 → stdout `known-defects: <N> items (open=… fixed=… documented-limit=… deferred=… wontfix=…) ✓`，exit 0；
 //   有错 → stderr 逐条 `code [id]: message`（无 id 时 `code: message`），exit 1。
 //   环境变量 MING_KNOWN_DEFECTS_ROOT=<dir> 可覆盖仓库根（负例夹具/外部台账校验；不触碰仓库文件）。
-// 本模块同时被 tests/docs_check.mjs 第 10 项复用（docs_check 27 项断言）。
+// 本模块同时被 tests/docs_check.mjs 第 10 项复用（docs_check 30 项断言）。
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { fileURLToPath } from 'node:url';

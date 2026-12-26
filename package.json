@@ -1,6 +1,6 @@
 {
   "name": "ming-lang",
-  "version": "1.27.1",
+  "version": "1.27.2",
   "description": "Ming(明)— 为 AI 与人类协作设计的编程语言:明确、安全、确定、机器友好。",
   "type": "module",
   "bin": {
@@ -21,7 +21,10 @@
     "README.md",
     "README.en.md",
     "README.plain.md",
-    "LICENSE"
+    "LICENSE",
+    "SECURITY.md",
+    "CONTRIBUTING.md",
+    "CHANGELOG.md"
   ],
   "repository": {
     "type": "git",

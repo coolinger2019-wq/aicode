@@ -4,7 +4,7 @@
 
 ## 环境
 
-- **Node.js ≥ 18**（`package.json` 的 `engines.node >= 18`）；推荐使用当前仍受支持的 **Node 20 / 22 / 24**。
+- **Node.js ≥ 18**（`package.json` 的 `engines.node >= 18`）；推荐使用当前 LTS 线 **Node 22 / 24**（Node 18/20 已结束上游支持，仅按最低版本要求保留兼容）。
 - **零 npm 运行时依赖**：工具链与运行时只使用 Node 标准库与仓库内文件；不要新增 `dependencies` / `devDependencies`。
 - **C 腿可选**：只有运行 `ming cc`、native 目标或涉及 C 后端的用例才需要 `gcc` / `clang`；没有编译器时相关断言按既有守卫跳过且套件保持绿（不得伪绿，跳过原因需在测试名或注释中写明）。
 - 无需构建步骤：直接 `node bin/ming.js …` 即可运行。

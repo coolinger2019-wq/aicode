@@ -19,12 +19,19 @@
   Ming（明）是一门面向 <strong>AI 与人类协作</strong> 设计的编程语言：没有隐式转换，没有 null，没有静默溢出，没有隐藏的控制流；检测、验证与修复反馈都做成机器可消费的协议。
 </p>
 
+## v1.27.2 更新 · P0 批次：正确性修复与治理门禁
+
+- **R2 · Map 整数键类型保真** — `keys` / `values` / `items` / `debugStr` / `for-in` 的整数键显示为整型并保留窄键位宽/符号（`Map[u8,str]` → `{1: "a", 200: "b"}`；`Map[f64,*]` 整值键仍浮点 `{1.0: "a"}`；>2^53 大 i64 键精确）；wire/AOT `kt` 标签跨任务保型、旧 wire/旧产物缺省保持旧行为（§158 11 条；裁决见 `docs/adr-036-std-expansion.md` §8）。
+- **#77 · 模块 const 分配计费对齐** — 编译期捕获 `constBilling` + VM 首次 `OP.CONST` 物化重放到同一 `chargeAllocBytes` sink；`--max-alloc` 与 `--mem-report` 在 tree / `--no-wasm` / 默认（VM+wasm）三腿同判；优化器守卫 + AOT artifact additive `constBilling`（§160 12 条）。
+- **已知缺陷机器可读台账** — 新增 `docs/known-defects.json` + 校验器 `tests/known_defects.mjs`（§159 5 条；`docs_check` 第 10 项）；过期"未修"条目 #58（§90 v90.11/v90.12，v0.83 cc 残留收口）与 #93/#94（§115 v115.34–v115.40，v1.02.5）订正为已修回归锚。
+- **文档与治理门禁** — 支持矩阵刷新 + 新鲜度断言（`docs_check` 第 11 项）、覆盖率/基准快照历史标注与 `docs/plan.md` 归位（第 12 项）、`SECURITY.md` / `CONTRIBUTING.md` / `CHANGELOG.md` + 包元数据（第 13 项）、`docs/improvement-plan.md` 入库；`docs_check` 26 → 30 项断言；回归测试 **2840 项**（§1–§160）。
+
 ## v1.27.1 更新 · 安全修复、验证基建与热点下沉
 
 - **N-1 安全修复** — `net(host=...)`/scheme 授权在重定向每一跳重新校验 host + scheme（直连手动跟随 ≤20 跳 / 代理 ≤6 跳；userinfo fail-closed；跨 origin 剥离 `Authorization` / `Cookie` / `Proxy-Authorization`；§150 43 条回环回归）。
 - **验证深度定向交付** — `ming check --contract-coverage` 契约覆盖率（只统计 `requires`/`ensures` 声明，不等于证明）、`scripts/verify-proof.mjs` 外部证明验证入口、Rattle 后续 4–6 项评估文档。
 - **热点下沉** — C 后端资格扩面（空 `Vec[i64]` 字面量进入 AOT 子集）+ `ming build --target native` 静态子集 AOT 本机可执行（与 `ming cc` 同 C 发射单源；非全语言 JIT）。
-- **同版本追加 · LLM 研究支持 M1–M3** — `scripts/eval.mjs`、`scripts/llm-cassette.mjs`、`tests/eval-corpus/`、`docs/eval-protocol.md`（§155–§157 57 条；总 2812 项）。
+- **同版本追加 · LLM 研究支持 M1–M3** — `scripts/eval.mjs`、`scripts/llm-cassette.mjs`、`tests/eval-corpus/`、`docs/eval-protocol.md`（§155–§157 57 条；发布时总 2812 项/§1–§157；后续 §158–§160 扩至 2840 项/§1–§160）。
 
 [查看完整版本更新 →](#version-updates)
 
@@ -213,7 +220,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 
 | 项 | 值 |
 |----|----|
-| 当前版本 | **v1.27.1**(2026-12-19) |
+| 当前版本 | **v1.27.2**(2026-12-27) |
 | 回归测试 | **2840 项全绿**(§1–§160;每次全量运行) |
 | 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
 | 覆盖率 | **95.1% 行 / 90.9% 函数**(v0.96 复测 2026-11-20;16 文件含 opt.js 99.3%/100%;vm.js 函数 76.6%) |
@@ -222,7 +229,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 | 运行要求 | Node.js ≥ 18,零第三方依赖;C 后端需 gcc/clang |
 | 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
 
-下一步：v1.27.1 已发布（2026-12-19 累积：N-1 安全修复 / 验证基建 / 热点下沉）；其后同版本追加 LLM 研究支持 M1–M3（`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`，§155–§157 57 条；总 2812 项/§1–§157）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、Vec[str]/闭包/struct 的 C 资格面、native 构建缓存/交叉编译；按 [docs/plan.md](docs/plan.md) §31–§32 与 [plan.md](plan.md) §33–§34 推进。
+下一步：v1.27.2 已发布（2026-12-27：P0 批次——R2 Map 整数键类型保真 / #77 模块 const 分配计费对齐 / 已知缺陷机器可读台账 / 文档与治理门禁；2840 项/§1–§160）。v1.27.1 已发布（2026-12-19 累积：N-1 安全修复 / 验证基建 / 热点下沉），其后同版本追加 LLM 研究支持 M1–M3（`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`，§155–§157）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、Vec[str]/闭包/struct 的 C 资格面、native 构建缓存/交叉编译、改进计划 P1–P3（[docs/improvement-plan.md](docs/improvement-plan.md)）；按 [docs/plan.md](docs/plan.md) §31–§33 与 [plan.md](plan.md) §33–§34 推进。
 
 ---
 
@@ -237,6 +244,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 
 | 版本 | 日期 | 主题 | 测试 |
 |------|------|------|------|
+| v1.27.2 | 2026-12-27 | **P0 批次（正确性修复 + 台账 + 文档/治理门禁）**:① **R2** Map 整数键类型保真（`__keyTy` 标签：`keys`/`values`/`items`/`debugStr`/`for-in` 整数键显示为整型并保留窄键位宽/符号；`Map[f64,*]` 整值键仍浮点；>2^53 大 i64 键精确；wire/AOT `kt` 跨任务保型、旧 wire 缺省保持旧行为；§158 11 条） ② **#77** 模块 const 初始化分配计费与 tree 对齐（编译期 owner 标记 `constBilling` + VM 首次 `OP.CONST` 物化重放同一 `chargeAllocBytes` sink；`--max-alloc`/`--mem-report` 三腿同判；优化器守卫 + AOT artifact additive；§160 12 条） ③ **已知缺陷台账** `docs/known-defects.json` + 校验器 `tests/known_defects.mjs`（§159 5 条；`docs_check` 第 10 项）；#58（§90 v90.11/v90.12，v0.83 cc 残留收口）与 #93/#94（§115 v115.34–v115.40，v1.02.5）订正为已修回归锚 ④ **文档/治理**：支持矩阵刷新 + 新鲜度断言（第 11 项）、快照历史标注 + `docs/plan.md` 归位（第 12 项）、`SECURITY.md`/`CONTRIBUTING.md`/`CHANGELOG.md` + 包元数据（第 13 项）、`docs/improvement-plan.md` 入库；`docs_check` 26→30。零新增诊断码 | 2840 |
 | v1.27.1 | 2026-12-19 | **v1.27.0 后累积发布(安全修复 + 验证基建 + 热点下沉)**:① **N-1 安全修复** `net(host=...)`/scheme 重定向逐跳复核(直连手动跟随 ≤20 跳/代理 ≤6 跳;userinfo fail-closed;跨 origin 剥离 Authorization/Cookie/Proxy-Authorization;§150 43 条回环回归;v1.27.0 已知边界关闭) ② **验证深度定向交付**:`ming check --contract-coverage` 契约覆盖率(§151 24 条;只统计 requires/ensures 声明非证明)+ `scripts/verify-proof.mjs` 外部证明验证入口(§152 7 条;cert_check + z3_check + Python verify_cert:7 自洽 + proven/loop 配对;z3/python 缺失 skipped)+ [docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)(4–6 评估:不做证明助手化/性能路线/维持 ADR-035 Defer) ③ **热点下沉**:C 资格扩面(空 `Vec[i64]` 字面量 → 动态 push 循环可 AOT;§153 10 条;审查回退 `Vec[u8]` let 标注、容器相等/比较改具名 C1 拒绝;wasm 已覆盖五个 O0.2 bench)+ **`ming build --target native`** 静态子集 AOT(§154 22 条;与 `ming cc` 同 C 发射单源;默认 `<cwd 或项目根>/dist/native/<base>.c + <.exe>`;不支持形态具名 C1 不写产物;非全语言 JIT;`docs/native-target.md`) ④ 文档:`docs/threat-model.md`/`skills/ming/SKILL.md`/`docs/contract-coverage.md`/`docs/rattle-followup-eval.md`/`docs/native-target.md` 等同步。诚实边界:VM 微优化仍 1.26x(未达 10×);native 仅 C 静态子集(native 3M 循环微基准 16.2ms vs VM 557.8ms ≈34.5×,单机微基准非泛化承诺);SEA 下 perf 不支持;威胁模型非形式化证明 | 2755 |
 | v1.27.0 | 2026-12-19 | **Rattle 借鉴三项 + 1.27 发布**:① **威胁模型** [docs/threat-model.md](docs/threat-model.md)(承诺/不承诺、可信基 14 项、已知洞、AI 生成代码威胁;不是形式化证明) ② **Agent Skill** [skills/ming/SKILL.md](skills/ming/SKILL.md)(368 行工作流 SOP + skills/README.md,Agent Skills frontmatter) ③ **统一裁决工件** `ming check --verdict [--verdict-out <path>]`(`src/verdict.js` 474 行,`ming-verdict/1` 确定性 JSON:诊断 / 义务 proven·violated·unproven / 假设 stubs·extern_fns·host_fns·unsafe·asm·flags / engines wasm 状态 / not_claimed·not_checked;绕 check 缓存;§149 36 条)。**同时回顾 v1.26.x 期间已交付**:Wave 2 B1/B2/B3/B5(explain/effects/LSP hover、--mem-report/MING_ALLOC_TRACE、std 补齐 T1–T5、check --watch)、Wave 3 C1–C4(ming perf、build --target web、cc --target、ming-mcp)、C1 后续(check 增量缓存 §148、VM 优化 1.26x、Node SEA)。诚实边界:VM 微优化未达 10×;SEA 下 perf 不支持;威胁模型非形式化证明;**已知安全边界 N-1**:`net(host=...)`/scheme 授权只校验初始 URL,3xx 重定向不重审(`docs/plan.md` §25 P1、登记未修、发布后优先修;`docs/threat-model.md` §4.5) | 2649 |
 | v1.26.0 | 2026-12-11 | **tree 真挂起 = 求值器生成器化**(ADR-033 第二步,`M4021` 终点)。**14 方法 → `function*`** · **97 个 `yield*`** · **14 处箭头回调改写为显式 `for`**(`yield*` 写不进回调体)· `runMain` 改**驱动器**(`#pump`;主求值体生成器 = 它里面那一个 `callUser`)。**挂起形状 = ADR-032 模型**:`callHostPortTree` 遇 thenable **只建句柄并返回句柄本身**,挂起点在 **`Await`**;`deepCopy` 对 `hostfuture` **按身份放行**(复制会让变量停在 pending 而表里那个已 value → 静默挂死)。因此 `let f = port(); let x = await g();` 在 tree 上**也有 M4026**(此前结构性不可达,且永不 settle 的端口会**挂死**)。**边界适配器 S6b**:字节码直接调 `callMethod`/`callUser` 期望值、树链期望生成器 —— `genOfValue` + `driveTreeGen`(挂起即 M4024 且**先 `gen.return()`** 清理 `finally`),**落点穷举 6 处跨 3 文件**(vm 4 + **compiler.js 编译期常量求值** + **repl.js REPL 求值**,后两处证明"架构师穷举不全",故 A11 锁**扫全仓库**)。**禁区 `dispatchDepth` 唯一守卫位 = `callMethod`**(边界 = 方法派发 + HOF,**不是所有闭包**;VM 唯一 driver 入栈点是 `execLoop`,字节码 `OP.CALL` 蹦床化,故普通函数链不是边界 —— 原稿 `callbackDepth` 会把 `await_chain_three_deep` 判**假 M4024**)。**审查 MAJOR-1 修掉一条 fail-open**:tree 缺 `M4020` ⇒ 同一程序 VM exit 101 / tree exit 0;已下沉 `hostSuspendCount`/`maxHostSuspends` + `M4020_MSG` 单一来源 + 证伪锁。`M4021` **退役**(码号保留不复用)。`sort_by` 改**稳定归并**(元素序等价,比较次数/次序不同;非一致比较器元素序相对 v1.25 会变,已登记)。用户可见变化**两处**:`--tree --host` 真挂起 · 方法体直接 `await` 由 M4021 → **M4024** | 2224 |

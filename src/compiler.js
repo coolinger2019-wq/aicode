@@ -112,7 +112,7 @@ export function compile(checkResult) {
 // 用途 = tryWasm 窄型 let 门禁(见其内注释)。struct 字段 ctor 归一形态(StructLit)
 // 不在此列:含 StructLit 的函数 wasm shape 阶段即 REJECT("表达式 StructLit"),
 // 元组/Vec 窄值经传参/返回进 wasm 的入口也已被 shape 拒绝(实测见 v0.88 报告)。
-// R2(vNEXT):规格树含窄型 int 叶才触发 wasm 排除判据(值标签键类标记 {kind} 不算窄型
+// R2(v1.27.2):规格树含窄型 int 叶才触发 wasm 排除判据(值标签键类标记 {kind} 不算窄型
 // 归一——Map[str,f64] 等保持既有资格;与 wasm.js typeHasNormSpec 同口径)。
 function specHasNarrow(spec) {
   if (!spec || typeof spec !== 'object') return false;
@@ -193,7 +193,7 @@ class BytecodeCompiler {
 
   run() {
     // 1) 常量池:模级 const 求值(用临时树引擎,init 中引用其他 const 由 cvalue 缓存支持)
-    // #77(vNEXT):编译期求值同时捕获**分配计费事件**(按 const 所有者标记,chronological 顺序)。
+    // #77(v1.27.2):编译期求值同时捕获**分配计费事件**(按 const 所有者标记,chronological 顺序)。
     // tree 在首次读取模块 const 时才惰性求值 init,计费由 init 求值路径产生且每 const 仅一次;
     // VM 编译期 constEval 的计费被丢弃、运行时 OP.CONST 只推池值 → 三腿分歧。此处把每个
     // const 首次物化应产生的 chargeAllocBytes 事件序列随字节码携带(constBilling),VM 运行时

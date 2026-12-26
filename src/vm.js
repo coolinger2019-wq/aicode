@@ -117,7 +117,7 @@ export class VMInterp extends Interp {
     this.compiled = opts.precompiled ?? compile(checkResult);
     // 预解析常量池:避免每条 CONST 都做 __tag 解包
     this.resolvedPool = this.compiled.pool.map(resolveConst);
-    // #77(vNEXT):运行时 const 物化计费 — compiled.constBilling(compiler.js 编译期捕获的
+    // #77(v1.27.2):运行时 const 物化计费 — compiled.constBilling(compiler.js 编译期捕获的
     // 分配事件序列,owner=const 身份)按 pool 下标索引;首次执行 OP.CONST 读取时重放,
     // 已计费的 owner 全局只计一次(重复/循环读取、const→const 依赖不再重复)。旧产物/无
     // const 分配的程序无此字段 → 零行为变化。charged 集合是**每 VMInterp 实例**独立
@@ -1699,7 +1699,7 @@ export class VMInterp extends Interp {
           }
           // v0.89(§4.13.7 M1b):推断 Map 值标签驱动打标(与 tree evalExpr MapLit 同判据)
           // ——值统一窄标签 → __valTy,set/下标写归一生效。
-          // R2(vNEXT):键全为同一标量类型 → __keyTy(与 tree MapLit 同判据)。
+          // R2(v1.27.2):键全为同一标量类型 → __keyTy(与 tree MapLit 同判据)。
           const vspec = uniformNarrowSpec(vals);
           const kty = uniformKeyTag(keys);
           if (vspec || kty) {
