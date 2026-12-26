@@ -1784,6 +1784,12 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 2026-12-27(未 bump 版本):支持矩阵刷新 + 新鲜度断言(docs_check 27→28;总 2840)
+
+- **支持矩阵刷新**：`node tests/support_matrix/run.mjs --json` 实测 `pass:true / failCount:0`（105 格全与 EXP 一致，无行为漂移，`tests/support_matrix/run.mjs` 零改动）；`--write` 重生成 `docs/support-matrix.md`，仅 `**生成时间**:2026-11-30 → 2026-12-27` 与 `**Ming**:v1.14.0 → v1.27.1` 两行变化；连续两次 `--write` 产物 sha256 一致（幂等）。
+- **docs_check 第 11 项**（`tests/docs_check.mjs` `checkSupportMatrixFreshness(pkgVersion)`；27→28 项断言）：读 `docs/support-matrix.md` 前 40 行，断言 `**Ming**:vX` 的 X == `package.json` version 且 `**生成时间**:YYYY-MM-DD` 格式存在（只校验格式，不与挂钟比新旧）；文件缺失走 `fail` 不崩溃；成功仅计一次 `pass`。
+- **验证**：`node tests/support_matrix/run.mjs --json` pass true/failCount 0；`--write` ×2 幂等；`node tests/docs_check.mjs` 28/28；`node tests/known_defects.mjs` 15 items ✓；未 bump 版本（仍 v1.27.1），未改 `tests/run.mjs`（总 2840）。
+
 ### 2026-12-27(未 bump 版本):P0-4 复核过期"未修"条目 #58/#93/#94 — 文档订正(无新 §;总 2840)
 
 - **复核结论（零代码/断言改动）**：`docs/known-defects.json` 的 #58（`tests:["§90"]`）、#93/#94（`tests:["§115"]`）维持 `fixed`；既有回归锚全绿（§90 `v90.11/v90.12` 下标赋值越界写；§115 `v115.34–v115.39` 比较/f64/位运算操作数源码序物化、`v115.40` `<<=`/`>>=` M2001 锁定与死分支删除）。版本口径：#58 cc 侧残留 v0.83 收口（JS 引擎 v0.64 已修）；#93/#94 v1.02.5 已修。

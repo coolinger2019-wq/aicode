@@ -34,6 +34,8 @@
 // 10. 已知缺陷台账(docs/known-defects.json;§159):validateKnownDefects(ROOT)(tests/known_defects.mjs)
 //     校验 schema/id 唯一/状态与严重度/必填字段/fixed 的 §N 引用存在于 tests/run.mjs/
 //     documented-limit 有 docs/open·deferred 有 ruling;失败逐条报码。
+// 11. 支持矩阵新鲜度(docs/support-matrix.md 头部版本/生成时间):前 40 行 **Ming**:vX 的 X
+//     ↔ package.json version;**生成时间**:YYYY-MM-DD 格式存在(只校验格式,不与挂钟比新旧)。
 //
 // 明确不校验(轻量一致性边界):文档数字与实际套件数的一致(需 6 分钟套件,CI 全量回归另行保证——
 // 第 6 项只保证 AGENTS/README 两处文档互一致)、coverage/bench 数字(随复测漂移,属 T5.1 口径)、
@@ -372,6 +374,36 @@ function checkKnownDefects() {
   }
 }
 
+// ---------- 11. 支持矩阵新鲜度(docs/support-matrix.md 头部版本/生成时间) ----------
+// 矩阵由 tests/support_matrix/run.mjs --write 生成;头部 **Ming**:vX 必须等于 package.json version,
+// **生成时间**:YYYY-MM-DD 必须存在(只校验格式,不与挂钟比新旧——确定性)。
+function checkSupportMatrixFreshness(pkgVersion) {
+  console.log('[11] 支持矩阵新鲜度(docs/support-matrix.md 头部版本/生成时间)');
+  const file = 'docs/support-matrix.md';
+  if (!fs.existsSync(path.join(ROOT, file))) {
+    fail(file, null, '支持矩阵新鲜度', `文件存在且头部含 **Ming**:v${pkgVersion} + **生成时间**:YYYY-MM-DD`, '文件不存在');
+    return;
+  }
+  const head = read(file).split('\n').slice(0, 40).join('\n');
+  const verM = firstMatch(head, /^\*\*Ming\*\*:v(\d+\.\d+\.\d+(?:-[0-9A-Za-z.\-]+)?)(?=\s|$)/);
+  const dateM = firstMatch(head, /^\*\*生成时间\*\*:(\d{4}-\d{2}-\d{2})/);
+  let ok = true;
+  if (!verM) {
+    fail(file, null, '矩阵版本行(**Ming**:v…)', `**Ming**:v${pkgVersion} …`, '前 40 行未找到(缺失或格式漂移)');
+    ok = false;
+  } else if (verM.match[1] !== pkgVersion) {
+    fail(file, verM.line, '矩阵版本', `v${pkgVersion}`, `v${verM.match[1]}`);
+    ok = false;
+  }
+  if (!dateM) {
+    fail(file, null, '矩阵生成时间行(**生成时间**:YYYY-MM-DD)', '**生成时间**:YYYY-MM-DD', '前 40 行未找到(缺失或格式漂移)');
+    ok = false;
+  }
+  if (ok) {
+    pass(`${file}:${verM.line} Ming v${verM.match[1]} + ${file}:${dateM.line} 生成时间 ${dateM.match[1]}(package.json 锚定)`);
+  }
+}
+
 // ---------- 主流程 ----------
 const pkg = JSON.parse(read('package.json'));
 const pkgVersion = pkg.version;
@@ -394,6 +426,8 @@ console.log('');
 await checkStdMeta();
 console.log('');
 checkKnownDefects();
+console.log('');
+checkSupportMatrixFreshness(pkgVersion);
 console.log('');
 if (errors.length > 0) {
   console.log(`docs_check: ${errors.length} 处数字漂移 ✗(见上;文档数字以脚本输出为唯一事实来源,修文档而不是改脚本)`);
