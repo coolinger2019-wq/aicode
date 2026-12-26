@@ -20,11 +20,11 @@
 // 每个子进程有独立 mkdtemp TMP。组内分节按文件顺序串行执行;末尾总计口径与串行一致
 // (`${passed} 通过,${failed} 失败`,失败 > 0 → exit 1;编排配置错误 → exit 2)。
 // 分节计时行两种模式统一为 `§N x.xs pass=P fail=F`,P/F 为**本节自身**通过/失败数(串行为增量输出,断言零改动)。
-// 组布局(4 组 / 159 节,覆盖全部分节;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
+// 组布局(4 组 / 160 节,覆盖全部分节;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125 150
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157 158 159
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157 158 159 160
 //      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
 //      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
@@ -55,6 +55,7 @@
 //      (§157 = docs/eval-protocol.md M3:tests/eval-corpus 语料库 + --compare 对比报告 = 临时目录(含语料只读)+ 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§158 = R2 Map 整数键类型保真:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§159 = 已知缺陷台账 docs/known-defects.json + 校验器 tests/known_defects.mjs:临时目录 + 一次性 CLI 子进程 + 进程内导入,无端口/无监听 → 组3)
+//      (§160 = #77 模块 const 分配计费三腿对齐:临时目录 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无监听 → 组3)
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -87,6 +88,7 @@
 //      tests/eval-corpus 语料),仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
 //      §158:R2 Map 整数键夹具/输出全部在独立 mkdtemp 内,仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
 //      §159:known-defects 负例夹具在独立 mkdtemp 内 + 进程内导入 tests/known_defects.mjs + 一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
+//      §160:#77 const 计费夹具/构建 dist 在独立 mkdtemp 内 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无跨节标识符 → 组3。
 
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -259,7 +261,7 @@ if (PAR_DRY || PARALLEL) {
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
     // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听;§136 fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147', '148', '149', '151', '152', '153', '154', '155', '156', '157', '158', '159'],
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147', '148', '149', '151', '152', '153', '154', '155', '156', '157', '158', '159', '160'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -50308,7 +50310,7 @@ secBegin('159');
   const byId159 = {};
   for (const it of items159) if (it && typeof it.id === 'string') byId159[it.id] = it;
   const expStatus159 = {
-    'R2': 'fixed', '80': 'documented-limit', '74': 'documented-limit', '76': 'documented-limit', '77': 'documented-limit',
+    'R2': 'fixed', '80': 'documented-limit', '74': 'documented-limit', '76': 'documented-limit', '77': 'fixed',
     '75': 'open', '78': 'fixed', '58': 'fixed', '93': 'fixed', '94': 'fixed',
     '48-bmp': 'documented-limit', '48-bump-heap': 'documented-limit', 'host-port-width': 'open',
     'm4022-texts': 'wontfix', 'hostports-default': 'wontfix',
@@ -50317,15 +50319,465 @@ secBegin('159');
   const r2Ok159 = !!byId159.R2 && Array.isArray(byId159.R2.docs)
     && byId159.R2.docs.includes('GUIDE.md') && byId159.R2.docs.includes('docs/adr-036-std-expansion.md')
     && Array.isArray(byId159.R2.tests) && byId159.R2.tests.includes('§158');
-  const p77Ok159 = !!byId159['77'] && Array.isArray(byId159['77'].docs) && byId159['77'].docs.includes('GUIDE.md');
+  const p77Ok159 = !!byId159['77'] && Array.isArray(byId159['77'].docs) && byId159['77'].docs.includes('GUIDE.md')
+    && Array.isArray(byId159['77'].tests) && byId159['77'].tests.includes('§160');
   const p78Ok159 = !!byId159['78'] && byId159['78'].status === 'fixed'
     && Array.isArray(byId159['78'].tests) && byId159['78'].tests.includes('§104')
     && Array.isArray(byId159['78'].docs) && byId159['78'].docs.includes('docs/plan.md') && byId159['78'].docs.includes('GUIDE.md');
-  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；初始 15 项唯一 id 且状态/文档引用符合 2026-12-26 登记（R2 fixed/§158/ADR-036；#77 documented-limit + GUIDE.md；#78 fixed/§104）',
+  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；初始 15 项唯一 id 且状态/文档引用符合当前登记（R2 fixed/§158/ADR-036；#77 fixed/§160/GUIDE.md（vNEXT 修复）；#78 fixed/§104）',
     dateOk159 && enginesOk159 && items159.length === 15 && uniqIds159.size === ids159.length && statusOk159 && r2Ok159 && p77Ok159 && p78Ok159,
     JSON.stringify({ updated: rawLedger159.updated, dateOk: dateOk159, items: items159.length, unique: uniqIds159.size, enginesOk: enginesOk159, statusOk: statusOk159, r2Ok: r2Ok159, p77Ok: p77Ok159, p78Ok: p78Ok159 }));
 
   try { fs.rmSync(D159, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+secBegin('160');
+// ============================================================================
+// §160 — #77 模块 const 字符串拼接分配计费三腿对齐（vNEXT；tree/--no-wasm/默认）
+// 覆盖（临时目录 + 一次性 CLI 子进程 + 进程内导入 artifact/vm，无端口/无监听 → PAR_GROUPS 组3）:
+//   v160.1 失败三腿：const BIG = "aaaaaaaaaa" + "bbbbbbbbbb"; --max-alloc 5 → 三腿 exit 101,
+//          stderr 首行逐字相同含 M4011 / :1:31 / 累计分配 20 超过上限 5，stdout 空
+//   v160.2 成功三腿：--max-alloc 1000 → exit 0、stdout 精确、stderr 空
+//   v160.3 边界 + --json --mem-report 报告三腿数值一致（total20/events1/peak20/sites 精确；
+//          不比较 engine/wasm 字段）；--max-alloc 20 过 / 19 败；失败报告 failure 同源
+//   v160.4 重复读取 + 循环读取只计一次（events=1/sites count=1/total=20；max-alloc 20 过/19 败）
+//   v160.5 嵌套拼接顺序/span（inner 4@1:22 → outer 6@1:30；max-alloc 3 败于 inner 4，
+//          max-alloc 4 败于 outer attempted 10；total10/events2）
+//   v160.6 const→const 依赖（owner 标记序列：A=8@1:23, B=A+"cc"→10@2:18；print(A);print(B) 与
+//          print(B);print(A) 均 total18；只读 A total8；未用 const total0；--max-alloc 边界）
+//   v160.7 通用非字符串 const 分配：Vec[i64] 字面量 [1,2,3] total3@1:21（max-alloc 3 过/2 败）
+//   v160.8 空串/单字符/纯标量 const：""+"" total0/events0；"a"+"b" total2@1:20 边界 1 败/2 过；
+//          const i64 = 1+2 无计费
+//   v160.9 优化器折叠/裁剪/窥孔/传播守卫：字符串比较条件、值语句 BIG;、插值 \{BIG}、let 传播、
+//          评估为 bool 的 const 分支（P2.b）与 T && F 全常量布尔（P2.a，1:22→2:23）；三腿 + --no-opt 全失败同首行
+//   v160.10 AOT artifact：constBilling serialize/deserialize/validate roundtrip；fromArtifact
+//           max-alloc 5 → M4011 / 1000 成功；旧产物无字段保持旧行为；非法形状稳定拒绝
+//   v160.11 ming build 字节码 dist 携带 constBilling（相对 span）；dist launcher 输出一致；
+//           dist runtime VMInterp.fromArtifact maxAlloc 5 → M4011 打印/exit 101
+// ============================================================================
+{
+  const D160 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v160-'));
+  const w160 = (name, lines) => {
+    const p = path.join(D160, name);
+    fs.writeFileSync(p, lines.join('\n'), 'utf8');
+    return p;
+  };
+  const legs160 = [['tree', ['--tree']], ['nowasm', ['--no-wasm']], ['default', []]];
+  const run160 = (p, eng, extra = [], opts = {}) => runMing(['run', p, ...eng, ...extra], opts);
+  const first160 = (s) => String(s || '').split('\n')[0];
+  const parse160 = (s) => { try { return JSON.parse(s); } catch { return null; } };
+  const runLegs160 = (p, extra = []) => legs160.map(([n, eng]) => [n, run160(p, eng, extra)]);
+  const memLegs160 = (p, extra = [], opts = {}) => legs160.map(([n, eng]) => [n, run160(p, eng, ['--json', '--mem-report', ...extra], opts)]);
+  const sumRep160 = (rep) => (rep ? { total: rep.total, events: rep.events, peak: rep.peak, sites: rep.sites } : null);
+  const sameReps160 = (reps, want) => {
+    const norm = reps.map(([, r]) => sumRep160(parse160(r.stderr)));
+    return norm.every((x) => x !== null && JSON.stringify(x) === JSON.stringify(want));
+  };
+
+  const big160 = w160('const77.ming', [
+    'const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";',
+    'fn main() with io { print(BIG); }',
+  ]);
+  const BIG_OUT = 'aaaaaaaaaabbbbbbbbbb\n';
+
+  // ---- v160.1 失败三腿（stderr 首行逐字相同） ----
+  {
+    const runs = runLegs160(big160, ['--max-alloc', '5']);
+    const firsts = runs.map(([, r]) => first160(r.stderr));
+    const ok1 = runs.every(([, r]) => r.code === 101 && r.stdout === ''
+      && first160(r.stderr).includes('M4011') && first160(r.stderr).includes('alloc-quota-exceeded')
+      && first160(r.stderr).includes(`${big160}:1:31`)
+      && first160(r.stderr).includes('累计分配 20 超过上限 5'));
+    check('v160.1:模块 const 字符串拼接 --max-alloc 5 三腿均 exit 101、stdout 空、stderr 首行逐字相同且含 M4011/:1:31/累计分配 20 超过上限 5（tree/--no-wasm/默认）',
+      ok1 && firsts.every((x) => x === firsts[0]),
+      runs.map(([n, r]) => `${n}:${r.code}:${JSON.stringify(r.stdout)}:${first160(r.stderr)}`).join(' | '));
+  }
+
+  // ---- v160.2 成功三腿 ----
+  {
+    const runs = runLegs160(big160, ['--max-alloc', '1000']);
+    check('v160.2:const BIG --max-alloc 1000 三腿 exit 0、stdout 精确 aaaaaaaaaabbbbbbbbbb、stderr 空',
+      runs.every(([, r]) => r.code === 0 && r.stdout === BIG_OUT && r.stderr === ''),
+      runs.map(([n, r]) => `${n}:${r.code}:${JSON.stringify(r.stdout)}:${JSON.stringify(r.stderr)}`).join(' | '));
+  }
+
+  // ---- v160.3 边界 20/19 + --mem-report 三腿同值 + 失败报告 ----
+  {
+    const at20 = runLegs160(big160, ['--max-alloc', '20']);
+    const at19 = runLegs160(big160, ['--max-alloc', '19']);
+    const rep1000 = memLegs160(big160, ['--max-alloc', '1000']);
+    const wantRep = {
+      total: 20, events: 1, peak: 20,
+      sites: [{ file: big160, line: 1, col: 31, alloc: 20, count: 1, max_single: 20 }],
+    };
+    const repFail = memLegs160(big160, ['--max-alloc', '5']);
+    const failReps = repFail.map(([, r]) => parse160(r.stderr));
+    const failOk = repFail.every(([, r], i) => {
+      const rep = failReps[i];
+      return r.code === 101 && rep && rep.total === 20 && rep.events === 1 && rep.peak === 20
+        && rep.failure && rep.failure.code === 'M4011' && rep.failure.file === big160
+        && rep.failure.line === 1 && rep.failure.col === 31 && rep.failure.attempted === 20 && rep.failure.limit === 5
+        && JSON.stringify(sumRep160(rep)) === JSON.stringify(wantRep);
+    });
+    check('v160.3:边界 --max-alloc 20 三腿过 / 19 败（M4011 :1:31 累计 20）；--json --mem-report 三腿 total=20 events=1 peak=20 sites 精确一致（不比较 engine/wasm）；失败报告 failure={M4011,1:31,attempted20,limit5} 同源',
+      at20.every(([, r]) => r.code === 0 && r.stdout === BIG_OUT && r.stderr === '')
+        && at19.every(([, r]) => r.code === 101 && r.stdout === ''
+          && first160(r.stderr).includes(`${big160}:1:31`)
+          && first160(r.stderr).includes('累计分配 20 超过上限 19'))
+        && sameReps160(rep1000, wantRep) && failOk,
+      `20=${at20.map(([n, r]) => n + ':' + r.code).join(',')} 19=${at19.map(([n, r]) => n + ':' + r.code).join(',')} rep=${JSON.stringify(rep1000.map(([n, r]) => [n, parse160(r.stderr)]).map(([n, x]) => [n, x && sumRep160(x)]))} fail=${JSON.stringify(failReps.map((x) => x && x.failure))}`);
+  }
+
+  // ---- v160.4 重复/循环读取只计一次 ----
+  {
+    const loop160 = w160('loop.ming', [
+      'const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";',
+      'fn main() with io {',
+      '    print(BIG);',
+      '    print(BIG);',
+      '    let mut i = 0;',
+      '    while i < 3 { print(BIG); i += 1; }',
+      '}',
+    ]);
+    const wantOut = BIG_OUT.repeat(5);
+    const rep = memLegs160(loop160, ['--max-alloc', '1000']);
+    const wantRep = {
+      total: 20, events: 1, peak: 20,
+      sites: [{ file: loop160, line: 1, col: 31, alloc: 20, count: 1, max_single: 20 }],
+    };
+    const ok20 = runLegs160(loop160, ['--max-alloc', '20']);
+    const bad19 = runLegs160(loop160, ['--max-alloc', '19']);
+    check('v160.4:同一模块 const 重复读取 + 循环 5 次输出仅首次计费一次（--mem-report total=20 events=1 sites count=1；max-alloc 20 过/19 败），三腿一致',
+      sameReps160(rep, wantRep)
+        && ok20.every(([, r]) => r.code === 0 && r.stdout === wantOut && r.stderr === '')
+        && bad19.every(([, r]) => r.code === 101 && first160(r.stderr).includes('M4011')
+          && first160(r.stderr).includes(`${loop160}:1:31`) && first160(r.stderr).includes('累计分配 20 超过上限 19')),
+      `rep=${JSON.stringify(rep.map(([n, r]) => [n, sumRep160(parse160(r.stderr))]))} ok20=${ok20.map(([n, r]) => n + ':' + r.code).join(',')} bad19=${bad19.map(([n, r]) => n + ':' + r.code).join(',')}`);
+  }
+
+  // ---- v160.5 嵌套拼接：事件顺序/span 与配额边界 ----
+  {
+    const nested160 = w160('nested.ming', [
+      'const N: str = ("aa" + "bb") + "cc";',
+      'fn main() with io { print(N); }',
+    ]);
+    const at3 = runLegs160(nested160, ['--max-alloc', '3']);
+    const at4 = runLegs160(nested160, ['--max-alloc', '4']);
+    const at10 = runLegs160(nested160, ['--max-alloc', '10']);
+    const rep = memLegs160(nested160, ['--max-alloc', '1000']);
+    const wantRep = {
+      total: 10, events: 2, peak: 10,
+      sites: [
+        { file: nested160, line: 1, col: 30, alloc: 6, count: 1, max_single: 6 },
+        { file: nested160, line: 1, col: 22, alloc: 4, count: 1, max_single: 4 },
+      ],
+    };
+    const failLine = (r, span, attempted, lim) => r.code === 101 && first160(r.stderr).includes(`${nested160}:${span}`)
+      && first160(r.stderr).includes(`累计分配 ${attempted} 超过上限 ${lim}`);
+    check('v160.5:嵌套拼接 ("aa"+"bb")+"cc" 事件顺序 inner 4@1:22→outer 6@1:30（total=10/events=2）；--max-alloc 3 败于 inner（attempted 4）、4 败于 outer（attempted 10）、10 过；三腿一致',
+      at3.every(([, r]) => failLine(r, '1:22', 4, 3))
+        && at4.every(([, r]) => failLine(r, '1:30', 10, 4))
+        && at10.every(([, r]) => r.code === 0 && r.stdout === 'aabbcc\n' && r.stderr === '')
+        && sameReps160(rep, wantRep),
+      `3=${at3.map(([n, r]) => n + ':' + first160(r.stderr).replace(nested160, '<f>'))} | 4=${at4.map(([n, r]) => n + ':' + first160(r.stderr).replace(nested160, '<f>'))} | rep=${JSON.stringify(rep.map(([n, r]) => [n, sumRep160(parse160(r.stderr))]))}`);
+  }
+
+  // ---- v160.6 const→const 依赖：owner 去重 + 两种顺序 + 只用 A + 未用 ----
+  {
+    const depAB = w160('dep_ab.ming', [
+      'const A: str = "aaaa" + "bbbb";',
+      'const B: str = A + "cc";',
+      'fn main() with io { print(A); print(B); }',
+    ]);
+    const depBA = w160('dep_ba.ming', [
+      'const A: str = "aaaa" + "bbbb";',
+      'const B: str = A + "cc";',
+      'fn main() with io { print(B); print(A); }',
+    ]);
+    const depOnlyA = w160('dep_onlyA.ming', [
+      'const A: str = "aaaa" + "bbbb";',
+      'const B: str = A + "cc";',
+      'fn main() with io { print(A); }',
+    ]);
+    const unused160 = w160('unused.ming', [
+      'const A: str = "aaaa" + "bbbb";',
+      'const B: str = A + "cc";',
+      'fn main() with io { print("ok"); }',
+    ]);
+    const wantAB = {
+      total: 18, events: 2, peak: 18,
+      sites: [
+        { file: depAB, line: 2, col: 18, alloc: 10, count: 1, max_single: 10 },
+        { file: depAB, line: 1, col: 23, alloc: 8, count: 1, max_single: 8 },
+      ],
+    };
+    const wantBA = {
+      total: 18, events: 2, peak: 18,
+      sites: [
+        { file: depBA, line: 2, col: 18, alloc: 10, count: 1, max_single: 10 },
+        { file: depBA, line: 1, col: 23, alloc: 8, count: 1, max_single: 8 },
+      ],
+    };
+    const wantOnlyA = {
+      total: 8, events: 1, peak: 8,
+      sites: [{ file: depOnlyA, line: 1, col: 23, alloc: 8, count: 1, max_single: 8 }],
+    };
+    const repAB = memLegs160(depAB, ['--max-alloc', '1000']);
+    const repBA = memLegs160(depBA, ['--max-alloc', '1000']);
+    const repOnlyA = memLegs160(depOnlyA, ['--max-alloc', '1000']);
+    const repUnused = memLegs160(unused160, ['--max-alloc', '1000']);
+    const okAB = runLegs160(depAB, ['--max-alloc', '18']);
+    const badAB = runLegs160(depAB, ['--max-alloc', '17']);
+    const okBA = runLegs160(depBA, ['--max-alloc', '18']);
+    const badBA = runLegs160(depBA, ['--max-alloc', '17']);
+    const okOnlyA = runLegs160(depOnlyA, ['--max-alloc', '8']);
+    const badOnlyA = runLegs160(depOnlyA, ['--max-alloc', '7']);
+    const okUnused = runLegs160(unused160, ['--max-alloc', '0']);
+    const unusedRep = sumRep160(parse160(repUnused[0][1].stderr));
+    check('v160.6:const→const 依赖 owner 去重——print(A);print(B) 与 print(B);print(A) 均 total=18/events=2（A 8@1:23 + B 10@2:18）、只读 A total=8、未用 const total=0；--max-alloc 18 过/17 败于 2:18、A 8 过/7 败于 1:23、unused 0 过',
+      sameReps160(repAB, wantAB) && sameReps160(repBA, wantBA) && sameReps160(repOnlyA, wantOnlyA)
+        && unusedRep && unusedRep.total === 0 && unusedRep.events === 0 && unusedRep.sites.length === 0
+        && okAB.every(([, r]) => r.code === 0 && r.stdout === 'aaaabbbb\naaaabbbbcc\n')
+        && badAB.every(([, r]) => r.code === 101 && first160(r.stderr).includes(`${depAB}:2:18`) && first160(r.stderr).includes('累计分配 18 超过上限 17'))
+        && okBA.every(([, r]) => r.code === 0 && r.stdout === 'aaaabbbbcc\naaaabbbb\n')
+        && badBA.every(([, r]) => r.code === 101 && first160(r.stderr).includes(`${depBA}:2:18`) && first160(r.stderr).includes('累计分配 18 超过上限 17'))
+        && okOnlyA.every(([, r]) => r.code === 0 && r.stdout === 'aaaabbbb\n')
+        && badOnlyA.every(([, r]) => r.code === 101 && first160(r.stderr).includes(`${depOnlyA}:1:23`) && first160(r.stderr).includes('累计分配 8 超过上限 7'))
+        && okUnused.every(([, r]) => r.code === 0 && r.stdout === 'ok\n' && r.stderr === ''),
+      `AB=${JSON.stringify(repAB.map(([n, r]) => [n, sumRep160(parse160(r.stderr))]))} BA=${JSON.stringify(repBA.map(([n, r]) => [n, sumRep160(parse160(r.stderr))]))} A=${JSON.stringify(repOnlyA.map(([n, r]) => [n, sumRep160(parse160(r.stderr))]))} unused=${JSON.stringify(unusedRep)}`);
+  }
+
+  // ---- v160.7 通用非字符串 const 分配（Vec 字面量） ----
+  {
+    const vec160 = w160('vec.ming', [
+      'const V: Vec[i64] = [1, 2, 3];',
+      'fn main() with io { print(str(V.len())); }',
+    ]);
+    const ok = runLegs160(vec160, ['--max-alloc', '3']);
+    const bad = runLegs160(vec160, ['--max-alloc', '2']);
+    const rep = memLegs160(vec160, ['--max-alloc', '1000']);
+    const wantRep = {
+      total: 3, events: 1, peak: 3,
+      sites: [{ file: vec160, line: 1, col: 21, alloc: 3, count: 1, max_single: 3 }],
+    };
+    check('v160.7:通用 const 初始化分配同样重放——const V: Vec[i64] = [1,2,3] total=3@1:21 三腿一致；--max-alloc 3 过输出 3、2 败 M4011 attempted 3',
+      ok.every(([, r]) => r.code === 0 && r.stdout === '3\n' && r.stderr === '')
+        && bad.every(([, r]) => r.code === 101 && first160(r.stderr).includes(`${vec160}:1:21`) && first160(r.stderr).includes('累计分配 3 超过上限 2'))
+        && sameReps160(rep, wantRep),
+      `ok=${ok.map(([n, r]) => n + ':' + r.code).join(',')} bad=${bad.map(([n, r]) => n + ':' + first160(r.stderr).replace(vec160, '<f>'))} rep=${JSON.stringify(rep.map(([n, r]) => [n, sumRep160(parse160(r.stderr))]))}`);
+  }
+
+  // ---- v160.8 空串 / 单字符 / 纯标量 const ----
+  {
+    const empty160 = w160('empty.ming', [
+      'const E: str = "" + "";',
+      'fn main() with io { print(E); }',
+    ]);
+    const one160 = w160('one.ming', [
+      'const O: str = "a" + "b";',
+      'fn main() with io { print(O); }',
+    ]);
+    const scalar160 = w160('scalar.ming', [
+      'const N: i64 = 1 + 2;',
+      'fn main() with io { print(str(N)); }',
+    ]);
+    const emptyOk = runLegs160(empty160, ['--max-alloc', '0']);
+    const emptyRep = memLegs160(empty160, ['--max-alloc', '100']);
+    const oneBad = runLegs160(one160, ['--max-alloc', '1']);
+    const oneOk = runLegs160(one160, ['--max-alloc', '2']);
+    const scalarOk = runLegs160(scalar160, ['--max-alloc', '0']);
+    const scalarRep = memLegs160(scalar160, ['--max-alloc', '100']);
+    const wantZero = { total: 0, events: 0, peak: 0, sites: [] };
+    check('v160.8:空串拼接 ""+"" 无事件（--max-alloc 0 三腿过、报告 total=0/events=0/sites=[]）；"a"+"b" total=2@1:20（max-alloc 1 败 attempted 2 / 2 过）；const i64 = 1+2 不计费（max-alloc 0 过/报告零）',
+      emptyOk.every(([, r]) => r.code === 0 && r.stdout === '\n' && r.stderr === '')
+        && sameReps160(emptyRep, wantZero)
+        && oneBad.every(([, r]) => r.code === 101 && first160(r.stderr).includes(`${one160}:1:20`) && first160(r.stderr).includes('累计分配 2 超过上限 1'))
+        && oneOk.every(([, r]) => r.code === 0 && r.stdout === 'ab\n' && r.stderr === '')
+        && scalarOk.every(([, r]) => r.code === 0 && r.stdout === '3\n' && r.stderr === '')
+        && sameReps160(scalarRep, wantZero),
+      `empty=${emptyOk.map(([n, r]) => n + ':' + r.code).join(',')} emptyRep=${JSON.stringify(emptyRep.map(([n, r]) => [n, sumRep160(parse160(r.stderr))]))} oneBad=${oneBad.map(([n, r]) => n + ':' + first160(r.stderr).replace(one160, '<f>'))} scalar=${scalarOk.map(([n, r]) => n + ':' + r.code).join(',')}`);
+  }
+
+  // ---- v160.9 优化器守卫（P1/P2/P4/P5 不得删除/绕过计费触发点）----
+  {
+    const cmp160 = w160('opt_cmp.ming', [
+      'const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";',
+      'fn main() with io {',
+      '    if BIG == "aaaaaaaaaabbbbbbbbbb" { print("y"); }',
+      '}',
+    ]);
+    const pop160 = w160('opt_pop.ming', [
+      'const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";',
+      'fn main() with io {',
+      '    BIG;',
+      '    print("done");',
+      '}',
+    ]);
+    const interp160 = w160('opt_interp.ming', [
+      'const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";',
+      'fn main() with io {',
+      '    print("\\{BIG}");',
+      '}',
+    ]);
+    const prop160 = w160('opt_prop.ming', [
+      'const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";',
+      'fn main() with io {',
+      '    let s = BIG;',
+      '    print(s);',
+      '}',
+    ]);
+    const bool160 = w160('opt_bool.ming', [
+      'const BB: bool = ("a" + "b") == "ab";',
+      'fn main() with io { if BB { print("yes"); } else { print("no"); } }',
+    ]);
+    const andor160 = w160('opt_andor.ming', [
+      'const T: bool = ("a" + "b") == "ab";',
+      'const F: bool = ("cc" + "dd") == "xx";',
+      'fn main() with io { if T && F { print("yes"); } else { print("no"); } }',
+    ]);
+    const failTri = (p, extra, lim) => {
+      const runs = runLegs160(p, [...extra, '--max-alloc', lim]);
+      return runs.every(([, r]) => r.code === 101 && first160(r.stderr).includes('M4011')
+        && first160(r.stderr).includes(`${p}:1:31`) && first160(r.stderr).includes('累计分配 20 超过上限 5'));
+    };
+    const failNoOpt = (p, extra, lim, span, attempted) => {
+      const runs = [run160(p, ['--no-wasm', '--no-opt'], [...extra, '--max-alloc', lim]),
+        run160(p, [], ['--no-opt', ...extra, '--max-alloc', lim])];
+      return runs.every((r) => r.code === 101 && first160(r.stderr).includes(`${p}:${span}`)
+        && first160(r.stderr).includes(`累计分配 ${attempted}`));
+    };
+    const okCmpOpt = failTri(cmp160, [], '5') && failNoOpt(cmp160, [], '5', '1:31', 20);
+    const okPop = failTri(pop160, [], '5') && failNoOpt(pop160, [], '5', '1:31', 20);
+    const okInterp = failTri(interp160, [], '5') && failNoOpt(interp160, [], '5', '1:31', 20);
+    const okProp = failTri(prop160, [], '5') && failNoOpt(prop160, [], '5', '1:31', 20);
+    const boolRuns = runLegs160(bool160, ['--max-alloc', '1']);
+    const boolNoOpt = run160(bool160, ['--no-wasm', '--no-opt'], ['--max-alloc', '1']);
+    const okBool = boolRuns.every(([, r]) => r.code === 101 && first160(r.stderr).includes('M4011')
+      && first160(r.stderr).includes(`${bool160}:1:23`) && first160(r.stderr).includes('累计分配 2 超过上限 1'))
+      && boolNoOpt.code === 101 && first160(boolNoOpt.stderr).includes(`${bool160}:1:23`);
+    const ao1 = runLegs160(andor160, ['--max-alloc', '1']);
+    const ao3 = runLegs160(andor160, ['--max-alloc', '3']);
+    const aoNoOpt = run160(andor160, ['--no-wasm', '--no-opt'], ['--max-alloc', '3']);
+    const okAndOr = ao1.every(([, r]) => r.code === 101 && first160(r.stderr).includes(`${andor160}:1:22`) && first160(r.stderr).includes('累计分配 2 超过上限 1'))
+      && ao3.every(([, r]) => r.code === 101 && first160(r.stderr).includes(`${andor160}:2:23`) && first160(r.stderr).includes('累计分配 6 超过上限 3'))
+      && aoNoOpt.code === 101 && first160(aoNoOpt.stderr).includes(`${andor160}:2:23`);
+    check('v160.9:优化器守卫——P1 字符串比较折叠 / P2.b bool const 分支裁剪 / P2.a 全常量布尔 && / P4.a CONST+POP / P4.b 全字面量插值 CONCAT / P5 常量传播 均不得删除或绕过 const 计费触发点：三腿 + --no-opt 同首行 M4011（BIG 类 1:31 attempted20；bool 1:23 attempted2；T&&F 1:22→2:23 attempted6）',
+      okCmpOpt && okPop && okInterp && okProp && okBool && okAndOr,
+      JSON.stringify({ cmp: okCmpOpt, pop: okPop, interp: okInterp, prop: okProp, bool: okBool, andOr: okAndOr,
+        boolFirst: boolRuns.map(([n, r]) => n + ':' + r.code + ':' + first160(r.stderr).replace(bool160, '<f>')),
+        ao1: ao1.map(([n, r]) => n + ':' + r.code + ':' + first160(r.stderr).replace(andor160, '<f>')),
+        ao3: ao3.map(([n, r]) => n + ':' + r.code + ':' + first160(r.stderr).replace(andor160, '<f>')) }));
+  }
+
+  // ---- v160.10 AOT artifact roundtrip/validate/fromArtifact ----
+  {
+    const { serializeArtifact, deserializeArtifact } = await import('../src/artifact.js');
+    const art160 = w160('art.ming', [
+      'const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";',
+      'fn main() with io { print(BIG); }',
+    ]);
+    const chk160 = new Checker(art160);
+    const res160 = chk160.run();
+    const errs160 = res160.diags.filter((d) => d.severity === 'error');
+    let built160 = null;
+    if (errs160.length === 0) built160 = compile(res160);
+    const art = built160 ? serializeArtifact(built160, { baseDir: D160 }) : null;
+    const artJson = art ? JSON.parse(JSON.stringify(art)) : null;
+    const comp2 = artJson ? deserializeArtifact(artJson) : null;
+    const cb = comp2 && comp2.constBilling;
+    const cbOk = !!cb && Array.isArray(cb.byPool) && cb.byPool.length === 1
+      && cb.byPool[0].pool === 0 && cb.byPool[0].events.length === 1
+      && cb.byPool[0].events[0].owner === 0 && cb.byPool[0].events[0].n === 20
+      && cb.byPool[0].events[0].span && cb.byPool[0].events[0].span.file === 'art.ming'
+      && cb.byPool[0].events[0].span.line === 1 && cb.byPool[0].events[0].span.col === 31;
+    let afFail = null;
+    if (artJson) {
+      try {
+        const vm = VMInterp.fromArtifact(JSON.parse(JSON.stringify(artJson)), { maxAlloc: 5, capture: true });
+        vm.runMain([]);
+      } catch (e) { afFail = e; }
+    }
+    const afFailOk = !!afFail && afFail.code === 'M4011'
+      && afFail.message === '内存配额超限:累计分配 20 超过上限 5(用 --max-alloc 调整)'
+      && afFail.span && afFail.span.line === 1 && afFail.span.col === 31;
+    let afOkOut = '';
+    try {
+      const vm = VMInterp.fromArtifact(JSON.parse(JSON.stringify(artJson)), { maxAlloc: 1000, capture: true });
+      vm.runMain([]);
+      afOkOut = vm.flushCaptured();
+    } catch { afOkOut = 'THREW'; }
+    const oldArt = artJson ? JSON.parse(JSON.stringify(artJson)) : null;
+    if (oldArt) delete oldArt.constBilling;
+    let oldOk = false;
+    try {
+      const compOld = deserializeArtifact(oldArt);
+      const vmOld = VMInterp.fromArtifact(JSON.parse(JSON.stringify(oldArt)), { maxAlloc: 5, capture: true });
+      vmOld.runMain([]);
+      oldOk = !('constBilling' in compOld) && vmOld.flushCaptured() === BIG_OUT;
+    } catch { oldOk = false; }
+    const badShapes = [
+      (a) => { a.constBilling = []; },
+      (a) => { a.constBilling = { byPool: 'x' }; },
+      (a) => { a.constBilling = { byPool: [{ pool: 99999, events: [{ owner: 0, n: 1, span: null }] }] }; },
+      (a) => { a.constBilling = { byPool: [{ pool: 0, events: [] }] }; },
+      (a) => { a.constBilling = { byPool: [{ pool: 0, events: [{ owner: 0, n: 0, span: null }] }] }; },
+      (a) => { a.constBilling = { byPool: [{ pool: 0, events: [{ owner: -1, n: 1, span: null }] }] }; },
+      (a) => { a.constBilling = { byPool: [{ pool: 0, events: [{ owner: 0, n: 1, span: { file: 1, line: 0, col: 0 } }] }] }; },
+      (a) => { a.constBilling = { byPool: [{ pool: 0, events: [{ owner: 0, n: 1, span: null }] }, { pool: 0, events: [{ owner: 1, n: 1, span: null }] }] }; },
+    ];
+    let badAll = !!artJson;
+    for (const f of badShapes) {
+      const a = JSON.parse(JSON.stringify(artJson));
+      f(a);
+      let msg = '';
+      try { deserializeArtifact(a); } catch (e) { msg = e.message; }
+      if (!msg.startsWith('不是 Ming 字节码产物:') || !msg.includes('constBilling')) badAll = false;
+    }
+    check('v160.10:AOT artifact constBilling 往返——compile 捕获→serialize(相对 span art.ming:1:31)→JSON→deserialize→fromArtifact maxAlloc 5 抛 M4011/1000 输出精确；旧产物缺字段保持旧行为（maxAlloc 5 通过）；8 种非法形状稳定族拒绝含 constBilling',
+      errs160.length === 0 && !!built160 && !!art && cbOk && afFailOk && afOkOut === BIG_OUT && oldOk && badAll,
+      JSON.stringify({ errs: errs160.length, cbOk, afFail: afFail && [afFail.code, afFail.message, afFail.span], afOkOut, oldOk, badAll }));
+  }
+
+  // ---- v160.11 ming build 字节码 dist 携带 constBilling + dist launcher/harness ----
+  {
+    const proj = path.join(D160, 'aot77');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(path.join(proj, 'ming.toml'), '[project]\nname = "v160aot"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+    fs.writeFileSync(path.join(proj, 'main.ming'), 'const BIG: str = "aaaaaaaaaa" + "bbbbbbbbbb";\nfn main() with io { print(BIG); }\n', 'utf8');
+    const rBuild = runMing(['build'], { cwd: proj, timeout: 120000 });
+    const distDir = path.join(proj, 'dist');
+    const artPath = path.join(distDir, 'app.bytecode.json');
+    const distFile = path.join(distDir, 'ming-app.mjs');
+    let art = null;
+    try { art = JSON.parse(fs.readFileSync(artPath, 'utf8')); } catch { art = null; }
+    const ab = art && art.constBilling && Array.isArray(art.constBilling.byPool) ? art.constBilling.byPool : [];
+    const artOk = ab.length === 1 && ab[0].pool === 0 && ab[0].events.length === 1
+      && ab[0].events[0].n === 20 && ab[0].events[0].span
+      && ab[0].events[0].span.file === 'main.ming'
+      && ab[0].events[0].span.line === 1 && ab[0].events[0].span.col === 31;
+    const rDist = (rBuild.code === 0 && fs.existsSync(distFile))
+      ? spawnT(process.execPath, [distFile], { cwd: proj, timeout: 60000 })
+      : { code: -1, stdout: '', stderr: rBuild.stderr };
+    const harness = [
+      "import { VMInterp } from './runtime/vm.js';",
+      "import * as fs from 'node:fs';",
+      "const art = JSON.parse(fs.readFileSync(new URL('./app.bytecode.json', import.meta.url), 'utf8'));",
+      'const vm = VMInterp.fromArtifact(art, { maxAlloc: 5 });',
+      'try { vm.runMain([]); console.log("OK"); }',
+      'catch (e) { console.log([e.code, e.message, e.span ? e.span.line + ":" + e.span.col : ""].join("|")); process.exit(101); }',
+    ].join('\n');
+    const harnessPath = path.join(distDir, 'probe160.mjs');
+    if (fs.existsSync(distDir)) fs.writeFileSync(harnessPath, harness, 'utf8');
+    const rH = fs.existsSync(harnessPath)
+      ? spawnT(process.execPath, [harnessPath], { cwd: proj, timeout: 60000 })
+      : { code: -1, stdout: '', stderr: rBuild.stderr };
+    check('v160.11:ming build 字节码 dist 携带 constBilling（span 相对化 main.ming:1:31）；dist launcher 输出精确 aaaaaaaaaabbbbbbbbbb；dist runtime VMInterp.fromArtifact maxAlloc 5 → exit 101 打印 M4011|累计分配 20 超过上限 5|1:31',
+      rBuild.code === 0 && artOk && rDist.code === 0 && rDist.stdout === BIG_OUT && rDist.stderr === ''
+        && rH.code === 101 && rH.stdout.trim() === 'M4011|内存配额超限:累计分配 20 超过上限 5(用 --max-alloc 调整)|1:31',
+      JSON.stringify({ build: rBuild.code, artOk, byPool: ab, dist: [rDist.code, rDist.stdout], harness: [rH.code, rH.stdout, rH.stderr && rH.stderr.slice(0, 120)] }));
+  }
+
+  try { fs.rmSync(D160, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
 
 secEndAll();

@@ -1718,7 +1718,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 | 覆盖率 | 95.1% 行 / 90.9% 函数（v0.96 复测 2026-11-20；vm.js 函数 76.6% 仍最低）；opt.js 99.3%/100% |
 | 交付速率 | v0.94→v0.100 七版/两日（O1 三 pass + 三 P1 值语义修复 + O2.1 预研 + T1.1 语料 + T5.1 基准） |
 | 社区 | Moltbook 进度评论至 v0.100（`32551bfd`）；GitHub 0 star 基线未变——**外部用户仍为零，是最大风险** |
-| 值语义债务 | #80（Vec.slice/filter 返回浅拷贝，P2 设计级）；#81 已修；#82 关闭（ADR-011 三期）；#77（const str 拼接 alloc 绕账，P3） |
+| 值语义债务 | #80（Vec.slice/filter 返回浅拷贝，P2 设计级）；#81 已修；#82 关闭（ADR-011 三期）；~~#77（const str 拼接 alloc 绕账，P3）~~ 已修（vNEXT §160） |
 | 语义合同 | ADR-010（拷贝消除，降级待 workload）；ADR-011（闭包捕获，P0/P1 已交付、**P2 待复审后合入**） |
 
 ### 4.17.2 评估结论（software-architect）
@@ -1758,7 +1758,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 **P3——登记维持**
 
-#74/#75（登记级）；#77（const str 拼接 alloc 绕账，P3）；collectLambdaLocals 死代码承重（M1 禁令维持，ADR-011 M1）；vm.js 函数覆盖补测（76.6% 最低项，随 P2 后重采）；英文 GUIDE 关键章节（T2.4 前置，随 1.0-rc 批）；diagnostics.md 头部陈旧注记"维护至 v0.63.0"清除（契约审查 NOTE-7，随 1.0-rc 批）。
+#74/#75（登记级）；~~#77（const str 拼接 alloc 绕账，P3）~~ 已修（vNEXT §160）；collectLambdaLocals 死代码承重（M1 禁令维持，ADR-011 M1）；vm.js 函数覆盖补测（76.6% 最低项，随 P2 后重采）；英文 GUIDE 关键章节（T2.4 前置，随 1.0-rc 批）；diagnostics.md 头部陈旧注记"维护至 v0.63.0"清除（契约审查 NOTE-7，随 1.0-rc 批）。
 
 **不做（维持）**：O2 实施（待 workload）；热重载/可执行内存/assume_clean/净化器族扩张/checker 拆分/抢占面/键级混合载体/响应位授权/eval 沙箱/本地化。
 
@@ -1810,7 +1810,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 | #80-e | Vec.slice/filter 返回值语义设计评估 | 真实用例评估先行 |
 | 英文 GUIDE | 语法/效果/诊断/工具链四章节 | 1.0-rc 批 |
 
-**P3——登记维持**：#77/#78/#74/#75；collectLambdaLocals 死代码承重（M1 禁令）；vm.js 函数覆盖补测（76.6% 最低项）；O2 重开触发器（待 workload）。
+**P3——登记维持**：#78/#74/#75（#77 已修 vNEXT §160，移出）；collectLambdaLocals 死代码承重（M1 禁令）；vm.js 函数覆盖补测（76.6% 最低项）；O2 重开触发器（待 workload）。
 
 **不做（维持）**：O2 实施（待 workload）；热重载/可执行内存/assume_clean/净化器族扩张/checker 拆分/抢占面/键级混合载体/响应位授权/eval 沙箱/本地化。
 
@@ -1964,7 +1964,7 @@ Backlog 全部剩余项均为外部门槛：v1.2 内容源扩面（ADR-002 修�
 
 **P3——维持门槛/登记（不动工）**
 
-- O2 拷贝消除（ADR-010 触发器：真实容器拷贝 workload）；serve TLS/C FFI ABI 扩面/交叉编译/async 语义 ADR/Map perf/流敏感污点（§4.14 P3/P4 原门槛）；Slice 六项遗留边界/S3 带长度 Ptr/S4 unsafe(cond)（ADR-009 各自门槛）；#74/#75/#76/#77 维持文档限制（W-1..W-3）与登记；I7/I8（TS 位宽/`&` 优先级）属 AI 生成踩坑位文档素材，入 GUIDE 惯用法节候选；复核位 #5/#6。
+- O2 拷贝消除（ADR-010 触发器：真实容器拷贝 workload）；serve TLS/C FFI ABI 扩面/交叉编译/async 语义 ADR/Map perf/流敏感污点（§4.14 P3/P4 原门槛）；Slice 六项遗留边界/S3 带长度 Ptr/S4 unsafe(cond)（ADR-009 各自门槛）；#74/#75/#76 维持文档限制（W-1..W-3）与登记（#77 已于 vNEXT §160 修复，移出维持清单）；I7/I8（TS 位宽/`&` 优先级）属 AI 生成踩坑位文档素材，入 GUIDE 惯用法节候选；复核位 #5/#6。
 
 **不做（维持）**：热重载/可执行内存/assume_clean/净化器族扩张/抢占面/键级混合载体/eval 沙箱/本地化（§4.17.3 原清单）。
 
@@ -2593,7 +2593,7 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 | 74 | **checker `unify` 无 `'ctor'` case**(checker.js:138-161 落 default false):ctor 值重赋值 `d = E.A` 误报 M3002"目标是 E.A,值是 E.A"(探针 .zcode/review90/)。预存;v0.90 将 ctor 值推向一等用法后暴露面增大 | P3 | **登记未修**(同族缺口的正规修法 = unify 补 ctor case 或 ctor 值携带类型身份;冻结期不扩面) |
 | 75 | **内建/用户无载荷变体作值不对称**:`Option.None` 作值是 ctor(interp.js:1598),用户枚举无载荷变体 `E.B` 作值是枚举值(interp.js:1608/1619)——v100.4 锁定现状 | P3 | **登记未修**(不对称面在合法程序中双引擎一致,无分歧;改动会破坏既有语义面,冻结期不做) |
 | 76 | **print 插值段 Call 的 inferTy/emitCallRef 返回类型表不一致**:`m.delete("x")` 作插值段——emitCallRef 知 retTy=bool 但 inferTy 返 null → 误导性 C1 拒绝"插值段 Call(Vec/Map 形态属 C4)"(该形态语句位 C 面可用;审查 m3)。修法 = evalDisplaySeg 借 emitCallRef retTy 放行可显示标量 | P3 | **登记未修**(v0.92 审查 m3;冻结期不扩 C 面) |
-| 77 | **module const 字符串拼接绕过 VM 运行时 alloc 计费**(pre-existing,v0.93 即有):`const S: str = "aaaa"+"bbbb"` + `--max-alloc 4`——default/no-opt/no-wasm exit 0 而 tree exit 101 M4011(编译期 constEval 用树引擎但 VM const 池不经 CONCAT 计费)。v0.94 审查 MINOR-4 登记 | P3 | **登记未修**(修法 = constEval 继承运行时 alloc 计费或 VM const 加载补记账;影响面小) |
+| 77 | ~~**module const 字符串拼接绕过 VM 运行时 alloc 计费**~~ **已修(vNEXT,§160):** 原缺陷(pre-existing,v0.93 即有):`const S: str = "aaaa"+"bbbb"` + `--max-alloc 4`——default/no-opt/no-wasm exit 0 而 tree exit 101 M4011(编译期 constEval 用树引擎但 VM const 池不经 CONCAT 计费)。v0.94 审查 MINOR-4 登记。**修复**:编译器 `run()` 为每个 const 从空 `cvalue` 模拟首次物化,捕获 owner 标记的 `chargeAllocBytes` 事件序列(constBilling;覆盖字符串拼接/嵌套/const→const 依赖/Vec 等全部 const 初始化分配),VM 在首次 `OP.CONST` 物化时按序重放到同一 sink(每 owner 一次;未用 const 0;重复/循环只计一次;`--mem-report` 三腿同值);计量口径=按运行时首次物化/与 tree 一致;优化器 P1/P2/P4/P5 守卫带计费池下标;AOT artifact additive `constBilling`(旧产物兼容) | P3 | **已修(vNEXT,§160 11 check;三腿+`--no-opt`+AOT/dist 回归)** |
 | 78 | **O1 B1 回归面缺口**:float wire 的 spawn/join/spawn_all 通道、Map 浮点键、Vec/Map 嵌套 float、旧 v2 artifact 兼容、tools 缓存键 opt/no-opt 无门禁断言(产品探针均通过;审查 MINOR-8/NOTE-4 登记)——v0.95+ 补用例 | P3 | **已修(v1.00.0-rc.1 后 R-2 批,plan §4.20)**:§104 新增 v104.16–21 六条(float wire spawn/join/spawn_all 三腿逐字/Map[f64,i64]+Map[str,f64] AOT 含 -0.0≡0.0 同键/Vec·Map 嵌套 float+深拷贝隔离/旧 v2 artifact 兼容正例+校验面逐字/tools 缓存键 opt/no-opt 成对门禁含 miss 行实现键==复算键硬断言)+ opt_gate D5 锚(374→380);顺带实锤 §61/§76 六处"恰 N 条目"断言假红根因 = .ming-cache/tools 跨组共享缓存并发写(--parallel),按工具键过滤加固;**1656 项全绿**;审查 APPROVE(1 MINOR 死断言修复+3 NOTE 收口) |
 | 80 | **`Vec.slice`/`Vec.filter` 返回值浅拷贝元素**(源与结果共享元素对象引用:`v.slice(0,1)[0].push(2)` 使源 `v[0].len=2`)——四腿一致(含 tree)故非双引擎分歧,属"方法返回值浅拷贝"设计级语义问题;绑定变量即被 ST 深拷贝隔离。v0.97 独立验证发现 | P2 | **已裁决维持文档限制(R-3,2026-11-22)**:①真实用例普查(只读 grep,命令可复现)——全仓库 156 个 .ming 文件中 `.slice(`/`.filter(`/`.map(` 共 **3 处**(examples/closures.ming:5/8 两处 let 绑定 + tests/bench_vs/progs/hof.ming:12 唯一未绑定内联链式 map→filter→fold),元素全为 i64 标量、**"未绑定内联链式可变元素写穿"形态 0 处**;docs 示例(GUIDE/guide-en 链式)全为标量;自举工具 14 个/实验场景与任务 .ming 代码 0 使用;fuzz 生成器不生成该形态;②tests/run.mjs 零锁定断言(515 处 `.slice(` 全为 JS harness 截断调用;内嵌 Ming map/filter 4 处均 let 绑定 i64 标量;§107 锁定的是方法实参位 #79,与本面正交)→ 实现修复无真实收益、零踩坑案例;③实现成本评估:改动半径 = src/interp.js vecMethodImpl 三返回位单点(tree/VM/wasm 回落/eval 内层经共享 callMethod 全覆盖;deepCopy 标量 no-op 快路径),wire/wasm 资格(容器方法编译面仅 len/push/set,slice/filter/map 一律 Unsupported 具名回落)/cc(无 Vec.slice·filter·map 面)/AOT 校验零触碰——但值语义合同成本(四腿回归批 + GUIDE W-4 口径回改 + map 恒等 lambda 返回引用等边界语义定案)远超零收益;**文档限制 W-4(GUIDE §10 方法返回值口径)维持兜底,解冻后如出现真实踩坑案例再升格修复批次** |
 | 81 | ~~**deepCopy 缺 vclose 分支**(VM 闭包绑定/传参别名:tree 1/2/1/0 vs VM 1/2/3/0)~~ | P1 | **已修(v0.97.0,§108 8 check;tree closure 分支同口径)** |
@@ -2652,7 +2652,7 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 
 ### 25.1 内容
 
-- **`docs/threat-model.md`（158 行）**：承诺面/不承诺面、可信基 14 项、已知洞、AI 生成代码威胁模型、如何复核；明确"不是形式化证明"；已知洞引用 §5.1 台账（R2、#48/#49、#80、#60、#74/#75、#76、#77、#93/#94 等未修/边界；已修 #59/#71/#90 作回归锚）；复核后已订正 extern 规则（仅 `str` 返回需 `Untrusted[str]`）、#59/#71 状态、CI 事实与 §4.5 N-1 披露。
+- **`docs/threat-model.md`（158 行）**：承诺面/不承诺面、可信基 14 项、已知洞、AI 生成代码威胁模型、如何复核；明确"不是形式化证明"；已知洞引用 §5.1 台账（R2、#48/#49、#80、#60、#74/#75、#76、#93/#94 等未修/边界；已修 #59/#71/#90/#77（vNEXT §160）作回归锚）；复核后已订正 extern 规则（仅 `str` 返回需 `Untrusted[str]`）、#59/#71 状态、CI 事实与 §4.5 N-1 披露。
 - **`skills/ming/SKILL.md`（368 行）+ `skills/README.md`（33 行）**：Agent Skills 格式 YAML frontmatter（`name: ming` + 触发式 description）；工作流 SOP（先读什么 / 60 秒示例 / 写→check→修→test→fmt→门禁 / 语言硬规则 / 契约与证明口径 / `--verdict` / 退出码 / 常见陷阱 / 审查清单）；通用加载说明不绑定平台。
 - **`ming check --verdict [--verdict-out <path>]`**：`src/verdict.js`（474 行）+ `bin/ming.js` 集成 + `docs/verdict.md`（358 行协议规范）；`schema: ming-verdict/1`；诊断 / 义务（与 `--proof-report` 同源：proven/violated/unproven）/ 假设（stubs/extern_fns/host_fns/unsafe/asm/flags/scan/not_claimed/not_checked）/ engines（wasm 仅 strict 时、C 未运行不写结论）；确定性（无时间戳/PID/临时路径）；互斥 `--watch`/`--proof-report`/`--proof-format`/`--proof-manifest` 与 `-`（具名 exit 1）；绕 check 缓存；测试 §149 36 条（组 3）。零语言语义变更、零新增诊断码。
 - **发布**：`package.json`/`bin/ming.js` VERSION/GUIDE 头部 → v1.27.0；README.md/README.en.md/README.plain.md 版本+历史+链接（v1.27.0 行同时回顾 v1.26.x 期间 Wave 2/3/C1 后续交付）；AGENTS.md 版本/计数/结构/§10；`tests/run.mjs` 2638 项/§1–§149；`.github/workflows/release.yml` 打包追加 `skills`；tag `v1.27.0` 推送触发 Release workflow（zip 由维护者在 GitHub Releases 页手动创建——仓库纪律不自动创建 Release）。

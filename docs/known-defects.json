@@ -1,6 +1,6 @@
 {
   "schema": "ming-known-defects/1",
-  "updated": "2026-12-26",
+  "updated": "2026-12-27",
   "items": [
     {
       "id": "R2",
@@ -50,12 +50,12 @@
       "id": "77",
       "title": "module const 字符串拼接绕过 VM 运行时 alloc 计费",
       "severity": "P3",
-      "status": "documented-limit",
+      "status": "fixed",
       "engines": ["tree", "vm", "wasm"],
       "observable": "const S: str = \"aaaa\" + \"bbbb\" 配 --max-alloc 4：default/no-opt/no-wasm exit 0，tree exit 101 M4011",
       "docs": ["GUIDE.md"],
-      "tests": [],
-      "ruling": "文档限制（GUIDE.md §19 已知口径 #77；P0-3 修复时更新 GUIDE §7 并转 fixed + tests:[\"§160\"]）"
+      "tests": ["§160"],
+      "ruling": "vNEXT 修复（§160）：编译期 const 求值捕获 constBilling（owner 标记的分配事件序列），VM 运行时首次 OP.CONST 物化按序重放到同一 chargeAllocBytes sink（每 owner 一次）；计量口径=按运行时首次物化/与 tree 一致；优化器守卫带计费池下标；AOT artifact additive 携带；测试锁 §160"
     },
     {
       "id": "75",

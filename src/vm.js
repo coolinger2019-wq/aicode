@@ -117,6 +117,21 @@ export class VMInterp extends Interp {
     this.compiled = opts.precompiled ?? compile(checkResult);
     // 预解析常量池:避免每条 CONST 都做 __tag 解包
     this.resolvedPool = this.compiled.pool.map(resolveConst);
+    // #77(vNEXT):运行时 const 物化计费 — compiled.constBilling(compiler.js 编译期捕获的
+    // 分配事件序列,owner=const 身份)按 pool 下标索引;首次执行 OP.CONST 读取时重放,
+    // 已计费的 owner 全局只计一次(重复/循环读取、const→const 依赖不再重复)。旧产物/无
+    // const 分配的程序无此字段 → 零行为变化。charged 集合是**每 VMInterp 实例**独立
+    // (runTests 子实例/AOT 加载各自一份)。
+    this.constBillingByPool = null;
+    this.constBillingCharged = new Set();
+    const cb = this.compiled.constBilling;
+    if (cb && Array.isArray(cb.byPool) && cb.byPool.length > 0) {
+      const m = new Map();
+      for (const ent of cb.byPool) {
+        if (ent && Array.isArray(ent.events) && ent.events.length > 0) m.set(ent.pool, ent.events);
+      }
+      if (m.size > 0) this.constBillingByPool = m;
+    }
     this.valueStack = [];
     this.frames = [];
     // ── 暂停点 spike(ADR-027 §7.6.1)────────────────────────────────────────
@@ -1321,7 +1336,28 @@ export class VMInterp extends Interp {
         console.error(`[trace] ${frame.fn.name} ip=${frame.ip - 1} op=${op} a=${ins[1]} b=${ins[2]} stack=${stack.length} frames=${this.frames.length}`);
       }
       switch (op) {
-        case OP.CONST: stack.push(resolvedPool[ins[1]]); break;
+        case OP.CONST: {
+          const pi = ins[1];
+          const billing = this.constBillingByPool;
+          if (billing !== null) {
+            const evs = billing.get(pi);
+            if (evs !== undefined) {
+              const charged = this.constBillingCharged;
+              let newly = null;
+              for (const ev of evs) {
+                if (charged.has(ev.owner)) continue;
+                // 同一 owner 的多事件(如嵌套拼接内/外两层)在本序列内全部重放:
+                // charged 只在整条序列成功重放后更新。
+                this.chargeAllocBytes(ev.n, ev.span);
+                if (newly === null) newly = new Set();
+                newly.add(ev.owner);
+              }
+              if (newly !== null) for (const o of newly) charged.add(o);
+            }
+          }
+          stack.push(resolvedPool[pi]);
+          break;
+        }
         case OP.POP: stack.pop(); break;
         case OP.DUP: stack.push(stack[stack.length - 1]); break;
         case OP.SWAP: {

@@ -33,12 +33,21 @@
 //   * spans 数组只读不写:指令 spanIdx 原样保留(结果 CONST 继承被替换指令的
 //     spanIdx),panic 位置逐字不变;wasm 层引用的 span 下标永不失效。
 //   * 窥孔保真(P4):POP 消除只删 [CONST|LD][POP] 纯压栈对(CONST 仅压池值、LD 仅压
-//     槽值,无 panic/无副作用/不计费),且两地址均非跳转目标——POP 是跳转目标时入边
-//     弹出的值并非前置 CONST 所压(`a && b;` 的短路假标签落点就是 `CONST false; POP`,
-//     跳边直接落到 POP 弹条件值),删除会漏弹;CONCAT 折叠要求 n 段全为池内纯常量、
-//     段内与 CONCAT 均非跳转目标,结果串 = 运行时同一 displayStr 逐段拼接(vm.js
-//     case OP.CONCAT 同调用);OP.CONCAT 不计 --max-alloc(仅 statsConcat++),折叠
-//     对分配配额零影响,只改常量池布局(结果 CONST 走带值去重 adder)。
+//     槽值,无 panic/无副作用;普通 CONST 不计费,**带 constBilling 的 CONST 例外**——
+//     #77(vNEXT)起其首次执行是运行时物化计费触发点,见下"物化计费池下标守卫"),且两地址
+//     均非跳转目标——POP 是跳转目标时入边弹出的值并非前置 CONST 所压(`a && b;` 的短路
+//     假标签落点就是 `CONST false; POP`,跳边直接落到 POP 弹条件值),删除会漏弹;CONCAT
+//     折叠要求 n 段全为池内纯常量、段内与 CONCAT 均非跳转目标,结果串 = 运行时同一
+//     displayStr 逐段拼接(vm.js case OP.CONCAT 同调用);OP.CONCAT 不计 --max-alloc(仅
+//     statsConcat++),折叠对配额零影响,只改常量池布局(结果 CONST 走带值去重 adder;
+//     但段内含带 constBilling 的 CONST 时跳过折叠,见下)。
+//   * 物化计费池下标守卫(#77,vNEXT;compiler.js constBilling + vm.js OP.CONST 重放):
+//     带 constBilling 的池下标首次执行 OP.CONST 会调用 chargeAllocBytes(节流到每 owner
+//     一次,与 tree 懒求值口径一致)。因此该池下标的 CONST 不是"无副作用纯常量":P1 折叠
+//     操作数、P2.a/P2.b 常量条件操作数、P4.a CONST+POP、P4.b CONCAT 段、P5 常量传播
+//     候选在涉及 chargedPool 下标时一律跳过——否则会删除/绕过唯一计费触发点,导致
+//     默认/优化腿与 tree/--no-opt 腿 M4011 行为分歧。chargedPool 缺省为空(无
+//     constBilling 的旧产物/无分配 const 程序)时各 pass 行为逐字节不变。
 //     --max-steps 面与其他 pass 同理:指令数减少会改变配额观测(非语义面,已登记);
 //     MING_STATS 的 steps/concat 计数同属观测量,随指令数/折叠变化。
 //   * 跳过候选(实证裁决,不再实现):[LD][SET 同槽] 自赋值——SET 携带窄型绑定归一
@@ -184,7 +193,7 @@ function foldUn(e, unOp) {
 //   UN: [CONST e][UN] 两地址均非跳转目标 → 删 i-1,CONST(结果)@i。
 // 同一扫描内模式两两不相交(模式对 claimed 槽位的 op 形状要求互斥);
 // 级联链((1+2)+(3+4) 等)由外层 fixpoint 逐层收敛。
-function foldPass(code, pool, addConst) {
+function foldPass(code, pool, addConst, chargedPool) {
   const n = code.length;
   const targets = new Set();
   for (let i = 0; i < n; i++) {
@@ -199,6 +208,9 @@ function foldPass(code, pool, addConst) {
       if (i < 2) continue;
       if (code[i - 2][0] !== OP.CONST || code[i - 1][0] !== OP.CONST) continue;
       if (targets.has(i - 2) || targets.has(i - 1) || targets.has(i)) continue;
+      // #77(vNEXT):带运行时物化计费的 const 池下标不得被折叠删除——删除其 OP.CONST
+      // 会抹掉 constBilling 的计费触发点(三腿 M4011 分歧)。
+      if (chargedPool && (chargedPool.has(code[i - 2][1]) || chargedPool.has(code[i - 1][1]))) continue;
       const l = constCellOf(pool[code[i - 2][1]]);
       const r = constCellOf(pool[code[i - 1][1]]);
       if (!l || !r) continue;
@@ -212,6 +224,7 @@ function foldPass(code, pool, addConst) {
       if (i < 1) continue;
       if (code[i - 1][0] !== OP.CONST) continue;
       if (targets.has(i - 1) || targets.has(i)) continue;
+      if (chargedPool && chargedPool.has(code[i - 1][1])) continue;
       const e = constCellOf(pool[code[i - 1][1]]);
       if (!e) continue;
       const folded = foldUn(e, code[i][1]);
@@ -278,7 +291,7 @@ function rebuild(code, deleted, replace) {
 //   P2.b 常量条件分支裁剪 —— JUMPFALSE 前一条恰为 CONST bool(纯字面量构造,含 P1
 //     折叠产物):true → 求值对删除直落;false → 替换为 JUMP(死分支交 P3 删除)。
 //     守卫:不得有跳转指向该 JUMPFALSE 本身(形状局部性;编译器从不发射该形态)。
-function prunePass(code, pool, addConst) {
+function prunePass(code, pool, addConst, chargedPool) {
   const n = code.length;
   const jumpSrc = new Map();
   for (let i = 0; i < n; i++) {
@@ -298,6 +311,8 @@ function prunePass(code, pool, addConst) {
     const c4 = code[i + 4];
     if (c0[0] !== OP.CONST || c1[0] !== OP.JUMPFALSE || c2[0] !== OP.CONST || c3[0] !== OP.JUMP || c4[0] !== OP.CONST) continue;
     if (c1[1] !== i + 4 || c3[1] !== i + 5) continue;
+    // #77(vNEXT):任一操作数 CONST 带运行时物化计费 → 不得折叠删除其触发点。
+    if (chargedPool && (chargedPool.has(c0[1]) || chargedPool.has(c2[1]) || chargedPool.has(c4[1]))) continue;
     const l = constCellOf(pool[c0[1]]);
     const r = constCellOf(pool[c2[1]]);
     const t4 = constCellOf(pool[c4[1]]);
@@ -325,6 +340,7 @@ function prunePass(code, pool, addConst) {
     if (claimed.has(i)) continue;
     const prev = code[i - 1];
     if (prev[0] !== OP.CONST) continue;
+    if (chargedPool && chargedPool.has(prev[1])) continue;
     const v = constCellOf(pool[prev[1]]);
     if (!v || v.t !== 'bool') continue;
     if ((jumpSrc.get(i) ?? 0) > 0) continue; // 有跳转指向本 JUMPFALSE:形状局部性不成立
@@ -435,8 +451,9 @@ function dcePass(code) {
 
 // 两类变换(同一扫描,先 POP 后 CONCAT,一次重建落地):
 //   P4.a 语句值 POP 消除 —— [CONST|LD][POP] 纯压栈对双删:
-//     CONST 只压池值(resolveConst 对纯常量原样返回,无 panic/无计费),LD 只压槽值
-//     (无 deepCopy——vm.js case OP.LD 直接 push.locals,无分配/panicking 面),
+//     CONST 只压池值(resolveConst 对纯常量原样返回,无 panic/无计费——**带 constBilling
+//     的池下标除外**,其首次 OP.CONST 执行计费,#77(vNEXT):chargedPool 命中则跳过),
+//     LD 只压槽值(无 deepCopy——vm.js case OP.LD 直接 push.locals,无分配/panicking 面),
 //     压后即弹对本程序零可观察效果;净栈效果 0,删除后入边经线性后继映射落点不变。
 //     守卫:两个地址都不得是跳转目标——POP 作为跳转目标时入边弹出的值并非前置
 //     CONST 所压(`a && b;` 的短路假标签即 `CONST false; POP`,跳边直接落在 POP 上
@@ -449,7 +466,7 @@ function dcePass(code) {
 //     CONCAT(任一操作数非 CONST/非常量池项)一律不动——表达式求值可能有副作用/
 //     panic,静态拼接就是错的。
 //     守卫:段内地址与 CONCAT 地址均非跳转目标(跳入段内会改变"弹 n 段"的栈对应)。
-function peepholePass(code, pool, addConst) {
+function peepholePass(code, pool, addConst, chargedPool) {
   const n = code.length;
   if (n < 2) return { code, count: 0 };
   const targets = new Set();
@@ -466,6 +483,8 @@ function peepholePass(code, pool, addConst) {
     const p = code[i - 1];
     if (p[0] !== OP.CONST && p[0] !== OP.LD) continue;
     if (targets.has(i) || targets.has(i - 1)) continue;
+    // #77(vNEXT):带运行时物化计费的 CONST 不是"无副作用纯压栈"——删除会跳过计费。
+    if (p[0] === OP.CONST && chargedPool && chargedPool.has(p[1])) continue;
     deleted.add(i - 1);
     deleted.add(i);
     count++;
@@ -481,6 +500,7 @@ function peepholePass(code, pool, addConst) {
     const parts = [];
     for (let j = i - k; j < i; j++) {
       if (code[j][0] !== OP.CONST || deleted.has(j) || targets.has(j)) { ok = false; break; }
+      if (chargedPool && chargedPool.has(code[j][1])) { ok = false; break; } // #77(vNEXT)
       const c = constCellOf(pool[code[j][1]]);
       if (!c) { ok = false; break; }
       parts.push(c);
@@ -553,7 +573,7 @@ function reachesWithoutSt(code, stIdx, ldSites) {
   return false;
 }
 
-function constPropPass(code, pool, f) {
+function constPropPass(code, pool, f, chargedPool) {
   const n = code.length;
   if (n < 2) return { code, count: 0 };
   // 形参槽不能传播(规则 4)。nParams 缺失的函数形态(理论上不存在:build 只对
@@ -615,6 +635,9 @@ function constPropPass(code, pool, f) {
     const prev = code[si - 1];
     if (prev[0] !== OP.CONST) continue;
     const pi = prev[1];
+    // #77(vNEXT):带运行时物化计费的 const 不做常量传播——保守避免其 CONST 被下游
+    // 折叠/裁剪删除或复制到不执行路径,计费触发点保持在原字节码位置。
+    if (chargedPool && chargedPool.has(pi)) continue;
     if (!(pi >= 0 && pi < pool.length) || !constCellOf(pool[pi])) continue;
     const lds = ldSites.get(slot);
     if (!lds || !lds.length) continue;
@@ -629,15 +652,15 @@ function constPropPass(code, pool, f) {
 
 // ---------- 单函数管线(fold → prune → thread → dce → peephole → constProp,fixpoint ≤ 10)----------
 
-function optimizeFunction(f, pool, addConst) {
+function optimizeFunction(f, pool, addConst, chargedPool) {
   let code = f.code;
   let total = 0;
   for (let iter = 0; iter < 10; iter++) {
     void iter;
-    const c1 = foldPass(code, pool, addConst);
+    const c1 = foldPass(code, pool, addConst, chargedPool);
     const c2 = c1.count;
     if (c1.code !== code) code = c1.code;
-    const p = prunePass(code, pool, addConst);
+    const p = prunePass(code, pool, addConst, chargedPool);
     const c3 = p.count;
     if (p.code !== code) code = p.code;
     const t = threadPass(code);
@@ -646,10 +669,10 @@ function optimizeFunction(f, pool, addConst) {
     const d = dcePass(code);
     const c5 = d.count;
     if (d.code !== code) code = d.code;
-    const ph = peepholePass(code, pool, addConst);
+    const ph = peepholePass(code, pool, addConst, chargedPool);
     const c6 = ph.count;
     if (ph.code !== code) code = ph.code;
-    const cp = constPropPass(code, pool, f);
+    const cp = constPropPass(code, pool, f, chargedPool);
     const c7 = cp.count;
     if (cp.code !== code) code = cp.code;
     total += c2 + c3 + c4 + c5 + c6 + c7;
@@ -666,9 +689,20 @@ export function optimize(built, opts = {}) {
   if (!enabled) return built;
   if (!built || !Array.isArray(built.functions) || !Array.isArray(built.pool)) return built;
   const addConst = makePoolAdder(built.pool);
+  // #77(vNEXT):constBilling 涉及的池下标 = 运行时 OP.CONST 计费触发点,各 pass 不得
+  // 折叠/删除/传播(否则计费消失 → 与 tree/--no-opt 三腿分歧)。无 constBilling(旧
+  // 产物/无 const 分配程序)时 chargedPool 为空/未传 → 优化行为逐字节不变。
+  let chargedPool = null;
+  if (built.constBilling && Array.isArray(built.constBilling.byPool)) {
+    for (const ent of built.constBilling.byPool) {
+      if (!ent || !Array.isArray(ent.events) || ent.events.length === 0) continue;
+      if (!Number.isInteger(ent.pool)) continue;
+      (chargedPool ??= new Set()).add(ent.pool);
+    }
+  }
   for (const f of built.functions) {
     if (!f || !Array.isArray(f.code) || f.code.length === 0) continue;
-    optimizeFunction(f, built.pool, addConst);
+    optimizeFunction(f, built.pool, addConst, chargedPool);
   }
   return built;
 }

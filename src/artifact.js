@@ -200,6 +200,22 @@ export function serializeArtifact(compiled, opts = {}) {
     functions,
     pool: compiled.pool.map(poolItemToWire),
     spans: compiled.spans.map(sp => sp ? { ...sp, file: relFile(sp.file) } : sp),
+    // #77(vNEXT):模块 const 运行时物化计费事件(additive 可选;无分配 const/旧产物缺省
+    // → 旧行为)。span.file 与 spans 同口径相对化,保持产物可移植/确定性。
+    ...(compiled.constBilling && Array.isArray(compiled.constBilling.byPool) && compiled.constBilling.byPool.length > 0
+      ? {
+          constBilling: {
+            byPool: compiled.constBilling.byPool.map((ent) => ({
+              pool: ent.pool,
+              events: ent.events.map((ev) => ({
+                owner: ev.owner,
+                n: ev.n,
+                span: ev.span ? { ...ev.span, file: relFile(ev.span.file) } : null,
+              })),
+            })),
+          },
+        }
+      : {}),
     mainFnIdx: compiled.mainFnIdx,
     wasm: compiled.wasm
       ? {
@@ -277,6 +293,35 @@ function validateArtifact(a) {
     }
   };
   for (let pi = 0; pi < a.pool.length; pi++) checkWire(a.pool[pi], `池条目 #${pi}`);
+  // #77(vNEXT):可选 constBilling(旧产物缺失 = 旧行为,接受)。出现则须满足运行时重放
+  // 形状:byPool 非空条目 { pool(池下标合法且唯一), events(非空数组,每项 owner 非负整数、
+  // n 正整数、span 为 null 或 {file:string|null, line/col 整数}) }。损坏统一稳定诊断族。
+  if (a.constBilling !== undefined) {
+    const cb = a.constBilling;
+    if (!cb || typeof cb !== 'object' || Array.isArray(cb)) bad(`constBilling 必须是对象(实际 ${desc(cb)})`);
+    if (!Array.isArray(cb.byPool)) bad(`constBilling.byPool 必须是数组(实际 ${desc(cb.byPool)})`);
+    const seenPools = new Set();
+    cb.byPool.forEach((ent, i) => {
+      const at = `constBilling.byPool[${i}]`;
+      if (!ent || typeof ent !== 'object' || Array.isArray(ent)) bad(`${at} 必须是对象`);
+      if (!int(ent.pool) || ent.pool < 0 || ent.pool >= a.pool.length) bad(`${at}.pool 越界或非法(${ent.pool},pool=${a.pool.length})`);
+      if (seenPools.has(ent.pool)) bad(`${at}.pool 重复(${ent.pool})`);
+      seenPools.add(ent.pool);
+      if (!Array.isArray(ent.events) || ent.events.length === 0) bad(`${at}.events 必须是非空数组`);
+      ent.events.forEach((ev, j) => {
+        const eat = `${at}.events[${j}]`;
+        if (!ev || typeof ev !== 'object' || Array.isArray(ev)) bad(`${eat} 必须是对象`);
+        if (!int(ev.owner) || ev.owner < 0) bad(`${eat}.owner 必须是非负整数`);
+        if (!int(ev.n) || ev.n <= 0) bad(`${eat}.n 必须是正整数`);
+        if (ev.span !== null) {
+          const sp = ev.span;
+          if (!sp || typeof sp !== 'object' || Array.isArray(sp)) bad(`${eat}.span 必须是对象或 null`);
+          if (sp.file !== null && typeof sp.file !== 'string') bad(`${eat}.span.file 必须是字符串或 null`);
+          if (!int(sp.line) || !int(sp.col)) bad(`${eat}.span.line/col 必须是整数`);
+        }
+      });
+    });
+  }
   const opSet = new Set(Object.values(OP));
   const poolSlot = new Map([ // 操作数是常量池下标的指令(口径 = compiler.js OP 注释与发射点)
     [OP.CONST, 1], [OP.GETFIELD, 1], [OP.SETFIELD, 1], [OP.CALLMETHOD, 1],
@@ -388,6 +433,17 @@ export function deserializeArtifact(a) {
     functions,
     pool: a.pool.map(poolItemFromWire),
     spans: a.spans,
+    // #77(vNEXT):还原可选 constBilling(缺失 = 旧产物无运行时物化计费)。
+    ...(a.constBilling
+      ? {
+          constBilling: {
+            byPool: a.constBilling.byPool.map((ent) => ({
+              pool: ent.pool,
+              events: ent.events.map((ev) => ({ owner: ev.owner, n: ev.n, span: ev.span ? { ...ev.span } : null })),
+            })),
+          },
+        }
+      : {}),
     mainFnIdx: a.mainFnIdx,
     entryFnIdx,
     methodImpls: null,

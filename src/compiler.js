@@ -193,18 +193,100 @@ class BytecodeCompiler {
 
   run() {
     // 1) 常量池:模级 const 求值(用临时树引擎,init 中引用其他 const 由 cvalue 缓存支持)
+    // #77(vNEXT):编译期求值同时捕获**分配计费事件**(按 const 所有者标记,chronological 顺序)。
+    // tree 在首次读取模块 const 时才惰性求值 init,计费由 init 求值路径产生且每 const 仅一次;
+    // VM 编译期 constEval 的计费被丢弃、运行时 OP.CONST 只推池值 → 三腿分歧。此处把每个
+    // const 首次物化应产生的 chargeAllocBytes 事件序列随字节码携带(constBilling),VM 运行时
+    // 在首次 OP.CONST 读取时按事件序重放(owner 去重 ← const→const 依赖/重复读取只计一次);
+    // 未使用的 const 永不执行 OP.CONST → 不计费。不改变 const 值/pool 布局/既有编译期求值语义。
     const constVals = new Map(); // entry → poolIdx
+    const constEntries = [];
+    const ownerOfInit = new Map(); // const init AST 节点 → owner id(依赖求值时标记者)
     for (const mod of this.check.modules) {
       for (const [, entry] of mod.items) {
         if (entry.kind !== 'const') continue;
-        // v1.26.0(ADR-033 生成器化):树求值方法已是**生成器** —— 编译期常量求值必须驱动到完成
-        // (const 的 init 不含 await/宿主端口,故不会挂起;真挂起 = M4024 由 driveTreeGen 具名抛出)。
-        const v = driveTreeGen(this.constEval, this.constEval.evalExpr(entry.decl.init, { vars: new Map(), parent: null, mod }));
-        constVals.set(entry, this.poolAdd(v));
+        const owner = constEntries.length;
+        constEntries.push({ entry, mod, owner });
+        ownerOfInit.set(entry.decl.init, owner);
+      }
+    }
+    const constBillingByOwner = new Map();
+    if (constEntries.length > 0) {
+      const ce = this.constEval;
+      const protoCharge = Interp.prototype.chargeAllocBytes;
+      const protoEvalExpr = Interp.prototype.evalExpr;
+      const saved = constEntries.map(({ entry }) => ({
+        entry,
+        had: Object.prototype.hasOwnProperty.call(entry, 'cvalue'),
+        val: entry.cvalue,
+      }));
+      const ownerStack = [];
+      let currentEvents = null;
+      const snapSpan = (span) => {
+        if (!span) return null;
+        const out = {};
+        for (const k of ['file', 'line', 'col', 'endLine', 'endCol']) {
+          if (span[k] !== undefined) out[k] = span[k];
+        }
+        return out;
+      };
+      // 只在私有 constEval 实例上挂 own 属性(不新增/不改 Interp 方法;tree 生成器化清单不动)。
+      ce.chargeAllocBytes = function (n, span) {
+        if (n > 0 && ownerStack.length > 0 && currentEvents) {
+          currentEvents.push({
+            owner: ownerStack[ownerStack.length - 1],
+            n,
+            span: snapSpan(span),
+          });
+        }
+        return protoCharge.call(this, n, span);
+      };
+      ce.evalExpr = function* (node, env) {
+        const owner = node && typeof node === 'object' ? ownerOfInit.get(node) : undefined;
+        if (owner === undefined) return yield* protoEvalExpr.call(this, node, env);
+        ownerStack.push(owner);
+        try {
+          return yield* protoEvalExpr.call(this, node, env);
+        } finally {
+          ownerStack.pop();
+        }
+      };
+      try {
+        for (const { entry, mod, owner } of constEntries) {
+          // 每次从空 cvalue 缓存模拟该 const 的首次物化:依赖 const 的 init 在此时被求值,
+          // 其计费事件以依赖者的 owner 记录在**外层 const 的事件序列**中(与 tree 首次读取
+          // 外层 const 时懒求值依赖的先后顺序一致)。顺序清空 = 不重置 constEval 累加计数。
+          for (const { entry: e } of constEntries) delete e.cvalue;
+          currentEvents = [];
+          // v1.26.0(ADR-033 生成器化):树求值方法已是**生成器** —— 编译期常量求值必须驱动到完成
+          // (const 的 init 不含 await/宿主端口,故不会挂起;真挂起 = M4024 由 driveTreeGen 具名抛出)。
+          const v = driveTreeGen(ce, ce.evalExpr(entry.decl.init, { vars: new Map(), parent: null, mod }));
+          constBillingByOwner.set(owner, currentEvents);
+          currentEvents = null;
+          constVals.set(entry, this.poolAdd(v));
+        }
+      } finally {
+        delete ce.chargeAllocBytes;
+        delete ce.evalExpr;
+        for (const s of saved) {
+          if (s.had) s.entry.cvalue = s.val;
+          else delete s.entry.cvalue;
+        }
       }
     }
     this.constVals = constVals;
     this.constEntryVals = constVals;
+    // constBilling:仅列有计费事件的 const(空事件/纯标量 const 不写字段 → 既有产物 JSON 零变化)。
+    // 形状(纯 JSON,可入 artifact wire):byPool: [{ pool, events: [{ owner, n, span }] }]。
+    const billingByPool = [];
+    for (const { entry, owner } of constEntries) {
+      const events = constBillingByOwner.get(owner);
+      if (!events || events.length === 0) continue;
+      const pool = constVals.get(entry);
+      if (pool === undefined) continue;
+      billingByPool.push({ pool, events });
+    }
+    this.constBilling = billingByPool.length > 0 ? { byPool: billingByPool } : null;
 
     // 2) prelude None
     this.noneIdx = this.poolAdd(V.enumv('builtin-opt', 'None', []));    // 3) 收集所有函数:模块函数 + impl 方法 + test 块
@@ -253,6 +335,7 @@ class BytecodeCompiler {
       mainFnIdx,
       entryFnIdx,
       methodImpls: this.check.methodImpls,
+      ...(this.constBilling ? { constBilling: this.constBilling } : {}),
     };
   }
 
