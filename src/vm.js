@@ -6,7 +6,7 @@
 // 栈布局:操作数在 valueStack;每帧 {fn, ip, locals[], captures[]}。
 // 值语义:ST/SET/BIND/调用实参/集合构造全部 deepCopy;mut self 的 self 不拷贝。
 
-import { Interp, BUILTIN_IMPLS, V, deepCopy, DEEP_COPY_STATS, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, uniformKeyKind, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, M4024_MSG, M4020_MSG, hostArgToJs, hostRejectMessage, driveTreeGen, genOfValue } from './interp.js';
+import { Interp, BUILTIN_IMPLS, V, deepCopy, DEEP_COPY_STATS, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, uniformKeyTag, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, M4024_MSG, M4020_MSG, hostArgToJs, hostRejectMessage, driveTreeGen, genOfValue } from './interp.js';
 import { compile, OP, BIN } from './compiler.js';
 import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './checker.js';
 import { MATH_IMPORTS } from './wasm.js';
@@ -1665,7 +1665,7 @@ export class VMInterp extends Interp {
           // ——值统一窄标签 → __valTy,set/下标写归一生效。
           // R2(vNEXT):键全为同一标量类型 → __keyTy(与 tree MapLit 同判据)。
           const vspec = uniformNarrowSpec(vals);
-          const kty = uniformKeyKind(keys);
+          const kty = uniformKeyTag(keys);
           if (vspec || kty) {
             const o = { t: 'map', m };
             if (vspec) o.__valTy = vspec;

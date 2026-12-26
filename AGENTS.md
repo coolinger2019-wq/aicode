@@ -29,7 +29,7 @@ bin/ming.js          CLI 入口（run/check/test/fmt/doc/build/cc/lsp/repl/api/d
 src/                 lexer → parser → checker → compiler → interp/vm/wasm/cbackend
                      diag（诊断码与格式化）· artifact（AOT 字节码产物）· fmt · lsp · repl · manifest
                      proofsmt（S-1 SMT-LIB 导出）· bridge（S-4 契约桥：extract/loadStubs/M3052）
-tests/run.mjs        回归套件（2819 项，含各版本分节 §1..§158；每次运行全量，无分节过滤）
+tests/run.mjs        回归套件（2823 项，含各版本分节 §1..§158；每次运行全量，无分节过滤）
 tests/mcp_test.mjs   MCP 服务器独立测试（`bin/ming-mcp.js`，73 项；`node tests/mcp_test.mjs`）
 tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 104 项；`node tests/web_test.mjs`）
 tests/sea_test.mjs   Node SEA 单可执行测试（`scripts/build-sea.mjs`，46 项；`node tests/sea_test.mjs`；`--bench` 复测启动）

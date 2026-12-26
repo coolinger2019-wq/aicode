@@ -234,22 +234,39 @@ export function debugStr(v) {
   }
 }
 
-// keyTy ∈ {'int','float','bool','str',null}(R2,vNEXT):Map 键显示类型标签——normKey 只存
-// JS 原语(number 同时承载 i64 安全整数与 f64),无标签时 int 键会被启发式误判为 float
-// (1.0)。__keyTy 由声明规格键位(spec.kt)或字面量键全同标量类型推断得到;null 保持
-// 现行启发式(旧值/无标注来源/as_obj 等)。
+// keyTy(R2,vNEXT):Map 键类型标签——normKey 只存 JS 原语(number 同时承载 i64 安全
+// 整数与 f64),无标签时 int 键会被启发式误判为 float(1.0);且键运算须保留声明宽度/
+// 符号(u8 溢出 M4002、u64 无符号大整数)。标签形态(纯 JSON 数据,wire 携带):
+//   {kind:'int', bits:8|16|32|64, signed:boolean} | {kind:'float', bits:32|64}
+//   | {kind:'bool'} | {kind:'str'}
+// 兼容旧字符串形态 'int'|'float'|'bool'|'str'(无宽度时 int=64 有符号/float=64)。
+// null 保持现行启发式(旧值/无标注来源/as_obj 等)。由声明规格(spec.ktag / spec.kt)
+// 或字面量键全同标量类型+宽度推断得到。
 export function keyValue(k, keyTy = null) {
-  switch (keyTy) {
-    case 'int': return V.int(k);
-    case 'float': return V.float(Number(k));
-    case 'bool': return V.bool(k);
-    case 'str': return V.str(k);
-    default: break;
+  const tag = normKeyTag(keyTy);
+  if (tag) {
+    if (tag.kind === 'int') return V.int(k, typeof tag.bits === 'number' ? tag.bits : 64, tag.signed === undefined ? true : !!tag.signed);
+    if (tag.kind === 'float') return V.float(Number(k), typeof tag.bits === 'number' ? tag.bits : 64);
+    if (tag.kind === 'bool') return V.bool(k);
+    if (tag.kind === 'str') return V.str(k);
   }
   if (typeof k === 'bigint') return V.int(k);
   if (typeof k === 'boolean') return V.bool(k);
   if (typeof k === 'number') return V.float(k);
   return V.str(k);
+}
+
+// 键标签归一(旧字符串形态 → 具名宽度对象;非法/null → null)。
+function normKeyTag(keyTy) {
+  if (typeof keyTy === 'string') {
+    if (keyTy === 'int') return { kind: 'int', bits: 64, signed: true };
+    if (keyTy === 'float') return { kind: 'float', bits: 64 };
+    if (keyTy === 'bool') return { kind: 'bool' };
+    if (keyTy === 'str') return { kind: 'str' };
+    return null;
+  }
+  if (keyTy && typeof keyTy === 'object' && typeof keyTy.kind === 'string') return keyTy;
+  return null;
 }
 
 export // ===================== JSON(动态值)=====================
@@ -934,15 +951,12 @@ export function declaredSpecOfTyAst(t, depth = 0) {
       return el ? { el } : null;
     }
     if (t.name === 'Map' && t.args.length === 2) {
-      let kt = declaredSpecOfTyAst(t.args[0], depth + 1);
+      const kt = declaredSpecOfTyAst(t.args[0], depth + 1);
       const vt = declaredSpecOfTyAst(t.args[1], depth + 1);
-      // R2(vNEXT):Map 键类型标签(整/浮/布/串)——i64/f64/bool/str 等非窄键无归一叶,
-      // 仍需携带键类以打 __keyTy(窄键由 {bits,signed} 叶映射 int)。未知键型(泛型/别名)留 null。
-      if (!kt) {
-        const kk = keyKindOfAstTy(t.args[0]);
-        if (kk) kt = { kind: kk };
-      }
-      return (kt || vt) ? { kt, vt } : null;
+      // R2(vNEXT):Map 键类型标签(整/浮/布/串 + 窄宽/符号)——kt 保持既有窄键归一叶,
+      // ktag 独立携带键类型标签(含 i64/u64/f32/f64 宽度与符号)。未知键型(泛型/别名)留 null。
+      const ktag = keyTagOfAstTy(t.args[0]);
+      return (kt || vt || ktag) ? { kt, vt, ktag } : null;
     }
     return null;
   }
@@ -1008,14 +1022,11 @@ export function declaredSpecOfTy(t, depth = 0) {
     return el ? { el } : null;
   }
   if (t.k === 'map') {
-    let kt = declaredSpecOfTy(t.kt, depth + 1);
+    const kt = declaredSpecOfTy(t.kt, depth + 1);
     const vt = declaredSpecOfTy(t.vt, depth + 1);
     // R2(vNEXT):Map 键类型标签(与 declaredSpecOfTyAst 同口径;checker 类型面)。
-    if (!kt) {
-      const kk = keyKindOfCheckerTy(t.kt);
-      if (kk) kt = { kind: kk };
-    }
-    return (kt || vt) ? { kt, vt } : null;
+    const ktag = keyTagOfCheckerTy(t.kt);
+    return (kt || vt || ktag) ? { kt, vt, ktag } : null;
   }
   if (t.k === 'tuple') {
     const ts = (t.ts ?? []).map((x) => declaredSpecOfTy(x, depth + 1));
@@ -1049,12 +1060,15 @@ function specEq(a, b) {
   // v0.89(§4.13.7):Map {kt,vt} 与 fn {fn:{ret}} 规格相等(幂等快路径;嵌套容器位
   // Vec[Map[str,u8]] 等经 el 分支递归到达)。null 位(不可归一)按同值判等。
   if (a.kt !== undefined || a.fn !== undefined || b.kt !== undefined || b.fn !== undefined) {
-    if (a.kt !== undefined && b.kt !== undefined) return specEq(a.kt, b.kt) && specEq(a.vt, b.vt);
+    if (a.kt !== undefined && b.kt !== undefined) {
+      if (!specEq(a.kt, b.kt) || !specEq(a.vt, b.vt)) return false;
+      // R2(vNEXT):Map 规格附带键标签 ktag;旧规格(无 ktag)与新规格不等(缺省=旧行为)。
+      if (a.ktag === undefined && b.ktag === undefined) return true;
+      return keyTagEq(a.ktag ?? null, b.ktag ?? null);
+    }
     if (a.fn !== undefined && b.fn !== undefined) return specEq(a.fn.ret, b.fn.ret);
     return false;
   }
-  // R2(vNEXT):Map 键类型标签叶({kind:'int'|'float'|'bool'|'str'})——按 kind 判等。
-  if (a.kind !== undefined || b.kind !== undefined) return a.kind === b.kind;
   return false;
 }
 
@@ -1112,12 +1126,13 @@ export function normBindValue(v, spec, span = null) {
   // 注释口径:窄键经 normKey 存储为 number 原语,叶规格对 float 直返——键位守门在
   // checker 的越界键字面量 M3002,运行时防御 panic 对实际键表示不可达;{kt} 位为
   // 文档性声明)。重建 = 语义;调用面均为窄值 map,规模小。
-  // R2(vNEXT):键位同携带键类(__keyTy,由 spec.kt 映射)——keyValue 按来源 __keyTy
-  // 重标后 normKey 仍落原语存储;新 map 标签恒按声明规格重建。
+  // R2(vNEXT):键位同携带键类型标签(__keyTy,由 spec.ktag 取;旧规格无 ktag → null
+  // 保持旧行为)——keyValue 按来源 __keyTy 重标后 normKey 仍落原语存储;新 map 标签
+  // 恒按声明规格重建(含窄宽/符号,键迭代/算术保型)。
   if (spec.kt !== undefined) {
     if (v.t !== 'map') return v;
     const m = new Map();
-    const keyTy = keyKindOfSpec(spec.kt);
+    const keyTy = spec.ktag ? keyTagOfSpec(spec.ktag) : null;
     for (const [k, val] of v.m) {
       const kv = normBindValue(keyValue(k, v.__keyTy ?? null), spec.kt, span);
       m.set(normKey(kv), normBindValue(val, spec.vt, span));
@@ -1151,56 +1166,85 @@ export function uniformNarrowSpec(items) {
   return spec;
 }
 
-// R2(vNEXT):Map 键类型标签基础设施(单一事实来源;tree/VM/compiler/wasm 判据共用)。
-// AST 类型标注名 → 键类(仅裸 TName 标量类型;别名/泛型/容器 → null)。
-function keyKindOfAstTy(t) {
+// R2(vNEXT):Map 键类型标签基础设施(单一事实来源;tree/VM/compiler/wasm/wire 共用)。
+// AST 类型标注名 → 键标签(仅裸 TName 标量类型;别名/泛型/容器 → null)。
+function keyTagOfAstTy(t) {
   if (!t || t.nt !== 'TName' || (t.args && t.args.length)) return null;
   switch (t.name) {
-    case 'i8': case 'i16': case 'i32': case 'i64':
-    case 'u8': case 'u16': case 'u32': case 'u64':
-      return 'int';
-    case 'f32': case 'f64': return 'float';
-    case 'bool': return 'bool';
-    case 'str': return 'str';
+    case 'i8': return { kind: 'int', bits: 8, signed: true };
+    case 'i16': return { kind: 'int', bits: 16, signed: true };
+    case 'i32': return { kind: 'int', bits: 32, signed: true };
+    case 'i64': return { kind: 'int', bits: 64, signed: true };
+    case 'u8': return { kind: 'int', bits: 8, signed: false };
+    case 'u16': return { kind: 'int', bits: 16, signed: false };
+    case 'u32': return { kind: 'int', bits: 32, signed: false };
+    case 'u64': return { kind: 'int', bits: 64, signed: false };
+    case 'f32': return { kind: 'float', bits: 32 };
+    case 'f64': return { kind: 'float', bits: 64 };
+    case 'bool': return { kind: 'bool' };
+    case 'str': return { kind: 'str' };
     default: return null;
   }
 }
 
-// checker 类型 → 键类(int/float/bool/str;其余 null)。
-function keyKindOfCheckerTy(t) {
+// checker 类型 → 键标签(int 含 bits/signed;float 含 bits;bool/str;其余 null)。
+function keyTagOfCheckerTy(t) {
   if (!t || typeof t !== 'object') return null;
-  switch (t.k) {
-    case 'int': return 'int';
-    case 'float': return 'float';
-    case 'bool': return 'bool';
-    case 'str': return 'str';
-    default: return null;
-  }
-}
-
-// 规格键位 spec.kt → 键类:窄型 int 叶 {bits,signed} → 'int';{kind} 标记 → 原 kind。
-export function keyKindOfSpec(kt) {
-  if (!kt) return null;
-  if (typeof kt.kind === 'string') return kt.kind;
-  if (kt.bits !== undefined) return 'int';
+  if (t.k === 'int' && typeof t.bits === 'number') return { kind: 'int', bits: t.bits, signed: !!t.signed };
+  if (t.k === 'float' && typeof t.bits === 'number') return { kind: 'float', bits: t.bits };
+  if (t.k === 'bool') return { kind: 'bool' };
+  if (t.k === 'str') return { kind: 'str' };
   return null;
 }
 
-// 字面量键运行时值 → 全同标量键类(空/混合/非标量 → null;MapLit 标记用)。
-export function uniformKeyKind(keys) {
+// 规格键位 spec.kt / 标签 → 规范键标签(深拷纯数据;窄型叶 {bits,signed} → int 标签)。
+export function keyTagOfSpec(kt) {
+  if (!kt) return null;
+  if (typeof kt === 'string') return normKeyTag(kt);
+  const kind = typeof kt.kind === 'string' ? kt.kind : null;
+  if (kind === 'int') return { kind: 'int', bits: typeof kt.bits === 'number' ? kt.bits : 64, signed: kt.signed === undefined ? true : !!kt.signed };
+  if (kind === 'float') return { kind: 'float', bits: typeof kt.bits === 'number' ? kt.bits : 64 };
+  if (kind === 'bool') return { kind: 'bool' };
+  if (kind === 'str') return { kind: 'str' };
+  if (kt.bits !== undefined) return { kind: 'int', bits: kt.bits, signed: !!kt.signed };
+  return null;
+}
+
+// 键标签判等(用于规格幂等比较;兼容旧字符串形态;null=无标签)。
+function keyTagEq(a, b) {
+  const x = normKeyTag(a), y = normKeyTag(b);
+  if (!x || !y) return x === y;
+  if (x.kind !== y.kind) return false;
+  if (x.kind === 'int') return x.bits === y.bits && (x.signed === undefined ? true : !!x.signed) === (y.signed === undefined ? true : !!y.signed);
+  if (x.kind === 'float') return x.bits === y.bits;
+  return true;
+}
+
+// wire 键标签形态校验(artifact.js validateArtifact 消费;旧 wire 缺 kt 合法=旧行为)。
+export function isWireKeyTag(x) {
+  if (!x || typeof x !== 'object' || Array.isArray(x)) return false;
+  if (x.kind === 'int') return (x.bits === 8 || x.bits === 16 || x.bits === 32 || x.bits === 64) && typeof x.signed === 'boolean';
+  if (x.kind === 'float') return x.bits === 32 || x.bits === 64;
+  if (x.kind === 'bool' || x.kind === 'str') return true;
+  return false;
+}
+
+// 字面量键运行时值 → 全同标量类型+宽度/符号的键标签(空/混合/非标量 → null;MapLit 用)。
+export function uniformKeyTag(keys) {
   if (!keys || keys.length === 0) return null;
-  let ty = null;
+  let tag = null, sig = null;
   for (const k of keys) {
-    let t = null;
-    if (k && k.t === 'int') t = 'int';
-    else if (k && k.t === 'float') t = 'float';
-    else if (k && k.t === 'bool') t = 'bool';
-    else if (k && k.t === 'str') t = 'str';
-    if (!t) return null;
-    if (ty === null) ty = t;
-    else if (ty !== t) return null;
+    let cur = null;
+    if (k && k.t === 'int') cur = { kind: 'int', bits: typeof k.bits === 'number' ? k.bits : 64, signed: !!k.signed };
+    else if (k && k.t === 'float') cur = { kind: 'float', bits: typeof k.bits === 'number' ? k.bits : 64 };
+    else if (k && k.t === 'bool') cur = { kind: 'bool' };
+    else if (k && k.t === 'str') cur = { kind: 'str' };
+    if (!cur) return null;
+    const s = cur.kind + ':' + (cur.bits ?? '') + ':' + (cur.signed ?? '');
+    if (sig === null) { sig = s; tag = cur; }
+    else if (sig !== s) return null;
   }
-  return ty;
+  return tag;
 }
 
 // ===================== panic 信号 =====================
@@ -3276,7 +3320,7 @@ export class Interp {
         // (set/下标写归一生效;键位不参与——键存储为原语)。
         // R2(vNEXT):键全为同一标量类型 → __keyTy(整键显示为整型,浮点键保持浮点)。
         const vspec = uniformNarrowSpec(vals);
-        const kty = uniformKeyKind(keys);
+        const kty = uniformKeyTag(keys);
         if (vspec || kty) {
           const o = { t: 'map', m };
           if (vspec) o.__valTy = vspec;
@@ -6538,7 +6582,12 @@ export function vToWire(v) {
     case 'json': return { w: 'json', kind: v.kind, v: jsonWireOf(v), t: v.__taint ? 1 : undefined };
     // 审查 B1(c) vec 侧:污 vec 的 wire 值带 t 键(净 vec 无 t 键 → 形态逐字不变)
     case 'vec': return { w: 'vec', a: v.a.map(vToWire), t: v.__taint ? 1 : undefined };
-    case 'map': return { w: 'map', e: [...v.m.entries()].map(([k, val]) => [wireKey(k), vToWire(val)]) };
+    case 'map': {
+      // R2(vNEXT):可选 kt = 键类型标签(纯 JSON 数据);缺省/旧 wire 保持旧启发式行为。
+      const w = { w: 'map', e: [...v.m.entries()].map(([k, val]) => [wireKey(k), vToWire(val)]) };
+      if (v.__keyTy) w.kt = v.__keyTy;
+      return w;
+    }
     case 'enum': {
       if (v.def === 'builtin-opt') {
         return { w: 'opt', some: v.tag === 'Some', v: v.vals.length ? vToWire(v.vals[0]) : null };
@@ -6602,7 +6651,10 @@ export function wireToV(w) {
     case 'map': {
       const m = new Map();
       for (const [k, val] of w.e) m.set(unwireKey(k), wireToV(val));
-      return V.map(m);
+      const outM = V.map(m);
+      // R2(vNEXT):旧 wire 缺 kt → 旧启发式显示行为;新 wire kt 存在则恢复键类型标签。
+      if (w.kt !== undefined && w.kt !== null) outM.__keyTy = w.kt;
+      return outM;
     }
     case 'opt': return w.some ? V.enumv('builtin-opt', 'Some', [wireToV(w.v)]) : V.enumv('builtin-opt', 'None', []);
     case 'res': return w.ok ? V.enumv('builtin-res', 'Ok', [wireToV(w.v)]) : V.enumv('builtin-res', 'Err', [wireToV(w.v)]);

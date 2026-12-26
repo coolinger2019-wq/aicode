@@ -9,7 +9,7 @@
 //   - 无用户 trait/impl 方法分发(methodImpls 为空)
 //   - 树引擎(--tree)不支持产物加载(树引擎需要完整 AST)
 import * as path from 'node:path';
-import { vToWire, wireToV, isWireFloatValue } from './interp.js';
+import { vToWire, wireToV, isWireFloatValue, isWireKeyTag } from './interp.js';
 // v0.64(#56/S14):操作码集合取自 compiler.js 的 OP(单一事实来源)——artifact.js 只在
 // 产物加载路径被引用(vm.js/bin/ming.js 均已加载 compiler),无新增加载开销,无循环导入。
 import { OP } from './compiler.js';
@@ -260,6 +260,8 @@ function validateArtifact(a) {
           checkWire(pair[0], `${at}.e[${i}].k`);
           checkWire(pair[1], `${at}.e[${i}].v`);
         });
+        // R2(vNEXT):可选键标签 kt(旧产物缺省 = 旧启发式行为);出现则必须是合法标签。
+        if (w.kt !== undefined && !isWireKeyTag(w.kt)) bad(`非法 map 键标签 ${JSON.stringify(w.kt)}(${at})`);
         return;
       case 'opt': case 'res':
         if (w.v !== null && w.v !== undefined) checkWire(w.v, `${at}.v`);

@@ -49930,6 +49930,10 @@ secBegin('158');
 //   v158.5 __keyTy 经 clone / 标注重绑定 / 无标注重绑定保留
 //   v158.6 推断字面量 {1:..} → 整型 / {1.0:..} → 浮点显示
 //   v158.7 json.as_obj 键(str)显示仍为带引号字符串,不受 __keyTy 影响
+//   v158.8 AOT const Map(ming build dist 字节码产物)键标签经 wire kt 往返,与 run/tree 逐字一致
+//   v158.9 窄整数键宽/符号保真——Map[u8] for-in/keys 键算术 M4002;Map[u64] 大整数键算术不误溢
+//   v158.10 wire kt 往返/旧 wire 缺省兼容/产物 validateArtifact 非法 kt 拒绝与旧产物可载
+//   v158.11 std.sync.spawn 跨任务 argWire/返回 wire 保留 __keyTy(Map[u8,str] 往返显示逐字)
 //   (既有 v99.4 黄金预期同步由 {1.0:..} 改为 {1:..}——R2 修复前为预存口径)
 // ============================================================================
 {
@@ -50062,6 +50066,136 @@ secBegin('158');
     const runs = runAll158(p);
     check('v158.7:json.as_obj 键(str)显示仍为带引号字符串,不受 __keyTy 影响——三腿逐字 {"k": 1} / ["k"] / [("k", 1)](v99.4 黄金预期已随 R2 更新为 {1: "a", 200: "b"})',
       ok158(runs, '{"k": 1}\n["k"]\n[("k", 1)]\n'), fmtRuns158(runs));
+  }
+
+  // ---- v158.8 AOT const Map:ming build 字节码产物经 wire kt 往返,与 run/tree 逐字一致 ----
+  {
+    const proj = path.join(D158, 'aot158');
+    fs.mkdirSync(proj, { recursive: true });
+    fs.writeFileSync(path.join(proj, 'ming.toml'), '[project]\nname = "v158aot"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+    const src = [
+      'const M: Map[i64, bool] = {1: true, 200: true};',
+      'const U: Map[u8, str] = {1u8: "a", 200u8: "b"};',
+      'const W: Map[f64, str] = {1.0: "x"};',
+      'fn main() with io {',
+      '    print(str(debug(M)));',
+      '    print(str(debug(M.keys())));',
+      '    print(str(debug(U)));',
+      '    print(str(debug(U.keys())));',
+      '    print(str(debug(W)));',
+      '}',
+    ].join('\n');
+    fs.writeFileSync(path.join(proj, 'main.ming'), src, 'utf8');
+    const want = '{1: true, 200: true}\n[1, 200]\n{1: "a", 200: "b"}\n[1, 200]\n{1.0: "x"}\n';
+    const rRun = runMing(['run', path.join(proj, 'main.ming')]);
+    const rTree = runMing(['run', path.join(proj, 'main.ming'), '--tree']);
+    const rBuild = runMing(['build'], { cwd: proj, timeout: 120000 });
+    const distFile = path.join(proj, 'dist', 'ming-app.mjs');
+    const hasBytecode = fs.existsSync(path.join(proj, 'dist', 'app.bytecode.json'));
+    const rDist = (rBuild.code === 0 && fs.existsSync(distFile))
+      ? spawnT(process.execPath, [distFile], { cwd: proj, timeout: 60000 })
+      : { code: -1, stdout: '', stderr: rBuild.stderr };
+    check('v158.8:AOT const Map 键标签 wire 往返——ming build 真字节码产物(dist)与 run/tree 逐字一致 {1: true, 200: true}/[1, 200]/{1: "a", 200: "b"}/{1.0: "x"}(map.kt 不丢 __keyTy)',
+      rRun.code === 0 && rRun.stdout === want && rTree.code === 0 && rTree.stdout === want
+        && rBuild.code === 0 && hasBytecode && rDist.code === 0 && rDist.stdout === want,
+      `run=${rRun.code}:${JSON.stringify(rRun.stdout)} tree=${rTree.code}:${JSON.stringify(rTree.stdout)} build=${rBuild.code} bc=${hasBytecode} dist=${rDist.code}:${JSON.stringify(rDist.stdout)}${rDist.stderr ? ' err=' + JSON.stringify(rDist.stderr.slice(0, 120)) : ''}`);
+  }
+
+  // ---- v158.9 窄整数键宽/符号保真:u8 键算术溢出 M4002(u8 for-in/keys);u64 键算术不误溢 ----
+  {
+    const pFor = m158('v158_9_u8_for.ming', [
+      'fn main() with io {',
+      '    let m: Map[u8, str] = {250u8: "a"};',
+      '    for (k, v) in m { print(str(k + 10u8)); }',
+      '}',
+    ]);
+    const pKeys = m158('v158_9_u8_keys.ming', [
+      'fn main() with io {',
+      '    let m: Map[u8, str] = {250u8: "a"};',
+      '    let ks = m.keys();',
+      '    print(str(ks[0] + 10u8));',
+      '}',
+    ]);
+    const pU64 = m158('v158_9_u64.ming', [
+      'fn u64_ok() -> i64 {',
+      '    let m: Map[u64, str] = {9223372036854775808u64: "a"};',
+      '    let mut ok: i64 = 0;',
+      '    for (k, v) in m {',
+      '        let x = k + 1u64;',
+      '        if (x == 9223372036854775809u64) { ok = ok + 1; }',
+      '    }',
+      '    let ks = m.keys();',
+      '    if (ks[0] + 1u64 == 9223372036854775809u64) { ok = ok + 1; }',
+      '    return ok;',
+      '}',
+      'fn main() with io {',
+      '    print(str(u64_ok()));',
+      '}',
+    ]);
+    const rFor = runAll158(pFor);
+    const rKeys = runAll158(pKeys);
+    const rU64 = runAll158(pU64);
+    const msg = '整数+溢出:250 + 10 超出 i8u 范围';
+    const overOk = (runs) => runs.every((r) => r.code === 101 && r.stderr.includes('M4002') && r.stderr.includes(msg));
+    check('v158.9:窄整数键宽/符号保真——Map[u8,str] 键 for-in 与 keys() 算术均按 u8 触发 M4002「整数+溢出:250 + 10 超出 i8u 范围」exit 101(三腿);Map[u64,str] 键 9223372036854775808u64+1u64 三腿输出 2 不误溢(若键退化为 64 有符则误 M4002)',
+      overOk(rFor) && overOk(rKeys) && ok158(rU64, '2\n'),
+      `for=${fmtRuns158(rFor)} | keys=${fmtRuns158(rKeys)} | u64=${fmtRuns158(rU64)}`);
+  }
+
+  // ---- v158.10 wire kt 往返 + 旧 wire 缺省兼容 + 产物 validateArtifact 非法 kt 拒绝 ----
+  {
+    const { vToWire, wireToV, debugStr } = await import('../src/interp.js');
+    const { serializeArtifact, deserializeArtifact } = await import('../src/artifact.js');
+    const tag = { kind: 'int', bits: 8, signed: false };
+    const srcMap = { t: 'map', m: new Map([[250, { t: 'str', v: 'a' }]]), __keyTy: tag };
+    const wire = vToWire(srcMap);
+    const wJson = JSON.parse(JSON.stringify(wire));
+    const back = wireToV(wJson);
+    const newOk = !!wJson.kt && JSON.stringify(wJson.kt) === JSON.stringify(tag)
+      && back.__keyTy && back.__keyTy.kind === 'int' && back.__keyTy.bits === 8 && back.__keyTy.signed === false
+      && debugStr(back) === '{250: "a"}';
+    const legacyJson = JSON.parse(JSON.stringify(wire));
+    delete legacyJson.kt;
+    const legacyBack = wireToV(legacyJson);
+    const oldOk = legacyBack.__keyTy === undefined && debugStr(legacyBack) === '{250.0: "a"}';
+    const artSrc = m158('v158_10_art.ming', [
+      'const M: Map[i64, bool] = {1: true, 200: true};',
+      'fn main() with io { print(str(debug(M))); }',
+    ]);
+    const built = compile(new Checker(artSrc).run());
+    const art = JSON.parse(JSON.stringify(serializeArtifact(built, { baseDir: ROOT })));
+    const idx = art.pool.findIndex((p) => p && p.w === 'map');
+    const artNewOk = idx >= 0 && !!art.pool[idx].kt && art.pool[idx].kt.kind === 'int'
+      && art.pool[idx].kt.bits === 64 && art.pool[idx].kt.signed === true;
+    let invalidMsg = '';
+    const bad = JSON.parse(JSON.stringify(art));
+    bad.pool[idx].kt = { kind: 'int', bits: 7, signed: true };
+    try { deserializeArtifact(bad); } catch (e) { invalidMsg = String((e && e.message) || e); }
+    const badRejected = invalidMsg.startsWith('不是 Ming 字节码产物:') && invalidMsg.includes('非法 map 键标签');
+    let legacyArtOk = false;
+    const oldArt = JSON.parse(JSON.stringify(art));
+    delete oldArt.pool[idx].kt;
+    try { deserializeArtifact(oldArt); legacyArtOk = true; } catch (e) { legacyArtOk = false; }
+    check('v158.10:wire kt 往返与兼容——map wire 带 kt 往返恢复 __keyTy(窄 u8)显示 {250: "a"};旧 wire 缺 kt 保持旧启发式 {250.0: "a"};AOT 池 wire 携带 int64 标签,非法 kt(bits 7)被 validateArtifact 稳定族拒绝,删除 kt 的旧产物仍可加载',
+      newOk && oldOk && artNewOk && badRejected && legacyArtOk,
+      `new=${newOk} old=${oldOk} artNew=${artNewOk} bad=${badRejected}/${JSON.stringify(invalidMsg.slice(0, 100))} legacyArt=${legacyArtOk}`);
+  }
+
+  // ---- v158.11 std.sync.spawn 跨任务 argWire/返回 wire 保留 __keyTy ----
+  {
+    const p = m158('v158_11_spawn.ming', [
+      'use std.sync;',
+      'fn idmap(m: Map[u8, str]) -> Map[u8, str] { return m; }',
+      'fn main() with io, sync {',
+      '    let m: Map[u8, str] = {1u8: "a", 200u8: "b"};',
+      '    let back = std.sync.join(std.sync.spawn(idmap, m)).unwrap();',
+      '    print(str(debug(back)));',
+      '    print(str(debug(back.keys())));',
+      '}',
+    ]);
+    const runs = runAll158(p);
+    check('v158.11:spawn 跨任务 argWire/返回 wire 保留 __keyTy——Map[u8,str] 经 std.sync.spawn(idmap, m) 往返后打印 {1: "a", 200: "b"} / [1, 200],三腿逐字',
+      ok158(runs, '{1: "a", 200: "b"}\n[1, 200]\n'), fmtRuns158(runs));
   }
 
   try { fs.rmSync(D158, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
