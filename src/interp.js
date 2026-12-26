@@ -123,10 +123,11 @@ export function deepCopy(v) {
     case 'tuple': return { t: 'tuple', a: v.a.map(deepCopy) };
     case 'map': {
       // v0.89(§4.13.7):__valTy(值规格标签)随拷贝保留——跨 let/传参/clone 边界的
-      // map 对象 set/下标写归一不断档(与 vec __elemTy 同款;键是 JS 原语,无标签位)。
+      // map 对象 set/下标写归一不断档(与 vec __elemTy 同款;键存储为 JS 原语)。
+      // R2(vNEXT):__keyTy(键类型标签 int/float/bool/str)随拷贝保留——跨边界键显示保型。
       const m = new Map();
       for (const [k, val] of v.m) m.set(k, deepCopy(val));
-      return { t: 'map', m, __valTy: v.__valTy };
+      return { t: 'map', m, __valTy: v.__valTy, __keyTy: v.__keyTy };
     }
     // v0.88(§4.13.7):__spec(字段规格标签)随拷贝保留——结构体值跨边界后字段写
     // (assignTo Field / VM SETFIELD)归一不断档。
@@ -223,7 +224,7 @@ export function debugStr(v) {
     case 'handle': return `<join#` + v.id + `>`;
     case 'vec': return '[' + v.a.map(debugStr).join(', ') + ']';
     case 'tuple': return '(' + v.a.map(debugStr).join(', ') + ')';
-    case 'map': return '{' + [...v.m.entries()].map(([k, val]) => `${debugStr(keyValue(k))}: ${debugStr(val)}`).join(', ') + '}';
+    case 'map': return '{' + [...v.m.entries()].map(([k, val]) => `${debugStr(keyValue(k, v.__keyTy ?? null))}: ${debugStr(val)}`).join(', ') + '}';
     case 'struct': return `${v.name}{${[...v.fields.entries()].map(([k, val]) => `${k}: ${debugStr(val)}`).join(', ')}}`;
     case 'enum': return v.vals.length ? `${v.tag}(${v.vals.map(debugStr).join(', ')})` : v.tag;
     case 'closure': return '<闭包>';
@@ -233,7 +234,18 @@ export function debugStr(v) {
   }
 }
 
-export function keyValue(k) {
+// keyTy ∈ {'int','float','bool','str',null}(R2,vNEXT):Map 键显示类型标签——normKey 只存
+// JS 原语(number 同时承载 i64 安全整数与 f64),无标签时 int 键会被启发式误判为 float
+// (1.0)。__keyTy 由声明规格键位(spec.kt)或字面量键全同标量类型推断得到;null 保持
+// 现行启发式(旧值/无标注来源/as_obj 等)。
+export function keyValue(k, keyTy = null) {
+  switch (keyTy) {
+    case 'int': return V.int(k);
+    case 'float': return V.float(Number(k));
+    case 'bool': return V.bool(k);
+    case 'str': return V.str(k);
+    default: break;
+  }
   if (typeof k === 'bigint') return V.int(k);
   if (typeof k === 'boolean') return V.bool(k);
   if (typeof k === 'number') return V.float(k);
@@ -922,8 +934,14 @@ export function declaredSpecOfTyAst(t, depth = 0) {
       return el ? { el } : null;
     }
     if (t.name === 'Map' && t.args.length === 2) {
-      const kt = declaredSpecOfTyAst(t.args[0], depth + 1);
+      let kt = declaredSpecOfTyAst(t.args[0], depth + 1);
       const vt = declaredSpecOfTyAst(t.args[1], depth + 1);
+      // R2(vNEXT):Map 键类型标签(整/浮/布/串)——i64/f64/bool/str 等非窄键无归一叶,
+      // 仍需携带键类以打 __keyTy(窄键由 {bits,signed} 叶映射 int)。未知键型(泛型/别名)留 null。
+      if (!kt) {
+        const kk = keyKindOfAstTy(t.args[0]);
+        if (kk) kt = { kind: kk };
+      }
       return (kt || vt) ? { kt, vt } : null;
     }
     return null;
@@ -990,8 +1008,13 @@ export function declaredSpecOfTy(t, depth = 0) {
     return el ? { el } : null;
   }
   if (t.k === 'map') {
-    const kt = declaredSpecOfTy(t.kt, depth + 1);
+    let kt = declaredSpecOfTy(t.kt, depth + 1);
     const vt = declaredSpecOfTy(t.vt, depth + 1);
+    // R2(vNEXT):Map 键类型标签(与 declaredSpecOfTyAst 同口径;checker 类型面)。
+    if (!kt) {
+      const kk = keyKindOfCheckerTy(t.kt);
+      if (kk) kt = { kind: kk };
+    }
     return (kt || vt) ? { kt, vt } : null;
   }
   if (t.k === 'tuple') {
@@ -1030,6 +1053,8 @@ function specEq(a, b) {
     if (a.fn !== undefined && b.fn !== undefined) return specEq(a.fn.ret, b.fn.ret);
     return false;
   }
+  // R2(vNEXT):Map 键类型标签叶({kind:'int'|'float'|'bool'|'str'})——按 kind 判等。
+  if (a.kind !== undefined || b.kind !== undefined) return a.kind === b.kind;
   return false;
 }
 
@@ -1087,14 +1112,17 @@ export function normBindValue(v, spec, span = null) {
   // 注释口径:窄键经 normKey 存储为 number 原语,叶规格对 float 直返——键位守门在
   // checker 的越界键字面量 M3002,运行时防御 panic 对实际键表示不可达;{kt} 位为
   // 文档性声明)。重建 = 语义;调用面均为窄值 map,规模小。
+  // R2(vNEXT):键位同携带键类(__keyTy,由 spec.kt 映射)——keyValue 按来源 __keyTy
+  // 重标后 normKey 仍落原语存储;新 map 标签恒按声明规格重建。
   if (spec.kt !== undefined) {
     if (v.t !== 'map') return v;
     const m = new Map();
+    const keyTy = keyKindOfSpec(spec.kt);
     for (const [k, val] of v.m) {
-      const kv = normBindValue(keyValue(k), spec.kt, span);
+      const kv = normBindValue(keyValue(k, v.__keyTy ?? null), spec.kt, span);
       m.set(normKey(kv), normBindValue(val, spec.vt, span));
     }
-    return { t: 'map', m, __valTy: spec.vt ?? null };
+    return { t: 'map', m, __valTy: spec.vt ?? null, __keyTy: keyTy };
   }
   // v0.89(§4.13.7):lambda 返回位——{fn:{ret}} 规格给闭包挂 __retSpec(vclose 同形
   // 态处理;fnref 保持原样)。优先 __retSpec 打标通道(tree callClosure 读),VM 侧
@@ -1121,6 +1149,58 @@ export function uniformNarrowSpec(items) {
     else if (x.bits !== spec.bits || x.signed !== spec.signed) return null;
   }
   return spec;
+}
+
+// R2(vNEXT):Map 键类型标签基础设施(单一事实来源;tree/VM/compiler/wasm 判据共用)。
+// AST 类型标注名 → 键类(仅裸 TName 标量类型;别名/泛型/容器 → null)。
+function keyKindOfAstTy(t) {
+  if (!t || t.nt !== 'TName' || (t.args && t.args.length)) return null;
+  switch (t.name) {
+    case 'i8': case 'i16': case 'i32': case 'i64':
+    case 'u8': case 'u16': case 'u32': case 'u64':
+      return 'int';
+    case 'f32': case 'f64': return 'float';
+    case 'bool': return 'bool';
+    case 'str': return 'str';
+    default: return null;
+  }
+}
+
+// checker 类型 → 键类(int/float/bool/str;其余 null)。
+function keyKindOfCheckerTy(t) {
+  if (!t || typeof t !== 'object') return null;
+  switch (t.k) {
+    case 'int': return 'int';
+    case 'float': return 'float';
+    case 'bool': return 'bool';
+    case 'str': return 'str';
+    default: return null;
+  }
+}
+
+// 规格键位 spec.kt → 键类:窄型 int 叶 {bits,signed} → 'int';{kind} 标记 → 原 kind。
+export function keyKindOfSpec(kt) {
+  if (!kt) return null;
+  if (typeof kt.kind === 'string') return kt.kind;
+  if (kt.bits !== undefined) return 'int';
+  return null;
+}
+
+// 字面量键运行时值 → 全同标量键类(空/混合/非标量 → null;MapLit 标记用)。
+export function uniformKeyKind(keys) {
+  if (!keys || keys.length === 0) return null;
+  let ty = null;
+  for (const k of keys) {
+    let t = null;
+    if (k && k.t === 'int') t = 'int';
+    else if (k && k.t === 'float') t = 'float';
+    else if (k && k.t === 'bool') t = 'bool';
+    else if (k && k.t === 'str') t = 'str';
+    if (!t) return null;
+    if (ty === null) ty = t;
+    else if (ty !== t) return null;
+  }
+  return ty;
 }
 
 // ===================== panic 信号 =====================
@@ -2962,7 +3042,7 @@ export class Interp {
       }
       case 'map': {
         for (const [k, v] of it.m) {
-          yield V.tuple([keyValue(k), v]);
+          yield V.tuple([keyValue(k, it.__keyTy ?? null), v]);
         }
         return;
       }
@@ -3184,16 +3264,26 @@ export class Interp {
         this.chargeAllocBytes(e.entries.length, e.span);
         const m = new Map();
         const vals = [];
+        const keys = [];
         for (const en of e.entries) {
           const k = yield* this.evalExpr(en.k, env);
           const v = deepCopy(yield* this.evalExpr(en.v, env));
           vals.push(v);
+          keys.push(k);
           m.set(normKey(k), v);
         }
         // v0.89(§4.13.7 M1b):推断 Map 值标签驱动打标——值统一窄标签 → __valTy
-        // (set/下标写归一生效;键位不参与——键存储为原语,无标签位)。
+        // (set/下标写归一生效;键位不参与——键存储为原语)。
+        // R2(vNEXT):键全为同一标量类型 → __keyTy(整键显示为整型,浮点键保持浮点)。
         const vspec = uniformNarrowSpec(vals);
-        return vspec ? { t: 'map', m, __valTy: vspec } : V.map(m);
+        const kty = uniformKeyKind(keys);
+        if (vspec || kty) {
+          const o = { t: 'map', m };
+          if (vspec) o.__valTy = vspec;
+          if (kty) o.__keyTy = kty;
+          return o;
+        }
+        return V.map(m);
       }
       case 'TupleLit': {
         // v1.26.0(ADR-033 §6):箭头 → 显式 for(同上:顺序/次数/deepCopy 位置不变)
@@ -5921,9 +6011,9 @@ export class Interp {
       }
       case 'has': return V.bool(m.has(normKey(args[0])));
       case 'delete': return V.bool(m.delete(normKey(args[0])));
-      case 'keys': return V.vec([...m.keys()].map(keyValue));
+      case 'keys': return V.vec([...m.keys()].map((k) => keyValue(k, recv.__keyTy ?? null)));
       case 'values': return V.vec([...m.values()].map(deepCopy));
-      case 'items': return V.vec([...m.entries()].map(([k, v]) => V.tuple([keyValue(k), deepCopy(v)])));
+      case 'items': return V.vec([...m.entries()].map(([k, v]) => V.tuple([keyValue(k, recv.__keyTy ?? null), deepCopy(v)])));
       case 'clear': m.clear(); return UNIT;
       case 'clone': return deepCopy(recv);
       default: throw new Panic('M4001', `内部错误:Map.${name}`, span);

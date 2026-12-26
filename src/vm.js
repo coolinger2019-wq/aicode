@@ -6,7 +6,7 @@
 // 栈布局:操作数在 valueStack;每帧 {fn, ip, locals[], captures[]}。
 // 值语义:ST/SET/BIND/调用实参/集合构造全部 deepCopy;mut self 的 self 不拷贝。
 
-import { Interp, BUILTIN_IMPLS, V, deepCopy, DEEP_COPY_STATS, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, M4024_MSG, M4020_MSG, hostArgToJs, hostRejectMessage, driveTreeGen, genOfValue } from './interp.js';
+import { Interp, BUILTIN_IMPLS, V, deepCopy, DEEP_COPY_STATS, UNIT, displayStr, debugStr, valueEquals, normKey, keyValue, Panic, RetSig, normInt, fits, normBindValue, declaredSpecOfTy, uniformNarrowSpec, uniformKeyKind, fsFrameAuth, netFrameAuth, execFrameAuth, ASYNC_FRAME_LIMIT, M4018_MSG, M4024_MSG, M4020_MSG, hostArgToJs, hostRejectMessage, driveTreeGen, genOfValue } from './interp.js';
 import { compile, OP, BIN } from './compiler.js';
 import { tint, tfloat, T_STR, T_BOOL, INT_TYPES, typeStr, resolveT } from './checker.js';
 import { MATH_IMPORTS } from './wasm.js';
@@ -1654,15 +1654,26 @@ export class VMInterp extends Interp {
           this.chargeAllocBytes(n, this.spanOf(frame, ins));
           const m = new Map();
           const vals = [];
+          const keys = [];
           for (let i = 0; i < n; i++) {
             const k = flat[i * 2], v = deepCopy(flat[i * 2 + 1]);
             vals.push(v);
+            keys.push(k);
             m.set(normKey(k), v);
           }
           // v0.89(§4.13.7 M1b):推断 Map 值标签驱动打标(与 tree evalExpr MapLit 同判据)
           // ——值统一窄标签 → __valTy,set/下标写归一生效。
+          // R2(vNEXT):键全为同一标量类型 → __keyTy(与 tree MapLit 同判据)。
           const vspec = uniformNarrowSpec(vals);
-          stack.push(vspec ? { t: 'map', m, __valTy: vspec } : V.map(m));
+          const kty = uniformKeyKind(keys);
+          if (vspec || kty) {
+            const o = { t: 'map', m };
+            if (vspec) o.__valTy = vspec;
+            if (kty) o.__keyTy = kty;
+            stack.push(o);
+          } else {
+            stack.push(V.map(m));
+          }
           break;
         }
         case OP.MAKETUPLE: {
@@ -1987,7 +1998,7 @@ export class VMInterp extends Interp {
         };
       }
       case 'map': {
-        const entries = [...it.m.entries()].map(([k, v]) => V.tuple([keyValue(k), v]));
+        const entries = [...it.m.entries()].map(([k, v]) => V.tuple([keyValue(k, it.__keyTy ?? null), v]));
         let i = 0;
         return { next() { if (i < entries.length) { ITER_VAL.value = entries[i++]; return ITER_VAL; } return ITER_DONE; } };
       }

@@ -2749,9 +2749,10 @@ roadmap 无新增项；**P0 四项 ✅、P1 两项 ✅（6.1 全交付/6.2 首�
 
 ## 33. 改进计划（2026-12-26）
 
-> 状态：P0 任务级计划已落盘，**尚未实施**；全文见 [improvement-plan.md](improvement-plan.md)。基线 v1.27.1（HEAD c851bcf）。
+> 状态：P0 任务级计划已落盘；**P0-1（R2 Map 整数键，§158）已完成（vNEXT 未 bump，2026-12-26）**，其余待办。全文见 [improvement-plan.md](improvement-plan.md)。基线 v1.27.1（HEAD c851bcf）。
 > 分工：docs/plan.md = 计划台账；根 plan.md = 执行弧线记录。
 
 - **P0 任务**：P0-1 R2 Map 整数键（§158）· P0-2 known-defects 台账（§159）· P0-3 #77 const 拼接分配计费（§160）· P0-4 复核 #58/#93/#94 过期条目（复用 §90/§115）· P0-5 支持矩阵刷新 · P0-6 快照标注/计划归位 · P0-7 治理文件+包元数据 · P0-8 批次发布。
+- **P0-1 完成记录（2026-12-26，§158 7 条；总 2812→2819；§1..§158）**：R2 裁决（`docs/adr-036-std-expansion.md` §8）整数键显示为整型（`{1: "a", 200: "b"}`）、`Map[f64,*]` 整值键仍浮点（`{1.0: "a"}`）、>2^53 大 i64 键保持精确、`Set-on-Map[i64,bool]` 纳入承诺；实现为 Map `__keyTy` 标签（声明规格 `spec.kt`/字面量键全同标量类型推断；deepCopy/归一保留；`keyValue(k,keyTy)`；tree/VM/compiler 同步；`compiler.js` `declHasNarrowLet` 改 `specHasNarrow` 保持 wasm 资格与 `wasm.js` 同口径）；v99.4 黄金预期仅改显示为 `{1: "a", 200: "b"}`；`docs/known-defects.json` 按控制器裁决由 P0-2 落盘并回填 R2 `fixed`/`tests:["§158"]`。
 - **P1–P3**：测试拆分/CI 覆盖率/类型检查/Node 24 · 元数据单源化/C-wasm 资格扩面/安全边界 · 分发/编辑器/外部验证。
-- 验收命令、分节映射与逐步 TDD 步骤见 docs/improvement-plan.md §1–§2；任务状态表随推进更新（当前全部待办）。
+- 验收命令、分节映射与逐步 TDD 步骤见 docs/improvement-plan.md §1–§2；任务状态表随推进更新。

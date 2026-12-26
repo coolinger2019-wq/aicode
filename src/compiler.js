@@ -112,6 +112,19 @@ export function compile(checkResult) {
 // 用途 = tryWasm 窄型 let 门禁(见其内注释)。struct 字段 ctor 归一形态(StructLit)
 // 不在此列:含 StructLit 的函数 wasm shape 阶段即 REJECT("表达式 StructLit"),
 // 元组/Vec 窄值经传参/返回进 wasm 的入口也已被 shape 拒绝(实测见 v0.88 报告)。
+// R2(vNEXT):规格树含窄型 int 叶才触发 wasm 排除判据(值标签键类标记 {kind} 不算窄型
+// 归一——Map[str,f64] 等保持既有资格;与 wasm.js typeHasNormSpec 同口径)。
+function specHasNarrow(spec) {
+  if (!spec || typeof spec !== 'object') return false;
+  if (spec.bits !== undefined) return true;
+  if (spec.el) return specHasNarrow(spec.el);
+  if (spec.ts) return spec.ts.some((x) => specHasNarrow(x));
+  if (spec.fields) return Object.values(spec.fields).some((x) => specHasNarrow(x));
+  if (spec.kt !== undefined) return specHasNarrow(spec.kt) || specHasNarrow(spec.vt);
+  if (spec.fn) return specHasNarrow(spec.fn.ret);
+  return false;
+}
+
 function declHasNarrowLet(node, seen = new WeakSet(), depth = 0) {
   if (!node || typeof node !== 'object' || depth > 500) return false;
   if (seen.has(node)) return false;
@@ -122,7 +135,7 @@ function declHasNarrowLet(node, seen = new WeakSet(), depth = 0) {
   }
   if (node.nt === 'Let'
       && (node.pat?.nt === 'PIdent' || node.pat?.nt === 'PTuple')
-      && declaredSpecOfTyAst(node.type)) return true;
+      && specHasNarrow(declaredSpecOfTyAst(node.type))) return true;
   for (const k in node) {
     const v = node[k];
     if (v && typeof v === 'object') {

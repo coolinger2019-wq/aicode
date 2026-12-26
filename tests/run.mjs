@@ -20,11 +20,11 @@
 // 每个子进程有独立 mkdtemp TMP。组内分节按文件顺序串行执行;末尾总计口径与串行一致
 // (`${passed} 通过,${failed} 失败`,失败 > 0 → exit 1;编排配置错误 → exit 2)。
 // 分节计时行两种模式统一为 `§N x.xs pass=P fail=F`,P/F 为**本节自身**通过/失败数(串行为增量输出,断言零改动)。
-// 组布局(4 组 / 157 节,覆盖全部分节;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
+// 组布局(4 组 / 158 节,覆盖全部分节;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125 150
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157 158
 //      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
 //      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
@@ -53,6 +53,7 @@
 //      (§155 = docs/eval-protocol.md M1:scripts/eval.mjs 沙箱/奖励入口最小切片 = 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§156 = docs/eval-protocol.md M2:manifest/token usage/预算门禁 + scripts/llm-cassette.mjs 录制回放 = 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§157 = docs/eval-protocol.md M3:tests/eval-corpus 语料库 + --compare 对比报告 = 临时目录(含语料只读)+ 一次性 CLI 子进程,无端口/无监听 → 组3)
+//      (§158 = R2 Map 整数键类型保真:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -83,6 +84,7 @@
 //      仅一次性 CLI 子进程(build --target native 与可选 exe 运行),gcc 缺失优雅跳过,无跨节标识符 → 组3。
 //      §155–§157:评测协议 M1–M3 夹具/报告/manifest/cassette 全部在各自独立 mkdtemp 内(只读
 //      tests/eval-corpus 语料),仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
+//      §158:R2 Map 整数键夹具/输出全部在独立 mkdtemp 内,仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
 
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -255,7 +257,7 @@ if (PAR_DRY || PARALLEL) {
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
     // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听;§136 fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147', '148', '149', '151', '152', '153', '154', '155', '156', '157'],
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147', '148', '149', '151', '152', '153', '154', '155', '156', '157', '158'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -22650,10 +22652,11 @@ secBegin('99');
   }
 
   // ---- v99.4:①键位核验——Map[u8, str] 键标注({kt} 规格,值 str 不归一)let 归一
-  //      界内键读/display 零回归三腿逐字(键显示 1.0/200.0 = normKey number 载体经
-  //      keyValue 的预存口径,HEAD 逐字同,本版键位归一不改变键存储与显示);索引/get
+  //      界内键读/display 零回归三腿逐字(键显示 R2 修复后为整型 1/200——修复前
+  //      预存口径 1.0/200.0 = normKey number 载体经 keyValue 一律还原 V.float;
+  //      R2 裁决见 docs/adr-036-std-expansion.md §8);索引/get
   //      键实参需后缀字面量(checker 对窄键位不做无标注字面量上下文窄化,预存口径);
-  //      Map[str, i64] 控制组声明归一恒 null 零变化 ----
+  //      Map[str, i64] 控制组声明归一标签保留零变化 ----
   {
     const p = m99('v99_4_mapkey.ming', [
       'fn main() with io {',
@@ -22666,8 +22669,8 @@ secBegin('99');
       '}',
     ].join('\n'));
     const runs = runAll99(p);
-    check('v99.4:①键位规格树——Map[u8, str] 键位归一界内零回归三腿逐字 a/b/{1.0: "a", 200.0: "b"}/2147483647(键显示为预存口径;键位越界为防御路径,检查器拒绝越界键字面量,运行时不可达)',
-      runs.every((r) => r.code === 0 && r.stdout === 'a\nb\n{1.0: "a", 200.0: "b"}\n2147483647\n'),
+    check('v99.4:①键位规格树——Map[u8, str] 键位归一界内零回归三腿逐字 a/b/{1: "a", 200: "b"}/2147483647(R2 修复前为预存口径 {1.0: "a", 200.0: "b"};键位越界为防御路径,检查器拒绝越界键字面量,运行时不可达)',
+      runs.every((r) => r.code === 0 && r.stdout === 'a\nb\n{1: "a", 200: "b"}\n2147483647\n'),
       fmtRuns99(runs));
   }
 
@@ -49914,6 +49917,154 @@ secBegin('157');
     JSON.stringify({ miss: [rMiss157.code, missDoc157 && missDoc157.summary, rMiss157.stderr.slice(0, 160)], cmp: [rMissCmp157.code, missCmpRep157 && missCmpRep157.metrics, rMissCmp157.stderr.slice(0, 160)] }));
 
   try { fs.rmSync(D157, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+secBegin('158');
+// ============================================================================
+// §158 — R2:Map 整数键类型保真(键标签 __keyTy;docs/adr-036-std-expansion.md §8)
+// 覆盖(一次性 CLI 子进程 + 临时目录,无端口/无监听 → PAR_GROUPS 组3):
+//   v158.1 Map[u8,str] keys/items/for-in/debugStr 显示整型(1/200 而非 1.0/200.0)三腿逐字
+//   v158.2 Map[f64,str] 整值键仍显示浮点(1.0/200.0)——防误转 int
+//   v158.3 Map[i64,str] >2^53 大整数键保持精确 bigint 路径
+//   v158.4 Set-on-Map[i64,bool] 声明空 Map 经 set/has/delete 后整数键显示;三腿一致
+//   v158.5 __keyTy 经 clone / 标注重绑定 / 无标注重绑定保留
+//   v158.6 推断字面量 {1:..} → 整型 / {1.0:..} → 浮点显示
+//   v158.7 json.as_obj 键(str)显示仍为带引号字符串,不受 __keyTy 影响
+//   (既有 v99.4 黄金预期同步由 {1.0:..} 改为 {1:..}——R2 修复前为预存口径)
+// ============================================================================
+{
+  const D158 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v158-'));
+  const m158 = (name, lines) => {
+    const p = path.join(D158, name);
+    fs.writeFileSync(p, lines.join('\n'), 'utf8');
+    return p;
+  };
+  const runAll158 = (p) => [runMing(['run', p]), runMing(['run', p, '--tree']), runMing(['run', p, '--no-wasm'])];
+  const fmtRuns158 = (runs) => runs.map((r, i) => `${['默认', 'tree', 'nowasm'][i]}:${r.code}:${JSON.stringify(r.stdout)}${r.stderr ? ' err=' + JSON.stringify(r.stderr.slice(0, 160)) : ''}`).join(' | ');
+  const ok158 = (runs, out) => runs.every((r) => r.code === 0 && r.stdout === out);
+
+  // ---- v158.1 Map[u8,str]:keys()/items()/for-in/debugStr 整型显示 ----
+  {
+    const p = m158('v158_1_u8.ming', [
+      'fn main() with io {',
+      '    let m: Map[u8, str] = {1u8: "a", 200u8: "b"};',
+      '    print(str(debug(m)));',
+      '    print(str(debug(m.keys())));',
+      '    print(str(debug(m.items())));',
+      '    let mut s = "";',
+      '    for (k, v) in m { s = s + str(k) + "=" + v + ";"; }',
+      '    print(s);',
+      '}',
+    ]);
+    const runs = runAll158(p);
+    check('v158.1:Map[u8,str] 整数键显示保真——debug/keys/items/for-in 三腿逐字 {1: "a", 200: "b"} / [1, 200] / [(1, "a"), (200, "b")] / 1=a;200=b;',
+      ok158(runs, '{1: "a", 200: "b"}\n[1, 200]\n[(1, "a"), (200, "b")]\n1=a;200=b;\n'), fmtRuns158(runs));
+  }
+
+  // ---- v158.2 Map[f64,str]:整值浮点键仍显示浮点(不得误转 int) ----
+  {
+    const p = m158('v158_2_f64.ming', [
+      'fn main() with io {',
+      '    let m: Map[f64, str] = {1.0: "a", 200.0: "b"};',
+      '    print(str(debug(m)));',
+      '    print(str(debug(m.keys())));',
+      '    print(str(debug(m.items())));',
+      '}',
+    ]);
+    const runs = runAll158(p);
+    check('v158.2:Map[f64,str] 整值键仍显示浮点——debug/keys/items 三腿逐字 {1.0: "a", 200.0: "b"} / [1.0, 200.0] / [(1.0, "a"), (200.0, "b")]',
+      ok158(runs, '{1.0: "a", 200.0: "b"}\n[1.0, 200.0]\n[(1.0, "a"), (200.0, "b")]\n'), fmtRuns158(runs));
+  }
+
+  // ---- v158.3 Map[i64,str]:>2^53 大整数键保持 bigint 精确显示 ----
+  {
+    const p = m158('v158_3_big.ming', [
+      'fn main() with io {',
+      '    let m: Map[i64, str] = {9007199254740993: "x"};',
+      '    print(str(debug(m)));',
+      '    print(str(debug(m.keys())));',
+      '    print(str(debug(m.items())));',
+      '}',
+    ]);
+    const runs = runAll158(p);
+    check('v158.3:Map[i64,str] >2^53 大整数键——debug/keys/items 三腿逐字 {9007199254740993: "x"} / [9007199254740993] / [(9007199254740993, "x")]',
+      ok158(runs, '{9007199254740993: "x"}\n[9007199254740993]\n[(9007199254740993, "x")]\n'), fmtRuns158(runs));
+  }
+
+  // ---- v158.4 Set-on-Map[i64,bool]:声明空 Map → set/has/delete 后整数键显示 ----
+  {
+    const p = m158('v158_4_i64set.ming', [
+      'fn main() with io {',
+      '    let mut s: Map[i64, bool] = {};',
+      '    s.set(1, true);',
+      '    s.set(200, true);',
+      '    s.set(1, false);',
+      '    print(str(debug(s)));',
+      '    print(str(s.has(1)));',
+      '    print(str(s.has(200)));',
+      '    print(str(s.delete(1)));',
+      '    print(str(debug(s)));',
+      '    print(str(debug(s.keys())));',
+      '}',
+    ]);
+    const runs = runAll158(p);
+    check('v158.4:Set-on-Map[i64,bool] 整数键保真——声明空 Map 经 set/has/delete 后 {1: false, 200: true} → 删 1 后 {200: true} / keys [200],三腿逐字且 has/delete 语义不变',
+      ok158(runs, '{1: false, 200: true}\ntrue\ntrue\ntrue\n{200: true}\n[200]\n'), fmtRuns158(runs));
+  }
+
+  // ---- v158.5 __keyTy 经 clone/标注重绑定/无标注重绑定保留 ----
+  {
+    const p = m158('v158_5_propagate.ming', [
+      'fn main() with io {',
+      '    let m: Map[u8, str] = {1u8: "a", 200u8: "b"};',
+      '    let m2 = m.clone();',
+      '    let m3: Map[u8, str] = m;',
+      '    let m4 = m;',
+      '    print(str(debug(m2)));',
+      '    print(str(debug(m3)));',
+      '    print(str(debug(m4)));',
+      '}',
+    ]);
+    const runs = runAll158(p);
+    check('v158.5:__keyTy 标签跨 clone/标注重绑定/无标注重绑定保留——三腿逐字三行均为 {1: "a", 200: "b"}',
+      ok158(runs, '{1: "a", 200: "b"}\n{1: "a", 200: "b"}\n{1: "a", 200: "b"}\n'), fmtRuns158(runs));
+  }
+
+  // ---- v158.6 推断字面量:整数键/浮点键各自保型 ----
+  {
+    const p = m158('v158_6_infer.ming', [
+      'fn main() with io {',
+      '    let a = {1: "a", 2: "b"};',
+      '    let b = {1.0: "a"};',
+      '    print(str(debug(a)));',
+      '    print(str(debug(b)));',
+      '    print(str(debug(a.keys())));',
+      '    print(str(debug(b.keys())));',
+      '}',
+    ]);
+    const runs = runAll158(p);
+    check('v158.6:推断字面量键类型——{1:.., 2:..} 显示整型 {1: "a", 2: "b"} / keys [1, 2];{1.0:..} 保持浮点 {1.0: "a"} / [1.0],三腿逐字',
+      ok158(runs, '{1: "a", 2: "b"}\n{1.0: "a"}\n[1, 2]\n[1.0]\n'), fmtRuns158(runs));
+  }
+
+  // ---- v158.7 json.as_obj 键(str)显示仍为字符串,不受 __keyTy 影响 ----
+  {
+    const p = m158('v158_7_asobj.ming', [
+      'use std.json;',
+      'fn main() with io {',
+      '    let j = std.json.parse("{\\"k\\": 1}").unwrap();',
+      '    let o = j.as_obj().unwrap();',
+      '    print(str(debug(o)));',
+      '    print(str(debug(o.keys())));',
+      '    print(str(debug(o.items())));',
+      '}',
+    ]);
+    const runs = runAll158(p);
+    check('v158.7:json.as_obj 键(str)显示仍为带引号字符串,不受 __keyTy 影响——三腿逐字 {"k": 1} / ["k"] / [("k", 1)](v99.4 黄金预期已随 R2 更新为 {1: "a", 200: "b"})',
+      ok158(runs, '{"k": 1}\n["k"]\n[("k", 1)]\n'), fmtRuns158(runs));
+  }
+
+  try { fs.rmSync(D158, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
 
 secEndAll();
