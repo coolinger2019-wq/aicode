@@ -49,7 +49,7 @@ docs/                design.md 设计 · diagnostics.md 诊断码 · capabilitie
 docs/threat-model.md 威胁模型（承诺/不承诺、可信基 14 项、已知洞、AI 生成代码威胁；非形式化证明）
 docs/verdict.md      `ming check --verdict` 裁决协议（`src/verdict.js`，`ming-verdict/1`，§149 36 条）
 docs/contract-coverage.md 契约覆盖率（`src/contractcoverage.js`，§151 24 条；只统计声明非证明）· docs/rattle-followup-eval.md Rattle 后续 4–6 项评估（§30）· docs/native-target.md native 目标（`build --target native`，§153/§154）
-GUIDE.md             使用指南 + 修订记录（每次改动必须登记）
+GUIDE.md             使用指南 + 修订记录（每次改动必须登记）· 治理文件 SECURITY.md 安全披露 / CONTRIBUTING.md 贡献指南 / CHANGELOG.md 变更记录
 skills/              Agent Skill（`ming/SKILL.md` 工作流 SOP + `README.md`；含 `--verdict` v1.27.0+）
 ```
 

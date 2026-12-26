@@ -41,6 +41,10 @@
 //     [improvement-plan.md](improvement-plan.md) 链接且 docs/improvement-plan.md 存在非空;
 //     docs/coverage-baseline.md 与 docs/bench-vs-baselines.md 前 20 行含“状态：历史快照”标记
 //     (旧“历史快照”字样不算,否则未标注也假绿)。成功仅计一次 pass。
+// 13. 治理文件与包元数据:SECURITY.md/CONTRIBUTING.md/CHANGELOG.md 存在且非空;
+//     CHANGELOG.md 含 v<pkgVersion>;SECURITY.md 含 docs/threat-model.md;README.md 含
+//     SECURITY.md 与 CONTRIBUTING.md;package.json.repository.url === 仓库 URL 且 files 含
+//     'bin/'、'src/';所有读取先 existsSync 守卫,失败走 fail 不崩溃,成功仅计一次 pass。
 //
 // 明确不校验(轻量一致性边界):文档数字与实际套件数的一致(需 6 分钟套件,CI 全量回归另行保证——
 // 第 6 项只保证 AGENTS/README 两处文档互一致)、coverage/bench 数字(随复测漂移,属 T5.1 口径)、
@@ -478,6 +482,88 @@ function checkPlanAndSnapshotStatus(pkgVersion) {
   }
 }
 
+// ---------- 13. 治理文件与包元数据(SECURITY/CONTRIBUTING/CHANGELOG + package.json) ----------
+// 三文件存在且非空;CHANGELOG 含 v<pkgVersion>;SECURITY 指向 docs/threat-model.md;
+// README.md 链接 SECURITY.md 与 CONTRIBUTING.md;package.json repository.url 与 files 含 bin//src/。
+function checkGovernanceArtifacts(pkgVersion) {
+  console.log('[13] 治理文件与包元数据(SECURITY/CONTRIBUTING/CHANGELOG + package.json repository/files)');
+  let ok = true;
+  const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
+
+  // (a) 三文件存在且非空
+  for (const f of ['SECURITY.md', 'CONTRIBUTING.md', 'CHANGELOG.md']) {
+    if (!exists(f)) {
+      fail(f, null, '治理文件', '存在且非空', '文件不存在');
+      ok = false;
+    } else if (!read(f).trim()) {
+      fail(f, null, '治理文件', '存在且非空', '文件为空');
+      ok = false;
+    }
+  }
+
+  // (b) CHANGELOG.md 含当前版本号
+  if (exists('CHANGELOG.md')) {
+    const cl = read('CHANGELOG.md');
+    if (!cl.includes(`v${pkgVersion}`)) {
+      fail('CHANGELOG.md', null, '当前版本条目', `含 v${pkgVersion}`, '未找到当前版本号');
+      ok = false;
+    }
+  }
+
+  // (c) SECURITY.md 指向威胁模型
+  if (exists('SECURITY.md')) {
+    const sec = read('SECURITY.md');
+    if (!sec.includes('docs/threat-model.md')) {
+      fail('SECURITY.md', null, '威胁模型链接', '含 docs/threat-model.md', '未找到');
+      ok = false;
+    }
+  }
+
+  // (d) README.md 链接 SECURITY.md 与 CONTRIBUTING.md
+  if (!exists('README.md')) {
+    fail('README.md', null, '治理文件链接', '含 SECURITY.md 与 CONTRIBUTING.md', '文件不存在');
+    ok = false;
+  } else {
+    const rm = read('README.md');
+    for (const f of ['SECURITY.md', 'CONTRIBUTING.md']) {
+      if (!rm.includes(f)) {
+        fail('README.md', null, '治理文件链接', `含 ${f}`, '未找到');
+        ok = false;
+      }
+    }
+  }
+
+  // (e) package.json 元数据
+  if (!exists('package.json')) {
+    fail('package.json', null, '包元数据', 'repository.url 与 files 含 bin//src/', '文件不存在');
+    ok = false;
+  } else {
+    let p = null;
+    try {
+      p = JSON.parse(read('package.json'));
+    } catch (e) {
+      fail('package.json', null, 'JSON 解析', '合法 JSON', String((e && e.message) || e));
+      ok = false;
+    }
+    if (p) {
+      const wantUrl = 'https://github.com/coolinger2019-wq/aicode.git';
+      if (!p.repository || p.repository.url !== wantUrl) {
+        fail('package.json', null, 'repository.url', wantUrl, (p.repository && p.repository.url) || '缺失');
+        ok = false;
+      }
+      if (!Array.isArray(p.files) || !p.files.includes('bin/') || !p.files.includes('src/')) {
+        fail('package.json', null, 'files', "数组含 'bin/' 与 'src/'",
+          !Array.isArray(p.files) ? '缺失/非数组' : `[${p.files.join(', ')}]`);
+        ok = false;
+      }
+    }
+  }
+
+  if (ok) {
+    pass(`治理文件 3/3(SECURITY/CONTRIBUTING/CHANGELOG 含 v${pkgVersion})+ SECURITY→docs/threat-model.md + README.md 链接 + package.json repository/files`);
+  }
+}
+
 // ---------- 主流程 ----------
 const pkg = JSON.parse(read('package.json'));
 const pkgVersion = pkg.version;
@@ -504,6 +590,8 @@ console.log('');
 checkSupportMatrixFreshness(pkgVersion);
 console.log('');
 checkPlanAndSnapshotStatus(pkgVersion);
+console.log('');
+checkGovernanceArtifacts(pkgVersion);
 console.log('');
 if (errors.length > 0) {
   console.log(`docs_check: ${errors.length} 处数字漂移 ✗(见上;文档数字以脚本输出为唯一事实来源,修文档而不是改脚本)`);

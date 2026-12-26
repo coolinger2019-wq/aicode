@@ -203,6 +203,7 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 - **[skills/ming/SKILL.md](skills/ming/SKILL.md)** — Agent Skill: Ming workflow
 - **[examples/](examples/)** — runnable example programs
 - **[README.md](README.md) / [README.plain.md](README.plain.md)** — Chinese canonical README / plain Chinese introduction
+- **[SECURITY.md](SECURITY.md)** — security disclosure and supported versions · **[CONTRIBUTING.md](CONTRIBUTING.md)** — contributing guide · **[CHANGELOG.md](CHANGELOG.md)** — changelog
 
 ---
 
@@ -256,6 +257,7 @@ The full release history with per-version details is maintained in the Chinese R
 ## Community & License
 
 - **Issues / pull requests**: [GitHub Issues](https://github.com/coolinger2019-wq/aicode/issues) · [Pull Requests](https://github.com/coolinger2019-wq/aicode/pulls).
-- **Collaboration guide**: [AGENTS.md](AGENTS.md) · [skills/ming/SKILL.md](skills/ming/SKILL.md).
+- **Collaboration guide**: [AGENTS.md](AGENTS.md) · [skills/ming/SKILL.md](skills/ming/SKILL.md) · [CONTRIBUTING.md](CONTRIBUTING.md).
+- **Security / changelog**: [SECURITY.md](SECURITY.md) (private disclosure and supported versions) · [CHANGELOG.md](CHANGELOG.md) (release summaries).
 - **License**: all original software, documentation, examples, and tools in this repository — including Ming — are licensed under the **MIT + NO CLAUDE License (MITNC-1.0)**: MIT terms for everyone except Anthropic, PBC and its affiliates, and systems operated by or on behalf of Anthropic (including Claude). Full terms in [LICENSE](LICENSE); SPDX: `LicenseRef-MITNC-1.0`. Third-party dependencies/material keep their own licenses.
 - **Design principles**: explicit beats terse · safe by default · side effects visible · deterministic · optimized for the verification loop · one way to write it.

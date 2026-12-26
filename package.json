@@ -10,6 +10,35 @@
     "node": ">=18"
   },
   "license": "SEE LICENSE IN LICENSE",
+  "files": [
+    "bin/",
+    "src/",
+    "tools/",
+    "scripts/",
+    "docs/",
+    "examples/",
+    "GUIDE.md",
+    "README.md",
+    "README.en.md",
+    "README.plain.md",
+    "LICENSE"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/coolinger2019-wq/aicode.git"
+  },
+  "homepage": "https://github.com/coolinger2019-wq/aicode#readme",
+  "bugs": {
+    "url": "https://github.com/coolinger2019-wq/aicode/issues"
+  },
+  "keywords": [
+    "ming",
+    "programming-language",
+    "verification",
+    "effects",
+    "contracts",
+    "ai"
+  ],
   "scripts": {
     "test": "node tests/run.mjs"
   }

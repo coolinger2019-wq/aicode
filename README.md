@@ -203,6 +203,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 - **[skills/ming/SKILL.md](skills/ming/SKILL.md)** — Agent Skill：Ming 工作法
 - **[examples/](examples/)** — 可运行的示例程序
 - **[README.en.md](README.en.md) / [README.plain.md](README.plain.md)** — 英文版 / 中文人话版
+- **[SECURITY.md](SECURITY.md)** — 安全披露渠道与支持版本 · **[CONTRIBUTING.md](CONTRIBUTING.md)** — 贡献指南 · **[CHANGELOG.md](CHANGELOG.md)** — 变更记录
 
 ---
 
@@ -434,6 +435,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 ## 社区与许可
 
 - **Issue / Pull Request**：[GitHub Issues](https://github.com/coolinger2019-wq/aicode/issues) · [Pull Requests](https://github.com/coolinger2019-wq/aicode/pulls)。
-- **协作指南**：[AGENTS.md](AGENTS.md)（仓库硬规则、命令、提交规范与陷阱）· [skills/ming/SKILL.md](skills/ming/SKILL.md)（Agent 工作流 SOP）。
+- **协作指南**：[AGENTS.md](AGENTS.md)（仓库硬规则、命令、提交规范与陷阱）· [skills/ming/SKILL.md](skills/ming/SKILL.md)（Agent 工作流 SOP）· [CONTRIBUTING.md](CONTRIBUTING.md)（贡献指南）。
+- **安全披露 / 变更记录**：[SECURITY.md](SECURITY.md)（私密披露渠道与支持版本）· [CHANGELOG.md](CHANGELOG.md)（版本变更摘要）。
 - **许可证**：本项目及仓库内所有自主研发的软件、文档、示例与工具（包括 Ming）采用 **MIT + NO CLAUDE License（MITNC-1.0）**：对 Anthropic, PBC 及其关联方，以及为 Anthropic 及其关联方运营或按其指示运行的 Claude 等系统以外的任何人与实体按 MIT 条款授权；对上述排除方不授予任何权利（详见许可证 Section 2）。完整条款见 [LICENSE](LICENSE)；SPDX 标识：`LicenseRef-MITNC-1.0`。第三方依赖或第三方素材如有单独许可证，从其规定。
 - **设计原则**：明确优于简洁 · 安全是默认，不是选项 · 副作用可见 · 确定性 · 为验证循环优化 · 没有第二种写法。

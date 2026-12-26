@@ -1784,6 +1784,14 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 2026-12-27(未 bump 版本):治理文件 SECURITY/CONTRIBUTING/CHANGELOG + package.json 元数据(docs_check 29→30;总 2840)
+
+- **治理文件**：新建 `SECURITY.md`（支持版本 = 当前最新 minor、旧版不承诺修复；私密披露走 GitHub Security Advisories `https://github.com/coolinger2019-wq/aicode/security/advisories/new`，不杜撰邮箱；范围 `bin/`/`src/`/`scripts/`/`tools/` 与运行时；不承诺面指向 `docs/threat-model.md`；不承诺响应 SLA；致谢方式）、`CONTRIBUTING.md`（Node ≥18 推荐 20/22/24、零 npm 运行时依赖、C 腿可选 gcc/clang；本地回路 `check`/`docs_check`/`run.mjs --parallel`/`fuzz`；新增 § 的 `PAR_GROUPS`/README/AGENTS 同步规则指向 AGENTS §5/§7；提交/PR/独立审查约定；许可 `LICENSE` / `LicenseRef-MITNC-1.0`）、`CHANGELOG.md`（`## [Unreleased]` + `## [v1.27.1] - 2026-12-19`，摘要与 README 版本历史一致；更早版本指向 README 版本历史）。
+- **package.json 元数据**：新增 `files`（`bin/` `src/` `tools/` `scripts/` `docs/` `examples/` `GUIDE.md` `README.md` `README.en.md` `README.plain.md` `LICENSE`）、`repository`、`homepage`、`bugs`、`keywords`；`license` 维持 `"SEE LICENSE IN LICENSE"`；不新增 `dependencies`/`devDependencies`；`engines.node >=18` 不变。
+- **README 链接**：`README.md` 文档索引/社区与许可、`README.en.md` Documentation / Community & License 增 SECURITY / CONTRIBUTING / CHANGELOG 链接；`AGENTS.md` §3 既有行补治理文件名（维持 160 行）。
+- **docs_check 第 13 项**（`tests/docs_check.mjs` `checkGovernanceArtifacts(pkgVersion)`；29→30 项断言）：三文件存在且非空；`CHANGELOG.md` 含 `v${pkgVersion}`；`SECURITY.md` 含 `docs/threat-model.md`；`README.md` 含 `SECURITY.md` 与 `CONTRIBUTING.md`；`package.json.repository.url === 'https://github.com/coolinger2019-wq/aicode.git'` 且 `files` 含 `'bin/'`/`'src/'`；所有读取先 `existsSync` 守卫，失败走 `fail` 不崩溃，成功仅计一次 `pass`。
+- **验证**：`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 items ✓；`node --check tests/docs_check.mjs`；`package.json` 元数据断言；`npm pack --dry-run` 清单含 `bin/ming.js`；`AGENTS.md` 160 行；`git diff --check` 干净。未 bump 版本（仍 v1.27.1），未改 `tests/run.mjs`（总 2840）。
+
 ### 2026-12-27(未 bump 版本):过期基准快照历史标注 + docs/plan.md 版本头/计划归位 + 改进计划入库(docs_check 28→29;总 2840)
 
 - **快照状态标注**：`docs/coverage-baseline.md` 前 15 行加 `> 状态：历史快照（最近全量插桩 v0.96 / 2026-11-20；v1.27.1 之后未重测，当前版本覆盖率待 P1-2 刷新）`，两处含“当前”的旧快照标题改为“历史快照”（v0.96 全表 / v0.84 全表；数字表零改动）；`docs/bench-vs-baselines.md` 顶部加 `> 状态：历史快照（数据采集于 v0.92 / 2026-11-20；现行性能锚见 tests/perf.baseline.json）`。
