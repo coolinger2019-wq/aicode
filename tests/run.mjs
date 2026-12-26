@@ -50341,7 +50341,7 @@ secBegin('160');
 //   v160.3 边界 + --json --mem-report 报告三腿数值一致（total20/events1/peak20/sites 精确；
 //          不比较 engine/wasm 字段）；--max-alloc 20 过 / 19 败；失败报告 failure 同源
 //   v160.4 重复读取 + 循环读取只计一次（events=1/sites count=1/total=20；max-alloc 20 过/19 败）
-//   v160.5 嵌套拼接顺序/span（inner 4@1:22 → outer 6@1:30；max-alloc 3 败于 inner 4，
+//   v160.5 嵌套拼接顺序/span（const NEST：inner 4@1:25 → outer 6@1:33；max-alloc 3 败于 inner 4，
 //          max-alloc 4 败于 outer attempted 10；total10/events2）
 //   v160.6 const→const 依赖（owner 标记序列：A=8@1:23, B=A+"cc"→10@2:18；print(A);print(B) 与
 //          print(B);print(A) 均 total18；只读 A total8；未用 const total0；--max-alloc 边界）
@@ -50354,6 +50354,8 @@ secBegin('160');
 //           max-alloc 5 → M4011 / 1000 成功；旧产物无字段保持旧行为；非法形状稳定拒绝
 //   v160.11 ming build 字节码 dist 携带 constBilling（相对 span）；dist launcher 输出一致；
 //           dist runtime VMInterp.fromArtifact maxAlloc 5 → M4011 打印/exit 101
+//   v160.12 260 条 const 依赖链编译期捕获隔离：每次模拟重置私有 constEval.allocBytes（防
+//           二次累计假 M4011 编译期 raw 崩溃），三腿 exit 0 输出 10000、报告 total=20000/events=2
 // ============================================================================
 {
   const D160 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v160-'));
@@ -50458,8 +50460,8 @@ secBegin('160');
   // ---- v160.5 嵌套拼接：事件顺序/span 与配额边界 ----
   {
     const nested160 = w160('nested.ming', [
-      'const N: str = ("aa" + "bb") + "cc";',
-      'fn main() with io { print(N); }',
+      'const NEST: str = ("aa" + "bb") + "cc";',
+      'fn main() with io { print(NEST); }',
     ]);
     const at3 = runLegs160(nested160, ['--max-alloc', '3']);
     const at4 = runLegs160(nested160, ['--max-alloc', '4']);
@@ -50468,15 +50470,15 @@ secBegin('160');
     const wantRep = {
       total: 10, events: 2, peak: 10,
       sites: [
-        { file: nested160, line: 1, col: 30, alloc: 6, count: 1, max_single: 6 },
-        { file: nested160, line: 1, col: 22, alloc: 4, count: 1, max_single: 4 },
+        { file: nested160, line: 1, col: 33, alloc: 6, count: 1, max_single: 6 },
+        { file: nested160, line: 1, col: 25, alloc: 4, count: 1, max_single: 4 },
       ],
     };
     const failLine = (r, span, attempted, lim) => r.code === 101 && first160(r.stderr).includes(`${nested160}:${span}`)
       && first160(r.stderr).includes(`累计分配 ${attempted} 超过上限 ${lim}`);
-    check('v160.5:嵌套拼接 ("aa"+"bb")+"cc" 事件顺序 inner 4@1:22→outer 6@1:30（total=10/events=2）；--max-alloc 3 败于 inner（attempted 4）、4 败于 outer（attempted 10）、10 过；三腿一致',
-      at3.every(([, r]) => failLine(r, '1:22', 4, 3))
-        && at4.every(([, r]) => failLine(r, '1:30', 10, 4))
+    check('v160.5:嵌套拼接 const NEST = ("aa"+"bb")+"cc" 事件顺序 inner 4@1:25→outer 6@1:33（total=10/events=2）；--max-alloc 3 败于 inner（attempted 4）、4 败于 outer（attempted 10）、10 过；三腿一致',
+      at3.every(([, r]) => failLine(r, '1:25', 4, 3))
+        && at4.every(([, r]) => failLine(r, '1:33', 10, 4))
         && at10.every(([, r]) => r.code === 0 && r.stdout === 'aabbcc\n' && r.stderr === '')
         && sameReps160(rep, wantRep),
       `3=${at3.map(([n, r]) => n + ':' + first160(r.stderr).replace(nested160, '<f>'))} | 4=${at4.map(([n, r]) => n + ':' + first160(r.stderr).replace(nested160, '<f>'))} | rep=${JSON.stringify(rep.map(([n, r]) => [n, sumRep160(parse160(r.stderr))]))}`);
@@ -50775,6 +50777,34 @@ secBegin('160');
       rBuild.code === 0 && artOk && rDist.code === 0 && rDist.stdout === BIG_OUT && rDist.stderr === ''
         && rH.code === 101 && rH.stdout.trim() === 'M4011|内存配额超限:累计分配 20 超过上限 5(用 --max-alloc 调整)|1:31',
       JSON.stringify({ build: rBuild.code, artOk, byPool: ab, dist: [rDist.code, rDist.stdout], harness: [rH.code, rH.stdout, rH.stderr && rH.stderr.slice(0, 120)] }));
+  }
+
+  // ---- v160.12 const 依赖链编译期捕获隔离（每次模拟重置私有 constEval.allocBytes） ----
+  {
+    // 260 条 const 依赖链、每条 10000 字符拼接分配：若编译期私有 constEval 的 allocBytes
+    // 在多次 fresh 模拟间累计（不清零），总累计 10000×260×261/2 = 339,300,000 > 默认
+    // 268,435,456，会在 driveTreeGen 抛未捕获 Panic（tree exit 0 / VM exit 1 三腿分歧）。
+    // 清零后每次模拟独立，最大单模拟 2.6M；运行时仅读 A1 → A0(10000)+A1(10000)=20000。
+    const half = 'a'.repeat(5000);
+    const chainLines = [`const A0: str = "${half}" + "${half}";`];
+    for (let i = 1; i < 260; i++) chainLines.push(`const A${i}: str = A${i - 1} + "";`);
+    chainLines.push('fn main() with io { print(str(A1.char_len())); }');
+    const chain160 = w160('chain260.ming', chainLines);
+    const runs = memLegs160(chain160, ['--max-alloc', '20000']);
+    const outs = runs.map(([, r]) => parse160(r.stdout));
+    const reps = runs.map(([, r]) => parse160(r.stderr));
+    const norm = reps.map((rep) => sumRep160(rep));
+    const sitesOk = reps.every((rep) => rep && Array.isArray(rep.sites) && rep.sites.length === 2
+      && rep.sites.every((s) => s.alloc === 10000 && s.count === 1 && s.max_single === 10000)
+      && rep.sites.map((s) => s.line).sort((a, b) => a - b).join(',') === '1,2');
+    check('v160.12:260 条 const 依赖链编译期捕获隔离——每次模拟重置私有 constEval.allocBytes（旧实现累计 10000×260×261/2=339,300,000 触发编译期假 M4011 raw Panic）；三腿 exit 0 输出 10000、--mem-report total=20000/events=2/peak=20000、两站点各 10000@line1/2 且三腿数值一致（--max-alloc 20000 恰等配额通过）',
+      runs.every(([, r], i) => r.code === 0 && outs[i] && outs[i].ok === true && outs[i].stdout === '10000\n')
+        && reps.every((rep) => rep && rep.total === 20000 && rep.events === 2 && rep.peak === 20000)
+        && sitesOk
+        && norm.every((x) => x !== null && JSON.stringify(x) === JSON.stringify(norm[0])),
+      JSON.stringify({ codes: runs.map(([n, r]) => n + ':' + r.code), outs: outs.map((o) => o && o.stdout),
+        reps: reps.map((x) => x && [x.total, x.events, x.peak, x.sites && x.sites.length]),
+        err0: runs.map(([n, r]) => n + ':' + String(r.stderr || '').slice(0, 100)) }));
   }
 
   try { fs.rmSync(D160, { recursive: true, force: true }); } catch { /* 尽力而为 */ }

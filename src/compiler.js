@@ -220,6 +220,7 @@ class BytecodeCompiler {
         had: Object.prototype.hasOwnProperty.call(entry, 'cvalue'),
         val: entry.cvalue,
       }));
+      const savedAllocBytes = ce.allocBytes;
       const ownerStack = [];
       let currentEvents = null;
       const snapSpan = (span) => {
@@ -255,8 +256,12 @@ class BytecodeCompiler {
         for (const { entry, mod, owner } of constEntries) {
           // 每次从空 cvalue 缓存模拟该 const 的首次物化:依赖 const 的 init 在此时被求值,
           // 其计费事件以依赖者的 owner 记录在**外层 const 的事件序列**中(与 tree 首次读取
-          // 外层 const 时懒求值依赖的先后顺序一致)。顺序清空 = 不重置 constEval 累加计数。
+          // 外层 const 时懒求值依赖的先后顺序一致)。清空 cvalue 并使私有求值实例的累计
+          // 配额归零——否则依赖链上的事件在多次模拟间二次累计,会触发编译期假 M4011
+          // (raw Panic);原始 allocBytes 在最外层 finally 恢复。单次模拟内仍经 protoCharge
+          // 保留既有 268M 单常量编译期配额守卫。
           for (const { entry: e } of constEntries) delete e.cvalue;
+          ce.allocBytes = 0;
           currentEvents = [];
           // v1.26.0(ADR-033 生成器化):树求值方法已是**生成器** —— 编译期常量求值必须驱动到完成
           // (const 的 init 不含 await/宿主端口,故不会挂起;真挂起 = M4024 由 driveTreeGen 具名抛出)。
@@ -268,6 +273,7 @@ class BytecodeCompiler {
       } finally {
         delete ce.chargeAllocBytes;
         delete ce.evalExpr;
+        ce.allocBytes = savedAllocBytes;
         for (const s of saved) {
           if (s.had) s.entry.cvalue = s.val;
           else delete s.entry.cvalue;
