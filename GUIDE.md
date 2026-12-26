@@ -1784,6 +1784,12 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 2026-12-27(未 bump 版本):P0-4 复核过期"未修"条目 #58/#93/#94 — 文档订正(无新 §;总 2840)
+
+- **复核结论（零代码/断言改动）**：`docs/known-defects.json` 的 #58（`tests:["§90"]`）、#93/#94（`tests:["§115"]`）维持 `fixed`；既有回归锚全绿（§90 `v90.11/v90.12` 下标赋值越界写；§115 `v115.34–v115.39` 比较/f64/位运算操作数源码序物化、`v115.40` `<<=`/`>>=` M2001 锁定与死分支删除）。版本口径：#58 cc 侧残留 v0.83 收口（JS 引擎 v0.64 已修）；#93/#94 v1.02.5 已修。
+- **文档订正**：`docs/threat-model.md` §4.1 将 #58/#93/#94 从"已登记未修"移入已修回归锚并写明证据（§90 v90.11/v90.12；§115 v115.34–v115.40）、§7 增修订行；`docs/plan.md` §5.1 文首与 #58/#93/#94 旧登记表头加"状态以 `docs/known-defects.json` 为准"订正注记（不改写历史行/历史版本记录）；`docs/known-defects.json` 无改动（三条已为 `fixed`）。
+- **验证**：`node tests/known_defects.mjs` 15 items ✓；`node tests/docs_check.mjs` 27/27；`node tests/run.mjs --parallel` **2840 通过 / 0 失败**（§90、§115 全绿）。未 bump 版本（仍 v1.27.1）。
+
 ### 2026-12-27(未 bump 版本):#77 模块 const 初始化分配计费三腿对齐(§160;总 2840)
 
 - **缺陷(#77,`docs/plan.md` §5.1;GUIDE §19 原文档限制)**:模块 `const` 初始化(含字符串拼接)在编译期由私有 tree 引擎求值并丢弃计费,VM 运行时 `OP.CONST` 只压池值 → 严格配额下三腿分歧(tree 按首次读取求值路径 M4011 / `--no-wasm` 与默认 VM exit 0;`--mem-report` tree total=20 vs VM total=0)。修复为 **vNEXT**;计量口径=按运行时首次物化/与 tree 一致。
