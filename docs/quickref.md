@@ -120,10 +120,10 @@ nums.map((x) => x * 2).filter((x) => x % 2 == 0)
 - 效果全集:`io` `time` `fs` `net` `sync` `proc`(参数化拼写 `exec`)`env` `rand` `crypto` `ffi` `unsafe` `eval` `asm` `async` `host`。
 - `main` 声明自己的效果;`test` 块拥有全部效果;闭包在创建处继承所在函数的效果。
 - **参数化授权**(静态包含 **M3055** + 运行时强制;参数必须是纯字符串字面量,否则 M2001;未知键/非法形态 → M2008:net 仅 `host`/`scheme`,exec 仅 `allow`,fs 通配仅尾部 `/*` `/**`):
-  - `fs("data/x.csv")` 精确文件 / `fs("data/")` 目录前缀(含目录自身) / `fs("data/**")` 同前缀 / `fs("data/*")` 直接子项 → 越权 **M3054**(exit 101;路径按词法规范化匹配:`\`≡`/`、`.`/`..` 折叠、win32 ASCII 大小写;不解析符号链接;消息展示原始路径/模式)。
+  - `fs("data/x.csv")` 精确文件 / `fs("data/")` 目录前缀(含目录自身) / `fs("data/**")` 同前缀 / `fs("data/*")` 直接子项 → 越权 **M3054**(exit 101;路径按词法规范化匹配:`\`≡`/`、`.`/`..` 折叠、前导 `..` 不向上逃逸、win32 ASCII 大小写;后缀通配仅认原始 `/`;不解析符号链接;消息展示原始路径/模式)。
   - `net(host = "api.example.com")` 精确 host;可加 `scheme = "https"` 第二维(未声明 scheme = 任意 scheme)→ 越权 **M3056**(连接前拒绝)。**N-1 已修**:重定向逐跳复核 host+scheme(直连≤20 跳/代理≤6 跳);userinfo fail-closed;跨 origin 剥离 Authorization/Cookie/Proxy-Authorization;裸 net 不变。
   - `exec(allow = ["git", "make"])`(argv 首参基名匹配;空数组 = 全拒)→ 越权 **M3057**。
-  - 裸效果名 = 无界授权(既有程序零破坏);推荐配合 `std.unstr.sanitize_path` / `sanitize_cli_path` 使用(词法规范化不替代污点净化,也不防符号链接/junction/8.3 短名)。
+  - 裸效果名 = 无界授权(既有程序零破坏);推荐配合 `std.unstr.sanitize_path` / `sanitize_cli_path` 使用(词法规范化不替代污点净化,也不防符号链接/junction/8.3 短名;POSIX 上 `\` 按分隔符归一,POSIX 参数化 fs 避免含 `\` 文件名)。
 - **`unsafe`(仅 `ming cc` 真实执行)**:`with unsafe` + `unsafe { ... }`;类型 `Ptr[mut u8]` / `Ptr[u8]`;方法 `load() store(u8) offset(i64) is_null()`;`std.mem.alloc(n)` / `free(p)`。块外只能 let/赋值/return 传递与 `is_null()`(否则 M3046)。禁止 `p[0]` / 算术 / 打印 / 插值 / `as`。tree/VM 执行到指针操作 → **M4016** panic(exit 101)。悬垂/越界是 UB,语言不捕获。
 - **`eval`**:`eval(src: str) -> Result[str, str]`(效果 `eval`)。独立编译单元,失败一律 Err 化;`Untrusted[str]` 实参 → M3049,没有净化器;嵌套 >64 层 → Err;`serve` handler / 契约内拒绝;`ming build` 回退源码模式。
 - **`asm`(仅 `ming cc`)**:`with asm`;`asm { "模板" out("=a", mut v) in("r", x) clobber("rcx") }`;模板/约束/寄存器名必须是纯字符串字面量;tree/VM 执行到 asm 块 → **M4017** panic(exit 101)。

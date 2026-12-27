@@ -61,6 +61,12 @@ secBegin('164');
         ['C:foo/../bar', win ? 'c:bar' : 'C:bar'],
         ['C:/', win ? 'c:/' : 'C:/'],
         ['DATA\\A.TXT', win ? 'data/a.txt' : 'DATA/A.TXT'],
+        ['//?/C:/a/', win ? '//?/c:/a' : '//?/C:/a'],
+        ['//server/C:/a', win ? '//server/c:/a' : '//server/C:/a'],
+        ['//server/C:/a/x', win ? '//server/c:/a/x' : '//server/C:/a/x'],
+        ['//server/C:a/x', win ? '//server/c:a/x' : '//server/C:a/x'],
+        ['\\\\.\\C:\\a', win ? '//./c:/a' : '//./C:/a'],
+        ['\\\\.\\c:\\a\\..\\b', '//./c:/b'],
         ['.', ''],
         ['/', '/'],
       ];
@@ -104,6 +110,22 @@ secBegin('164');
         ['data/', 'DATA/a.txt', win],
         ['DATA/', 'data/a.txt', win],
         ['data/', 'a\0b', false],
+        ['../', '../secret', true],
+        ['../', '../../secret', false],
+        ['../', '../..', false],
+        ['../*', '../x', true],
+        ['../*', '../..', false],
+        ['../*', '../x/y', false],
+        ['../..', '../..', true],
+        ['../..', '../../x', false],
+        ['../../', '../../x', true],
+        ['../../', '../../../x', false],
+        ['//server/C:/a/', '//server/C:/a/x', true],
+        ['//server/C:/a/', '//server/C:a/x', false],
+        ['//?/C:/a/', '//?/C:/x', false],
+        ['//?/C:/a/', '//?/C:a/x', false],
+        ['//./C:/a/', '//./C:/a/x', true],
+        ['//./C:/a/', '//./C:a/x', false],
       ];
       const misses = hits.filter(([p, q, exp]) => fsPatternMatch(p, q) !== exp);
       check('v164.1:纯函数矩阵 fsNormPath/fsPatternOf/fsPatternMatch——相对/绝对/盘符/UNC/.././重复分隔符/根钳制/目录自匹配/* 自目录拒绝/NUL 与畸形 fail-closed/win32 大小写分支(守卫)全等',
@@ -405,6 +427,179 @@ secBegin('164');
         b.code === 0 && dist.status === 101 && artFirst === 'M3054: ' + msgBody
         && JSON.stringify(ep) === JSON.stringify({ fs: ['data/'] }),
         `build=${b.code} dist=${dist.status} first=${JSON.stringify(artFirst.slice(0, 130))} ep=${JSON.stringify(ep)} berr=${JSON.stringify((b.stderr || '').slice(0, 100))}`);
+    }
+
+    // ---- v164.11 前导 `..` 模式不向上逃逸(评审 Critical 1):fs("../") 允许 ../secret,拒绝 ../../secret;fs("../*") 拒绝 ../..;VM/tree/C ----
+    {
+      const jail = path.join(fixture, 'jail');
+      const inner = path.join(jail, 'inner');
+      fs.mkdirSync(inner, { recursive: true });
+      fs.writeFileSync(path.join(jail, 'secret.txt'), 'JAIL-164', 'utf8');
+      const fAllow = w164('lead_dot_allow.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("../") {',
+        '    print(std.fs.read_file("../secret.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const fEsc = w164('lead_dot_esc.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("../") {',
+        '    let r = std.fs.read_file("../../secret.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const fChild = w164('lead_dot_child.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("../*") {',
+        '    let r = std.fs.read_file("../..");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const aVm = runMing(['run', fAllow], { cwd: inner });
+      const aTr = runMing(['run', fAllow, '--tree'], { cwd: inner });
+      const eVm = runMing(['run', fEsc], { cwd: inner });
+      const eTr = runMing(['run', fEsc, '--tree'], { cwd: inner });
+      const cVm = runMing(['run', fChild], { cwd: inner });
+      const cTr = runMing(['run', fChild, '--tree'], { cwd: inner });
+      const cAllow = ccRun164(fAllow, 'lead_dot_allow', 'out_lead_allow', inner);
+      const cEsc = ccRun164(fEsc, 'lead_dot_esc', 'out_lead_esc', inner);
+      const wantEsc = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "../../secret.txt",活跃授权集 [fs("../")]' + M3054_TAIL;
+      const wantChild = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "../..",活跃授权集 [fs("../*")]' + M3054_TAIL;
+      const cOk = cAllow.emit.code === 0 && (cAllow.run === null || (cAllow.run.code === 0 && cAllow.run.stdout === 'JAIL-164\n'));
+      const cEscOk = cEsc.emit.code === 0 && (cEsc.run === null || (cEsc.run.code === 101 && cEsc.run.stdout === '' && !String(cEsc.run.stderr).includes('SECRET-164') && first164(cEsc.run) === first164(eTr)));
+      check('v164.11:前导 .. 目录/子项模式不向上逃逸(评审 Critical 1)——fs("../") 允许 ../secret.txt(JAIL-164)但 ../.. 逃逸的 ../../secret.txt → M3054 exit 101(VM/tree 首行逐字,无 SECRET 泄漏);fs("../*") 对 "../.." → M3054(余段 .. 拒绝);C 腿正/反例与 tree 一致,gcc 门控',
+        aVm.code === 0 && aTr.code === 0 && aVm.stdout === 'JAIL-164\n' && aTr.stdout === aVm.stdout
+        && eVm.code === 101 && eTr.code === 101 && eVm.stdout === '' && eTr.stdout === ''
+        && first164(eVm).endsWith(wantEsc) && first164(eTr).endsWith(wantEsc) && !String(eVm.stderr).includes('SECRET-164')
+        && cVm.code === 101 && cTr.code === 101 && cVm.stdout === '' && first164(cVm).endsWith(wantChild) && first164(cTr).endsWith(wantChild)
+        && cOk && cEscOk,
+        `a=${aVm.code}/${JSON.stringify(aVm.stdout)} e=${eVm.code}/${JSON.stringify(first164(eVm).slice(-90))} c=${cVm.code}/${JSON.stringify(first164(cVm).slice(-80))} cAllow=${JSON.stringify(cAllow.run)} cEsc=${JSON.stringify(cEsc.run)}`);
+    }
+
+    // ---- v164.12 静态 M3055 前导 `..` 包含判定(评审 Critical 1):fs("../") 不覆盖 ../../ / ../../secret.txt;fs("../*") 不覆盖 ../.. ----
+    {
+      const pos = w164('lead_static_pos.ming', [
+        'fn d1() -> bool with fs("../data/") { return true; }',
+        'fn d2() -> bool with fs("../secret.txt") { return true; }',
+        'fn main() with fs("../"), io { print(str(d1()) + str(d2())); }',
+      ]);
+      const neg1 = w164('lead_static_neg1.ming', [
+        'fn c() -> bool with fs("../../") { return true; }',
+        'fn main() with fs("../"), io { print(str(c())); }',
+      ]);
+      const neg2 = w164('lead_static_neg2.ming', [
+        'fn c() -> bool with fs("../../secret.txt") { return true; }',
+        'fn main() with fs("../"), io { print(str(c())); }',
+      ]);
+      const neg3 = w164('lead_static_neg3.ming', [
+        'fn c() -> bool with fs("../..") { return true; }',
+        'fn main() with fs("../*"), io { print(str(c())); }',
+      ]);
+      const parseM = (r) => { try { return (JSON.parse(r.stdout).diagnostics ?? []).filter((d) => d.code === 'M3055'); } catch { return []; } };
+      const rPos = runMing(['check', pos, '--json']);
+      const r1 = runMing(['check', neg1, '--json']);
+      const r2 = runMing(['check', neg2, '--json']);
+      const r3 = runMing(['check', neg3, '--json']);
+      const m1 = parseM(r1), m2 = parseM(r2), m3 = parseM(r3);
+      check('v164.12:静态 M3055 前导 .. 包含判定(评审 Critical 1)——调用方 fs("../") 覆盖 fs("../data/")/fs("../secret.txt") exit 0 零诊断;不覆盖 fs("../../")(目录向上逃逸)、fs("../../secret.txt")(文件向上逃逸)、fs("../*") 不覆盖 fs("../..")(child 余段 ..)各 M3055 恰 1(消息保原始模式)',
+        rPos.code === 0 && parseM(rPos).length === 0 && (() => { try { return (JSON.parse(rPos.stdout).diagnostics ?? []).length === 0; } catch { return false; } })()
+        && r1.code === 1 && m1.length === 1 && m1[0].message.includes('"../../"') && m1[0].message.includes('fs("../")')
+        && r2.code === 1 && m2.length === 1 && m2[0].message.includes('"../../secret.txt"') && m2[0].message.includes('fs("../")')
+        && r3.code === 1 && m3.length === 1 && m3[0].message.includes('"../.."') && m3[0].message.includes('fs("../*")'),
+        `pos=${rPos.code}/${JSON.stringify(parseM(rPos).map((d) => d.message.slice(0, 80)))} m1=${JSON.stringify(m1.map((d) => d.message.slice(0, 90)))} m2=${JSON.stringify(m2.map((d) => d.message.slice(0, 90)))} m3=${JSON.stringify(m3.map((d) => d.message.slice(0, 90)))}`);
+    }
+
+    // ---- v164.13 模式 NUL fail-closed 三腿一致(评审 Important 2):C 表显式长度,不再被 strlen 截断成目录授权 ----
+    {
+      const fNul1 = w164('nul_pat1.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/\\0") {',
+        '    print(std.fs.read_file("data/a.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const fNul2 = w164('nul_pat2.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/\\0secret") {',
+        '    print(std.fs.read_file("data/a.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const legs = [];
+      for (const [f, base, out] of [[fNul1, 'nul_pat1', 'out_nul1'], [fNul2, 'nul_pat2', 'out_nul2']]) {
+        const vm = runMing(['run', f], { cwd: fixture });
+        const tr = runMing(['run', f, '--tree'], { cwd: fixture });
+        const cr = ccRun164(f, base, out, fixture);
+        legs.push({ vm, tr, cr });
+      }
+      const okLeg = ({ vm, tr, cr }) => vm.code === 101 && tr.code === 101 && vm.stdout === '' && tr.stdout === ''
+        && first164(vm).includes('M3054[fs-path-denied]') && first164(vm).includes('活跃授权集 [fs("data/\u0000') && first164(vm) === first164(tr)
+        && cr.emit.code === 0 && cr.csrc.includes('_len[]')
+        && (cr.run === null || (cr.run.code === 101 && cr.run.stdout === ''
+          && first164(cr.run).includes('M3054[fs-path-denied]') && first164(cr.run).includes('请求 "data/a.txt"')
+          && first164(cr.run).includes('活跃授权集 [fs("data/')));
+      check('v164.13:模式 NUL fail-closed 三腿一致(评审 Important 2)——fs("data/\\0") 与 fs("data/\\0secret") 下 read_file("data/a.txt") tree/VM/C 均 M3054 exit 101(不截断成 data/ 授权;stdout 空);C 产物含 fs_auth_*_len[] 显式长度表并按显式长度拒绝(stdio %s 显示在 NUL 截断,仅显示差;判定 fail-closed);无 gcc 优雅跳过',
+        okLeg(legs[0]) && okLeg(legs[1]),
+        `n1=${JSON.stringify(legs[0].cr.run)} vm1=${legs[0].vm.code} tr1=${JSON.stringify(first164(legs[0].tr))} n2=${JSON.stringify(legs[1].cr.run)} vm2=${legs[1].vm.code}`);
+    }
+
+    // ---- v164.14 C 腿补测(评审 Minor 4):混合分隔符逃逸 / win32 折叠分支 / UNC 冒号前缀(Important 3) ----
+    {
+      const fMix = w164('c_mix.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/") {',
+        '    let r = std.fs.read_file("data/.\\\\..\\\\secret.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const tMix = runMing(['run', fMix, '--tree'], { cwd: fixture });
+      const vMix = runMing(['run', fMix], { cwd: fixture });
+      const cMix = ccRun164(fMix, 'c_mix', 'out_c_mix', fixture);
+      const mixOk = tMix.code === 101 && vMix.code === 101 && tMix.stdout === '' && vMix.stdout === ''
+        && cMix.emit.code === 0 && (cMix.run === null || (cMix.run.code === 101 && cMix.run.stdout === '' && !String(cMix.run.stderr).includes('SECRET-164') && first164(cMix.run) === first164(tMix)));
+      const fCase = w164('c_case.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/") {',
+        '    print(std.fs.read_file("DATA/a.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const win = process.platform === 'win32';
+      const tCase = runMing(['run', fCase, '--tree'], { cwd: fixture });
+      const vCase = runMing(['run', fCase], { cwd: fixture });
+      const cCase = ccRun164(fCase, 'c_case', 'out_c_case', fixture);
+      const caseOk = win
+        ? tCase.code === 0 && vCase.code === 0 && tCase.stdout === 'A\n' && vCase.stdout === 'A\n'
+          && cCase.emit.code === 0 && (cCase.run === null || (cCase.run.code === 0 && cCase.run.stdout === tCase.stdout))
+        : tCase.code === 101 && vCase.code === 101 && first164(tCase) === first164(vCase)
+          && cCase.emit.code === 0 && (cCase.run === null || (cCase.run.code === 101 && cCase.run.stdout === '' && first164(cCase.run) === first164(tCase)));
+      const uncs = [
+        ['unc_srv', '//server/C:/a/', '//server/C:a/x'],
+        ['unc_dot', '//./C:/a/', '//./C:a/x'],
+      ];
+      const uncOk = uncs.map(([base, pat, req]) => {
+        const f = w164(base + '.ming', [
+          'use std.fs;',
+          'fn main() -> i64 with io, fs("' + pat + '") {',
+          '    print(std.fs.read_file("' + req + '").unwrap());',
+          '    return 0;',
+          '}',
+        ]);
+        const t = runMing(['run', f, '--tree'], { cwd: fixture });
+        const v = runMing(['run', f], { cwd: fixture });
+        const c = ccRun164(f, base, 'out_' + base, fixture);
+        const want = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "' + req + '",活跃授权集 [fs("' + pat + '")]' + M3054_TAIL;
+        const cLeg = c.emit.code === 0 && (c.run === null || (c.run.code === 101 && c.run.stdout === '' && first164(c.run) === first164(t)));
+        const legOk = t.code === 101 && v.code === 101 && t.stdout === '' && v.stdout === '' && first164(t).endsWith(want) && first164(v).endsWith(want) && cLeg;
+        return { ok: legOk, run: c.run, t: t.code };
+      });
+      check('v164.14:C 腿补测(评审 Minor 4 / Important 3)——混合分隔符 data/.\\..\\secret.txt C exit 101 首行与 tree 逐字且无泄漏;DATA/a.txt win32 C/tree/VM 允许 exit 0 输出 A、POSIX 三腿 M3054 首行一致;UNC 冒号前缀 //server/C:/a/ 与 //./C:/a/ 不再误匹配 //server/C:a/x、//./C:a/x(tree/VM/C 均 M3054 首行逐字;纯函数矩阵另覆盖 //?/C:/ 归一,源码模式受 M2008 "?" 拒绝不进运行时);无 gcc 优雅跳过',
+        mixOk && caseOk && uncOk.every((x) => x.ok),
+        `mix=${JSON.stringify({ t: tMix.code, v: vMix.code, c: cMix.run })} case=${JSON.stringify({ win, t: tCase.code, v: vCase.code, c: cCase.run })} unc=${JSON.stringify(uncOk)}`);
     }
   } finally {
     try { fs.rmSync(dir164, { recursive: true, force: true }); } catch { /* 尽力而为 */ }

@@ -55,7 +55,8 @@ import { fsFrameAuth, netFrameAuth } from './interp.js';
 // C 字符串字面量体转义
 function cstr(text) {
   return text.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
-    .replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
+    .replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')
+    .replace(/\0/g, '\\000');
 }
 
 const CTYPE = { i64: 'long long', u64: 'unsigned long long', f64: 'double', bool: 'long long', str: 'ming_str', vi64: 'ming_vec', vu8: 'ming_vec', vs: 'ming_vecs', mi64: 'ming_map', oi64: 'ming_opt', ri64: 'ming_res', rstr: 'ming_res_s', rbool: 'ming_res', rvec: 'ming_res_v', rvecs: 'ming_res_vs', hs: 'ming_hs', rhs: 'ming_res_hs', pu8: 'unsigned char*', pcu8: 'const unsigned char*' }; // v0.54/C5:bool 局部 + Ptr[mut u8]/Ptr[u8];v1.12(ADR-023):rstr = Result[str,*](ming_res_s)/rbool = Result[bool,*](复用 ming_res 的 long long v 槽);v1.13(ADR-024):vu8 = Vec[u8] ≡ ming_vec 复用(元素 long long 承载字节值)/vs = Vec[str](新 ming_vecs)/rvec = Result[Untrusted[Vec[u8]],*](擦除 ≡ Vec[u8])/rvecs = Result[Vec[Untrusted[str]],*](擦除 ≡ Vec[str]);v1.14(ADR-025):hs = 元组 (i64, Untrusted[str]) 扁平特化(ming_hs,status+body,无指针零释放面)/rhs = Result[(i64, Untrusted[str]),str](ming_res_hs)
@@ -1447,7 +1448,7 @@ class CEmit {
       const SP = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
       const pathArgs = sig.paths === 2 ? [0, 1] : [0];
       for (const pi of pathArgs) {
-        ctx.line(`ming_fs_authorize(fs_auth_${idx}, fs_auth_${idx}_n, ${args[pi]}, ${SP}, "${cstr(ctx.fsFnName)}");`);
+        ctx.line(`ming_fs_authorize(fs_auth_${idx}, fs_auth_${idx}_len, fs_auth_${idx}_n, ${args[pi]}, ${SP}, "${cstr(ctx.fsFnName)}");`);
       }
     }
     const call = `ming_fs_${name}(${args.join(', ')})`;
@@ -3022,7 +3023,9 @@ class CEmit {
     const fsAuthTableLines = [];
     for (const { idx, pats } of this.fsAuthTables.values()) {
       const items = pats.length ? pats.map((p) => `"${cstr(p)}"`).join(', ') : '0';
+      const lens = pats.length ? pats.map((p) => `(long long)(sizeof("${cstr(p)}") - 1)`).join(', ') : '0';
       fsAuthTableLines.push(`static const char* fs_auth_${idx}[] = { ${items} };`);
+      fsAuthTableLines.push(`static const long long fs_auth_${idx}_len[] = { ${lens} };`);
       fsAuthTableLines.push(`static const long long fs_auth_${idx}_n = ${pats.length};`);
     }
     const fsAuthRuntime = this.fsAuthTables.size ? [
@@ -3107,9 +3110,8 @@ class CEmit {
       '    for (const char* q = b; *q; q++) if (*q == \'*\' || *q == \'?\') return 0;',
       '    return 1;',
       '}',
-      'static long long ming_fs_match(const char* p, ming_str path) {',
-      '    if (!p) return 0;',
-      '    long long pn = (long long)strlen(p);',
+      'static long long ming_fs_match(const char* p, long long pn, ming_str path) {',
+      '    if (!p || pn < 0) return 0;',
       '    int kind = 0;',
       '    long long bl = pn;',
       '    if (pn >= 3 && p[pn-3] == \'/\' && p[pn-2] == \'*\' && p[pn-1] == \'*\') { kind = 1; bl = pn - 2; }',
@@ -3128,13 +3130,26 @@ class CEmit {
       '        int bslash = cl > 0 && base[cl-1] == \'/\';',
       '        if (kind == 1) {',
       '            if (cl == kl && memcmp(base, key, (size_t)cl) == 0) hit = 1;',
-      '            else if (bslash) hit = (kl > cl && memcmp(base, key, (size_t)cl) == 0);',
-      '            else hit = (kl > cl && memcmp(base, key, (size_t)cl) == 0 && key[cl] == \'/\');',
+      '            else {',
+      '                long long ro = -1;',
+      '                if (kl > cl && memcmp(base, key, (size_t)cl) == 0) {',
+      '                    if (bslash) ro = cl;',
+      '                    else if (key[cl] == \'/\') ro = cl + 1;',
+      '                }',
+      '                if (ro >= 0) {',
+      '                    hit = 1;',
+      '                    long long rl = kl - ro;',
+      '                    if (rl == 0) hit = 0;',
+      '                    else if (rl == 2 && key[ro] == \'.\' && key[ro+1] == \'.\') hit = 0;',
+      '                    else if (rl >= 3 && key[ro] == \'.\' && key[ro+1] == \'.\' && key[ro+2] == \'/\') hit = 0;',
+      '                }',
+      '            }',
       '        } else {',
       '            long long pl = bslash ? cl : cl + 1;',
       '            if (kl > pl && memcmp(base, key, (size_t)cl) == 0 && (bslash || key[cl] == \'/\')) {',
       '                hit = 1;',
-      '                for (long long i = pl; i < kl; i++) if (key[i] == \'/\') { hit = 0; break; }',
+      '                if (kl - pl == 2 && key[pl] == \'.\' && key[pl+1] == \'.\') hit = 0;',
+      '                for (long long i = pl; hit && i < kl; i++) if (key[i] == \'/\') hit = 0;',
       '            }',
       '        }',
       '    }',
@@ -3144,15 +3159,15 @@ class CEmit {
       '',
       '/* M3054 强制:消息首行与 interp fsGate 逐字(interp.js 单一事实;C 侧只复刻首行,',
       '   AGENTS §9 panic 首行纪律;exit 101 与 M4016/M4017 同族) */',
-      'static void ming_fs_authorize(const char** pats, long long npats, ming_str path,',
+      'static void ming_fs_authorize(const char** pats, const long long* plens, long long npats, ming_str path,',
       '                              const char* f, int l, int c, const char* fn) {',
       '    for (long long i = 0; i < npats; i++) {',
-      '        if (ming_fs_match(pats[i], path)) return;',
+      '        if (ming_fs_match(pats[i], plens[i], path)) return;',
       '    }',
       '    fprintf(stderr, "%s:%d:%d: error M3054[fs-path-denied]: fs 路径未授权: 函数 %s 请求 \\"%.*s\\",活跃授权集 [",',
       '            f, l, c, fn, (int)path.n, path.p);',
       '    for (long long i = 0; i < npats; i++) {',
-      '        fprintf(stderr, "%sfs(\\"%s\\")", i ? ", " : "", pats[i]);',
+      '        fprintf(stderr, "%sfs(\\"%.*s\\")", i ? ", " : "", (int)plens[i], pats[i]);',
       '    }',
       '    fprintf(stderr, "];提示:在 with fs(...) 声明中加入覆盖该路径的模式(精确 \\"f.ext\\"/目录前缀 \\"dir/\\"/显式通配 \\"dir/**\\"/直接子项 \\"dir/*\\")\\n");',
       '    exit(101);',

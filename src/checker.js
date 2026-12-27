@@ -963,10 +963,12 @@ export function fsNormPath(raw) {
   let prefix = '';
   let body = s;
   let rel = true;
+  let driveRel = false;
   if (body.length >= 2 && body.charCodeAt(1) === 58 && /[A-Za-z]/.test(body[0])) {
     prefix = body.slice(0, 2);
     body = body.slice(2);
     if (body.startsWith('/')) { prefix += '/'; rel = false; body = body.replace(/^\/+/, ''); }
+    else driveRel = true;
   } else if (body.startsWith('//') && body.length > 2 && body[2] !== '/') {
     const toks = body.slice(2).split('/').filter((t) => t.length > 0);
     prefix = '//' + toks.slice(0, 2).join('/');
@@ -989,7 +991,7 @@ export function fsNormPath(raw) {
   }
   const tail = out.join('/');
   if (prefix === '') return tail;
-  if (prefix.endsWith('/') || prefix.endsWith(':')) return prefix + tail;
+  if (prefix.endsWith('/') || driveRel) return prefix + tail;
   return tail === '' ? prefix : prefix + '/' + tail;
 }
 
@@ -1007,15 +1009,32 @@ export function fsPatternOf(p) {
   return { kind, base };
 }
 
-// 三形态匹配(归一后键):精确相等 / dir 含自身+前缀 / child 直接子项(非空余段不含 `/`)。
+// key 是否在 dir base 内(base 自身或其后代):前导 `..` base 不允许 key 额外向上逃逸
+// (余段 `..` 或 `../...` 拒绝,例如 fs("../") 不覆盖 ../../secret.txt;JS/C 同规则)。
+export function fsInDir(key, base) {
+  if (key === base) return true;
+  const pfx = base.endsWith('/') ? base : base + '/';
+  if (!key.startsWith(pfx)) return false;
+  const rest = key.slice(pfx.length);
+  return rest.length > 0 && rest !== '..' && !rest.startsWith('../');
+}
+
+// key 是否是 base 的直接子项(余段非空单段、不含 `/`、且不是 `..`:前导 `..` base 下 `../..` 拒绝)。
+export function fsDirectChild(key, base) {
+  const pfx = base.endsWith('/') ? base : base + '/';
+  if (!key.startsWith(pfx)) return false;
+  const rest = key.slice(pfx.length);
+  return rest.length > 0 && rest !== '..' && !rest.includes('/');
+}
+
+// 三形态匹配(归一后键):精确相等 / dir 含自身+后代(fsInDir)/ child 直接子项(fsDirectChild)。
 export function fsPatternMatch(pat, path) {
   const P = fsPatternOf(pat);
   const key = fsNormPath(path);
   if (P === null || key === null) return false;
   if (P.kind === 'exact') return key === P.base;
-  const pfx = P.base.endsWith('/') ? P.base : P.base + '/';
-  if (P.kind === 'dir') return key === P.base || key.startsWith(pfx);
-  return key.length > pfx.length && key.startsWith(pfx) && !key.slice(pfx.length).includes('/');
+  if (P.kind === 'dir') return fsInDir(key, P.base);
+  return fsDirectChild(key, P.base);
 }
 
 export class Checker {
@@ -2541,26 +2560,19 @@ export class Checker {
   //   exact ⊇ exact:同 base;exact ⊇ dir:仅 exact 同 base 且 dir 无其他路径(不可能)→ false;
   //   dir ⊇ exact:Q.base 在 P 目录内(含相等);dir ⊇ dir/child:Q.base 在 P 目录内;
   //   child ⊇ exact:Q.base 是 P 的直接子项;child ⊇ child:同 base;child ⊇ dir:false。
-  //   诊断消息仍用原始模式文本(零消息改动)。
+  //   诊断消息仍用原始模式文本(零消息改动);dir/child 包含经 fsInDir/fsDirectChild
+  //   (前导 `..` base 的向上逃逸显式拒绝:fs("../") 不覆盖 fs("../../")/fs("../.."))。
   fsParamCovers(p, q) {
     const P = fsPatternOf(p);
     const Q = fsPatternOf(q);
     if (P === null || Q === null) return false;
     if (Q.kind === 'exact') {
       if (P.kind === 'exact') return P.base === Q.base;
-      const pfx = P.base.endsWith('/') ? P.base : P.base + '/';
-      if (P.kind === 'dir') return Q.base === P.base || Q.base.startsWith(pfx);
-      return Q.base.length > pfx.length && Q.base.startsWith(pfx) && !Q.base.slice(pfx.length).includes('/');
+      if (P.kind === 'dir') return fsInDir(Q.base, P.base);
+      return fsDirectChild(Q.base, P.base);
     }
-    if (Q.kind === 'dir') {
-      if (P.kind !== 'dir') return false;
-      const pfx = P.base.endsWith('/') ? P.base : P.base + '/';
-      return Q.base === P.base || Q.base.startsWith(pfx);
-    }
-    if (P.kind === 'dir') {
-      const pfx = P.base.endsWith('/') ? P.base : P.base + '/';
-      return Q.base === P.base || Q.base.startsWith(pfx);
-    }
+    if (Q.kind === 'dir') return P.kind === 'dir' && fsInDir(Q.base, P.base);
+    if (P.kind === 'dir') return fsInDir(Q.base, P.base);
     return P.kind === 'child' && P.base === Q.base;
   }
 

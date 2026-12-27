@@ -6,7 +6,7 @@
 //   * panic 携带 Ming 调用栈(Ming 层文件:行:列)
 
 import { err, diagJson, cacheSourceLines, Diagnostic, MingError } from './diag.js';
-import { Checker, PRIM_TYPES, INT_TYPES, typeStr, resolveT, unify, mkOpt, mkRes, T_UNIT, T_STR, T_BOOL, fsNormPath, fsPatternOf } from './checker.js';
+import { Checker, PRIM_TYPES, INT_TYPES, typeStr, resolveT, unify, mkOpt, mkRes, T_UNIT, T_STR, T_BOOL, fsNormPath, fsPatternOf, fsInDir, fsDirectChild } from './checker.js';
 // P2-1b-2:授权实参位表单源派生自 stdmeta.STD_SURFACE.auth(interp→stdmeta→checker 有向无环)。
 import { STD_SURFACE } from './stdmeta.js';
 // ADR-011 P0/P1(#82):自由变量分析单一事实来源(与 compiler compileLambda 捕获计划
@@ -1631,10 +1631,10 @@ function fsPatternMatch(p, path) {
   const key = fsNormPath(path);
   if (key === null) return false;
   if (pat.kind === 'exact') return key === pat.base;
-  const pfx = pat.base.endsWith('/') ? pat.base : pat.base + '/';
-  if (pat.kind === 'dir') return key === pat.base || key.startsWith(pfx);
-  if (!key.startsWith(pfx) || key.length <= pfx.length) return false;
-  return !key.slice(pfx.length).includes('/');
+  if (pat.kind === 'dir') {
+    return fsInDir(key, pat.base);
+  }
+  return fsDirectChild(key, pat.base);
 }
 
 // fs 内建的路径实参位(未知 fs 函数默认首参 fail-closed;write 家族第 2 参是内容,不检)。
