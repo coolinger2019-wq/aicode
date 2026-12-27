@@ -27,7 +27,8 @@
 // (元素 long long 承载字节值,vu8)、Vec[str] = 新 ming_vecs(vs)、Result 载体
 // rvec(Result[Untrusted[Vec[u8]],str] 擦除 ≡ Vec[u8])/rvecs(Result[Vec[Untrusted[str]],str]
 // 擦除 ≡ Vec[str]);copy_file/rename 调用点前置两次 ming_fs_authorize(源/目标,实参源码序);
-// metadata 维持具名拒绝(Untrusted[Json] 载体批,ADR-024 §4);Vec[str] mut/for-in 具名拒绝。
+// metadata 维持具名拒绝(Untrusted[Json] 载体批,ADR-024 §4)。P2-2b:局部 Vec[str] 构造/字面量/push/join
+// 进入 C 静态子集(按需运行时);get/下标赋值/其他 mut/for-in/函数签名仍具名拒绝。
 // v1.14(ADR-025,P1 6.2 batch 6):net 发射 MVP = net.http_get(http:// 明文)。载体面:
 // 元组 (i64, Untrusted[str]) = 扁平特化 ming_hs(status/body,无指针零释放面)+ Result 变体
 // ming_res_hs(rhs);消费面 = is_ok/is_err/unwrap/unwrap_err + let (s, b) 二元 PTuple 解构
@@ -167,6 +168,8 @@ function annoTarget(t) {
     if (n === 'str') return { k: 'str' };
     if ((n === 'Vec') && t.args?.length === 1) {
       const el = annoTarget(t.args[0]);
+      // P2-2b:局部 Vec[str] 标注进入 C 静态子集(仅 str 元素;Vec[u8]/Vec[f64]/Vec[bool] 仍 null → C1 具名拒绝)
+      if (el && el.k === 'str') return { k: 'vec', el };
       if (el && el.k === 'int' && el.bits === 64 && el.signed) return { k: 'vec', el };
       return null;
     }
@@ -216,7 +219,7 @@ function annoTy(t) {
   const a = annoTarget(t);
   if (!a) return null;
   if (a.k === 'str') return 'str';
-  if (a.k === 'vec') return 'vi64';
+  if (a.k === 'vec') return a.el?.k === 'str' ? 'vs' : 'vi64';
   if (a.k === 'map') return 'mi64';
   if (a.k === 'opt') return 'oi64';
   if (a.k === 'res') return 'r' + (a.ok ?? 'i64'); // v1.12:ok 载体入 id(ri64/rstr/rbool)
@@ -242,6 +245,8 @@ class CEmit {
     this.usesFsBytesR = false; // read_bytes/read_bytes_range 已发射(ming_fs_read_bytes(+_range)/ming_res_v 运行时同锁)
     this.usesFsBytesW = false; // write_bytes/append_bytes 已发射(ming_fs_write_bytes/append_bytes)
     this.usesFsDir = false;    // list_dir 已发射(ming_fs_list_dir/ming_vecs/ming_res_vs 运行时同锁)
+    this.usesVecStr = false;   // P2-2b:Vec[str] 本地构造/push/join 已发射(ming_vecs typedef + vecsRuntime + vecStrOpsRuntime 同锁;与 fs.list_dir 独立按需)
+    this.usesStrConv = false;  // P2-2b:值位 str(x) 标量转字符串已发射(ming_str_from_i64/u64/f64/bool 运行时同锁)
     this.usesFsMut = false;    // make_dir/remove_*/copy_file/rename 已发射(mkdir_p/rm_rf + 六 ming_fs_*)
     this.usesResS = false;    // rstr 载体(Result[str,*])已出现(ming_res_s 运行时按需)
     this.usesResBU = false;   // rbool unwrap_err 已出现(专用助手,M4006 Ok 载荷按 bool 口径;审查 B1)
@@ -299,7 +304,11 @@ class CEmit {
         if (e.elems.length === 0) return null; // 空 Vec 需标注
         let ok = true;
         for (const el of e.elems) { if (this.inferTy(el, ctx) !== 'i64') { ok = false; break; } }
-        return ok ? 'vi64' : null;
+        if (ok) return 'vi64';
+        // P2-2b:全 str 元素的非空字面量 → vs(Vec[str]);混合/其他仍 null(不放宽)
+        let okS = true;
+        for (const el of e.elems) { if (this.inferTy(el, ctx) !== 'str') { okS = false; break; } }
+        return okS ? 'vs' : null;
       }
       case 'Ident': {
         if (e.name === 'None') return 'oi64';
@@ -328,6 +337,11 @@ class CEmit {
         const memFn = this.memNameOf(e.callee, ctx);
         if (memFn === 'alloc') return 'pu8';
         if (memFn === 'free') return null;
+        // P2-2b:值位内建 str(x) → str(i64/u64/f64/bool/str;其他类型仍 null → 具名拒绝)
+        if (e.callee.nt === 'Ident' && e.callee.name === 'str' && e.args?.length === 1 && !this.resolveEntry(ctx, 'str')) {
+          const at = this.inferTy(e.args[0], ctx);
+          return (at === 'i64' || at === 'u64' || at === 'f64' || at === 'bool' || at === 'str') ? 'str' : null;
+        }
         if (e.callee.nt === 'Field') {
           // 方法调用类型推断(C2 方法面;base 可为任意 str/Vec[i64] 表达式)
           const m = e.callee.name;
@@ -367,11 +381,11 @@ class CEmit {
           if (bt === 'vs') {
             if (m === 'len') return 'i64';
             if (m === 'is_empty') return 'bool';
+            if (m === 'join') return 'str'; // P2-2b:Vec[str].join → str(let 推导必需)
             if (m === 'get') {
-              // v1.13 联调批(ADR-024):vs.get 不在 MVP 消费面(len/下标读/unwrap)——
-              // Option[str] 载荷 C 面无载体;此前未支持形态落入"let 推导 null"泛型消息,
+              // v1.13 联调批(ADR-024):vs.get 不在 C 消费面——Option[str] 载荷 C 面无载体;
               // 具名化(fail-closed 不变;诊断质量纪律:未支持形态必须具名不泛型)。
-              throw new Unsupported('Vec[str].get(C 面 MVP 消费面 = len/下标读/unwrap;get 登记载体泛化批,ADR-024)');
+              throw new Unsupported('Vec[str].get(C 面 = len/is_empty/下标读/push/join;get 登记载体泛化批,ADR-024)');
             }
             return null;
           }
@@ -558,8 +572,24 @@ class CEmit {
         // v1.13(ADR-024):ty 'vu8' = Vec[u8] 字面量(ming_vec 共享路径自然容纳——元素
         // 同为 long long 承载;仅放行 64 位字面量元素,u8 后缀字面量(bits 8)维持既有
         // '非 64 位字面量' 具名拒绝,ADR-024 §4 登记)。
-        if (ty !== 'vi64' && ty !== 'vu8') throw new Unsupported('Vec 字面量位置');
+        if (ty !== 'vi64' && ty !== 'vu8' && ty !== 'vs') throw new Unsupported('Vec 字面量位置');
         const n = e.elems.length;
+        if (ty === 'vs') {
+          // P2-2b:局部 Vec[str] 字面量(空+非空)——按源码序物化元素为 ming_str 数组后
+          // 交 ming_vecs_lit 深拷贝头部数组;usesVecStr 按需置位(非 Vec[str] 程序产物逐字不变)。
+          this.usesVecStr = true;
+          if (n === 0) {
+            const t = this.newTmp(ctx, 'vs');
+            ctx.line(`${t} = ming_vecs_lit(0, 0);`);
+            return t;
+          }
+          const an = `__a${++this.tmpSeq}`;
+          ctx.line(`ming_str ${an}[${n}];`);
+          for (let i = 0; i < n; i++) ctx.line(`${an}[${i}] = ${this.emitExpr(e.elems[i], 'str', ctx)};`);
+          const t = this.newTmp(ctx, 'vs');
+          ctx.line(`${t} = ming_vecs_lit(${an}, ${n});`);
+          return t;
+        }
         if (n === 0) {
           // v1.27.x(plan §31.1):期望载体为 vi64/vu8 时,空 Vec 字面量 = 零长度 ming_vec
           // (ming_vec_lit(0, 0):cap=4 的空缓冲,与非空 lit 同值语义;后续 push/copy 安全)。
@@ -1035,6 +1065,19 @@ class CEmit {
       }
       throw new Unsupported('std.mem.' + memFn + '(C5 面:alloc/free)');
     }
+    // P2-2b:值位内建 str(x)(i64/u64/f64/bool/str → str)——bench 8/10 的 "k"+str(j) /
+    // print(str(n)+":"+s) 需要表达式位转换;格式化与 print(str(x)) / interp displayStr 同口径。
+    if (e.callee.nt === 'Ident' && e.callee.name === 'str' && !this.resolveEntry(ctx, 'str')) {
+      if (e.args.length !== 1) throw new Unsupported('str 参数数');
+      const at = this.inferTy(e.args[0], ctx);
+      if (at === 'str') return { call: this.emitExpr(e.args[0], 'str', ctx), retTy: 'str' };
+      if (at === 'i64' || at === 'u64' || at === 'f64' || at === 'bool') {
+        this.usesStrConv = true;
+        const x = this.emitArgTmp(e.args[0], at, ctx); // #90:按源码序物化
+        return { call: `ming_str_from_${at}(${x})`, retTy: 'str' };
+      }
+      throw new Unsupported('str 转换参数类型 ' + (at ?? '?') + '(C 面仅 i64/u64/f64/bool/str)');
+    }
     // b22(batch 2 之二):fs/net/proc 模块调用识别门。v1.12(ADR-023):fs 分支在此
     // **替换为真实发射**(原 fail-closed 具名拒绝移入 emitFsCall 的未知内建分支)——
     // 五内建 → ming_fs_* 运行时 + 授权表 + ming_fs_authorize(M3054 前置强制)。
@@ -1286,13 +1329,24 @@ class CEmit {
         }
         throw new Unsupported('Vec[u8].' + m + '(C 面 MVP = len/is_empty/get/下标读;mut 操作登记后续批,ADR-024 §4)');
       }
-      // v1.13(ADR-024):Vec[str](ming_vecs)消费面 MVP = len/is_empty/下标读(越界 M4003
-      // 首行与 interp Vec 下标同族逐字);get 的 Option[Untrusted[str]] 载荷 C 面无载体、
-      // mut/for-in 具名拒绝(登记后续批,不静默)。
+      // v1.13(ADR-024)+P2-2b:局部 Vec[str](ming_vecs)消费面 = len/is_empty/下标读/push/join
+      // (越界 M4003 首行与 interp Vec 下标同族逐字);get 的 Option[str] 载荷 C 面无载体、
+      // 其余 mut/for-in 具名拒绝(登记后续批,不静默)。
       if (bt === 'vs') {
         if (m === 'len' && e.args.length === 0) return { call: `(${baseText}.n)`, retTy: 'i64' };
         if (m === 'is_empty' && e.args.length === 0) return { call: `(${baseText}.n == 0)`, retTy: 'bool' };
-        throw new Unsupported('Vec[str].' + m + '(C 面 MVP = len/is_empty/下标读;get/mut 操作登记后续批,ADR-024 §4)');
+        if (m === 'push' && e.args.length === 1) {
+          if (!baseIsIdent) throw new Unsupported('Vec[str].push(变异方法要求局部变量接收者)');
+          this.usesVecStr = true;
+          const x = this.emitArgTmp(e.args[0], 'str', ctx); // #90:实参按源码序物化
+          return { call: `ming_vecs_push(&${baseText}, ${x})`, retTy: null };
+        }
+        if (m === 'join' && e.args.length === 1) {
+          this.usesVecStr = true;
+          const sep = this.emitArgTmp(e.args[0], 'str', ctx); // #90
+          return { call: `ming_vecs_join(${baseText}, ${sep})`, retTy: 'str' };
+        }
+        throw new Unsupported('Vec[str].' + m + '(C 面 = len/is_empty/下标读/push/join;其余 mut/get 操作登记后续批,ADR-024 §4)');
       }
     }
     // 类型级数值函数:i64.max_value() / u64.min_value() / f64.infinity() 等
@@ -1809,10 +1863,12 @@ class CEmit {
         if (s.iter.nt !== 'Range' && s.iter.nt !== 'Ident') throw new Unsupported('for 迭代 ' + s.iter.nt);
         if (s.iter.nt === 'Ident') {
           const bt = ctx.typeOf(s.iter.name);
-          // v1.13(ADR-024):载体批 for-in 具名拒绝(Vec[u8]/Vec[str] C 面 MVP 只读消费
-          // = len/is_empty/下标读;for-in 登记后续批,不静默)
+          // v1.13(ADR-024)+P2-2b:载体批 for-in 具名拒绝(Vec[u8] C 面 MVP 只读消费;
+          // Vec[str] C 面 = len/is_empty/下标读/push/join;for-in 登记后续批,不静默)
           if (bt === 'vu8' || bt === 'vs') {
-            throw new Unsupported('for-in ' + (bt === 'vs' ? 'Vec[str]' : 'Vec[u8]') + '(C 载体批 MVP 只读消费 = len/is_empty/下标读;for-in 登记后续批,ADR-024 §4)');
+            throw new Unsupported(bt === 'vs'
+              ? 'for-in Vec[str](C 面 = len/is_empty/下标读/push/join;for-in 登记后续批,ADR-024 §4)'
+              : 'for-in Vec[u8](C 载体批 MVP 只读消费 = len/is_empty/下标读;for-in 登记后续批,ADR-024 §4)');
           }
           if (bt === 'str') {
             if (s.pat.nt !== 'PIdent') throw new Unsupported('str for-in 模式');
@@ -2313,7 +2369,7 @@ class CEmit {
     // ming_vecs 下标读 = 读 flavor 消息(带 "(用 .get(i) 返回 Option)" 后缀,interp.js:1044 口径);
     // unwrap_err 的 Ok 载荷 display = interp debugStr(vec):Vec[u8] → "[a, b]"(十进制)/
     // Vec[str] → '["s", ...]'(str 引号 + \\\\ \\" \\n \\t 转义,interp.js:183 口径)。
-    const vecsRuntime = this.usesFsDir ? [
+    const vecsRuntime = (this.usesFsDir || this.usesVecStr) ? [
       '/* v1.13(ADR-024):Vec[str] 载体(ming_vecs)——值语义深拷贝 + 下标读(M4003 读 flavor) */',
       'static ming_vecs ming_vecs_copy(ming_vecs v) {',
       '    ming_vecs c; c.n = v.n; c.cap = v.n > 4 ? v.n : 4;',
@@ -2328,6 +2384,77 @@ class CEmit {
       '        exit(101);',
       '    }',
       '    return v.d[i];',
+      '}',
+      '',
+    ] : [];
+    // P2-2b:Vec[str] 局部构造/增长/拼接运行时(按需发射:仅 usesVecStr 置位时出现;
+    // 非 Vec[str] 程序产物逐字节不变。ming_str 缓冲不可变:copy/push 仅拷贝头部数组,join 新分配字节串)
+    const vecStrOpsRuntime = this.usesVecStr ? [
+      '/* P2-2b:Vec[str] 局部构造/push/join(ming_vecs;元素 str 缓冲不可变,头部数组值语义拷贝) */',
+      'static ming_vecs ming_vecs_lit(const ming_str* src, long long n) {',
+      '    ming_vecs v; v.n = n; v.cap = n > 4 ? n : 4;',
+      '    v.d = (ming_str*)ming_alloc((size_t)v.cap * sizeof(ming_str));',
+      '    if (n) memcpy(v.d, src, (size_t)n * sizeof(ming_str));',
+      '    return v;',
+      '}',
+      '',
+      'static void ming_vecs_push(ming_vecs* v, ming_str x) {',
+      '    if (v->n == v->cap) {',
+      '        long long nc = v->cap < 4 ? 4 : v->cap * 2;',
+      '        ming_str* nd = (ming_str*)ming_alloc((size_t)nc * sizeof(ming_str));',
+      '        if (v->n) memcpy(nd, v->d, (size_t)v->n * sizeof(ming_str));',
+      '        v->d = nd; v->cap = nc;',
+      '    }',
+      '    v->d[v->n] = x; v->n++;',
+      '}',
+      '',
+      'static ming_str ming_vecs_join(ming_vecs v, ming_str sep) {',
+      '    long long total = 0;',
+      '    for (long long i = 0; i < v.n; i++) { total += v.d[i].n; if (i > 0) total += sep.n; }',
+      '    unsigned char* d = (unsigned char*)ming_alloc((size_t)total);',
+      '    long long w = 0;',
+      '    for (long long i = 0; i < v.n; i++) {',
+      '        if (i > 0 && sep.n) { memcpy(d + w, sep.p, (size_t)sep.n); w += sep.n; }',
+      '        if (v.d[i].n) { memcpy(d + w, v.d[i].p, (size_t)v.d[i].n); w += v.d[i].n; }',
+      '    }',
+      '    ming_str s; s.p = d; s.n = total; return s;',
+      '}',
+      '',
+    ] : [];
+    // P2-2b:值位 str(x) 转换运行时(按需发射:仅 usesStrConv 置位时出现;非 str(x) 值位程序产物不变)。
+    // 定义位置在 parts 中置于 ming_float_str 之后(f64 分支调用);i64/u64/bool/str 与 print 口径一致。
+    const strConvRuntime = this.usesStrConv ? [
+      '/* P2-2b:值位 str(x) 转换(格式化与 interp displayStr / print(str(x)) 同口径) */',
+      'static ming_str ming_str_from_i64(long long x) {',
+      '    char buf[32];',
+      '    int n = snprintf(buf, sizeof buf, "%lld", x);',
+      '    unsigned char* d = (unsigned char*)ming_alloc((size_t)n);',
+      '    if (n) memcpy(d, buf, (size_t)n);',
+      '    ming_str s; s.p = d; s.n = n; return s;',
+      '}',
+      '',
+      'static ming_str ming_str_from_u64(unsigned long long x) {',
+      '    char buf[32];',
+      '    int n = snprintf(buf, sizeof buf, "%llu", x);',
+      '    unsigned char* d = (unsigned char*)ming_alloc((size_t)n);',
+      '    if (n) memcpy(d, buf, (size_t)n);',
+      '    ming_str s; s.p = d; s.n = n; return s;',
+      '}',
+      '',
+      'static ming_str ming_str_from_bool(long long x) {',
+      '    const char* t = x ? "true" : "false";',
+      '    long long n = x ? 4 : 5;',
+      '    unsigned char* d = (unsigned char*)ming_alloc((size_t)n);',
+      '    memcpy(d, t, (size_t)n);',
+      '    ming_str s; s.p = d; s.n = n; return s;',
+      '}',
+      '',
+      'static ming_str ming_str_from_f64(double x) {',
+      '    unsigned char fb[340];',
+      '    long long n = ming_float_str(x, fb);',
+      '    unsigned char* d = (unsigned char*)ming_alloc((size_t)n);',
+      '    if (n) memcpy(d, fb, (size_t)n);',
+      '    ming_str s; s.p = d; s.n = n; return s;',
       '}',
       '',
     ] : [];
@@ -3664,7 +3791,7 @@ class CEmit {
       // Result 的 Vec 载体变体 ming_res_v(Result[Untrusted[Vec[u8]],*] 擦除 ≡ Vec[u8])/
       // ming_res_vs(Result[Vec[Untrusted[str]],*] 擦除 ≡ Vec[str])。非载体批 fs 程序与
       // 全部非 fs 程序产物逐字节不变(v58.11 非 fs 指纹锚 / batch 4 零校准锚不动)。
-      ...((this.usesFsDir) ? ['typedef struct { ming_str* d; long long n; long long cap; } ming_vecs;', ''] : []),
+      ...((this.usesFsDir || this.usesVecStr) ? ['typedef struct { ming_str* d; long long n; long long cap; } ming_vecs;', ''] : []),
       ...((this.usesFsBytesR) ? ['typedef struct { long long ok; ming_vec v; ming_str e; } ming_res_v;', ''] : []),
       ...((this.usesFsDir) ? ['typedef struct { long long ok; ming_vecs v; ming_str e; } ming_res_vs;', ''] : []),
       // v1.14(ADR-025):net 元组载体(按需,usesNet = net.http_get/Err-rhs/hs let 出现)——
@@ -3703,6 +3830,7 @@ class CEmit {
       ...resSRuntime,
       ...resBURuntime,
       ...vecsRuntime,
+      ...vecStrOpsRuntime,
       ...resVRuntime,
       ...resVsRuntime,
       '/* v0.43:ffi 字符串桥(ming_str ↔ NUL 结尾 C 串) */',
@@ -4041,6 +4169,7 @@ class CEmit {
       '    return w;',
       '}',
       '',
+      ...strConvRuntime,
       'static long long ming_is_js_ws(const unsigned char* p, long long n, long long i) {',
       '    /* JS trim 的空白集(UTF-8 码点) */',
       '    unsigned char b = p[i];',

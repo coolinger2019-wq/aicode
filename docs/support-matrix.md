@@ -46,6 +46,7 @@
 | 22 | async/await(async v1) | ✅ | ✅ | ✅ | ⛔ C1 | ↩️ ✅ |
 | 23 | host fn 声明位(未调用) | ✅ | ✅ | ✅ | ⛔ C1 | ↩️ ✅ |
 | 24 | Map.add/remove(Set-on-Map) | ✅ | ✅ | ✅ | ⛔ C1 | ✅ |
+| 25 | Vec[str] 构造/push/join | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ## 逐形态说明
 
@@ -73,8 +74,9 @@
 - **22 async/await(async v1)** —— async fn + await + with async(ADR-029):tree/VM 真实执行;wasm 默认回落 VM 输出一致(strict 才 exit 2);cc 发射期 C1;AOT 具名回退源码模式
 - **23 host fn 声明位(未调用)** —— host fn 声明(ADR-030):仅声明不调用时 tree/VM 无需 --host 即可运行;wasm 默认回落 VM(strict 声明位 exit 2);cc 发射期 C1;AOT 因 host 签名自带 async 效果具名回退源码模式
 - **24 Map.add/remove(Set-on-Map)** —— v1.27.2 P2-4a Set-on-Map 便利 mut 方法:tree/VM 执行;wasm 默认形状不资格回落 VM;cc 在 Map[str,bool] 标注处 C1 具名拒绝(调用前);AOT 真字节码可用
+- **25 Vec[str] 构造/push/join** —— P2-2b 局部 Vec[str] 进入 C 静态子集(空/非空字面量、push、join;仅局部,get/for-in/下标赋值/函数签名仍 C1 具名拒绝):tree/VM(默认 wasm 形状不资格回落 VM)执行;cc --emit-c 发射 ming_vecs_*(需 gcc 编译运行,缺失自动跳列);AOT 真字节码可用
 
 ## 覆盖统计
 
-共 24 形态 × 5 列 = 120 格:✅ 正常 69 · ⛔ 具名拒绝 26 · ☠️ panic 25 · ↩️ AOT 回退源码 8 · – 跳过 0。
+共 25 形态 × 5 列 = 125 格:✅ 正常 74 · ⛔ 具名拒绝 26 · ☠️ panic 25 · ↩️ AOT 回退源码 8 · – 跳过 0。
 

@@ -7,7 +7,7 @@
 // - 每个形态一个探针 .ming 程序(程序化写入临时目录,零仓库内语料依赖);
 // - 每形态 × 五列引擎实际执行:tree(--tree)/ VM-only(--no-wasm)/ VM+wasm(默认)/
 //   cc(ming cc,需 gcc/clang,缺失时整列跳过)/ AOT dist(ming build 后 node dist/ming-app.mjs);
-// - **期望值钉死在本文件 EXP 表**(2026-11-20 实测钉死,基线 v0.90.0;行 22–24 为 2026-12-28 实测新增);harness 逐格比对:
+// - **期望值钉死在本文件 EXP 表**(2026-11-20 实测钉死,基线 v0.90.0;行 22–25 为 2026-12-28 实测新增——25 = P2-2b Vec[str] 后);harness 逐格比对:
 //   期望 ≠ 实际 → exit 1。这就是"矩阵与实现一致"的机器保证——实现侧任何行为变化
 //   (诊断码、消息、退出码、回退模式)都会让矩阵变红,必须显式重测并同步 EXP 表与文档;
 // - `--write` 重新生成 docs/support-matrix.md(表格由 harness 生成,人只读);
@@ -540,6 +540,24 @@ fn main() with io {
       vm: ok('1\n'),
       cc: reject('C1', 'C1 不支持该程序形态:let 标注 Map(C2 仅数值/str/Vec[i64])'),
       aot: aotOk('bytecode', '1\n'),
+    },
+  },
+  {
+    id: '25', form: 'Vec[str] 构造/push/join',
+    note: 'P2-2b 局部 Vec[str] 进入 C 静态子集(空/非空字面量、push、join;仅局部,get/for-in/下标赋值/函数签名仍 C1 具名拒绝):tree/VM(默认 wasm 形状不资格回落 VM)执行;cc --emit-c 发射 ming_vecs_*(需 gcc 编译运行,缺失自动跳列);AOT 真字节码可用',
+    src: `fn main() with io {
+    let mut xs: Vec[str] = [];
+    xs.push("b");
+    let ys: Vec[str] = ["x", "y"];
+    print(str(xs.len()) + ":" + xs[0] + ":" + ys.join("-"));
+}
+`,
+    exp: {
+      tree: ok('1:b:x-y\n'),
+      vmOnly: ok('1:b:x-y\n'),
+      vm: ok('1:b:x-y\n'),
+      cc: ok('1:b:x-y\n'),
+      aot: aotOk('bytecode', '1:b:x-y\n'),
     },
   },
 ];

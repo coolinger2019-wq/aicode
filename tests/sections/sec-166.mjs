@@ -1,0 +1,501 @@
+// ===================== 166. P2-2b:局部 Vec[str] 进入 C 静态子集(标注/字面量/push/join + 差分矩阵) =====================
+secBegin('166');
+// 覆盖(P2-2b;独立 mkdtemp + 一次性 CLI 子进程 + gcc 门控 C/native 腿;无端口/无监听 → 分组见 manifest group 1):
+//   v166.1 基本操作与三引擎/CC 逐字一致:空/非空 Vec[str] 标注与字面量、push 循环、len/is_empty/下标读、
+//          join(空向量/单元素/空分隔符/多字符/UTF-8 元素与分隔符/非 BMP emoji/重复与顺序/转义)、NUL 分隔符
+//          的 join 字节长度(C 打印嵌入 NUL 的既有边界另见 docs/native-target.md)、按需发射锚(含 ming_vecs_*、
+//          不含 ming_fs_list_dir/ming_res_vs/ming_vec_get);
+//   v166.2 值语义/别名/复制:let 绑定深拷贝、赋值深拷贝、push(self 元素)先物化、副本互不写穿;
+//   v166.3 类型化临时变量差分 + 无标注推导 + 值位 str(x) 转换(i64/u64/bool/str/f64):
+//          let n: i64 = xs.len()/let s: str = xs[0]/let v: Vec[str] = xs/let j: str = xs.join 与
+//          let v = ["m","n"] 推导;C 源 ming_vecs_get 而非 ming_vec_get(防 Vec[u8] 类载体错位);
+//   v166.4 越界 panic M4003 首行与 tree/VM 逐字一致(读 flavor 后缀,exit 101);
+//   v166.5 C1 具名拒绝仍 fail-closed:Vec[str].get/for-in Vec[str]/下标赋值目标 vs/Vec[str].pop/
+//          函数签名 Vec[str] 被调方不 eligible;非 str push 由 checker M3002 拒绝(不误发射);
+//   v166.6 负例不放宽:Vec[u8] 算术仍 tree M4002 / C1 let 标注拒绝;Vec[f64]/Vec[bool] 标注 C1 拒绝;
+//          混合字面量 checker M3002;let v = [] M3003;纯 Vec[i64] 程序不发射 Vec[str]/str(x) 运行时(按需门);
+//   v166.7 分配计费与配额(tree/VM/--no-wasm 一致):Vec[str] 字面量/push/join 的 --mem-report 同源,
+//          --max-alloc 5 M4011 / --max-alloc 100 通过(仅 run 引擎;C 原生侧无配额旗标,既有设计);
+//   v166.8 ming build --target native 对 Vec[str] 程序输出/退出码与 tree 一致(有 gcc 编译运行;无 gcc 优雅跳过);
+//   v166.9 bench 形态矩阵负例(拷贝密集#7/HOF#9/闭包#11):tree/--no-wasm/默认逐字一致,cc --emit-c C1 具名拒绝不写盘;
+//   v166.10 bench 形态矩阵正例(Map 更新#8/字符串构造#10):三引擎逐字 + cc 发射/编译运行 + native 构建运行 parity;
+//   v166.11 AOT dist 字节码:Vec[str] 项目 ming build 产出 app.bytecode.json(非回退)且 dist 运行输出与 tree 一致。
+{
+  const D166 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-sec166-'));
+  const w166 = (name, lines) => {
+    const p = path.join(D166, name);
+    fs.writeFileSync(p, lines.join('\n') + '\n', 'utf8');
+    return p;
+  };
+  const det166 = (() => {
+    const cands = [];
+    if (process.env.MING_CC) cands.push(process.env.MING_CC);
+    cands.push('gcc', 'clang', 'cc');
+    for (const pp of ['C:/w64devkit/bin/gcc.exe', 'C:/mingw64/bin/gcc.exe', 'C:/msys64/mingw64/bin/gcc.exe', 'C:/TDM-GCC-64/bin/gcc.exe']) {
+      if (fs.existsSync(pp)) cands.push(pp);
+    }
+    for (const c of cands) {
+      try { const rr = spawnSync(c, ['--version'], { encoding: 'utf8', timeout: 15000 }); if (rr.status === 0) return c; } catch { /* 次优 */ }
+    }
+    return null;
+  })();
+  const exeSuf166 = process.platform === 'win32' ? '.exe' : '';
+  const first166 = (r) => String(r.stderr || '').split('\n')[0];
+  const runs3_166 = (f) => [runMing(['run', f, '--tree']), runMing(['run', f, '--no-wasm']), runMing(['run', f])];
+  const same3_166 = (runs, want) => runs.every((r) => r.code === 0 && r.stdout === want && r.stderr === '');
+  const fmt3_166 = (runs) => runs.map((r, i) => `${['tree', 'nowasm', 'default'][i]}:${r.code}:${JSON.stringify(r.stdout)}${r.stderr ? ' err=' + JSON.stringify(r.stderr.slice(0, 120)) : ''}`).join(' | ');
+  const ccRun166 = (f, base, sub) => {
+    const outDir = path.join(D166, sub);
+    const emit = runMing(['cc', f, '--emit-c', '--out', outDir]);
+    const cFile = path.join(outDir, base + '.c');
+    const csrc = fs.existsSync(cFile) ? fs.readFileSync(cFile, 'utf8') : '';
+    let built = null, run = null;
+    if (det166 && emit.code === 0 && csrc) {
+      built = runMing(['cc', f, '--no-run', '--out', outDir]);
+      const exe = path.join(outDir, base + exeSuf166);
+      if (built.code === 0 && fs.existsSync(exe)) {
+        const rr = spawnSync(exe, [], { encoding: 'utf8', timeout: 60000 });
+        run = { code: rr.status, stdout: rr.stdout ?? '', stderr: rr.stderr ?? '' };
+      }
+    }
+    return { emit, csrc, built, run, outDir };
+  };
+  const parseJ166 = (s) => { try { return JSON.parse(s); } catch { return null; } };
+
+  // ---- v166.1 基本操作 + 值位 str() + UTF-8/转义/NUL join 字节 + 三引擎/CC 逐字 ----
+  const fBasic166 = w166('basic166.ming', [
+    'fn main() with io {',
+    '    let mut xs: Vec[str] = [];',
+    '    print(str(xs.len()) + ":" + str(xs.is_empty()));',
+    '    let mut j: i64 = 0;',
+    '    while j < 6 {',
+    '        xs.push("k" + str(j));',
+    '        j += 1;',
+    '    }',
+    '    let ys: Vec[str] = ["a", "b", "c"];',
+    '    print(str(xs.len()) + ":" + str(xs.is_empty()) + ":" + xs[0] + ":" + xs[5]);',
+    '    print(ys.join("-"));',
+    '    print(ys.join(""));',
+    '    print(ys.join(" / "));',
+    '    print(xs.join("|"));',
+    '    let empty: Vec[str] = [];',
+    '    print("[" + empty.join(",") + "]" + "[" + empty.join("") + "]");',
+    '    let one: Vec[str] = ["solo"];',
+    '    print(one.join("-") + ":" + str(one.len()));',
+    '    let uni: Vec[str] = ["héllo", "世界", "😀x", "héllo"];',
+    '    print(uni.join("·"));',
+    '    print(str(uni.join("·").byte_len()) + ":" + str(uni.join("·").char_len()));',
+    '    let dup: Vec[str] = ["a", "b", "a", "b"];',
+    '    print(dup.join(","));',
+    '    let nested: Vec[str] = ["x", "y"];',
+    '    print(["p", "q"].join("+") + ":" + nested.join("+"));',
+    '    let esc: Vec[str] = ["a\\tb", "c\\\\d", "e\\"f"];',
+    '    print(esc.join("|"));',
+    '    let nul: Vec[str] = ["a", "b"];',
+    '    let ns = nul.join("\\0");',
+    '    print(str(ns.byte_len()));',
+    '}',
+  ]);
+  const wantBasic166 = [
+    '0:true',
+    '6:false:k0:k5',
+    'a-b-c',
+    'abc',
+    'a / b / c',
+    'k0|k1|k2|k3|k4|k5',
+    '[][]',
+    'solo:1',
+    'héllo·世界·😀x·héllo',
+    '29:17',
+    'a,b,a,b',
+    'p+q:x+y',
+    'a\tb|c\\d|e"f',
+    '3',
+  ].join('\n') + '\n';
+  const basicRuns166 = runs3_166(fBasic166);
+  const basicStrict166 = runMing(['run', fBasic166, '--strict-wasm']);
+  const basicCc166 = ccRun166(fBasic166, 'basic166', 'out-basic');
+  const basicCsrcOk166 = basicCc166.emit.code === 0
+    && basicCc166.csrc.includes('ming_vecs_lit(0, 0)') && /ming_vecs_lit\(__a\d+, 3\)/.test(basicCc166.csrc)
+    && basicCc166.csrc.includes('ming_vecs_push') && basicCc166.csrc.includes('ming_vecs_join')
+    && basicCc166.csrc.includes('ming_vecs_copy') && basicCc166.csrc.includes('ming_vecs_get(v_xs')
+    && !basicCc166.csrc.includes('ming_vec_get(v_xs') && !basicCc166.csrc.includes('ming_fs_list_dir') && !basicCc166.csrc.includes('ming_res_vs');
+  check('v166.1:Vec[str] 局部构造/字面量/push/join 进入 C 子集——空/非空字面量、push 循环、len/is_empty/下标读、join(空向量/单元素/空分隔符/多字符/UTF-8 元素与分隔符/emoji/重复序/转义/NUL 分隔符 byte_len=3) tree/--no-wasm/默认/--strict-wasm 逐字一致;cc --emit-c exit 0 且按需发射 ming_vecs_lit/push/join/copy/get(无 ming_vec_get/ming_fs_list_dir/ming_res_vs);有 gcc 时编译运行 stdout 与 tree 逐字节相同;无 gcc 优雅跳过',
+    same3_166(basicRuns166, wantBasic166) && basicStrict166.code === 0 && basicStrict166.stdout === wantBasic166
+      && basicCc166.emit.code === 0 && basicCsrcOk166
+      && (!det166 || (basicCc166.built?.code === 0 && basicCc166.run?.code === 0 && basicCc166.run.stdout === wantBasic166 && basicCc166.run.stderr === '')),
+    JSON.stringify({ runs: fmt3_166(basicRuns166), strict: [basicStrict166.code, basicStrict166.stderr.slice(0, 80)], emit: [basicCc166.emit.code, basicCc166.emit.stderr.slice(0, 120)], csrcOk: basicCsrcOk166, built: basicCc166.built && basicCc166.built.code, run: basicCc166.run && { code: basicCc166.run.code, out: basicCc166.run.stdout.slice(0, 120), err: basicCc166.run.stderr.slice(0, 120) } }));
+
+  // ---- v166.2 值语义/深拷贝/自引用 push ----
+  const fValue166 = w166('value166.ming', [
+    'fn main() with io {',
+    '    let mut a: Vec[str] = ["x"];',
+    '    let mut b = a;',
+    '    b.push("y");',
+    '    print(str(a.len()) + ":" + a.join("") + "|" + str(b.len()) + ":" + b.join(""));',
+    '    a = b;',
+    '    b.push("z");',
+    '    print(str(a.len()) + ":" + a.join("") + "|" + str(b.len()) + ":" + b.join(""));',
+    '    let mut c: Vec[str] = ["self"];',
+    '    c.push(c[0]);',
+    '    c.push(c[0]);',
+    '    print(c.join("-"));',
+    '    let mut d: Vec[str] = ["q"];',
+    '    let mut e = d;',
+    '    d.push("s");',
+    '    e.push("r");',
+    '    print(d.join("") + "/" + e.join(""));',
+    '}',
+  ]);
+  const wantValue166 = '1:x|2:xy\n2:xy|3:xyz\nself-self-self\nqs/qr\n';
+  const valueRuns166 = runs3_166(fValue166);
+  const valueCc166 = ccRun166(fValue166, 'value166', 'out-value');
+  check('v166.2:值语义/深拷贝/自引用:let/赋值绑定 Vec[str] 深拷贝(副本 push 不写穿原变量,赋值后独立);c.push(c[0]) 自引用实参先物化再 push;C 源含 ming_vecs_copy/ming_vecs_push;三引擎与 cc 运行输出逐字一致(无 gcc 优雅跳过)',
+    same3_166(valueRuns166, wantValue166) && valueCc166.emit.code === 0
+      && valueCc166.csrc.includes('ming_vecs_copy') && valueCc166.csrc.includes('ming_vecs_push')
+      && (!det166 || (valueCc166.built?.code === 0 && valueCc166.run?.code === 0 && valueCc166.run.stdout === wantValue166)),
+    JSON.stringify({ runs: fmt3_166(valueRuns166), emit: [valueCc166.emit.code, valueCc166.emit.stderr.slice(0, 120)], run: valueCc166.run && { code: valueCc166.run.code, out: valueCc166.run.stdout } }));
+
+  // ---- v166.3 类型化临时变量差分 + 无标注推导 + 值位 str(x) ----
+  const fTyped166 = w166('typed166.ming', [
+    'fn main() with io {',
+    '    let mut xs: Vec[str] = [];',
+    '    xs.push("a");',
+    '    xs.push("bb");',
+    '    let n: i64 = xs.len();',
+    '    let e = xs.is_empty();',
+    '    let s: str = xs[0];',
+    '    let v: Vec[str] = xs;',
+    '    let j: str = xs.join(",");',
+    '    let k = xs.join(":");',
+    '    let inf = ["m", "n"];',
+    '    let mut w = ["m", "n"];',
+    '    w.push("o");',
+    '    print(str(n) + ":" + str(e) + ":" + s + ":" + v.join("/") + ":" + j + ":" + k);',
+    '    print(inf.join(",") + "|" + w.join("-"));',
+    '    print(str(-9223372036854775808));',
+    '    print(str(9223372036854775807));',
+    '    print(str(18446744073709551615u64));',
+    '    print(str(true) + ":" + str(false) + ":" + str("raw"));',
+    '    let fa: f64 = 1.5;',
+    '    let fb: f64 = 2.0;',
+    '    let fz: f64 = -0.0;',
+    '    print(str(fa) + "/" + str(fb) + "/" + str(fz));',
+    '}',
+  ]);
+  const wantTyped166 = [
+    '2:false:a:a/bb:a,bb:a:bb',
+    'm,n|m-n-o',
+    '-9223372036854775808',
+    '9223372036854775807',
+    '18446744073709551615',
+    'true:false:raw',
+    '1.5/2.0/0.0',
+  ].join('\n') + '\n';
+  const typedRuns166 = runs3_166(fTyped166);
+  const typedCc166 = ccRun166(fTyped166, 'typed166', 'out-typed');
+  const typedCsrcOk166 = typedCc166.emit.code === 0
+    && typedCc166.csrc.includes('ming_vecs_get(v_xs') && !typedCc166.csrc.includes('ming_vec_get(v_xs')
+    && !/ming_vec_lit\(__a/.test(typedCc166.csrc) && !typedCc166.csrc.includes('ming_vec_lit(0, 0)')
+    && typedCc166.csrc.includes('ming_vecs_join') && typedCc166.csrc.includes('ming_vecs_lit')
+    && ['ming_str_from_i64', 'ming_str_from_u64', 'ming_str_from_bool', 'ming_str_from_f64'].every((h) => typedCc166.csrc.includes(h));
+  check('v166.3:类型化临时变量差分/推导/值位 str(x):let n: i64/let s: str/let v: Vec[str]/let j: str = join 与无标注 let e=is_empty、let k=join、let v=["m","n"]、let mut w=["m","n"] 均正确;值位 str(i64/u64/bool/str/f64) 按 tree/VM 口径(2.0/-0.0 等)输出;C 源用 ming_vecs_get 不用 ming_vec_get、不误用 ming_vec_lit(Vec[str] 不落 i64 载体)且四类 str 转换助手均按需发射;三引擎与 cc 运行逐字一致',
+    same3_166(typedRuns166, wantTyped166) && typedCsrcOk166
+      && (!det166 || (typedCc166.built?.code === 0 && typedCc166.run?.code === 0 && typedCc166.run.stdout === wantTyped166)),
+    JSON.stringify({ runs: fmt3_166(typedRuns166), emit: [typedCc166.emit.code, typedCc166.emit.stderr.slice(0, 140)], csrcOk: typedCsrcOk166, run: typedCc166.run && { code: typedCc166.run.code, out: typedCc166.run.stdout } }));
+
+  // ---- v166.4 越界 panic M4003 首行与 tree/VM 逐字 ----
+  const fOob166 = w166('oob166.ming', [
+    'fn main() with io {',
+    '    let xs: Vec[str] = ["a"];',
+    '    print(xs[5]);',
+    '}',
+  ]);
+  const oobRuns166 = runs3_166(fOob166);
+  const oobCc166 = ccRun166(fOob166, 'oob166', 'out-oob');
+  const oobTreeFirst166 = first166(oobRuns166[0]);
+  check('v166.4:Vec[str] 下标越界 M4003 读 flavor 首行与 tree/VM 逐字一致:三引擎 exit 101 且首行含 "索引越界:长度 1,访问 5(用 .get(i) 返回 Option)";cc --emit-c exit 0,有 gcc 时编译运行 exit 101 且 stderr 首行 == tree 首行(无 gcc 优雅跳过)',
+    oobRuns166.every((r) => r.code === 101 && first166(r).includes('M4003[index-out-of-bounds]: 索引越界:长度 1,访问 5(用 .get(i) 返回 Option)'))
+      && oobCc166.emit.code === 0
+      && (!det166 || (oobCc166.built?.code === 0 && oobCc166.run?.code === 101 && first166(oobCc166.run) === oobTreeFirst166)),
+    JSON.stringify({ tree: [oobRuns166[0].code, oobTreeFirst166], runs: oobRuns166.map((r) => [r.code, first166(r).slice(0, 80)]), emit: oobCc166.emit.code, run: oobCc166.run && [oobCc166.run.code, first166(oobCc166.run)] }));
+
+  // ---- v166.5 C1 具名拒绝仍 fail-closed(get/for-in/下标赋值/pop/签名)+ 非 str push checker M3002 ----
+  const neg166 = [
+    ['get', ['let xs: Vec[str] = ["a"];', 'print(xs.get(0).unwrap());'], 'C1 不支持该程序形态:Vec[str].get(C 面 = len/is_empty/下标读/push/join;get 登记载体泛化批,ADR-024)'],
+    ['forin', ['let xs: Vec[str] = ["a"];', 'for x in xs { print(x); }'], 'C1 不支持该程序形态:for-in Vec[str](C 面 = len/is_empty/下标读/push/join;for-in 登记后续批,ADR-024 §4)'],
+    ['idxassign', ['let mut xs: Vec[str] = ["a"];', 'xs[0] = "z";', 'print(xs[0]);'], 'C1 不支持该程序形态:下标赋值目标 vs'],
+    ['pop', ['let mut xs: Vec[str] = ["a"];', 'xs.pop();', 'print(str(xs.len()));'], 'C1 不支持该程序形态:Vec[str].pop(C 面 = len/is_empty/下标读/push/join;其余 mut/get 操作登记后续批,ADR-024 §4)'],
+  ];
+  const negRes166 = neg166.map(([name, body, msg]) => {
+    const f = w166('neg_' + name + '.ming', ['fn main() with io {', ...body.map((l) => '    ' + l), '}']);
+    const ck = runMing(['check', f, '--json']);
+    const em = runMing(['cc', f, '--emit-c', '--out', path.join(D166, 'out-neg-' + name)]);
+    return { name, msg, ckOk: ck.code === 0, em, exists: fs.existsSync(path.join(D166, 'out-neg-' + name)) };
+  });
+  const fSig166 = w166('neg_sig.ming', [
+    'fn vlen(xs: Vec[str]) -> i64 { return xs.len(); }',
+    'fn main() with io {',
+    '    let xs: Vec[str] = ["a"];',
+    '    print(str(vlen(xs)));',
+    '}',
+  ]);
+  const sigCk166 = runMing(['check', fSig166, '--json']);
+  const sigTree166 = runMing(['run', fSig166, '--tree']);
+  const sigEm166 = runMing(['cc', fSig166, '--emit-c', '--out', path.join(D166, 'out-neg-sig')]);
+  const fBadPush166 = w166('neg_badpush.ming', [
+    'fn main() with io {',
+    '    let mut xs: Vec[str] = [];',
+    '    xs.push(1);',
+    '}',
+  ]);
+  const badPushCk166 = runMing(['check', fBadPush166]);
+  check('v166.5:C 仍具名 fail-closed:Vec[str].get → C1 具名(get 登记载体泛化批);for-in Vec[str] → 新消息(C 面 = len/is_empty/下标读/push/join;for-in 登记后续批);xs[0]="z" → "下标赋值目标 vs";xs.pop() → C1 具名(其余 mut/get 操作登记后续批);函数签名 Vec[str] 被调方 → "被调方不 eligible: vlen"(check exit 0/tree 输出 1);以上均 exit 1 且不产 C 源/目录;非 str push xs.push(1) 由 checker M3002 拒绝("push 的元素类型是 str,实际 i64",不进入误发射)',
+    negRes166.every((x) => x.ckOk && x.em.code === 1 && x.em.stderr.includes(x.msg) && x.em.stdout === '' && !x.exists)
+      && sigCk166.code === 0 && sigTree166.code === 0 && sigTree166.stdout === '1\n'
+      && sigEm166.code === 1 && sigEm166.stderr.includes('C1 不支持该程序形态:被调方不 eligible: vlen') && !fs.existsSync(path.join(D166, 'out-neg-sig'))
+      && badPushCk166.code === 1 && badPushCk166.stderr.includes('M3002') && badPushCk166.stderr.includes('push 的元素类型是 str,实际 i64'),
+    JSON.stringify({ neg: negRes166.map((x) => [x.name, x.ckOk, x.em.code, x.em.stderr.slice(0, 100), x.exists]), sig: [sigCk166.code, sigTree166.stdout, sigEm166.code, sigEm166.stderr.slice(0, 100)], badPush: [badPushCk166.code, badPushCk166.stderr.slice(0, 120)] }));
+
+  // ---- v166.6 负例不放宽 + 按需门(C 源不含 Vec[str]/str(x) 运行时) ----
+  const fU8Arith166 = w166('neg_u8.ming', ['fn main() with io {', '    let v: Vec[u8] = [200, 100];', '    print(str(v[0] + v[1]));', '}']);
+  const u8Tree166 = runMing(['run', fU8Arith166, '--tree']);
+  const u8Em166 = runMing(['cc', fU8Arith166, '--emit-c', '--out', path.join(D166, 'out-neg-u8')]);
+  const fF64Anno166 = w166('neg_f64anno.ming', ['fn main() with io {', '    let v: Vec[f64] = [];', '    print(str(v.len()));', '}']);
+  const fBoolAnno166 = w166('neg_boolanno.ming', ['fn main() with io {', '    let v: Vec[bool] = [];', '    print(str(v.len()));', '}']);
+  const f64Em166 = runMing(['cc', fF64Anno166, '--emit-c', '--out', path.join(D166, 'out-neg-f64')]);
+  const boolEm166 = runMing(['cc', fBoolAnno166, '--emit-c', '--out', path.join(D166, 'out-neg-bool')]);
+  const fMix166 = w166('neg_mix.ming', ['fn main() with io {', '    let v = ["a", 1];', '    print(str(v.len()));', '}']);
+  const mixCk166 = runMing(['check', fMix166]);
+  const fEmptyUn166 = w166('neg_emptyun.ming', ['fn main() with io {', '    let v = [];', '    print(str(v.len()));', '}']);
+  const emptyUnCk166 = runMing(['check', fEmptyUn166]);
+  const fGate166 = w166('gate_vi64.ming', ['fn main() with io {', '    let mut v: Vec[i64] = [];', '    v.push(7);', '    print(str(v[0]));', '}']);
+  const gateCc166 = ccRun166(fGate166, 'gate_vi64', 'out-gate');
+  const gateCsrcOk166 = gateCc166.emit.code === 0 && gateCc166.csrc.includes('ming_vec_push')
+    && !gateCc166.csrc.includes('ming_vecs')
+    && ['ming_str_from_i64', 'ming_str_from_u64', 'ming_str_from_bool', 'ming_str_from_f64'].every((h) => !gateCc166.csrc.includes(h));
+  check('v166.6:负例不放宽 + 按需发射门:Vec[u8] 标注 tree 仍 M4002 exit 101 且 cc --emit-c C1 具名拒绝("let 标注 Vec(C2 仅数值/str/Vec[i64])");Vec[f64]/Vec[bool] 标注同拒;混合 ["a",1] checker M3002;无标注 let v=[] M3003;以上 C1 负例不产目录;纯 Vec[i64] 程序 C 源含 ming_vec_push 且不含 ming_vecs/ming_str_from_(既有程序产物不被 Vec[str]/str(x) 运行时污染)',
+    u8Tree166.code === 101 && u8Tree166.stderr.includes('M4002')
+      && u8Em166.code === 1 && u8Em166.stderr.includes('C1 不支持该程序形态:let 标注 Vec(C2 仅数值/str/Vec[i64])')
+      && f64Em166.code === 1 && f64Em166.stderr.includes('C1 不支持该程序形态:let 标注 Vec(C2 仅数值/str/Vec[i64])')
+      && boolEm166.code === 1 && boolEm166.stderr.includes('C1 不支持该程序形态:let 标注 Vec(C2 仅数值/str/Vec[i64])')
+      && !fs.existsSync(path.join(D166, 'out-neg-u8')) && !fs.existsSync(path.join(D166, 'out-neg-f64')) && !fs.existsSync(path.join(D166, 'out-neg-bool'))
+      && mixCk166.code === 1 && mixCk166.stderr.includes('M3002')
+      && emptyUnCk166.code === 1 && emptyUnCk166.stderr.includes('M3003')
+      && gateCsrcOk166,
+    JSON.stringify({ u8: [u8Tree166.code, u8Em166.code, u8Em166.stderr.slice(0, 100)], f64: [f64Em166.code, f64Em166.stderr.slice(0, 80)], bool: [boolEm166.code, boolEm166.stderr.slice(0, 80)], mix: [mixCk166.code, mixCk166.stderr.slice(0, 80)], empty: [emptyUnCk166.code, emptyUnCk166.stderr.slice(0, 80)], gate: [gateCc166.emit.code, gateCsrcOk166] }));
+
+  // ---- v166.7 分配计费树/VM/--no-wasm 同源 + --max-alloc 门 ----
+  const fMem166 = w166('mem166.ming', [
+    'fn main() with io {',
+    '    let mut xs: Vec[str] = [];',
+    '    xs.push("a");',
+    '    xs.push("bb");',
+    '    let ys: Vec[str] = ["x", "y", "z"];',
+    '    let j = xs.join("-");',
+    '    print(str(xs.len()) + ":" + j + ":" + ys.join(""));',
+    '}',
+  ]);
+  const memTree166 = runMing(['run', fMem166, '--tree', '--mem-report']);
+  const memVmOnly166 = runMing(['run', fMem166, '--no-wasm', '--mem-report']);
+  const memVm166 = runMing(['run', fMem166, '--mem-report']);
+  const memLim5Tree166 = runMing(['run', fMem166, '--tree', '--max-alloc', '5']);
+  const memLim5Vm166 = runMing(['run', fMem166, '--max-alloc', '5']);
+  const memLimOk166 = runMing(['run', fMem166, '--max-alloc', '100']);
+  const memLimOkTree166 = runMing(['run', fMem166, '--tree', '--max-alloc', '100']);
+  check('v166.7:分配计费 parity(仅 run 引擎):Vec[str] 字面量/push/join 在 tree/--no-wasm/默认(VM) --mem-report 的 stdout 与报告完全一致(合计 37/峰值 37/事件 9/分配点 9);--max-alloc 5 在 tree/VM 均 exit 101 M4011 且首行一致,--max-alloc 100 两者 exit 0 输出 2:a-bb:xyz(C 原生 exe 无配额旗标属既有设计,不在本断言面)',
+    [memTree166, memVmOnly166, memVm166].every((r) => r.code === 0 && r.stdout === '2:a-bb:xyz\n')
+      && memTree166.stderr === memVmOnly166.stderr && memTree166.stderr === memVm166.stderr
+      && memTree166.stderr.includes('合计 37') && memTree166.stderr.includes('峰值 37') && memTree166.stderr.includes('事件 9') && memTree166.stderr.includes('分配点 9')
+      && memLim5Tree166.code === 101 && memLim5Vm166.code === 101
+      && first166(memLim5Tree166).includes('M4011') && first166(memLim5Tree166) === first166(memLim5Vm166)
+      && memLimOk166.code === 0 && memLimOk166.stdout === '2:a-bb:xyz\n' && memLimOkTree166.code === 0 && memLimOkTree166.stdout === '2:a-bb:xyz\n',
+    JSON.stringify({ tree: [memTree166.code, memTree166.stdout, memTree166.stderr.slice(0, 120)], vmOnly: [memVmOnly166.code, memVmOnly166.stderr === memTree166.stderr], vm: [memVm166.code, memVm166.stderr === memTree166.stderr], lim5: [memLim5Tree166.code, first166(memLim5Tree166), memLim5Vm166.code, first166(memLim5Vm166)], lim100: [memLimOk166.code, memLimOkTree166.code] }));
+
+  // ---- v166.8 ming build --target native parity ----
+  const fNat166 = w166('nat166.ming', [
+    'fn main() with io {',
+    '    let mut xs: Vec[str] = [];',
+    '    xs.push("b");',
+    '    let ys: Vec[str] = ["x", "y"];',
+    '    print(str(xs.len()) + ":" + xs[0] + ":" + ys.join("-"));',
+    '}',
+  ]);
+  const natTree166 = runMing(['run', fNat166, '--tree']);
+  const outNat166 = path.join(D166, 'nat166-out');
+  const natBuild166 = runMing(['build', '--target', 'native', fNat166, '--out', outNat166]);
+  const natC166 = path.join(outNat166, 'nat166.c');
+  const natExe166 = path.join(outNat166, 'nat166' + exeSuf166);
+  const natCsrc166 = fs.existsSync(natC166) ? fs.readFileSync(natC166, 'utf8') : '';
+  let natRun166 = null;
+  if (det166 && fs.existsSync(natExe166)) {
+    const rr = spawnSync(natExe166, [], { encoding: 'utf8', timeout: 60000 });
+    natRun166 = { code: rr.status, stdout: rr.stdout ?? '', stderr: rr.stderr ?? '' };
+  }
+  check('v166.8:ming build --target native 对 Vec[str] 程序 parity:tree 输出 1:b:x-y;有 gcc 时 native 构建 exit 0、stderr 空且 stdout 含 "native 目标构建通过"、生成 .c/.exe、C 源含 ming_vecs_lit/push/join 且无 fs 符号、exe exit 0 输出与 tree 逐字一致(无 gcc 优雅跳过)',
+    natTree166.code === 0 && natTree166.stdout === '1:b:x-y\n'
+      && (!det166 || (natBuild166.code === 0 && natBuild166.stderr === ''
+        && natBuild166.stdout.includes('native 目标构建通过')
+        && fs.existsSync(natC166) && fs.existsSync(natExe166)
+        && natCsrc166.includes('ming_vecs_lit') && natCsrc166.includes('ming_vecs_push') && natCsrc166.includes('ming_vecs_join')
+        && !natCsrc166.includes('ming_fs_list_dir') && !natCsrc166.includes('ming_res_vs')
+        && natRun166 && natRun166.code === 0 && natRun166.stdout === natTree166.stdout && natRun166.stderr === '')),
+    JSON.stringify({ det: !!det166, tree: natTree166.stdout, build: [natBuild166.code, natBuild166.stdout.slice(0, 100), natBuild166.stderr.slice(0, 120)], c: natC166, exe: fs.existsSync(natExe166), run: natRun166 && { code: natRun166.code, out: natRun166.stdout } }));
+
+  // ---- v166.9 bench 形态矩阵负例:拷贝密集#7 / HOF#9 / 闭包#11 仍 C1 具名拒绝 ----
+  const benchNeg166 = [
+    ['b7', '900000\n', [
+      'struct Rec {',
+      '    a: i64,',
+      '    b: i64,',
+      '    c: i64,',
+      '    tag: Vec[i64],',
+      '}',
+      'fn main() with io {',
+      '    let mut r = Rec { a: 1, b: 2, c: 3, tag: [1, 2, 3, 4, 5, 6, 7, 8] };',
+      '    let mut acc = 0;',
+      '    let mut i = 0;',
+      '    while i < 100000 {',
+      '        let copy = r;',
+      '        r = copy;',
+      '        acc += copy.a + copy.tag[7];',
+      '        i += 1;',
+      '    }',
+      '    print(str(acc));',
+      '}',
+    ]],
+    ['b9', '1500150000\n', [
+      'fn main() with io {',
+      '    let mut v: Vec[i64] = [];',
+      '    let mut i = 0;',
+      '    while i < 100000 {',
+      '        v.push(i);',
+      '        i += 1;',
+      '    }',
+      '    let sum = v.map((x) => x + 1).filter((x) => x % 2 == 0).map((x) => x * 3).filter((x) => x % 5 == 0).fold(0, (acc, x) => acc + x);',
+      '    print(str(sum));',
+      '}',
+    ]],
+    ['b11', '5000650000\n', [
+      'fn main() with io {',
+      '    let d = 7;',
+      '    let f = (x: i64) => x + d;',
+      '    let mut acc = 0;',
+      '    let mut i = 0;',
+      '    while i < 100000 {',
+      '        acc += f(i);',
+      '        i += 1;',
+      '    }',
+      '    print(str(acc));',
+      '}',
+    ]],
+  ];
+  const benchNegRes166 = benchNeg166.map(([name, want, lines]) => {
+    const f = w166('bench_' + name + '.ming', lines);
+    const runs = runs3_166(f);
+    const outDir = path.join(D166, 'out-bench-' + name);
+    const em = runMing(['cc', f, '--emit-c', '--out', outDir]);
+    return { name, want, runs, em, exists: fs.existsSync(outDir) };
+  });
+  check('v166.9:bench 形态矩阵负例(拷贝密集 #7 / HOF #9 / 闭包 #11):tree/--no-wasm/默认三引擎输出分别 == 900000/1500150000/5000650000;cc --emit-c 均 exit 1 且具名 C1 "let 推导 null"(struct/闭包/HOF 仍排除,不静默错译/不写盘)',
+    benchNegRes166.every((x) => same3_166(x.runs, x.want)
+      && x.em.code === 1 && x.em.stderr.includes('C1 不支持该程序形态:let 推导 null') && !x.exists),
+    JSON.stringify(benchNegRes166.map((x) => ({ n: x.name, runs: fmt3_166(x.runs), cc: [x.em.code, x.em.stderr.slice(0, 100)], exists: x.exists }))));
+
+  // ---- v166.10 bench 形态矩阵正例:Map 更新#8 / 字符串构造#10 C 可执行 + native parity ----
+  const benchPos166 = [
+    ['b8', '199990000\n', [
+      'fn main() with io {',
+      '    let mut keys: Vec[str] = [];',
+      '    let mut j = 0;',
+      '    while j < 64 {',
+      '        keys.push("k" + str(j));',
+      '        j += 1;',
+      '    }',
+      '    let mut m: Map[str, i64] = [:];',
+      '    let mut acc = 0;',
+      '    let mut i = 0;',
+      '    while i < 20000 {',
+      '        let key = keys[i % 64];',
+      '        m.set(key, i);',
+      '        acc += m.get(key).unwrap_or(0);',
+      '        i += 1;',
+      '    }',
+      '    print(str(acc));',
+      '}',
+    ], ['ming_vecs_lit(0, 0)', 'ming_vecs_push', 'ming_vecs_get', 'ming_vecs_copy', 'ming_str_from_i64'], ['ming_fs_list_dir', 'ming_res_vs']],
+    ['b10', '20000:a-b-c\n', [
+      'fn main() with io {',
+      '    let mut s = "";',
+      '    let mut i = 0;',
+      '    while i < 10000 {',
+      '        s += "ab";',
+      '        i += 1;',
+      '    }',
+      '    let parts: Vec[str] = ["a", "b", "c"];',
+      '    let joined = parts.join("-");',
+      '    print(str(s.byte_len()) + ":" + joined);',
+      '}',
+    ], ['ming_vecs_lit(', 'ming_vecs_join', 'ming_vecs_copy', 'ming_str_from_i64'], ['ming_fs_list_dir', 'ming_res_vs']],
+  ];
+  const benchPosRes166 = benchPos166.map(([name, want, lines, must, mustNot]) => {
+    const f = w166('bench_' + name + '.ming', lines);
+    const runs = runs3_166(f);
+    const outDir = path.join(D166, 'out-bench-' + name);
+    const emit = runMing(['cc', f, '--emit-c', '--out', outDir]);
+    const cFile = path.join(outDir, 'bench_' + name + '.c');
+    const csrc = fs.existsSync(cFile) ? fs.readFileSync(cFile, 'utf8') : '';
+    let built = null, run = null;
+    if (det166 && emit.code === 0 && csrc) {
+      built = runMing(['cc', f, '--no-run', '--out', outDir]);
+      const exe = path.join(outDir, 'bench_' + name + exeSuf166);
+      if (built.code === 0 && fs.existsSync(exe)) {
+        const rr = spawnSync(exe, [], { encoding: 'utf8', timeout: 60000 });
+        run = { code: rr.status, stdout: rr.stdout ?? '', stderr: rr.stderr ?? '' };
+      }
+    }
+    const natOut = path.join(D166, 'nat-bench-' + name);
+    const natBuild = det166 ? runMing(['build', '--target', 'native', f, '--out', natOut]) : null;
+    const natExe = path.join(natOut, 'bench_' + name + exeSuf166);
+    let natRun = null;
+    if (det166 && natBuild?.code === 0 && fs.existsSync(natExe)) {
+      const rr = spawnSync(natExe, [], { encoding: 'utf8', timeout: 60000 });
+      natRun = { code: rr.status, stdout: rr.stdout ?? '', stderr: rr.stderr ?? '' };
+    }
+    const cOk = emit.code === 0 && must.every((m) => csrc.includes(m)) && mustNot.every((m) => !csrc.includes(m));
+    return { name, want, runs, emit, cOk, built, run, natBuild, natRun, must };
+  });
+  check('v166.10:bench 形态矩阵正例(Map 更新 #8 199990000 / 字符串构造 #10 20000:a-b-c):三引擎逐字一致;cc --emit-c exit 0,C 源含 Vec[str] 运行时(ming_vecs_lit/push/get/join/copy、值位 str(i64))且 #8/#10 均无 ming_fs_list_dir/ming_res_vs;有 gcc 时 --no-run 编译运行输出逐字一致,且 ming build --target native 构建/运行输出与 tree 逐字一致;无 gcc 优雅跳过',
+    benchPosRes166.every((x) => same3_166(x.runs, x.want) && x.cOk
+      && (!det166 || (x.built?.code === 0 && x.run?.code === 0 && x.run.stdout === x.want
+        && x.natBuild?.code === 0 && x.natRun?.code === 0 && x.natRun.stdout === x.want))),
+    JSON.stringify(benchPosRes166.map((x) => ({ n: x.name, runs: fmt3_166(x.runs), emit: [x.emit.code, x.emit.stderr.slice(0, 100)], cOk: x.cOk, run: x.run && [x.run.code, x.run.stdout], nat: x.natBuild && [x.natBuild.code, x.natBuild.stderr.slice(0, 100), x.natRun && x.natRun.stdout] }))));
+
+  // ---- v166.11 AOT dist 字节码 parity(Vec[str] 项目 build) ----
+  const P166 = path.join(D166, 'aotproj166');
+  fs.mkdirSync(P166, { recursive: true });
+  fs.writeFileSync(path.join(P166, 'ming.toml'), '[project]\nname = "aot166"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+  const aotSrc166 = [
+    'fn main() with io {',
+    '    let mut xs: Vec[str] = ["a"];',
+    '    xs.push("b");',
+    '    let ys: Vec[str] = ["x", "y"];',
+    '    print(str(xs.len()) + ":" + xs[0] + ":" + ys.join("-"));',
+    '}',
+  ].join('\n') + '\n';
+  fs.writeFileSync(path.join(P166, 'main.ming'), aotSrc166, 'utf8');
+  const aotTree166 = runMing(['run', path.join(P166, 'main.ming'), '--tree']);
+  const aotBuild166 = runMing(['build'], { cwd: P166 });
+  const aotBytecode166 = fs.existsSync(path.join(P166, 'dist', 'app.bytecode.json'));
+  const aotFallback166 = /AOT 不可用/.test(aotBuild166.stderr || '');
+  let aotRun166 = null;
+  if (aotBuild166.code === 0 && fs.existsSync(path.join(P166, 'dist', 'ming-app.mjs'))) {
+    const rr = spawnSync(process.execPath, [path.join(P166, 'dist', 'ming-app.mjs')], { encoding: 'utf8', cwd: P166, timeout: 60000 });
+    aotRun166 = { code: rr.status, stdout: rr.stdout ?? '', stderr: rr.stderr ?? '' };
+  }
+  check('v166.11:AOT dist 字节码对 Vec[str] 项目可用:ming build(项目模式)exit 0、产出 dist/app.bytecode.json(字节码模式,stderr 无 "AOT 不可用")、dist/ming-app.mjs 运行 exit 0 输出与 tree 逐字一致(2:a:x-y);证明 Vec[str] 构造/push/join 在字节码 AOT 路径同样可用',
+    aotTree166.code === 0 && aotTree166.stdout === '2:a:x-y\n'
+      && aotBuild166.code === 0 && aotBytecode166 && !aotFallback166
+      && aotRun166 && aotRun166.code === 0 && aotRun166.stdout === aotTree166.stdout,
+    JSON.stringify({ tree: [aotTree166.code, aotTree166.stdout], build: [aotBuild166.code, aotBuild166.stderr.slice(0, 120)], bytecode: aotBytecode166, fallback: aotFallback166, run: aotRun166 && [aotRun166.code, aotRun166.stdout, aotRun166.stderr.slice(0, 100)] }));
+}

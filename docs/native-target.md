@@ -209,23 +209,33 @@ C1–C6 已交付面），传入 `{ unsafe: true, asm: true }`（与 `ming cc` �
   区间 `for`；**空 Vec 字面量**在期望载体类型为 `Vec[i64]` 或既有 `vu8` 载体路径（不通过 let
   标注进入）时发射 `ming_vec_lit(0, 0)`（`let mut v: Vec[i64] = []; v.push(...)` 可用；
   `let e: Vec[u8] = []` 属 `Vec[u8]` 标注仍 C1 拒绝；无标注的空 `[]` 仍拒绝）；
-- **let 标注仅接受数值/str/`Vec[i64]`**（以及既有的 Map/Option/Result/Ptr 载体注解）；
+- **let 标注接受数值/str/`Vec[i64]`/`Vec[str]`**（以及既有的 Map/Option/Result/Ptr 载体注解）；
   `Vec[u8]` let 标注**不新接受**，仍具名 `C1` 拒绝：
   `let 标注 Vec(C2 仅数值/str/Vec[i64])`（原因：u8 元素算术在 tree/VM 为 u8 溢出语义 M4002，
-  用 i64 载体承载会静默改变结果；因此回退，不提供此标注入口）；
+  用 i64 载体承载会静默改变结果；因此回退，不提供此标注入口；`Vec[f64]`/`Vec[bool]` 等同样拒绝）；
 - `Map[str,i64]`、`Option[i64]`、`Result[i64|str|bool|tuple(str),str]` 等既有载体面；
 - `std.fs` / `std.net` 的 C 已回答内建（带参数化授权表）；`unsafe` / `Ptr` / `std.mem` 与
   `asm` 块（仅 C 原生执行）；
-- `Vec[str]` 仅只读 `len`/`is_empty`/下标读（`mut`/`for-in`/`get` 具名拒绝）。
+- **局部 `Vec[str]`（P2-2b）**：`let`/`let mut` 标注、空/非空字面量（`[]` / `["a","b"]`）、
+  `push`、`join`（含空向量/空分隔符/UTF-8）、既有 `len`/`is_empty`/下标读（越界 M4003 读 flavor
+  与 tree/VM 首行对齐）；值语义深拷贝沿用 `ming_vecs_copy`（元素 `str` 缓冲不可变，只拷贝头部
+  数组）；`ming_vecs_lit`/`ming_vecs_push`/`ming_vecs_join` 仅在程序使用 Vec[str] 新发射面时
+  按需发射（非 Vec[str] 程序 C 产物逐字节不变）；值位标量转换 `str(i64|u64|f64|bool|str)`
+  同按需发射（`ming_str_from_*`，格式化与 `print(str(x))`/interp 逐字同口径）；
+  `Vec[str].get` / 下标赋值 / `for-in` / 其他 mut 方法 / 函数签名（形参/返回）仍具名拒绝；
+  **NUL 边界**：`join` 按 UTF-8 字节完整拼接（`byte_len`/`char_len` 正确），但 C 端 `print` 对
+  所有 `str` 沿用 `printf("%.*s")`——嵌入 NUL 之后的字节打印截止（既有 C 字符串打印边界，
+  非 Vec[str] 特有；tree/VM 会完整输出 NUL 后内容）。
 
 明确仍**不支持**（示例，非完整列表；统一走具名 `C1` 拒绝，不静默回退）：
 
 - `struct` / `enum` / 闭包 / HOF 回调 / 本地函数（`fn` 块级条目）/ 泛型 / trait / `impl` 等
   值或语句形态（典型原因：`let 推导 null`、`语句 FnStmt` 等）；
 - 无类型标注的空 Vec 字面量（`let v = [];` 由 checker 以 `M3003[cannot-infer-type]` 拒绝，
-  不进入 C 发射）、`Vec[u8]` / `Vec[str]` / `Vec[u64]` 等 let 标注（
+  不进入 C 发射）、`Vec[u8]` / `Vec[u64]` / `Vec[f64]` / `Vec[bool]` 等 let 标注（
   `let 标注 Vec(C2 仅数值/str/Vec[i64])`）；
-- `Vec[str]` 的 `mut` 操作与 `for-in`；既有 `vu8` 载体（如 `fs.read_bytes` 结果）上的 mut 操作与
+- `Vec[str]` 的 `get` / 下标赋值 / `for-in` / 其他 mut 方法（`push`/`join` 已支持）与函数签名
+  （形参/返回；被调方不 eligible）；既有 `vu8` 载体（如 `fs.read_bytes` 结果）上的 mut 操作与
   `for-in` 同样具名拒绝；
 - 容器载体的值比较：`Vec[i64]` / `Vec[u8]` / `Vec[str]` / Map / Option / Result 等
   `==` / `!=`（以及容器排序比较）不再输出裸 struct 比较，而是具名 `C1` 拒绝：

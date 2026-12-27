@@ -2,7 +2,9 @@ secBegin('153');
 {
   // plan §31.1(审查 BLOCKER-1 回退后):C 后端最小资格扩面 = 仅空 Vec 字面量在期望载体类型
   // vi64(及已有 vu8 路径)时发射 ming_vec_lit(0, 0);Vec[u8] let 标注不新接受(仍 C1 拒绝),
-  // 其余具名 C1 拒绝(Vec[str] 标注/闭包等)不变。另含审查 MINOR-5:容器 ==/!= 具名 C1 拒绝。
+  // 其余具名 C1 拒绝(Vec[f64]/Vec[bool] 标注/闭包等)不变——P2-2b 起 Vec[str] 局部构造/push/join
+  // 已进入 C 子集(§166;v153.7 改用 Vec[f64]/Vec[bool] 作拒绝对照,不削弱 Vec[u8] 负例)。
+  // 另含审查 MINOR-5:容器 ==/!= 具名 C1 拒绝。
   // 全部夹具在独立临时目录;有 gcc 才编译运行,无 gcc 优雅跳过。
   // 无端口/无监听 → PAR_GROUPS 组3。
   const D153 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-sec153-'));
@@ -156,15 +158,24 @@ secBegin('153');
       && !fs.existsSync(path.join(D153, 'out-u8read')) && !fs.existsSync(path.join(D153, 'out-u8push')),
     JSON.stringify({ read: [rU8Read153.code, rU8Read153.stderr.slice(0, 140)], push: [rU8Push153.code, rU8Push153.stderr.slice(0, 140)] }));
 
-  // ---- 不支持形态仍 C1 具名拒绝(防放宽过度):Vec[str] 标注 / 闭包 ----
-  const fVstr153 = w153('vecstr.ming', [
+  // ---- 不支持形态仍 C1 具名拒绝(防放宽过度):Vec[f64]/Vec[bool] 标注 / 闭包 ----
+  // (P2-2b:Vec[str] 局部构造/push/join 已支持,见 §166;此处改用仍不支持的标量元素 Vec 标注作对照)
+  const fVf64_153 = w153('vecf64.ming', [
     'fn main() with io {',
-    '    let v: Vec[str] = [];',
+    '    let v: Vec[f64] = [];',
     '    print(str(v.len()));',
     '}',
     '',
   ]);
-  const rVstr153 = runMing(['cc', fVstr153, '--emit-c', '--out', path.join(D153, 'out-vstr')]);
+  const rVf64_153 = runMing(['cc', fVf64_153, '--emit-c', '--out', path.join(D153, 'out-vf64')]);
+  const fVbool153 = w153('vecbool.ming', [
+    'fn main() with io {',
+    '    let v: Vec[bool] = [];',
+    '    print(str(v.len()));',
+    '}',
+    '',
+  ]);
+  const rVbool153 = runMing(['cc', fVbool153, '--emit-c', '--out', path.join(D153, 'out-vbool')]);
   const fClo153 = w153('closure.ming', [
     'fn main() with io {',
     '    let f = (x: i64) => x + 1;',
@@ -173,11 +184,12 @@ secBegin('153');
     '',
   ]);
   const rClo153 = runMing(['cc', fClo153, '--emit-c', '--out', path.join(D153, 'out-clo')]);
-  check('v153.7:不支持形态仍 C1 具名拒绝(防放宽过度):Vec[str] 空字面量标注 → "let 标注 Vec(C2 仅数值/str/Vec[i64])";闭包 → "let 推导 null";均 exit 1 且不产 C 源/目录',
-    rVstr153.code === 1 && rVstr153.stderr.includes('C1 不支持该程序形态') && rVstr153.stderr.includes('let 标注 Vec')
+  check('v153.7:不支持形态仍 C1 具名拒绝(防放宽过度):Vec[f64]/Vec[bool] 空字面量标注 → "let 标注 Vec(C2 仅数值/str/Vec[i64])";闭包 → "let 推导 null";均 exit 1 且不产 C 源/目录(P2-2b 后 Vec[str] 已支持,见 §166)',
+    rVf64_153.code === 1 && rVf64_153.stderr.includes('C1 不支持该程序形态') && rVf64_153.stderr.includes('let 标注 Vec(C2 仅数值/str/Vec[i64])')
+      && rVbool153.code === 1 && rVbool153.stderr.includes('C1 不支持该程序形态') && rVbool153.stderr.includes('let 标注 Vec(C2 仅数值/str/Vec[i64])')
       && rClo153.code === 1 && rClo153.stderr.includes('C1 不支持该程序形态') && rClo153.stderr.includes('let 推导 null')
-      && !fs.existsSync(path.join(D153, 'out-vstr')) && !fs.existsSync(path.join(D153, 'out-clo')),
-    JSON.stringify({ vstr: [rVstr153.code, rVstr153.stderr.slice(0, 120)], clo: [rClo153.code, rClo153.stderr.slice(0, 120)] }));
+      && !fs.existsSync(path.join(D153, 'out-vf64')) && !fs.existsSync(path.join(D153, 'out-vbool')) && !fs.existsSync(path.join(D153, 'out-clo')),
+    JSON.stringify({ vf64: [rVf64_153.code, rVf64_153.stderr.slice(0, 120)], vbool: [rVbool153.code, rVbool153.stderr.slice(0, 120)], clo: [rClo153.code, rClo153.stderr.slice(0, 120)] }));
 
   // ---- 无标注空 Vec 仍被 checker 拒绝 M3003(类型推断不放宽) ----
   const fUnann153 = w153('unannotated.ming', [

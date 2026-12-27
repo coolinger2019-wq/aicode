@@ -29,8 +29,10 @@
 //
 // O0.2(plan §4.16,2026-11-20):优化观测扩面——新增第 7–11 项(拷贝密集/Map 更新/
 // HOF 链/字符串构造/闭包调用),为后续优化 pass 提供"优化前"耗时锚点;全部确定性
-// 程序,tree/vm 两腿 3 次取最小;5 项经 ming cc 逐项实测均不达 C1/C2 资格(原因见
-// 各项注释),故为两腿口径。与 tests/opt_gate.mjs(MING_STATS=1 统计面)互为对照。
+// 程序,3 次取最小。P2-2b 起 Vec[str] 局部构造/push/join 进入 C 子集:#8 Map 更新与
+// #10 字符串构造 cc 可资格(三腿 cc/vm/tree);#7 拷贝密集(struct)/#9 HOF(闭包回调)/
+// #11 闭包调用仍不达 C1/C2 资格(原因见各项注释),维持两腿口径。
+// 与 tests/opt_gate.mjs(MING_STATS=1 统计面)互为对照。
 
 import { spawnSync } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -445,9 +447,9 @@ benchInvariant('契约 invariant 字段遍历', true);
 
 // ─── O0.2(plan §4.16,2026-11-20):优化观测扩面 5 项 ───
 // 目标:为后续优化 pass 提供"优化前"的耗时锚点(与 MING_STATS=1 计数面/opt_gate 互为对照)。
-// 全部确定性(无时间/随机依赖);每项 tree/vm 两腿、3 次取最小,沿用 bench() 现有口径。
-// cc 腿:5 项实测均不可达 C1/C2 资格(2026-11-20 逐项 ming cc 实测原因,见各项注释),
-// 故 ccAble=false 不尝试 —— 与"cc 资格则三腿"口径一致(无资格即两腿)。
+// 全部确定性(无时间/随机依赖);每项 3 次取最小,沿用 bench() 现有口径。
+// cc 腿:资格与否逐项标注(见各项注释);ccAble=false 不尝试,与"cc 资格则三腿"口径一致。
+// P2-2b(局部 Vec[str] 构造/push/join 进入 C 子集)解锁 #8/#10 的 cc 腿;#7/#9/#11 仍不资格。
 //
 // 7) 拷贝密集循环:struct 3×i64 + Vec[i64]×8,10 万次 let 绑定/重赋值(值语义深拷贝热点)。
 //    cc 不资格:C1 let 推导 null(struct 局部变量,与 invariant 项同形态)。
@@ -473,7 +475,7 @@ fn main() with io {
 `, '900000', false);
 
 // 8) Map 更新循环:64 个键,2 万次 set/get 混合(每次 set 后立即 get)。
-//    cc 不资格:C2 仅数值/str/Vec[i64](Map 局部变量在白名单外,未尝试)。
+//    cc 资格(P2-2b 起):局部 Vec[str] 构造/push/下标读 + Map[str,i64] set/get/unwrap_or 均在 C 子集。
 bench('Map 更新 2 万混合', `
 fn main() with io {
     let mut keys: Vec[str] = [];
@@ -493,7 +495,7 @@ fn main() with io {
     }
     print(str(acc));
 }
-`, '199990000', false);
+`, '199990000', true);
 
 // 9) 方法调用密集 HOF:10 万元素 map→filter→map→filter→fold 五段链(每段一次 CALLMETHOD)。
 //    cc 不资格:C1 空 Vec 字面量(需标注,先赋非空再用;push 循环形态不可达,未深究)。
@@ -511,7 +513,7 @@ fn main() with io {
 `, '1500150000', false);
 
 // 10) 字符串构造循环:1 万次 `+=` 拼接(每次 O(n) 拷贝的热点形态)+ Vec[str].join。
-//     cc 不资格:C2 仅数值/str/Vec[i64](let 标注 Vec[str] 出白名单,未深究)。
+//     cc 资格(P2-2b 起):let 标注/非空字面量 Vec[str] + join + 值位 str(i64) 均在 C 子集。
 bench('字符串构造 1 万次', `
 fn main() with io {
     let mut s = "";
@@ -524,7 +526,7 @@ fn main() with io {
     let joined = parts.join("-");
     print(str(s.byte_len()) + ":" + joined);
 }
-`, '20000:a-b-c', false);
+`, '20000:a-b-c', true);
 
 // 11) 闭包调用循环:单参数闭包(捕获外层局部)10 万次直调(调用开销热点)。
 //     cc 不资格:C1 let 推导 null(闭包值局部变量,未深究)。
