@@ -1214,8 +1214,9 @@ secBegin('63');
   {
     const env = { ...process.env };
     delete env.MING_WASM_STRICT;
+    // P1-1b:bench.mjs 单跑 ~110s,并行负载下可拉长到 ~300s;超时守卫 5min→10min(断言不变)。
     const b = spawnSync(process.execPath, [path.join(ROOT, 'tests', 'bench.mjs')], {
-      encoding: 'utf8', cwd: ROOT, timeout: 300000, env,
+      encoding: 'utf8', cwd: ROOT, timeout: 600000, env,
     });
     const out = b.stdout ?? '';
     check('v63.35:node tests/bench.mjs exit 0 且输出含 "契约 invariant 循环" 新项(重查 µs/次)',

@@ -94,6 +94,10 @@ secBegin('150');
     '  preq.on("error", () => { try { res.writeHead(502); res.end("upstream-err"); } catch (e) {} });',
     '  req.pipe(preq);',
     '});',
+    // P1-1b: 并行负载下父进程 fetch 间隔可 > Node http 默认 keepAliveTimeout(5s),undici 复用
+    // 已关闭空闲连接会 ECONNRESET(§150 首个 /proxycount 偶发崩溃)。仅测试夹具关闭空闲回收计时;
+    // 断言/请求语义不变(keep-alive 仍启用,helper 随进程结束退出)。
+    'target.keepAliveTimeout = 0; other.keepAliveTimeout = 0; proxy.keepAliveTimeout = 0;',
     'target.listen(0, "127.0.0.1", () => {',
     '  other.listen(0, "127.0.0.1", () => {',
     '    proxy.listen(0, "127.0.0.1", () => {',

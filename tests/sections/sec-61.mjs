@@ -553,8 +553,9 @@ secBegin('61');
   try { base5727 = JSON.parse(fs.readFileSync(benchBaselinePath, 'utf8')); } catch { /* 断言处报错 */ }
   const benchEnv5727 = { ...process.env };
   delete benchEnv5727.MING_WASM_STRICT; // 与 runMing 同口径:剥掉宿主可能泄漏的 strict 旗标
+  // P1-1b:bench.mjs 单跑 ~110s,并行负载下可拉长到 ~300s;超时守卫 5min→10min(断言不变)。
   const benchR = spawnSync(process.execPath, [path.join(ROOT, 'tests', 'bench.mjs')], {
-    encoding: 'utf8', cwd: ROOT, timeout: 300000, env: benchEnv5727,
+    encoding: 'utf8', cwd: ROOT, timeout: 600000, env: benchEnv5727,
   });
   const benchLines5727 = (benchR.stdout ?? '').split('\n').filter((l) => l.includes('基线'));
   check('v57.27:C2 bench 基线存在可解析(meta.date + items 非空)且 bench.mjs exit 0 带 Δ基线对比输出',

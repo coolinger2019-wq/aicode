@@ -7,11 +7,11 @@
 // secBegin 分节计时(每节一行 `§N x.xs pass=P fail=F` + 末尾总耗时);§101 机制自测(超时探针 + 未超时对照)。
 //
 // T2.4 分节并行(plan §4.18.4,2026-11-22):
-//   node tests/run.mjs --parallel [--jobs N]   分节分组并行(默认 4 组全并发;N 上限并发组数)
+//   node tests/run.mjs --parallel [--jobs N]   分节分组并行(默认并发 = min(组数, 可用 CPU 数)(现行 8 组);N 上限并发组数)
 //   node tests/run.mjs --groups                布局自检:生成各组子文件 + node --check 校验,不执行测试
 //   无旗标 = 全量串行,行为与并行机制引入前一致(CI 与默认调用不受影响)。
-// 机制(P1-1a 拆分):分节正文位于 tests/sections/sec-<节>.mjs,顺序与分组的单一事实来源 =
-// tests/sections/manifest.json(4 组 / 161 节;组内执行顺序 = 清单顺序 = 原文件顺序);
+// 机制(P1-1a 拆分 + P1-1b 重均衡):分节正文位于 tests/sections/sec-<节>.mjs,顺序与分组的单一事实来源 =
+// tests/sections/manifest.json(8 组 / 161 节;组内执行顺序 = 清单顺序 = 原文件顺序);
 // 编排器按清单拼装子文件(tests/.par-child-<pid>-<i>.mjs,临时文件,与 run.mjs 同目录以保持
 // '../src/...' 相对导入与 import.meta 语义;node --check 校验后 spawn,退出即删);串行模式
 // 拼装 tests/.par-child-<pid>-serial.mjs 并以 --serial-child 标记运行(stdio 继承,退出即删)。
@@ -23,50 +23,54 @@
 // 每个子进程有独立 mkdtemp TMP。组内分节按文件顺序串行执行;末尾总计口径与串行一致
 // (`${passed} 通过,${failed} 失败`,失败 > 0 → exit 1;编排配置错误 → exit 2)。
 // 分节计时行两种模式统一为 `§N x.xs pass=P fail=F`,P/F 为**本节自身**通过/失败数(串行为增量输出,断言零改动)。
-// 组布局(4 组 / 161 节,覆盖全部分节;现行成员 = tests/sections/manifest.json 每节 group 字段;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
-//   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125 150
-//   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
-//   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157 158 159 160 161
-//      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
-//      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
-//      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
-//      (§132 = tree 生成器化等价性骨架:子进程跑判据脚本 + 临时副本,无端口/无监听 → 组3)
-//      (§133 = tree 生成器化验收:一次性 CLI 子进程 + 进程内解释器,无端口/无监听 → 组3)
-//      (§134 = plan §23 Wave 1 A1–A4:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
-//      (§135 = plan §23 Wave 1 A5:ming api 查询 + 进程内导入 checker/stdmeta 覆盖断言,无端口/无监听 → 组3)
-//      (§136 = plan §23 Wave 1 A7:fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听 → 组3)
-//      (§137 = plan §24 Wave 2 B1:explain/effects/LSP hover = 临时目录 + 一次性 CLI 子进程 + 进程内导入 explain + LSP stdio 会话,无端口/无监听 → 组3)
-//      (§138 = ADR-034 Wave 2 B2:分配可观测 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 allocreport/interp,无端口/无监听 → 组3)
-//      (§139 = plan §25 Wave 2 B5:check --watch = 临时目录 + 常驻 CLI 子进程监听文件变更(不占 TCP 端口;结束杀进程)→ 组3)
-//      (§140 = ADR-036 Wave 2 B3 T1:std.base64/std.utf8/std.unicode = 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain + LSP 会话,无端口/无监听 → 组3)
-//      (§141 = ADR-036 Wave 2 B3 T3:std.compress(gzip/gunzip)= 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain/interp,无端口/无监听 → 组3)
-//      (§142 = ADR-036 Wave 2 B3 T4:std.flag(parse)= 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain/interp,无端口/无监听 → 组3)
-//      (§143 = ADR-036 Wave 2 B3 T5:Vec.take/skip/enumerate/zip 急切适配器 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 lsp/completionFor,无端口/无监听 → 组3)
-//      (§144 = ADR-036 Wave 2 B3 T2 Option C:Vec heap_*/bit_* 方法族 + Set-on-Map 文档化 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/interp/lsp,无端口/无监听 → 组3)
-//      (§145 = plan §26.1 C1:ming perf + 实测优化回归 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/perf.js,无端口/无监听 → 组3)
-//      (§146 = plan §26.3 C3:ming cc --target/--target-list = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/crosstarget.js,无端口/无监听 → 组3)
-//      (§147 = plan §26.4 C2:ming build --target web = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/webtarget.js/产物 ming-web.js,无端口/无监听 → 组3)
-//      (§148 = plan §27.1 C1 后续:ming check 增量结果缓存 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/checkcache.js,无端口/无监听 → 组3)
-//      (§149 = plan §28.3:ming check --verdict [--verdict-out] 统一裁决/假设工件 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/verdict.js,无端口/无监听 → 组3)
-//      (§151 = plan §30.1:ming check --contract-coverage 契约覆盖率 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/contractcoverage.js/verdict.js,无端口/无监听 → 组3)
-//      (§152 = plan §30.2:scripts/verify-proof.mjs 外部 SMT/证书检查入口 = 一次性 CLI 子进程跑既有 tests/cert_check、tests/z3_check、verify_cert.py,无端口/无监听 → 组3)
-//      (§153 = plan §31.1:C 后端空 Vec 字面量/Vec[u8] let 标注 = 临时目录 + 一次性 CLI 子进程(cc --emit-c/--no-run)+ 有 gcc 才编译运行,无端口/无监听 → 组3)
-//      (§154 = plan §31.2:ming build --target native 静态子集 AOT = 临时目录 + 一次性 CLI 子进程 + 运行产物 exe,无端口/无监听 → 组3)
-//      (§155 = docs/eval-protocol.md M1:scripts/eval.mjs 沙箱/奖励入口最小切片 = 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
-//      (§156 = docs/eval-protocol.md M2:manifest/token usage/预算门禁 + scripts/llm-cassette.mjs 录制回放 = 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
-//      (§157 = docs/eval-protocol.md M3:tests/eval-corpus 语料库 + --compare 对比报告 = 临时目录(含语料只读)+ 一次性 CLI 子进程,无端口/无监听 → 组3)
-//      (§158 = R2 Map 整数键类型保真:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
-//      (§159 = 已知缺陷台账 docs/known-defects.json + 校验器 tests/known_defects.mjs:临时目录 + 一次性 CLI 子进程 + 进程内导入,无端口/无监听 → 组3)
-//      (§160 = #77 模块 const 分配计费三腿对齐:临时目录 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无监听 → 组3)
-//      (§161 = P1-5 性质测试:fmt 幂等/诊断保留/解析往返/运行确定性 = 独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无监听 → 组3)
+// 组布局(8 组 / 161 节,覆盖全部分节;现行成员 = tests/sections/manifest.json 每节 group 字段;组内顺序 = 文件顺序;定稿依据 = 2026-12-27 --parallel 实测逐节耗时 LPT 均衡(基线 1112.9s / 161 节总和 2725.5s;8 组基线负载 319.7–351.7s/组) + 依赖审计):
+//   组0:3 4 7 8 9 14 31 34 41 47 52 54 56 63 69 84 91 100 105 109 112 127 134 144 147 155
+//   组1:19 37b 42 44 51 59 61 62 67 78 88 89 95 98 116 132 142 145
+//   组2(§5 载体):5 20 25 29 43 55 114 118 122 126 130 146 151
+//   组3:2 13 15 32 36 45 48 65 71 72 76 79 85 86 90 93 94 123 129 135 148
+//   组4(固定端口组):12 17 26 30 35b 36b 57 64 66 68 70 73 96 104 111 125 128 137 149 152 153 154
+//   组5(§1+§6 同组):1 6 10 18 28 33 34b 39 40 46 74 77 99 113 117 131 139 150 157 158 161
+//   组6:16 21 22 35 38 50 53 103 107 108 110 115 120 138 140 143 156 159 160
+//   组7:11 23 24 27 37 38b 49 58 60 75 87 92 97 101 106 119 121 124 133 136 141
+//      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§132 = tree 生成器化等价性骨架:子进程跑判据脚本 + 临时副本,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§133 = tree 生成器化验收:一次性 CLI 子进程 + 进程内解释器,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§134 = plan §23 Wave 1 A1–A4:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§135 = plan §23 Wave 1 A5:ming api 查询 + 进程内导入 checker/stdmeta 覆盖断言,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§136 = plan §23 Wave 1 A7:fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§137 = plan §24 Wave 2 B1:explain/effects/LSP hover = 临时目录 + 一次性 CLI 子进程 + 进程内导入 explain + LSP stdio 会话,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§138 = ADR-034 Wave 2 B2:分配可观测 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 allocreport/interp,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§139 = plan §25 Wave 2 B5:check --watch = 临时目录 + 常驻 CLI 子进程监听文件变更(不占 TCP 端口;结束杀进程)→ 非固定端口组(清单 LPT 分配))
+//      (§140 = ADR-036 Wave 2 B3 T1:std.base64/std.utf8/std.unicode = 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain + LSP 会话,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§141 = ADR-036 Wave 2 B3 T3:std.compress(gzip/gunzip)= 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain/interp,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§142 = ADR-036 Wave 2 B3 T4:std.flag(parse)= 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain/interp,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§143 = ADR-036 Wave 2 B3 T5:Vec.take/skip/enumerate/zip 急切适配器 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 lsp/completionFor,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§144 = ADR-036 Wave 2 B3 T2 Option C:Vec heap_*/bit_* 方法族 + Set-on-Map 文档化 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/interp/lsp,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§145 = plan §26.1 C1:ming perf + 实测优化回归 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/perf.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§146 = plan §26.3 C3:ming cc --target/--target-list = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/crosstarget.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§147 = plan §26.4 C2:ming build --target web = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/webtarget.js/产物 ming-web.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§148 = plan §27.1 C1 后续:ming check 增量结果缓存 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/checkcache.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§149 = plan §28.3:ming check --verdict [--verdict-out] 统一裁决/假设工件 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/verdict.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§151 = plan §30.1:ming check --contract-coverage 契约覆盖率 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/contractcoverage.js/verdict.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§152 = plan §30.2:scripts/verify-proof.mjs 外部 SMT/证书检查入口 = 一次性 CLI 子进程跑既有 tests/cert_check、tests/z3_check、verify_cert.py,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§153 = plan §31.1:C 后端空 Vec 字面量/Vec[u8] let 标注 = 临时目录 + 一次性 CLI 子进程(cc --emit-c/--no-run)+ 有 gcc 才编译运行,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§154 = plan §31.2:ming build --target native 静态子集 AOT = 临时目录 + 一次性 CLI 子进程 + 运行产物 exe,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§155 = docs/eval-protocol.md M1:scripts/eval.mjs 沙箱/奖励入口最小切片 = 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§156 = docs/eval-protocol.md M2:manifest/token usage/预算门禁 + scripts/llm-cassette.mjs 录制回放 = 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§157 = docs/eval-protocol.md M3:tests/eval-corpus 语料库 + --compare 对比报告 = 临时目录(含语料只读)+ 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§158 = R2 Map 整数键类型保真:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§159 = 已知缺陷台账 docs/known-defects.json + 校验器 tests/known_defects.mjs:临时目录 + 一次性 CLI 子进程 + 进程内导入,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§160 = #77 模块 const 分配计费三腿对齐:临时目录 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§161 = P1-5 性质测试:fmt 幂等/诊断保留/解析往返/运行确定性 = 独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 // 依赖审计结论(分组依据,详见报告):
-//   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
-//   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
-//      /§88(xn 探针)/§89(net_e2e 子服务)/§119(moltbook mock server,listen(0) 动态端口)/§125(代理
-//      mock server)/§150(net 重定向 helper,target/other/proxy 三 listen(0) 动态端口)——
-//      全部同组(组0)组内串行,沿用既有端口漂移,不新增机制。
-//      §70/§71/§72/§77 的 serve 形态为 ming check 静态检查,不起服务(无端口占用),不必入端口组。
+//   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组5)。
+//   2) 固定端口(非 0 listen/绑定)的分节仅 §66(serve,26000 段漂移)/§68(serve,28100–28199 段)
+//      /§111(21031–21060 段探测/持有),三者同组(组4)串行,端口段互不冲突,不新增机制。
+//      §26/§79/§88/§89(net_e2e 子服务)/§119/§123/§124/§125/§129(host LSP stdio)/§150 等动态
+//      listen(0) 分节由 OS 临时端口分配,可自由分散至各组(当前已跨组);§139 watch 不占 TCP 端口。
+//      §70/§71/§72/§77 的 serve 形态为 ming check 静态检查,不起服务(无端口占用),不在固定端口组。
 //   3) TMP:每子进程独立 mkdtemp;跨节静态名重叠(v81/v82/v89 目录)均为 mkdirSync recursive 幂等,
 //      无跨节读-后-写文件依赖。
 //   4) 仓库树写入:仅 .ming-cache/tools(临时文件 + rename 原子落盘,同键并发写内容一致、损坏自愈,
@@ -77,23 +81,23 @@
 //   6) git:§56 只读(git show/ls-tree);§109 worktree add/remove 用独立临时目录(含 pid+时间戳)。
 //   7) chunk 内动态 import('../src/...')要求子文件与 run.mjs 同目录(见上)。
 //   8) §149 verdict:全部夹具、--verdict-out 输出与原子写临时文件都限制在本节 mkdtemp 目录内
-//      (不写仓库树/缓存目录);仅一次性 CLI 子进程 + 进程内导入 src/verdict.js,无跨节标识符 → 组3。
+//      (不写仓库树/缓存目录);仅一次性 CLI 子进程 + 进程内导入 src/verdict.js,无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //   9) §150 N-1 net 重定向逐跳复核:独立 helper 子进程在 127.0.0.1 listen(0) 动态端口
 //      (target/other/proxy 三服务,全离线),测试期间由 helper 打印 PORTS 并 kill;仅一次性 CLI
-//      子进程 + 本节临时夹具,无跨节标识符依赖 → 端口组 0(与 §125 同组,组内串行)。
+//      子进程 + 本节临时夹具,无跨节标识符依赖(动态 listen(0) 可分散;本布局在组5,与固定端口组分离)。
 //   10) §151 contract-coverage:全部夹具/缓存目录与 --help 等都在本节 mkdtemp 目录内(不写
 //      仓库树);仅一次性 CLI 子进程 + 进程内导入 src/contractcoverage.js/verdict.js,无跨节
-//      标识符 → 组3。§152 verify-proof:只读运行既有 tests/cert_check.mjs、tests/z3_check.mjs、
+//      标识符 → 非固定端口组(清单 LPT 分配)。§152 verify-proof:只读运行既有 tests/cert_check.mjs、tests/z3_check.mjs、
 //      examples/consumers/verify_cert.py(临时产物由 cert_check 自管),不写仓库树,无端口/无跨节
-//      标识符 → 组3。§153:全部夹具/产物在独立 mkdtemp 内,仅一次性 CLI 子进程(cc --emit-c/--no-run 与
-//      可选 exe 运行),gcc 缺失优雅跳过,无跨节标识符 → 组3。§154:全部夹具/产物在独立 mkdtemp 内,
-//      仅一次性 CLI 子进程(build --target native 与可选 exe 运行),gcc 缺失优雅跳过,无跨节标识符 → 组3。
+//      标识符 → 非固定端口组(清单 LPT 分配)。§153:全部夹具/产物在独立 mkdtemp 内,仅一次性 CLI 子进程(cc --emit-c/--no-run 与
+//      可选 exe 运行),gcc 缺失优雅跳过,无跨节标识符 → 非固定端口组(清单 LPT 分配)。§154:全部夹具/产物在独立 mkdtemp 内,
+//      仅一次性 CLI 子进程(build --target native 与可选 exe 运行),gcc 缺失优雅跳过,无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §155–§157:评测协议 M1–M3 夹具/报告/manifest/cassette 全部在各自独立 mkdtemp 内(只读
-//      tests/eval-corpus 语料),仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
-//      §158:R2 Map 整数键夹具/输出全部在独立 mkdtemp 内,仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
-//      §159:known-defects 负例夹具在独立 mkdtemp 内 + 进程内导入 tests/known_defects.mjs + 一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
-//      §160:#77 const 计费夹具/构建 dist 在独立 mkdtemp 内 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无跨节标识符 → 组3。
-//      §161:性质测试语料副本/诊断夹具/临时格式化输出全部在独立 mkdtemp 内(仓库 examples/tools 只读)+ 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无跨节标识符 → 组3。
+//      tests/eval-corpus 语料),仅一次性 CLI 子进程,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
+//      §158:R2 Map 整数键夹具/输出全部在独立 mkdtemp 内,仅一次性 CLI 子进程,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
+//      §159:known-defects 负例夹具在独立 mkdtemp 内 + 进程内导入 tests/known_defects.mjs + 一次性 CLI 子进程,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
+//      §160:#77 const 计费夹具/构建 dist 在独立 mkdtemp 内 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
+//      §161:性质测试语料副本/诊断夹具/临时格式化输出全部在独立 mkdtemp 内(仓库 examples/tools 只读)+ 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -207,7 +211,7 @@ function mingFile(name, src) {
   return p;
 }
 
-// ==================== T2.4 并行编排(分节清单 + 子进程;plan §4.18.4;P1-1a)====================
+// ==================== T2.4 并行编排(分节清单 + 子进程;plan §4.18.4;P1-1a/P1-1b)====================
 // 分节正文在 tests/sections/sec-<节>.mjs;顺序/分组单一事实来源 = tests/sections/manifest.json。
 // 本块位于 §1 之前——生成的子文件同样包含本块(子进程 IS_CHILD 为真,守卫使之为惰性死代码,零行为影响)。
 const PAR_ARGV = process.argv.slice(2);
@@ -228,6 +232,10 @@ const parCheckChild = (p) => {
 };
 // --jobs 解析(v100.1 审查 MINOR-1):存在即必须有效——等号形式/缺值/非正整数一律 parFail exit 2,
 // 不再静默回退默认并发(与布局错误同口径:配置错误必须具名,不许吞)。
+// 默认并发(runner default;P1-1b):无 --jobs 时 = min(组数, 可用 CPU 数),避免在 2–4 vCPU 的
+// CI/小机上把 8 组一次性全并发造成的过订阅(组内子进程是串行 spawn);显式 --jobs N 口径不变。
+const PAR_DEFAULT_JOBS = (n) => Math.min(n, typeof os.availableParallelism === 'function'
+  ? os.availableParallelism() : (typeof os.cpus === 'function' ? os.cpus().length : n));
 const PAR_JOBS = (() => {
   const eq = PAR_ARGV.find((a) => a.startsWith('--jobs='));
   if (eq !== undefined) {
@@ -238,7 +246,7 @@ const PAR_JOBS = (() => {
   const raw = PAR_ARGV[i + 1];
   const v = Number(raw);
   if (raw === undefined || !Number.isInteger(v) || v < 1) {
-    parFail(2, `并行编排:--jobs 的值无效(收到 ${raw === undefined ? '(缺值)' : `'${raw}'`})\n  Fix: 用 --jobs <N>,N 为 ≥1 的整数;省略 --jobs 则默认全部组并发。`, false);
+    parFail(2, `并行编排:--jobs 的值无效(收到 ${raw === undefined ? '(缺值)' : `'${raw}'`})\n  Fix: 用 --jobs <N>,N 为 ≥1 的整数;省略 --jobs 则默认并发 = min(组数, 可用 CPU 数)。`, false);
   }
   return v;
 })();
@@ -324,7 +332,7 @@ if (!IS_CHILD) {
     return parts.join('\n');
   };
   if (PAR_DRY) {
-    parOut(`并行布局自检:${PAR_GROUPS.length} 组 / 分节 ${secIdx.length} 节 / --jobs ${PAR_JOBS ?? PAR_GROUPS.length}\n`);
+    parOut(`并行布局自检:${PAR_GROUPS.length} 组 / 分节 ${secIdx.length} 节 / --jobs ${PAR_JOBS ?? PAR_DEFAULT_JOBS(PAR_GROUPS.length)}\n`);
     for (let gi = 0; gi < PAR_GROUPS.length; gi++) {
       const ordered = [...PAR_GROUPS[gi]].sort((a, b) => chunkOf.get(a).from - chunkOf.get(b).from);
       const p = path.join(ROOT, 'tests', `.par-child-dry-${gi}.mjs`);
@@ -369,7 +377,7 @@ if (!IS_CHILD) {
 async function parRunSuite(groups, buildChild, secIdx) {
   const t0 = Date.now();
   const CHILD_TIMEOUT_MS = 30 * 60 * 1000; // 组级看门狗(串行全量实测 ~17.5 分钟;最重组预算 5 倍余量)
-  const jobs = Math.min(PAR_JOBS ?? groups.length, groups.length);
+  const jobs = Math.min(PAR_JOBS ?? PAR_DEFAULT_JOBS(groups.length), groups.length);
   parOut(`并行模式:${groups.length} 组 / 并发 ${jobs}(子文件 = run.mjs 分节切片;组内分节按文件顺序串行)\n`);
   const secRes = new Map(); // label -> { passed, failed, dur, group }
   const groupStats = [];
