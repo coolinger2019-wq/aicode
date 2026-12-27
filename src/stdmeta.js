@@ -324,7 +324,7 @@ export function effectsOf(fn) {
 }
 
 // ---------- P2-1a:机器可读 std 表面视图(增量;不改 STD_META / 不改变任何引擎行为) ----------
-// 声明式表面:参数化授权域(argKind/args 与 interp FS_PATH_ARGS/NET_URL_ARGS 对齐)、
+// 声明式表面:参数化授权域(argKind/args;P2-1b-2 起 interp FS_PATH_ARGS/NET_URL_ARGS 及 execGate 实参位由本表派生)、
 // wasm 导入子集(纯 f64 math;22)、C 发射子集与 mut 字段(当前恒 false:无 std 函数项 mut/mutParams;
 // mem.free 的 Ptr[mut u8] 属类型层指针可变性,不是 mut 方法/形参)。
 // 已知表面事实(不在此修复):std.math 26 个中 wasm 仅 22 个(min/max/pi/e 无 wasm 导入);

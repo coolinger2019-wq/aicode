@@ -7,6 +7,8 @@ secBegin('162');
 //          (mem.free 的 Ptr[mut u8] 是类型层指针可变性,不是函数 mut 项)。
 //   v162.2 interp callStd switch 静态锁定:142 case 标签与 STD_MODULES 集合相等(缺=0 多=0 重=0)。
 //   v162.3 参数化授权面:STD_SURFACE.auth.fs/net 深等于 interp FS_PATH_ARGS/NET_URL_ARGS;
+//          P2-1b-2 起断言引用同一对象(单源派生)、interp 无字面表且导入 stdmeta、
+//          stdmeta/checker 无回边 interp、interp-first/stdmeta-first 子进程导入序无环;
 //          proc.exec=0;域键 ∈ checker {fs,net,net-scheme,exec};arg 位合法且 accessor auth 一致;
 //          3 个运行时探针 copy_file 第 2 参 → M3054、http_request URL 第 1 参 → M3056、
 //          proc.exec argv0 → M3057(exit 101,门禁先于实际 I/O/网络/子进程)。
@@ -110,6 +112,31 @@ secBegin('162');
       && A.net.effect === 'net' && A.net.argKind === 'url' && eq162(A.net.domains, ['net', 'net-scheme'])
       && A.proc.effect === 'proc' && A.proc.argKind === 'argv0' && eq162(A.proc.domains, ['exec'])
       && sameKeySet162(A.proc.args, { exec: 0 }) && A.proc.args.exec === 0;
+    const interpSrc = fs.readFileSync(path.join(ROOT, 'src', 'interp.js'), 'utf8');
+    const stdmetaSrc = fs.readFileSync(path.join(ROOT, 'src', 'stdmeta.js'), 'utf8');
+    const checkerSrc = fs.readFileSync(path.join(ROOT, 'src', 'checker.js'), 'utf8');
+    const deriveOk = FS_PATH_ARGS === A.fs.args && NET_URL_ARGS === A.net.args
+      && interpSrc.includes("import { STD_SURFACE } from './stdmeta.js';")
+      && !/export const FS_PATH_ARGS = \{/.test(interpSrc) && !/export const NET_URL_ARGS = \{/.test(interpSrc)
+      && interpSrc.includes('args[STD_SURFACE.auth.proc.args.exec]')
+      && !/^\s*import\b[^\n]*from ['"]\.\/interp\.js['"]/m.test(stdmetaSrc)
+      && !/^\s*import\b[^\n]*from ['"]\.\/interp\.js['"]/m.test(checkerSrc)
+      && !/^\s*import\b[^\n]*from ['"]\.\/stdmeta\.js['"]/m.test(checkerSrc);
+    const { execFileSync } = await import('node:child_process');
+    const { pathToFileURL } = await import('node:url');
+    const uInterp = pathToFileURL(path.join(ROOT, 'src', 'interp.js')).href;
+    const uStdmeta = pathToFileURL(path.join(ROOT, 'src', 'stdmeta.js')).href;
+    const orderProbe = (expr) => {
+      try {
+        execFileSync(process.execPath, ['--input-type=module', '-e', expr], { cwd: ROOT, stdio: 'pipe', timeout: 20000 });
+        return true;
+      } catch { return false; }
+    };
+    const orderOk = orderProbe(
+      `import(${JSON.stringify(uInterp)}).then(async (i) => { const s = await import(${JSON.stringify(uStdmeta)}); if (i.FS_PATH_ARGS !== s.STD_SURFACE.auth.fs.args || i.NET_URL_ARGS !== s.STD_SURFACE.auth.net.args) process.exit(3); });`
+    ) && orderProbe(
+      `import(${JSON.stringify(uStdmeta)}).then(async (s) => { const i = await import(${JSON.stringify(uInterp)}); if (i.FS_PATH_ARGS !== s.STD_SURFACE.auth.fs.args || i.NET_URL_ARGS !== s.STD_SURFACE.auth.net.args) process.exit(3); });`
+    );
     const fsNames = STD_MODULES.fs.fns.map((f) => f.name);
     const netNames = STD_MODULES.net.fns.map((f) => f.name);
     const procNames = STD_MODULES.proc.fns.map((f) => f.name);
@@ -187,9 +214,9 @@ secBegin('162');
     } finally {
       try { fs.rmSync(D162, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
     }
-    check(`v162.3:授权面元数据 ↔ interp FS_PATH_ARGS(${Object.keys(FS_PATH_ARGS).length})/NET_URL_ARGS(${Object.keys(NET_URL_ARGS).length})/proc.exec(0) 深等;域键合法;3 运行时探针 M3054/M3056/M3057 exit 101`,
-      tablesOk && domainsOk && keySetsOk && idxOk.length === 0 && infoAuthOk.length === 0 && effOk && probesOk,
-      `tables=${tablesOk} domains=${domainsOk} keySets=${keySetsOk} idx=${idxOk.slice(0, 6).join(',')} infoAuth=${infoAuthOk.slice(0, 6).join(',')} probes=${probesOk} ${probeDetail}`);
+    check(`v162.3:授权面元数据 ↔ interp FS_PATH_ARGS(${Object.keys(FS_PATH_ARGS).length})/NET_URL_ARGS(${Object.keys(NET_URL_ARGS).length})/proc.exec(0) 深等且同引用单源派生(无字面表/导入序无环);域键合法;3 运行时探针 M3054/M3056/M3057 exit 101`,
+      tablesOk && deriveOk && orderOk && domainsOk && keySetsOk && idxOk.length === 0 && infoAuthOk.length === 0 && effOk && probesOk,
+      `tables=${tablesOk} derive=${deriveOk} order=${orderOk} domains=${domainsOk} keySets=${keySetsOk} idx=${idxOk.slice(0, 6).join(',')} infoAuth=${infoAuthOk.slice(0, 6).join(',')} probes=${probesOk} ${probeDetail}`);
   }
 
   // ---- v162.4 wasm 导入面 ----

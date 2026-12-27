@@ -3068,7 +3068,8 @@ async function cmdBuild(flags, opts = {}, rest = []) {
     // O1(plan §4.16.3):opt.js 随 compiler.js 进 dist runtime(compiler.js 已 import 它);
     // v0.98 ADR-011 P0:freenames.js 同款登记(自由变量分析单源化新叶模块,compiler.js 已 import 它)
     // ADR-034:allocreport.js 随 interp.js 进 dist runtime(interp.js 已 import 它)。
-    for (const m of ['allocreport.js', 'checker.js', 'compiler.js', 'freenames.js', 'interp.js', 'vm.js', 'wasm.js', 'lexer.js', 'parser.js', 'diag.js', 'artifact.js', 'prover.js', 'opt.js']) {
+    // P2-1b-2:stdmeta.js 随 interp.js 进 dist runtime(interp.js 已 import 它;stdmeta 复用 runtime/checker.js)。
+    for (const m of ['allocreport.js', 'checker.js', 'compiler.js', 'freenames.js', 'interp.js', 'stdmeta.js', 'vm.js', 'wasm.js', 'lexer.js', 'parser.js', 'diag.js', 'artifact.js', 'prover.js', 'opt.js']) {
       fs.copyFileSync(path.join(__dirname, '..', 'src', m), path.join(distDir, 'runtime', m));
     }
     // AOT 资格:无 sync(spawn 子任务需源码编译)、无用户 trait/impl 方法分发

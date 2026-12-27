@@ -7,6 +7,8 @@
 
 import { err, diagJson, cacheSourceLines, Diagnostic, MingError } from './diag.js';
 import { Checker, PRIM_TYPES, INT_TYPES, typeStr, resolveT, unify, mkOpt, mkRes, T_UNIT, T_STR, T_BOOL } from './checker.js';
+// P2-1b-2:授权实参位表单源派生自 stdmeta.STD_SURFACE.auth(interp→stdmeta→checker 有向无环)。
+import { STD_SURFACE } from './stdmeta.js';
 // ADR-011 P0/P1(#82):自由变量分析单一事实来源(与 compiler compileLambda 捕获计划
 // 同源;本模块为零依赖叶模块,interp 导入无环)。
 import { collectFreeNames } from './freenames.js';
@@ -1639,18 +1641,14 @@ function fsPatternMatch(p, path) {
 
 // fs 内建的路径实参位(未知 fs 函数默认首参 fail-closed;write 家族第 2 参是内容,不检)。
 // 全部 fs 内建(17 个)经 callStd 单点进门禁,本表只决定"检哪些实参位"。
-export const FS_PATH_ARGS = {
-  read_file: [0], read_bytes: [0], read_bytes_range: [0],
-  write_bytes: [0], append_bytes: [0], write_file: [0], append_file: [0],
-  exists: [0], is_dir: [0], list_dir: [0], make_dir: [0], metadata: [0],
-  copy_file: [0, 1], rename: [0, 1],
-  remove_file: [0], remove_dir: [0], remove_dir_recursive: [0],
-};
+// P2-1b-2:单源派生自 src/stdmeta.js STD_SURFACE.auth.fs.args(导出名/值不变,零行为改动)。
+export const FS_PATH_ARGS = STD_SURFACE.auth.fs.args;
 
 // ADR-022(batch 3):net 内建的 URL 实参位(仅三个 http 入口有出站 URL;serve 是本地
 // 回环监听,无出站 URL 语义,不在 net 门范围)。http_request/http_request_opts 的
 // method 在第 0 位、URL 在第 1 位(与 callStd 分派处的实参序一致)。
-export const NET_URL_ARGS = { http_get: 0, http_request: 1, http_request_opts: 1 };
+// P2-1b-2:单源派生自 STD_SURFACE.auth.net.args(导出名/值不变,零行为改动)。
+export const NET_URL_ARGS = STD_SURFACE.auth.net.args;
 
 // net 出站代理支持(2026-12-06;env 驱动,零 API 面变更)。
 // 动机:Node 24.11.0 的 --use-env-proxy 对 fetch 与 node:https 均不生效(实测出口 IP 不变),
@@ -3730,7 +3728,7 @@ export class Interp {
   //(execAuth !== null 由 callStd 短路保证)。
   execGate(fnName, args, span) {
     if (fnName !== 'exec') return; // proc 模块现仅 exec(穷举);防御性具名
-    const cmd = args[0]?.v;
+    const cmd = args[STD_SURFACE.auth.proc.args.exec]?.v; // P2-1b-2:argv0 实参位单源取自 STD_SURFACE.auth.proc
     if (typeof cmd !== 'string') return; // 防御:命令位非字符串不检(类型层不可能形态)
     const base = cmdBaseName(cmd);
     if (this.execAuth.includes(base)) return;
