@@ -29,6 +29,32 @@ const SUBDIR = path.join(TMP, '子目录 空格');
 fs.mkdirSync(SUBDIR, { recursive: true });
 fs.writeFileSync(path.join(SUBDIR, '你好.ming'), 'fn main() with io {\n    print("你好");\n}\n');
 
+// P2-3d-1 加固旗标夹具:--root 围栏目录(服务器 cwd=TMP,root=JAIL,内容刻意不同)+ 围栏外目录
+const JAIL = path.join(TMP, 'jail root');
+fs.mkdirSync(path.join(JAIL, 'sub'), { recursive: true });
+const OUTSIDE = path.join(TMP, 'outside jail');
+fs.mkdirSync(OUTSIDE, { recursive: true });
+const JAIL_FILES = {
+  'jail-only.ming': FIXTURES['ok.ming'],
+  'ok.ming': FIXTURES['ok.ming'],
+  'hello.ming': FIXTURES['hello.ming'],
+  't.ming': FIXTURES['t.ming'],
+  'explain.ming': FIXTURES['explain.ming'],
+  'effects.ming': FIXTURES['effects.ming'],
+  'sub/nested.ming': FIXTURES['ok.ming'],
+  'data.txt': 'jailed-data\n',
+  'read_rel.ming': 'use std.fs;\n\nfn main() with io, fs {\n    print(str(std.fs.exists("data.txt")));\n}\n',
+  'marker.ming': 'use std.fs;\n\nfn main() with io, fs {\n    let _ = std.fs.write_file("marker.txt", "spawned");\n}\n',
+};
+for (const [name, content] of Object.entries(JAIL_FILES)) fs.writeFileSync(path.join(JAIL, name), content);
+fs.writeFileSync(path.join(OUTSIDE, 'secret.ming'), FIXTURES['ok.ming']);
+let symlinkOk = true;
+try {
+  const linkType = process.platform === 'win32' ? 'junction' : 'dir';
+  fs.symlinkSync(OUTSIDE, path.join(JAIL, 'escape-link'), linkType);
+  fs.symlinkSync(path.join(JAIL, 'sub'), path.join(JAIL, 'inside-link'), linkType);
+} catch { symlinkOk = false; }
+
 let passed = 0;
 let failed = 0;
 function check(name, cond, detail = '') {
@@ -152,6 +178,40 @@ async function toolCall(name, args) {
   const res = await request('tools/call', { name, arguments: args });
   if (res.error) throw new Error(`tools/call ${name} 意外返回 JSON-RPC error: ${JSON.stringify(res.error)}`);
   return res.result;
+}
+
+// 独立一次性服务器(spawnSync):用于加固旗标测试;逐行解析 JSON-RPC 响应。
+function runServerSync(args, lines, opts = {}) {
+  const input = lines.map((x) => JSON.stringify(x)).join('\n') + '\n';
+  const r = spawnSync(process.execPath, [SERVER, ...args], {
+    input,
+    encoding: 'utf8',
+    cwd: opts.cwd ?? TMP,
+    env: opts.env ?? process.env,
+    timeout: opts.timeout ?? 60000,
+    windowsHide: true,
+  });
+  const byId = new Map();
+  const responses = [];
+  for (const line of String(r.stdout ?? '').split('\n')) {
+    if (!line.trim()) continue;
+    try {
+      const m = JSON.parse(line);
+      if (m && typeof m === 'object' && !Array.isArray(m)) {
+        responses.push(m);
+        if (m.id !== undefined) byId.set(m.id, m);
+      }
+    } catch { /* 聚焦断言;协议纯净性由主会话测试锁定 */ }
+  }
+  return { status: r.status, stdout: String(r.stdout ?? ''), stderr: String(r.stderr ?? ''), byId, responses };
+}
+const rpcCall = (id, name, args) => ({
+  jsonrpc: '2.0', id, method: 'tools/call', params: { name, arguments: args },
+});
+function rpcErrOk(res, code, includes) {
+  return !!res && !!res.error && res.error.code === code
+    && !Object.prototype.hasOwnProperty.call(res, 'result')
+    && (includes === undefined || String(res.error.message ?? '').includes(includes));
 }
 
 const EXPECTED_TOOLS = ['ming_check', 'ming_run', 'ming_test', 'ming_api', 'ming_explain', 'ming_effects', 'ming_doctor'];
@@ -567,6 +627,264 @@ try {
   check('--print-tools 退出 0 且输出 7 个工具定义', pt.status === 0 && ptNames.length === 7 && EXPECTED_TOOLS.every((n) => ptNames.includes(n)), `status=${pt.status} names=${ptNames.join(',')}`);
   const badArg = runCli(['--nope']);
   check('未知 CLI 参数 → exit 2 且错误只写 stderr', badArg.status === 2 && badArg.stdout === '' && badArg.stderr.includes('未知参数'), `status=${badArg.status} out=${JSON.stringify(badArg.stdout.slice(0, 60))}`);
+
+  // ---------- 10b. P2-3d-1 加固旗标:--help / 参数校验 ----------
+  section('加固旗标 --help / 参数校验');
+  const helpFlags = runCli(['--help']);
+  check(
+    '--help 列出 --timeout/--root/--no-exec 与默认/非 OS 沙箱说明',
+    helpFlags.status === 0 && helpFlags.stdout.includes('--timeout') && helpFlags.stdout.includes('--root')
+      && helpFlags.stdout.includes('--no-exec') && helpFlags.stdout.includes('正整数')
+      && helpFlags.stdout.includes('非 OS 沙箱') && helpFlags.stdout.includes('ming_run'),
+    `status=${helpFlags.status} out=${helpFlags.stdout.slice(0, 160)}`,
+  );
+  const badTimeoutArgs = [
+    ['--timeout', '0'], ['--timeout', '-1'], ['--timeout', 'abc'],
+    ['--timeout', '1.5'], ['--timeout', ''], ['--timeout=0'], ['--timeout=abc'], ['--timeout='],
+  ];
+  const badTimeoutRuns = badTimeoutArgs.map((args) => runCli(args));
+  check(
+    '--timeout 非正整数/非法值(0/-1/abc/1.5/空,含等号形式) → exit 2 stdout 空 stderr 提 --timeout',
+    badTimeoutRuns.every((r) => r.status === 2 && r.stdout === '' && r.stderr.includes('--timeout')),
+    badTimeoutRuns.map((r) => `${r.status}:${r.stderr.slice(0, 40)}`).join(' | '),
+  );
+  const timeoutMissing = runCli(['--timeout']);
+  check('--timeout 缺值 → exit 2 stdout 空 stderr 提 --timeout', timeoutMissing.status === 2 && timeoutMissing.stdout === '' && timeoutMissing.stderr.includes('--timeout'), `status=${timeoutMissing.status}`);
+  const NOT_DIR = path.join(TMP, 'not-a-dir.txt');
+  fs.writeFileSync(NOT_DIR, 'x');
+  const badRootRuns = [
+    runCli(['--root']),
+    runCli(['--root', path.join(TMP, 'no-such-root-dir')]),
+    runCli(['--root', NOT_DIR]),
+    runCli(['--root=']),
+  ];
+  check(
+    '--root 缺值/不存在/非目录/空 → exit 2 stdout 空 stderr 提 --root',
+    badRootRuns.every((r) => r.status === 2 && r.stdout === '' && r.stderr.includes('--root')),
+    badRootRuns.map((r) => `${r.status}:${r.stderr.slice(0, 60)}`).join(' | '),
+  );
+  const badCombo = runCli(['--no-exec', '--bogus']);
+  check('组合旗标中出现未知参数 → exit 2 且 stderr 提 未知参数', badCombo.status === 2 && badCombo.stdout === '' && badCombo.stderr.includes('未知参数'), `status=${badCombo.status}`);
+
+  // ---------- 10c. --timeout 全局超时上限 ----------
+  section('--timeout 全局超时上限');
+  const timeoutTiny = runServerSync(['--timeout', '1'], [
+    { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+    rpcCall(2, 'ming_check', { path: 'ok.ming' }),
+    rpcCall(3, 'ming_run', { path: 'hello.ming', timeoutMs: 30000 }),
+    { jsonrpc: '2.0', id: 4, method: 'ping' },
+  ]);
+  const tChk = timeoutTiny.byId.get(2);
+  const tRun = timeoutTiny.byId.get(3);
+  const tPing = timeoutTiny.byId.get(4);
+  const pTRun = tRun?.result ? parseJsonText(tRun.result) : { ok: false };
+  check(
+    '--timeout 1: ming_check 超时 → 结构化工具错误(isError=true,含 子进程超时(1 ms),非 JSON-RPC error)',
+    timeoutTiny.status === 0 && !!tChk?.result && tChk.result.isError === true && !tChk.error
+      && textOf(tChk.result).includes('[ming-mcp] 子进程超时(1 ms)'),
+    JSON.stringify(tChk).slice(0, 300),
+  );
+  check(
+    '--timeout 1: ming_run(timeoutMs=30000) 被全局上限钳制 → timedOut true / exitCode null / isError true',
+    !!tRun?.result && tRun.result.isError === true && pTRun.ok && pTRun.value.timedOut === true && pTRun.value.exitCode === null && !tRun.error,
+    JSON.stringify(tRun).slice(0, 300),
+  );
+  check(
+    '--timeout 1: 子进程超时后服务器未崩溃,后续 ping 正常返回 {}',
+    !!tPing && tPing.result !== null && typeof tPing.result === 'object' && Object.keys(tPing.result).length === 0 && !tPing.error,
+    JSON.stringify(tPing),
+  );
+  const timeoutLarge = runServerSync(['--timeout=60000'], [
+    rpcCall(1, 'ming_check', { path: 'ok.ming' }),
+    rpcCall(2, 'ming_run', { path: 'hello.ming' }),
+    rpcCall(3, 'ming_run', { path: 'hello.ming', timeoutMs: 1 }),
+  ]);
+  const tlChk = timeoutLarge.byId.get(1);
+  const tlRun = timeoutLarge.byId.get(2);
+  const tlSmall = timeoutLarge.byId.get(3);
+  const pTlChk = tlChk?.result ? parseJsonText(tlChk.result) : { ok: false };
+  const pTlRun = tlRun?.result ? parseJsonText(tlRun.result) : { ok: false };
+  const pTlSmall = tlSmall?.result ? parseJsonText(tlSmall.result) : { ok: false };
+  check(
+    '--timeout=60000 等号形式:正常 check/run 仍成功',
+    timeoutLarge.status === 0 && pTlChk.ok && pTlChk.value.ok === true && tlChk.result.isError === false
+      && pTlRun.ok && pTlRun.value.exitCode === 0 && pTlRun.value.stdout === 'hi\n' && tlRun.result.isError === false,
+    JSON.stringify({ status: timeoutLarge.status, chk: pTlChk.ok ? pTlChk.value : null, run: pTlRun.ok ? pTlRun.value : null }).slice(0, 300),
+  );
+  check(
+    '--timeout 60000 下 ming_run timeoutMs=1 仍按较小值超时(全局上限取较小值语义)',
+    pTlSmall.ok && pTlSmall.value.timedOut === true && tlSmall.result.isError === true,
+    JSON.stringify(tlSmall).slice(0, 250),
+  );
+
+  // ---------- 10d. --root 路径围栏(非 OS 沙箱) ----------
+  section('--root 路径围栏(非 OS 沙箱)');
+  const rootRequests = [
+    { jsonrpc: '2.0', id: 100, method: 'initialize', params: { protocolVersion: '2025-03-26' } },
+    rpcCall(102, 'ming_check', { path: 'jail-only.ming' }),
+    rpcCall(103, 'ming_check', { path: 'sub/../jail-only.ming' }),
+    rpcCall(104, 'ming_check', { path: path.join(JAIL, 'sub', 'nested.ming') }),
+    rpcCall(105, 'ming_check', { path: '../outside jail/secret.ming' }),
+    rpcCall(106, 'ming_run', { path: '../outside jail/secret.ming' }),
+    rpcCall(107, 'ming_test', { path: '../outside jail/secret.ming' }),
+    rpcCall(108, 'ming_explain', { file: '../outside jail/secret.ming', line: 1 }),
+    rpcCall(109, 'ming_effects', { file: '../outside jail/secret.ming' }),
+    rpcCall(110, 'ming_check', { path: path.join(OUTSIDE, 'secret.ming') }),
+    rpcCall(111, 'ming_check', { path: 'missing-in-jail.ming' }),
+    rpcCall(112, 'ming_api', { module: 'str', fn: 'join' }),
+    rpcCall(113, 'ming_explain', { file: 'explain.ming', line: 4 }),
+    rpcCall(114, 'ming_effects', { file: 'effects.ming' }),
+    rpcCall(115, 'ming_test', { path: 't.ming' }),
+    rpcCall(116, 'ming_run', { path: 'read_rel.ming' }),
+  ];
+  if (symlinkOk) {
+    rootRequests.push(rpcCall(117, 'ming_check', { path: 'escape-link/secret.ming' }));
+    rootRequests.push(rpcCall(118, 'ming_check', { path: 'inside-link/nested.ming' }));
+  }
+  const rootRun = runServerSync(['--root', JAIL], rootRequests, { cwd: TMP });
+  const rGet = (id) => rootRun.byId.get(id);
+  const pR102 = rGet(102)?.result ? parseJsonText(rGet(102).result) : { ok: false };
+  const pR103 = rGet(103)?.result ? parseJsonText(rGet(103).result) : { ok: false };
+  const pR104 = rGet(104)?.result ? parseJsonText(rGet(104).result) : { ok: false };
+  check(
+    '--root: 相对路径相对 root 解析(jail-only.ming 仅存在于 root) → ming_check ok:true',
+    rootRun.status === 0 && pR102.ok && pR102.value.ok === true && rGet(102).result.isError === false,
+    JSON.stringify(rGet(102)).slice(0, 250),
+  );
+  check(
+    '--root: 相对路径含 .. 但规范化后仍在 root 内(sub/../jail-only.ming) → 允许 ok:true',
+    pR103.ok && pR103.value.ok === true && rGet(103).result.isError === false,
+    JSON.stringify(rGet(103)).slice(0, 250),
+  );
+  check(
+    '--root: 绝对路径在 root 内(JAIL/sub/nested.ming) → 允许 ok:true',
+    pR104.ok && pR104.value.ok === true && rGet(104).result.isError === false,
+    JSON.stringify(rGet(104)).slice(0, 250),
+  );
+  const rootEscapes = [105, 106, 107, 108, 109];
+  check(
+    '--root: .. 逃逸(root 外)对 check/run/test/explain/effects 全部拒绝 → JSON-RPC -32602 提 --root 且无 result',
+    rootEscapes.every((id) => rpcErrOk(rGet(id), -32602, '--root')),
+    rootEscapes.map((id) => `${id}:${JSON.stringify(rGet(id)?.error)}`).join(' | '),
+  );
+  check(
+    '--root: 绝对路径在 root 外 → 拒绝(-32602 提 --root)',
+    rpcErrOk(rGet(110), -32602, '--root'),
+    JSON.stringify(rGet(110)).slice(0, 250),
+  );
+  const pR111 = rGet(111)?.result ? parseJsonText(rGet(111).result) : { ok: false };
+  check(
+    '--root: root 内不存在的路径仍进入工具由 ming 诊断(M3022 工具结果 isError,非路径围栏 JSON-RPC error)',
+    !!rGet(111)?.result && !rGet(111).error && rGet(111).result.isError === true && pR111.ok && pR111.value.ok === false
+      && Array.isArray(pR111.value.diagnostics) && pR111.value.diagnostics.some((d) => d.code === 'M3022'),
+    JSON.stringify(rGet(111)).slice(0, 250),
+  );
+  const pR112 = rGet(112)?.result ? parseJsonText(rGet(112).result) : { ok: false };
+  check(
+    '--root: 无路径参数工具 ming_api 照常可用 → ok:true',
+    pR112.ok && pR112.value.ok === true && rGet(112).result.isError === false,
+    JSON.stringify(rGet(112)).slice(0, 200),
+  );
+  const pR113 = rGet(113)?.result ? parseJsonText(rGet(113).result) : { ok: false };
+  const pR114 = rGet(114)?.result ? parseJsonText(rGet(114).result) : { ok: false };
+  check(
+    '--root: root 内 ming_explain / ming_effects 照常可用(ok:true)',
+    pR113.ok && pR113.value.ok === true && pR113.value.found === true
+      && pR114.ok && pR114.value.ok === true && rGet(113).result.isError === false && rGet(114).result.isError === false,
+    JSON.stringify({ ex: pR113.ok ? pR113.value : null, eff: pR114.ok ? pR114.value : null }).slice(0, 300),
+  );
+  const pR115 = rGet(115)?.result ? parseJsonText(rGet(115).result) : { ok: false };
+  check(
+    '--root: root 内 ming_test 照常可用(ok:true/passed≥1)',
+    pR115.ok && pR115.value.ok === true && pR115.value.passed >= 1 && rGet(115).result.isError === false,
+    JSON.stringify(rGet(115)).slice(0, 250),
+  );
+  const pR116 = rGet(116)?.result ? parseJsonText(rGet(116).result) : { ok: false };
+  check(
+    '--root: 子进程 cwd=root → ming_run read_rel.ming 读到 root 内 data.txt(stdout "true\\n")',
+    pR116.ok && pR116.value.exitCode === 0 && pR116.value.stdout === 'true\n' && pR116.value.stderr === '',
+    JSON.stringify(rGet(116)).slice(0, 250),
+  );
+  if (symlinkOk) {
+    const pR118 = rGet(118)?.result ? parseJsonText(rGet(118).result) : { ok: false };
+    check(
+      '--root: 符号链接/junction 指向 root 外 → 拒绝(-32602 提 --root)',
+      rpcErrOk(rGet(117), -32602, '--root'),
+      JSON.stringify(rGet(117)).slice(0, 250),
+    );
+    check(
+      '--root: 符号链接/junction 指向 root 内 → 规范化后允许(ming_check ok:true)',
+      !!rGet(118)?.result && !rGet(118).error && rGet(118).result.isError === false && pR118.ok && pR118.value.ok === true,
+      JSON.stringify(rGet(118)).slice(0, 250),
+    );
+  } else {
+    check('--root: 符号链接/junction 指向 root 外 → 拒绝(跳过:平台不允许创建符号链接)', true, 'symlink unsupported');
+    check('--root: 符号链接/junction 指向 root 内 → 规范化后允许(跳过:平台不允许创建符号链接)', true, 'symlink unsupported');
+  }
+
+  // ---------- 10e. --no-exec 禁用执行类工具(与 --root/--timeout 组合) ----------
+  section('--no-exec 禁用执行类工具(组合旗标)');
+  const noExecRun = runServerSync(['--no-exec', '--root', JAIL, '--timeout', '60000'], [
+    { jsonrpc: '2.0', id: 201, method: 'ping' },
+    { jsonrpc: '2.0', id: 202, method: 'tools/list' },
+    rpcCall(203, 'ming_run', { path: 'hello.ming' }),
+    rpcCall(204, 'ming_test', { path: 't.ming' }),
+    rpcCall(205, 'ming_run', { path: 'marker.ming' }),
+    rpcCall(206, 'ming_check', { path: 'marker.ming' }),
+    rpcCall(207, 'ming_api', { module: 'str', fn: 'join' }),
+    rpcCall(208, 'ming_explain', { file: 'explain.ming', line: 4 }),
+    rpcCall(209, 'ming_effects', { file: 'effects.ming' }),
+    rpcCall(210, 'ming_run', {}),
+  ], { cwd: TMP });
+  const nGet = (id) => noExecRun.byId.get(id);
+  const nList = nGet(202)?.result?.tools;
+  const nListNames = Array.isArray(nList) ? nList.map((t) => t.name) : [];
+  check(
+    '--no-exec/--root/--timeout 任意顺序组合:服务器启动,tools/list 仍列出 7 工具(含 ming_run/ming_test)',
+    noExecRun.status === 0 && nGet(201)?.result !== null && typeof nGet(201)?.result === 'object'
+      && nListNames.length === 7 && EXPECTED_TOOLS.every((n) => nListNames.includes(n)),
+    JSON.stringify(nGet(201)).slice(0, 150),
+  );
+  check(
+    '--no-exec: ming_run 被拒 → JSON-RPC -32602 提 --no-exec/ming_run 且无 result(不启动子进程)',
+    rpcErrOk(nGet(203), -32602, '--no-exec') && String(nGet(203).error.message).includes('ming_run'),
+    JSON.stringify(nGet(203)).slice(0, 250),
+  );
+  check(
+    '--no-exec: ming_test 被拒 → JSON-RPC -32602 提 --no-exec/ming_test 且无 result',
+    rpcErrOk(nGet(204), -32602, '--no-exec') && String(nGet(204).error.message).includes('ming_test'),
+    JSON.stringify(nGet(204)).slice(0, 250),
+  );
+  check(
+    '--no-exec: 带副作用程序 marker.ming 的 ming_run 被拒且 marker.txt 未创建(未 spawn)',
+    rpcErrOk(nGet(205), -32602, '--no-exec') && !fs.existsSync(path.join(JAIL, 'marker.txt')),
+    JSON.stringify({ res: nGet(205), marker: fs.existsSync(path.join(JAIL, 'marker.txt')) }).slice(0, 250),
+  );
+  const pN206 = nGet(206)?.result ? parseJsonText(nGet(206).result) : { ok: false };
+  check(
+    '--no-exec: 静态 ming_check 仍允许(marker.ming ok:true)且不执行代码(marker.txt 仍未创建)',
+    pN206.ok && pN206.value.ok === true && nGet(206).result.isError === false && !fs.existsSync(path.join(JAIL, 'marker.txt')),
+    JSON.stringify(nGet(206)).slice(0, 250),
+  );
+  const pN207 = nGet(207)?.result ? parseJsonText(nGet(207).result) : { ok: false };
+  check(
+    '--no-exec: 静态 ming_api 仍允许(str join ok:true)',
+    pN207.ok && pN207.value.ok === true && nGet(207).result.isError === false,
+    JSON.stringify(nGet(207)).slice(0, 200),
+  );
+  const pN208 = nGet(208)?.result ? parseJsonText(nGet(208).result) : { ok: false };
+  const pN209 = nGet(209)?.result ? parseJsonText(nGet(209).result) : { ok: false };
+  check(
+    '--no-exec: 静态 ming_explain / ming_effects 仍允许(ok:true)',
+    pN208.ok && pN208.value.ok === true && pN209.ok && pN209.value.ok === true
+      && nGet(208).result.isError === false && nGet(209).result.isError === false,
+    JSON.stringify({ ex: pN208.ok ? pN208.value : null, eff: pN209.ok ? pN209.value : null }).slice(0, 300),
+  );
+  check(
+    '--no-exec: schema 校验仍先于禁用判定(ming_run 缺 path → -32602 必填,非 --no-exec 消息)',
+    rpcErrOk(nGet(210), -32602, '必填') && !String(nGet(210).error.message).includes('--no-exec'),
+    JSON.stringify(nGet(210)).slice(0, 250),
+  );
 
   // ---------- 11. 子进程环境清理 ----------
   section('子进程环境清理(MING_* 污染隔离)');

@@ -1,19 +1,32 @@
 # ming-mcp — Ming MCP 服务器(stdio)
 
-> 实现:`bin/ming-mcp.js`(零依赖,Node ≥18);测试:`tests/mcp_test.mjs`(独立脚本,73 项断言)。
+> 实现:`bin/ming-mcp.js`(零依赖,Node ≥18);测试:`tests/mcp_test.mjs`(独立脚本,103 项断言)。
 > 计划来源:`plan.md` §26.2(Wave 3 C4)。协议:JSON-RPC 2.0 over stdio,MCP 基础方法
 > (`initialize` / `notifications/initialized` / `ping` / `tools/list` / `tools/call`)。
+> P2-3d-1 加固旗标:`--timeout <ms>` / `--root <dir>` / `--no-exec`(均为附加选项,缺省行为不变;
+> `--root` 是**工具路径围栏,不是 OS 沙箱**)。
 
 ## 1. 启动与接线
 
 ```bash
-node bin/ming-mcp.js                 # 启动 stdio MCP 服务器
-node bin/ming-mcp.js --help          # 用法(退出 0)
-node bin/ming-mcp.js --version       # ming-mcp v<package.json version>(退出 0)
-node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退出 0)
+node bin/ming-mcp.js                                   # 启动 stdio MCP 服务器
+node bin/ming-mcp.js --timeout 5000 --root ./work      # 全局超时上限 + 路径围栏
+node bin/ming-mcp.js --no-exec                         # 禁用 ming_run / ming_test
+node bin/ming-mcp.js --help                            # 用法(退出 0)
+node bin/ming-mcp.js --version                         # ming-mcp v<package.json version>(退出 0)
+node bin/ming-mcp.js --print-tools                     # 打印 tools/list 结果 JSON(调试;退出 0)
 ```
 
-- 未知 CLI 参数:错误写 stderr,退出码 2。
+启动选项(可任意顺序;缺省时行为与无选项完全相同):
+
+| 旗标 | 语义 | 缺省 |
+|---|---|---|
+| `--timeout <ms>` | 正整数毫秒全局超时上限:所有工具子进程有效超时 = `min(工具默认或 ming_run.timeoutMs, 本值)`;超时返回结构化工具错误(`isError:true` / `timedOut:true`),服务器不崩溃 | 未设置(`ming_run` 10000ms、其余工具 30000ms、`ming_doctor` 60000ms) |
+| `--root <dir>` | **路径围栏(非 OS 沙箱)**:`dir` 必须是已存在目录(启动时经 realpath 规范化);工具 `path`/`file` 参数相对 `dir` 解析、绝对路径也须位于 `dir` 内,经词法规范化(`..`)与 realpath(最近存在祖先)判定,越出(含符号链接/junction 逃逸与悬空链接)回 JSON-RPC `-32602`;所有子进程 `cwd=dir` | 未设置(相对路径按服务器启动 cwd 解析,子进程 cwd=服务器 cwd) |
+| `--no-exec` | 拒绝执行用户代码的工具 `ming_run` / `ming_test`(schema 校验通过后回 JSON-RPC `-32602`,不启动子进程);`tools/list` 仍列出 7 工具,`ming_check`/`ming_api`/`ming_explain`/`ming_effects`/`ming_doctor` 照常 | 未设置(全部工具可用) |
+
+- 旗标语法支持 `--timeout N` / `--timeout=N`、`--root DIR` / `--root=DIR`;`--help`/`-h`、`--version`/`-v`、`--print-tools` 须单独使用。
+- 未知 CLI 参数(含组合旗标中的未知参数)、`--timeout` 缺值/非正整数(如 `0`/`-1`/`abc`/`1.5`/空)、`--root` 缺值/不存在/非目录/空:错误写 stderr,退出码 2。
 - MCP 客户端配置示例(路径按本机调整):
 
 ```json
@@ -21,17 +34,19 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
   "mcpServers": {
     "ming": {
       "command": "node",
-      "args": ["C:/code/aicode/bin/ming-mcp.js"],
+      "args": ["C:/code/aicode/bin/ming-mcp.js", "--root", "C:/code/workspace", "--timeout", "30000"],
       "cwd": "C:/code/aicode"
     }
   }
 }
 ```
 
-- 服务器版本从 `bin/ming-mcp.js` 同目录上级的 `package.json` 的 `version` 字段读取(当前 1.26.0)。
-- **路径解析**:工具中的相对路径(`path` / `file`)按**服务器启动时的 cwd** 解析
+- 服务器版本从 `bin/ming-mcp.js` 同目录上级的 `package.json` 的 `version` 字段读取(当前 1.27.2)。
+- **路径解析(无 `--root`)**:工具中的相对路径(`path` / `file`)按**服务器启动时的 cwd** 解析
   (`path.resolve(cwd, p)`);`ming_api` 的模块名、`ming_explain` 的行列号原样传递。
-- 服务器自身不切换 cwd;`ming doctor` 在服务器 cwd 下执行(影响 `ming.toml` 检测)。
+- **路径解析(`--root`)**:`path` / `file` 相对 root 解析,绝对路径也须规范化后位于 root 内;通过检查的路径以规范化绝对路径传给 `ming`;子进程 `cwd=root`,`ming_api` 的模块名 / `ming_explain` 的行列号不参与路径围栏。
+- `--root` 只约束工具的参数路径,不是 OS 沙箱(详细边界见 §6/§7):不降权、不隔离网络/环境/进程;被执行的 Ming 代码仍具宿主权限与 `fs`/`net`/`proc`/`unsafe`/`asm`/`extern` 等能力。
+- 服务器自身不切换 cwd;子进程 cwd 为 root(给定 `--root` 时)或服务器 cwd;`ming doctor` 在子进程 cwd 下执行(影响 `ming.toml` 检测)。
 
 ## 2. 传输与分帧
 
@@ -45,7 +60,7 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
 - 批量请求(JSON 数组)受支持:逐条处理,通知不产生条目;全为通知时无响应;空数组回 `-32600`。
 - 单条消息上限 4 MiB(超限丢弃并回 `-32600`);stdin EOF 时处理剩余无换行的尾行(若有),
   随后正常退出 0;SIGINT/SIGTERM 处理器尝试退出 0(Windows 信号口径见 §7)。
-- 请求处理是**同步顺序**的(`spawnSync`);同一会话内响应按请求到达顺序输出。
+- 请求处理是**同步顺序**的(`spawnSync`);同一会话内响应按请求到达顺序输出。`P2-3d-1` 保持同步模型,未实现异步取消/队列(`d2` 仍为已知限制)。
 
 ### 错误码
 
@@ -56,6 +71,8 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
 | 请求的 `params` 非对象;`tools/call` 的参数错误(见下) | `-32602`(回显 id) |
 | 未知方法(请求) | `-32601` |
 | `tools/call` 未知工具名;`arguments`/`params` 非对象;缺必填;类型/范围错误;未知参数(`additionalProperties:false`);`ming_api` 只给 `fn` 不给 `module` | `-32602` |
+| `--root` 下 `path`/`file` 越出围栏(`..`/绝对路径/符号链接或 junction 逃逸/悬空或无法解析的路径) | `-32602`(回显 id;消息提及 `--root`;不启动子进程) |
+| `--no-exec` 下调用 `ming_run`/`ming_test`(schema 校验通过后) | `-32602`(回显 id;消息提及 `--no-exec` 与工具名;不启动子进程) |
 | 工具内部未捕获异常 | `-32603` |
 
 > 不存在的文件、语法/类型错误、运行失败**不是** JSON-RPC error:它们由 `ming` 自身诊断,
@@ -70,7 +87,7 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
 | 工具 | 参数(必填 *) | 对应命令 | 返回 `text` 契约 |
 |---|---|---|---|
 | `ming_check` | `path*`, `json?=true`, `denyWarnings?`, `strictWasm?` | `ming check <path> [--json] [--deny-warnings] [--strict-wasm]` | JSON 类(见 §4);`json:false` 时返回人读输出 |
-| `ming_run` | `path*`, `args?`(string[]), `tree?`, `noWasm?`, `timeoutMs?`(1..30000,默认 10000), `maxSteps?`, `maxAlloc?`, `maxMs?` | `ming run <path> [--tree] [--no-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [-- ...args]` | `JSON.stringify({exitCode, stdout, stderr, timedOut})` |
+| `ming_run` | `path*`, `args?`(string[]), `tree?`, `noWasm?`, `timeoutMs?`(1..30000,默认 10000;受 `--timeout` 钳制), `maxSteps?`, `maxAlloc?`, `maxMs?` | `ming run <path> [--tree] [--no-wasm] [--max-steps N] [--max-alloc N] [--max-ms N] [-- ...args]` | `JSON.stringify({exitCode, stdout, stderr, timedOut})` |
 | `ming_test` | `path*`, `filter?`, `denyWarnings?` | `ming test <path> --json [--filter F] [--deny-warnings]` | JSON 类 |
 | `ming_api` | `module?`, `fn?`(`fn` 需要 `module`) | `ming api [module] [fn] --json` | JSON 类 |
 | `ming_explain` | `file*`, `line*`(≥1), `col?`(≥1) | `ming explain <file>:<line>[:<col>] --json` | JSON 类 |
@@ -79,8 +96,11 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
 
 说明:
 
+- `--root` 给定后:带 `path`/`file` 参数的 5 个工具(`ming_check`/`ming_run`/`ming_test`/`ming_explain`/`ming_effects`)的参数必须位于 root 内(见 §1/§6);`ming_api`/`ming_doctor` 无路径参数,也以 `cwd=root` 运行子进程。
+- `--no-exec` 给定后:`ming_run`/`ming_test` 在 schema 校验通过后直接回 `-32602`(不 spawn;工具清单保持不变);其余静态/工具链工具照常允许。
+- `--timeout` 给定后:所有工具子进程的 `timeout` 取 `min(工具默认或单次 timeoutMs, --timeout)`,超时仍按 §4 返回结构化工具错误(JSON 类 `isError:true` 并附超时说明;`ming_run` `timedOut:true`)。
 - `ming_run.args` 仅放在 `--` 之后逐项传入(`spawnSync` argv 数组),**不会**被解析为 `ming`
-  的旗标(例如 `["--json","--tree"]` 作为程序参数到达程序)。
+  的旗标(例如 `["--json","--tree"]` 作为程序参数到达程序);`--root` 不检查 `args` 内的路径。
 - `ming_run` 不附加 `--json`(程序 stdout 原样进 `stdout` 字段);`maxSteps/maxAlloc/maxMs`
   仅在提供时追加为 `--max-steps/--max-alloc/--max-ms N`。
 - `ming_run` 的 `tree:true` 与 `noWasm:true` 可同时给出:由树引擎执行并退化为无 wasm,
@@ -106,7 +126,7 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
 
   (正常 `--json` 成功/诊断路径 stderr 为空,`text` 保持纯 JSON;若 stderr 非空则文本不再保证
   是纯 JSON。)
-- 超时追加 `[ming-mcp] 子进程超时(<N> ms)`;启动/输出超限错误追加 `[ming-mcp] ...` 说明。
+- 超时追加 `[ming-mcp] 子进程超时(<N> ms)`(<N> 为实际生效超时,受 `--timeout` 上限钳制);启动/输出超限错误追加 `[ming-mcp] ...` 说明。
 - `isError = (exitCode !== 0) || timedOut`。`exitCode` 为 `null`(超时/信号/启动失败)也算错误。
 - 退出码不会放进 `text`(它已由 `isError` 表达;需要精确退出码用 `ming_run` 的 JSON 载荷)。
 
@@ -121,14 +141,14 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
 - `exitCode`:子进程退出码,超时/被杀/启动失败时为 `null`。
 - `stdout` / `stderr`:子进程原始输出(最多 8 MiB;超限时 spawnSync 报 `ENOBUFS`,`exitCode:null`,
   `stderr` 追加 `[ming-mcp] 子进程错误(ENOBUFS): ...`)。
-- `timedOut`:`spawnSync` 超时(`timeoutMs`,默认 10000,最大 30000)为 `true`。
+- `timedOut`:`spawnSync` 超时(有效超时 = `min(timeoutMs, --timeout)`;`timeoutMs` 默认 10000、最大 30000;`--timeout` 缺省时不变)为 `true`。
 - `isError = (exitCode !== 0) || timedOut`。
 
 ## 5. 示例会话
 
 ```text
 → {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"demo","version":"1.0"}}}
-← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ming-mcp","version":"1.26.0"},"instructions":"…"}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ming-mcp","version":"1.27.2"},"instructions":"…"}}
 → {"jsonrpc":"2.0","method":"notifications/initialized"}
 → {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 ← {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ming_check","description":"…","inputSchema":{"type":"object","properties":{…},"required":["path"],"additionalProperties":false}}, …]}}
@@ -150,7 +170,7 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
 
 ## 6. 安全、超时与上限
 
-- 子进程:`spawnSync(process.execPath, [<bin/ming.js 绝对路径>, ...argv], {shell:false, cwd:<启动 cwd>,
+- 子进程:`spawnSync(process.execPath, [<bin/ming.js 绝对路径>, ...argv], {shell:false, cwd:<服务器 cwd 或 --root>,
   stdio:['ignore','pipe','pipe'], encoding:'utf8', windowsHide:true, env:<清理后的环境>})` ——
   不经过 shell、不拼接命令字符串;`bin/ming.js` 基于 `import.meta.url` 解析,不依赖 cwd;子进程
   stdin 为 ignore,绝不读取 MCP 协议流。
@@ -159,19 +179,44 @@ node bin/ming-mcp.js --print-tools   # 打印 tools/list 结果 JSON(调试;退�
   `MING_PERF_RSS`(大小写不敏感匹配),避免开发者 shell 导出的变量改变 `ming` 行为(如 strict
   模式与 `--tree` 互斥 exit 1)或向 stderr 注入内存报告/统计/调试行污染工具文本。保留
   `MING_CC`、`PATH` 等工具链条目;代理变量(`HTTP(S)_PROXY`/`ALL_PROXY`/`NO_PROXY`)与其余
-  环境原样继承(程序本身可能依赖代理;测试需自行隔离环境)。
-- 超时:`ming_run` 由 `timeoutMs` 控制(默认 10000,上限 30000);其余工具 30s;`ming_doctor` 60s
-  (其内部 docs_check 自带 30s 超时)。
+  环境原样继承(程序本身可能依赖代理;测试需自行隔离环境)。`--root`/`--no-exec` **不**清理凭证/代理变量。
+- 超时:默认 `ming_run` 由 `timeoutMs` 控制(默认 10000,上限 30000);其余工具 30s;`ming_doctor` 60s
+  (其内部 docs_check 自带 30s 超时)。`--timeout <ms>`(正整数)设置全局上限:每个工具子进程的有效超时 =
+  `min(工具默认或单次 timeoutMs, --timeout)`;超时不会导致服务器崩溃——JSON 类工具返回 `isError:true`
+  并在 `text` 追加 `[ming-mcp] 子进程超时(<实际生效 ms> ms)`,`ming_run` 返回 `timedOut:true,exitCode:null,isError:true`;
+  服务器继续处理后续请求。非法/缺值 `--timeout` 启动即 exit 2。
 - 输出上限:子进程 `maxBuffer = 8 MiB`;协议单条消息上限 4 MiB。
-- 路径参数经 `path.resolve(cwd, ...)` 解析后作为 argv 单项传入,不存在路径注入。
-- 工具执行同步阻塞;`notifications/cancelled` 被忽略(不会打断正在运行的子进程),超时靠
-  `timeoutMs` / 固定超时兜底。
+- **路径围栏 `--root <dir>`(显式:工具参数路径围栏,不是 OS 沙箱)**:
+  - 入口:`--root` 值相对服务器启动 cwd 解析,启动时要求存在且为目录并经 `realpathSync.native`(回退 `realpathSync`)
+    规范化;缺失/不存在/非目录/空值 exit 2。
+  - 检查:5 个带 `path`/`file` 参数的工具在 spawn 前解析参数——`path.resolve(root, requested)` 做词法规范化
+    (含 `..`),再对已存在路径或"最近存在祖先 + 剩余段"做原生 realpath,要求结果仍位于规范化 root 内
+    (`path.relative` 不被 `..`/绝对路径逃逸);`..` 逃出、root 外绝对路径、指向 root 外的符号链接/junction、
+    悬空/无法解析路径一律回 JSON-RPC `-32602`(`Invalid params: 路径越出 --root 围栏: ...`),不启动子进程;
+    通过检查的规范化路径作为 argv 单项传入,子进程 `cwd=root`。
+  - **不能保证(诚实边界)**:`--root` 只约束工具参数中的入口路径字符串,不是操作系统级沙箱——不做 chroot/
+    容器/seccomp/rlimit/降权;子进程仍以宿主用户权限运行;`ming_run`/`ming_test` 执行的 Ming 代码仍可凭
+    声明的 `fs`/`net`/`proc`/`unsafe`/`asm`/`extern` 等能力访问任意绝对路径、网络或执行命令;`ming_check`
+    的模块 `use` 解析与 `ming.toml` 查找、程序运行期相对/绝对文件访问不被强制限制在 root 内(仅子进程 cwd=root
+    使相对起点落在 root);校验与子进程启动之间存在 **TOCTOU** 窗口(未用 `openat`/`O_NOFOLLOW` 等原子约束,
+    期间把路径替换为符号链接可绕过);`--root` 不检查 `ming_run.args` 中的路径;不防御恶意程序/恶意 MCP 客户端。
+  - 路径规范化沿用宿主平台语义(Node `path.relative` 与原生 realpath;Windows 大小写不敏感,短名由 realpath
+    规范化);不改变 `ming` 自身对 `use`/诊断路径的展示口径。
+- **`--no-exec`(只禁执行用户代码的工具)**:`ming_run`/`ming_test` 在 schema 校验通过后回 JSON-RPC
+  `-32602`(`工具 <name> 已被 --no-exec 禁用(不执行用户代码)`)且不 spawn;`tools/list` 仍列出 7 工具(保持 schema
+  稳定);`ming_check`/`ming_api`/`ming_explain`/`ming_effects`/`ming_doctor` 仍允许——其中 `ming_check` 只做静态
+  检查不执行用户代码,`ming_api`/`explain`/`effects`/`doctor` 为工具链静态查询/自检(仍启动 `ming` 子进程);
+  `--no-exec` 不是沙箱。
+- 无 `--root` 时路径参数经 `path.resolve(cwd, ...)` 解析后作为 argv 单项传入,不存在路径注入(行为与 P2-3d-1 前一致)。
+- 工具执行同步阻塞;`notifications/cancelled` 被忽略(不会打断正在运行的子进程;`P2-3d-1` 保持同步模型,
+  异步取消/队列 `d2` 仍为已知限制),超时靠 `--timeout` / `timeoutMs` / 固定超时兜底。
 
 ## 7. 已知边界
 
 - 只实现工具面(`tools/list` / `tools/call`);不含 `resources`、`prompts`、`sampling`、
   `completion` 或 progress 通知;`tools/list` 不支持分页游标。
-- 同步 stdio 顺序处理,不支持并行工具调用或运行中取消;服务是单会话进程。
+- 同步 stdio 顺序处理,不支持并行工具调用或运行中取消(取消通知被忽略;`P2-3d-1` 未改,`d2` 待独立裁决);服务是单会话进程。
+- `--root` 是路径参数围栏而非 OS 沙箱(不降权/不隔离环境网络;执行代码仍具宿主权限;存在校验↔spawn 的 TOCTOU 窗口;不约束 `use`/运行期文件 IO/`args`;见 §6);`--no-exec` 只禁用 `ming_run`/`ming_test`,其余工具仍启动 `ming` 子进程;`--timeout` 只限制子进程 `spawnSync` 超时,不限制已启动子进程内部的资源消耗(由 ming 自身配额旗标控制)。
 - `ming_run` 不暴露 `--strict-wasm`、`--mem-report`、`--host` 等旗标(需要时直接用 `ming` CLI)。
 - JSON 类工具把 stderr 追加在 stdout 之后,因此 stderr 非空时 `text` 不再是纯 JSON。
 - `ming-mcp` 版本取自 `package.json`;`bin/ming.js` 的 `VERSION` 若与 `package.json` 不一致,
@@ -193,5 +238,8 @@ node tests/mcp_test.mjs
 独立脚本,无外网/无端口:临时目录写入 fixture,以 `spawn` 启动服务器并验证握手与协议版本协商、
 `tools/list` schema、7 个工具调用、错误路径与入站 JSON-RPC 校验、并发顺序、Content-Length
 (多字节/分片/超限后续帧)与批量、中文/空格/`..` 路径、`args` 注入字面量、panic exit 101、
-EOF 无换行尾行与退出 0、stdout 纯净性、CLI 调试参数、子进程 `MING_*` 环境清理。
-当前基线:**MCP 测试: 73 通过, 0 失败**(约 8 秒)。
+EOF 无换行尾行与退出 0、stdout 纯净性、CLI 调试参数、子进程 `MING_*` 环境清理;以及 P2-3d-1 加固旗标:
+`--help`/非法旗标 exit 2、`--timeout` 全局上限/超时后服务器存活/等号形式、`--root` 相对/绝对/`..`
+规范化允许与 `..`/绝对/符号链接(junction)逃逸拒绝、子进程 `cwd=root`、无路径工具照常、`--no-exec`
+拒绝 `ming_run`/`ming_test`(不 spawn、无副作用文件)且静态工具照常、组合旗标与 schema 校验先行。
+当前基线:**MCP 测试: 103 通过, 0 失败**(约 7–10 秒)。

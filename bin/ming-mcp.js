@@ -24,6 +24,62 @@ const DOCTOR_TIMEOUT_MS = 60_000;
 const RUN_DEFAULT_TIMEOUT_MS = 10_000;
 const RUN_MAX_TIMEOUT_MS = 30_000;
 
+// P2-3d-1 启动旗标(--timeout / --root / --no-exec);缺省保持原行为。
+let OPT_ROOT = null;       // --root: realpathSync.native 规范化后的已存在目录;null=CWD
+let OPT_TIMEOUT_MS = null; // --timeout: 全局子进程超时上限(正整数毫秒);null=各工具默认
+let OPT_NO_EXEC = false;   // --no-exec: 拒绝 ming_run / ming_test(不启动子进程)
+
+function realpathCanonical(p) {
+  return typeof fs.realpathSync.native === 'function' ? fs.realpathSync.native(p) : fs.realpathSync(p);
+}
+
+function isWithin(root, p) {
+  const rel = path.relative(root, p);
+  return rel === '' || (rel !== '..' && !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel));
+}
+
+// 规范化已存在路径或最近存在祖先 + 剩余词法段;符号链接/悬空链接解析失败 → null(fail-closed)。
+function canonicalizeJailed(abs) {
+  let cur = abs;
+  const tail = [];
+  for (;;) {
+    let st = null;
+    try {
+      st = fs.lstatSync(cur);
+    } catch (e) {
+      if (e?.code !== 'ENOENT' && e?.code !== 'ENOTDIR') return null;
+    }
+    if (st) {
+      try {
+        const real = realpathCanonical(cur);
+        return tail.length ? path.join(real, ...tail.reverse()) : real;
+      } catch {
+        return null;
+      }
+    }
+    const parent = path.dirname(cur);
+    if (parent === cur) return null;
+    tail.push(path.basename(cur));
+    cur = parent;
+  }
+}
+
+// 无 --root:原有 path.resolve(CWD, ...) 行为不变。
+// 有 --root:相对路径相对 root;绝对路径也必须在 root 内(词法 + realpath 规范化后双重判定)。
+function resolveToolPath(requested) {
+  if (OPT_ROOT === null) return path.resolve(CWD, requested);
+  const abs = path.resolve(OPT_ROOT, requested);
+  const canon = canonicalizeJailed(abs);
+  if (canon === null || !isWithin(OPT_ROOT, canon)) {
+    throw new RpcError(-32602, `Invalid params: 路径越出 --root 围栏: ${requested}`);
+  }
+  return canon;
+}
+
+function effectiveTimeout(baseMs) {
+  return OPT_TIMEOUT_MS === null ? baseMs : Math.min(baseMs, OPT_TIMEOUT_MS);
+}
+
 function readVersion() {
   try {
     const pkg = JSON.parse(fs.readFileSync(path.join(__dirname, '..', 'package.json'), 'utf8'));
@@ -47,14 +103,24 @@ const CHILD_ENV = Object.fromEntries(
 const HELP = `ming-mcp v${VERSION} — Ming 语言 MCP 服务器(stdio, JSON-RPC 2.0)
 
 用法:
-  node bin/ming-mcp.js                启动 stdio MCP 服务器(换行分隔 JSON;兼容 Content-Length 分帧)
-  node bin/ming-mcp.js --help         显示本帮助
-  node bin/ming-mcp.js --version      显示版本
-  node bin/ming-mcp.js --print-tools  打印 tools/list 结果 JSON(调试)
+  node bin/ming-mcp.js [选项]        启动 stdio MCP 服务器(换行分隔 JSON;兼容 Content-Length 分帧)
+  node bin/ming-mcp.js --help        显示本帮助
+  node bin/ming-mcp.js --version     显示版本
+  node bin/ming-mcp.js --print-tools 打印 tools/list 结果 JSON(调试)
+
+启动选项(可任意顺序;缺省时行为与无选项相同):
+  --timeout <ms>   全局子进程超时上限(正整数毫秒;对所有工具生效,与工具默认/单次 timeoutMs 取较小值;
+                   缺省: ming_run 10000ms、其余工具 30000ms、ming_doctor 60000ms)
+  --root <dir>     路径围栏(非 OS 沙箱):工具 path/file 参数必须解析到该已存在目录内(相对路径相对 root,
+                   绝对路径也必须在 root 内;拒绝 .. 与符号链接逃逸);子进程 cwd=root;缺省沿用服务器 cwd
+  --no-exec        禁用执行用户代码的工具 ming_run / ming_test(其余静态工具照常;缺省关闭)
+  --help, -h; --version, -v; --print-tools(单独使用)
 
 说明:
   * 工具: ming_check / ming_run / ming_test / ming_api / ming_explain / ming_effects / ming_doctor
-  * 相对路径按服务器启动时的 cwd 解析;子进程 argv 直传,不经过 shell。
+  * 相对路径按服务器启动时的 cwd 解析(--root 给定后按 root 解析);子进程 argv 直传,不经过 shell。
+  * --root 仅约束工具路径参数,不是 OS 沙箱:子进程仍具宿主权限,被执行代码的 fs/net/unsafe 等效果不受此旗标限制。
+  * 工具同步执行;notifications/cancelled 仍被忽略(已知限制,不中断运行中子进程)。
   * stdout 仅协议消息;日志与诊断只写 stderr。详见 docs/mcp.md。
 `;
 
@@ -113,7 +179,7 @@ function runMing(argv, timeoutMs) {
   let r;
   try {
     r = spawnSync(process.execPath, [MING_BIN, ...argv], {
-      cwd: CWD,
+      cwd: OPT_ROOT ?? CWD,
       env: CHILD_ENV,
       encoding: 'utf8',
       timeout: timeoutMs,
@@ -160,7 +226,8 @@ function composeJsonText(r) {
 
 // JSON 类工具契约:text = 子进程 stdout 原文(默认附加 --json);stderr 非空时追加
 // `[stderr]\n...` 段;超时/启动错误追加 `[ming-mcp] ...`;exitCode≠0 或超时 → isError=true。
-function jsonToolResult(argv, timeoutMs) {
+function jsonToolResult(argv, timeoutBaseMs) {
+  const timeoutMs = effectiveTimeout(timeoutBaseMs);
   const r = runMing(argv, timeoutMs);
   let text = composeJsonText(r);
   if (r.timedOut) {
@@ -188,7 +255,7 @@ const TOOLS = [
       additionalProperties: false,
     },
     handler(a) {
-      const argv = ['check', path.resolve(CWD, a.path)];
+      const argv = ['check', resolveToolPath(a.path)];
       if (a.json !== false) argv.push('--json');
       if (a.denyWarnings) argv.push('--deny-warnings');
       if (a.strictWasm) argv.push('--strict-wasm');
@@ -218,14 +285,14 @@ const TOOLS = [
       additionalProperties: false,
     },
     handler(a) {
-      const argv = ['run', path.resolve(CWD, a.path)];
+      const argv = ['run', resolveToolPath(a.path)];
       if (a.tree) argv.push('--tree');
       if (a.noWasm) argv.push('--no-wasm');
       if (a.maxSteps !== undefined) argv.push('--max-steps', String(a.maxSteps));
       if (a.maxAlloc !== undefined) argv.push('--max-alloc', String(a.maxAlloc));
       if (a.maxMs !== undefined) argv.push('--max-ms', String(a.maxMs));
       if (Array.isArray(a.args) && a.args.length) argv.push('--', ...a.args);
-      const timeoutMs = a.timeoutMs ?? RUN_DEFAULT_TIMEOUT_MS;
+      const timeoutMs = effectiveTimeout(a.timeoutMs ?? RUN_DEFAULT_TIMEOUT_MS);
       const r = runMing(argv, timeoutMs);
       let stderr = r.stderr;
       if (r.note) stderr = stderr ? `${stderr}\n${r.note}` : r.note;
@@ -250,7 +317,7 @@ const TOOLS = [
       additionalProperties: false,
     },
     handler(a) {
-      const argv = ['test', path.resolve(CWD, a.path), '--json'];
+      const argv = ['test', resolveToolPath(a.path), '--json'];
       if (a.filter !== undefined) argv.push('--filter', a.filter);
       if (a.denyWarnings) argv.push('--deny-warnings');
       return jsonToolResult(argv, CHILD_TIMEOUT_MS);
@@ -293,7 +360,7 @@ const TOOLS = [
       additionalProperties: false,
     },
     handler(a) {
-      const abs = path.resolve(CWD, a.file);
+      const abs = resolveToolPath(a.file);
       const loc = `${abs}:${a.line}${a.col !== undefined ? `:${a.col}` : ''}`;
       return jsonToolResult(['explain', loc, '--json'], CHILD_TIMEOUT_MS);
     },
@@ -310,7 +377,7 @@ const TOOLS = [
       additionalProperties: false,
     },
     handler(a) {
-      return jsonToolResult(['effects', path.resolve(CWD, a.file), '--json'], CHILD_TIMEOUT_MS);
+      return jsonToolResult(['effects', resolveToolPath(a.file), '--json'], CHILD_TIMEOUT_MS);
     },
   },
   {
@@ -351,6 +418,9 @@ function callTool(params) {
   const errs = [];
   validateValue(tool.inputSchema, args, 'arguments', errs);
   if (errs.length) throw new RpcError(-32602, `Invalid params: ${errs.join('; ')}`);
+  if (OPT_NO_EXEC && (tool.name === 'ming_run' || tool.name === 'ming_test')) {
+    throw new RpcError(-32602, `Invalid params: 工具 ${tool.name} 已被 --no-exec 禁用(不执行用户代码)`);
+  }
   return tool.handler(args);
 }
 
@@ -578,19 +648,73 @@ function serve() {
 }
 
 // ---------- 入口 ----------
+function cliError(msg) {
+  process.stderr.write(`ming-mcp: ${msg}\n\n${HELP}`);
+  process.exitCode = 2;
+}
+
+function parseTimeoutMs(v) {
+  if (typeof v !== 'string' || !/^[0-9]+$/.test(v)) return null;
+  const n = Number(v);
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+}
+
 const argv = process.argv.slice(2);
 if (argv.length === 0) {
   serve();
+} else if (argv.length === 1 && (argv[0] === '--help' || argv[0] === '-h')) {
+  process.stdout.write(HELP);
+} else if (argv.length === 1 && (argv[0] === '--version' || argv[0] === '-v')) {
+  process.stdout.write(`${SERVER_NAME} v${VERSION}\n`);
+} else if (argv.length === 1 && argv[0] === '--print-tools') {
+  process.stdout.write(`${JSON.stringify({ tools: TOOLS }, null, 2)}\n`);
 } else {
-  const a = argv[0];
-  if (a === '--help' || a === '-h') {
-    process.stdout.write(HELP);
-  } else if (a === '--version' || a === '-v') {
-    process.stdout.write(`${SERVER_NAME} v${VERSION}\n`);
-  } else if (a === '--print-tools') {
-    process.stdout.write(`${JSON.stringify({ tools: TOOLS }, null, 2)}\n`);
-  } else {
-    process.stderr.write(`ming-mcp: 未知参数 "${a}"\n\n${HELP}`);
-    process.exitCode = 2;
+  let ok = true;
+  for (let i = 0; i < argv.length && ok; i++) {
+    const a = argv[i];
+    if (a === '--help' || a === '-h' || a === '--version' || a === '-v' || a === '--print-tools') {
+      cliError(`参数 "${a}" 只能单独使用`);
+      ok = false;
+    } else if (a === '--no-exec') {
+      OPT_NO_EXEC = true;
+    } else if (a === '--timeout' || a.startsWith('--timeout=')) {
+      let v;
+      if (a === '--timeout') {
+        if (i + 1 >= argv.length) { cliError('--timeout 需要一个正整数毫秒值'); ok = false; break; }
+        v = argv[++i];
+      } else {
+        v = a.slice('--timeout='.length);
+      }
+      const n = parseTimeoutMs(v);
+      if (n === null) { cliError(`--timeout 需要正整数毫秒值,收到 "${v}"`); ok = false; break; }
+      OPT_TIMEOUT_MS = n;
+    } else if (a === '--root' || a.startsWith('--root=')) {
+      let v;
+      if (a === '--root') {
+        if (i + 1 >= argv.length) { cliError('--root 需要一个已存在的目录'); ok = false; break; }
+        v = argv[++i];
+      } else {
+        v = a.slice('--root='.length);
+      }
+      if (!v) { cliError('--root 需要一个已存在的目录'); ok = false; break; }
+      try {
+        const real = realpathCanonical(path.resolve(CWD, v));
+        if (!fs.statSync(real).isDirectory()) {
+          cliError(`--root 不是目录: "${v}"`);
+          ok = false;
+          break;
+        }
+        OPT_ROOT = real;
+      } catch (e) {
+        cliError(`--root 目录无效或不存在: "${v}" (${e?.code ?? e?.message ?? e})`);
+        ok = false;
+        break;
+      }
+    } else {
+      cliError(`未知参数 "${a}"`);
+      ok = false;
+      break;
+    }
   }
+  if (ok) serve();
 }
