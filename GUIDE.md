@@ -1788,6 +1788,13 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 未发布（P2-2c）: 支持矩阵扩至 24 形态（async / host fn 声明 / Map.add-remove）+ 计数校准（120 格；总 2887 不变）
+
+- **`tests/support_matrix/run.mjs`**：PROBES 追加 3 行（22 `async/await(async v1)`、23 `host fn 声明位(未调用)`、24 `Map.add/remove(Set-on-Map)`），逐格期望按五列实测钉死——22/23：tree/VM-only/VM+wasm（默认 wasm 回落 VM）✅、cc ⛔ C1（`async fn` / ` host fn`）、AOT ↩️ 具名回退源码模式后 ✅；24：tree/VM-only/VM+wasm ✅（默认 wasm 形状不资格回落 VM）、cc ⛔ C1（`let 标注 Map(C2 仅数值/str/Vec[i64])`，在 Map.add 调用前拒绝）、AOT ✅ 真字节码。
+- **渲染校准**：`docs/capabilities.md` 摘要改为渲染时从文件读取判定表行数与三态计数（当前 `59 行,42✅ 14🟡 3❌`，替换过期硬编码 `55 行,42✅ 10🟡 3❌`）；矩阵统计由结果动态生成。`node tests/support_matrix/run.mjs --write` 重生成 `docs/support-matrix.md`（2026-12-28；24×5=120 格：✅ 69 · ⛔ 26 · ☠️ 25 · ↩️ 8 · – 0），连续两次 `--write` sha256 相同（幂等）。
+- **注释/事实同步**：`.github/workflows/ci.yml` docs-and-matrix 注释/step 名 21→24 形态、能力矩阵 42-10-3→42-14-3（仅注释/名称）；`docs/threat-model.md` §4.1 当前矩阵事实 21 形态×5 列（105 格）→ 24 形态×5 列（120 格，2026-12-28）；`docs/stability-contract.md` P1 现状证据同步 24×5=120；`docs/improvement-plan.md` P2-2 状态注记。
+- **验证**：`node tests/support_matrix/run.mjs --json` pass:true / failCount:0 / 120 格（跳过 0）；既有 21 行 EXP 零漂移未改；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 ✓；`node tests/coverage_gate_test.mjs` 49/49；PyYAML 校验 ci.yml 通过；`git diff --check` 干净；无 `src/` 改动、无版本 bump（仍 v1.27.2）、总套件 2887 不变。
+
 ### 未发布（P2-2a）: wasm `std.math` 补全 `min`/`max`/`pi`/`e`（22→26 imports；strict-wasm 无回落；总 2887）
 
 - **`src/wasm.js`**：`MATH_IMPORTS` 尾部追加 `['min', Math.min]`、`['max', Math.max]`、`['pi', () => Math.PI]`、`['e', () => Math.E]`（导入序只追加不插删，索引动态推导）；`emitModule` 新增 `T_MATH0 = typeOf([], [F64])`，`pi/e` 声明为零参导入、`min/max` 复用既有二元清单（`pow/atan2/hypot`）`T_MATH2`；`compileCallNum` 对 0 参循环天然发射无实参调用，`inferNumType` 按 `MATH_IDX.has` 已返回 `f64`。语义与 tree/VM/JS Math 逐点一致：`min/max` 直接 `Math.min/Math.max`（NaN 传播、`min(+0,-0)=-0`、`max(+0,-0)=+0`、±Infinity），`pi/e` 取同一 `Math.PI/Math.E` f64 常量。

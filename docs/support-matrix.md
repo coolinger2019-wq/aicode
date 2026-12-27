@@ -4,7 +4,7 @@
 > 期望值钉死在 harness 的 EXP 表内,harness 逐格比对,期望 ≠ 实际 → exit 1(实现的任何行为漂移都会让矩阵变红)。
 > 人只读此文档;矩阵变更必须同步探针与 EXP 表(plan §4.15 T4.3 验收:矩阵与探针 100% 一致)。
 >
-> **与 GUIDE / capabilities 的关系**:`docs/capabilities.md` 是"能力"粗粒度(55 行,✅/🟡/❌ 三态,42✅ 10🟡 3❌);
+> **与 GUIDE / capabilities 的关系**:`docs/capabilities.md` 是"能力"粗粒度(59 行,✅/🟡/❌ 三态,42✅ 14🟡 3❌);
 > `GUIDE.md` 是用户手册语义说明;**本表是"具体语言形态 × 具体后端执行路径"的细粒度事实表**,只追求诚实,不追求追平。
 >
 > **判定口径**:
@@ -17,7 +17,7 @@
 >
 > 每格只标最短原因;逐形态完整说明(含 cc 拒绝原文与 AOT 回退口径)见表格下方的"逐形态说明"。探针源程序见 `tests/support_matrix/run.mjs` 的 PROBES 表。
 
-**生成时间**:2026-12-27(harness 实测;重新生成:`node tests/support_matrix/run.mjs --write`)  
+**生成时间**:2026-12-28(harness 实测;重新生成:`node tests/support_matrix/run.mjs --write`)
 **Ming**:v1.27.2 · Node v24.11.0 · win32-x64 · cc 腿:C:/w64devkit/bin/gcc.exe
 
 | # | 语言形态 | tree | VM(--no-wasm) | VM+wasm(默认) | cc(C 后端) | AOT dist(ming build) |
@@ -43,6 +43,9 @@
 | 19 | read_bytes_range(最小流式范围读) | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 20 | 字符串插值 | ✅ | ✅ | ✅ | ✅ | ✅ |
 | 21 | 泛型 impl 方法(ToStr) | ✅ | ✅ | ✅ | ⛔ C1 | ↩️ ✅ |
+| 22 | async/await(async v1) | ✅ | ✅ | ✅ | ⛔ C1 | ↩️ ✅ |
+| 23 | host fn 声明位(未调用) | ✅ | ✅ | ✅ | ⛔ C1 | ↩️ ✅ |
+| 24 | Map.add/remove(Set-on-Map) | ✅ | ✅ | ✅ | ⛔ C1 | ✅ |
 
 ## 逐形态说明
 
@@ -67,8 +70,11 @@
 - **19 read_bytes_range(最小流式范围读)** —— v0.86 S1:范围读 + 短读合法(读 2 字节);AOT 真字节码可用。v1.13.0(batch 5)校准:消费形态 match-on-Result → unwrap(ADR-024 §1:C 消费 = unwrap/`let _ =`,match-on-Result 登记不做)、写盘设置位 write_bytes+to_bytes → write_file(语料收敛到 ADR 已承诺发射形态——write_file=ADR-023 §2、read_bytes_range=ADR-024 §1,不再依赖 Vec[u8] 构造位/str.to_bytes),probe 主旨(范围读+短读)不变
 - **20 字符串插值** —— 数值段插值;cc 不支持插值串(C1, GUIDE C 面已声明)
 - **21 泛型 impl 方法(ToStr)** —— 泛型 struct + bound trait impl;泛型形态 AOT 具名回退源码后可用
+- **22 async/await(async v1)** —— async fn + await + with async(ADR-029):tree/VM 真实执行;wasm 默认回落 VM 输出一致(strict 才 exit 2);cc 发射期 C1;AOT 具名回退源码模式
+- **23 host fn 声明位(未调用)** —— host fn 声明(ADR-030):仅声明不调用时 tree/VM 无需 --host 即可运行;wasm 默认回落 VM(strict 声明位 exit 2);cc 发射期 C1;AOT 因 host 签名自带 async 效果具名回退源码模式
+- **24 Map.add/remove(Set-on-Map)** —— v1.27.2 P2-4a Set-on-Map 便利 mut 方法:tree/VM 执行;wasm 默认形状不资格回落 VM;cc 在 Map[str,bool] 标注处 C1 具名拒绝(调用前);AOT 真字节码可用
 
 ## 覆盖统计
 
-共 21 形态 × 5 列 = 105 格:✅ 正常 57 · ⛔ 具名拒绝 23 · ☠️ panic 25 · ↩️ AOT 回退源码 6 · – 跳过 0。
+共 24 形态 × 5 列 = 120 格:✅ 正常 69 · ⛔ 具名拒绝 26 · ☠️ panic 25 · ↩️ AOT 回退源码 8 · – 跳过 0。
 

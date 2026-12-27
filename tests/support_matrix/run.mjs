@@ -7,7 +7,7 @@
 // - 每个形态一个探针 .ming 程序(程序化写入临时目录,零仓库内语料依赖);
 // - 每形态 × 五列引擎实际执行:tree(--tree)/ VM-only(--no-wasm)/ VM+wasm(默认)/
 //   cc(ming cc,需 gcc/clang,缺失时整列跳过)/ AOT dist(ming build 后 node dist/ming-app.mjs);
-// - **期望值钉死在本文件 EXP 表**(2026-11-20 实测钉死,基线 v0.90.0);harness 逐格比对:
+// - **期望值钉死在本文件 EXP 表**(2026-11-20 实测钉死,基线 v0.90.0;行 22–24 为 2026-12-28 实测新增);harness 逐格比对:
 //   期望 ≠ 实际 → exit 1。这就是"矩阵与实现一致"的机器保证——实现侧任何行为变化
 //   (诊断码、消息、退出码、回退模式)都会让矩阵变红,必须显式重测并同步 EXP 表与文档;
 // - `--write` 重新生成 docs/support-matrix.md(表格由 harness 生成,人只读);
@@ -22,7 +22,7 @@
 //               stderr 有"AOT 不可用"提示,非静默);dist 实际运行结果如实展示;
 // - – skip   —— cc 列无编译器时整列跳过;AOT 列当前无跳过形态。
 //
-// 与 GUIDE / capabilities 的关系:docs/capabilities.md 是"能力"粗粒度(55 行 ✅/🟡/❌);
+// 与 GUIDE / capabilities 的关系:docs/capabilities.md 是"能力"粗粒度(判定表行数/✅/🟡/❌ 计数在渲染时从该文件读取);
 // GUIDE 是用户手册;本表是"具体语言形态 × 具体后端执行路径"的细粒度事实表。
 // 矩阵变更必须同步探针与 EXP 表(plan §4.15 T4.3 验收:矩阵与探针 100% 一致)。
 
@@ -488,6 +488,60 @@ fn main() with io {
       aot: aotOk('fallback', '(1, x)\n'),
     },
   },
+  {
+    id: '22', form: 'async/await(async v1)',
+    note: 'async fn + await + with async(ADR-029):tree/VM 真实执行;wasm 默认回落 VM 输出一致(strict 才 exit 2);cc 发射期 C1;AOT 具名回退源码模式',
+    src: `async fn lift(x: i64) -> i64 with async { return x + 1; }
+
+fn main() -> i64 with io, async {
+    let v = await lift(41);
+    print(str(v));
+    return 0;
+}
+`,
+    exp: {
+      tree: ok('42\n'),
+      vmOnly: ok('42\n'),
+      vm: ok('42\n'),
+      cc: reject('C1', 'C1 不支持该程序形态: async fn'),
+      aot: aotOk('fallback', '42\n'),
+    },
+  },
+  {
+    id: '23', form: 'host fn 声明位(未调用)',
+    note: 'host fn 声明(ADR-030):仅声明不调用时 tree/VM 无需 --host 即可运行;wasm 默认回落 VM(strict 声明位 exit 2);cc 发射期 C1;AOT 因 host 签名自带 async 效果具名回退源码模式',
+    src: `host fn tick(n: i64) -> i64;
+
+fn main() with io {
+    print("ok");
+}
+`,
+    exp: {
+      tree: ok('ok\n'),
+      vmOnly: ok('ok\n'),
+      vm: ok('ok\n'),
+      cc: reject('C1', 'C1 不支持该程序形态: host fn'),
+      aot: aotOk('fallback', 'ok\n'),
+    },
+  },
+  {
+    id: '24', form: 'Map.add/remove(Set-on-Map)',
+    note: 'v1.27.2 P2-4a Set-on-Map 便利 mut 方法:tree/VM 执行;wasm 默认形状不资格回落 VM;cc 在 Map[str,bool] 标注处 C1 具名拒绝(调用前);AOT 真字节码可用',
+    src: `fn main() with io {
+    let mut m: Map[str, bool] = [:];
+    m.add("a");
+    m.remove("b");
+    print(str(m.len()));
+}
+`,
+    exp: {
+      tree: ok('1\n'),
+      vmOnly: ok('1\n'),
+      vm: ok('1\n'),
+      cc: reject('C1', 'C1 不支持该程序形态:let 标注 Map(C2 仅数值/str/Vec[i64])'),
+      aot: aotOk('bytecode', '1\n'),
+    },
+  },
 ];
 
 // ---------- 执行 ----------
@@ -582,6 +636,26 @@ function localDateStr() {
   return `${d.getFullYear()}-${p2(d.getMonth() + 1)}-${p2(d.getDate())}`;
 }
 
+// 从 docs/capabilities.md 读取判定表行数与 ✅/🟡/❌ 计数(同一口径:检查器判定列逐行统计)
+function capabilitiesSummary() {
+  try {
+    const text = fs.readFileSync(path.join(ROOT, 'docs', 'capabilities.md'), 'utf8');
+    const counts = { '✅': 0, '🟡': 0, '❌': 0 };
+    let rows = 0;
+    for (const line of text.split('\n')) {
+      if (!line.startsWith('|')) continue;
+      const fields = line.split('|');
+      if (fields.length < 4) continue;
+      const verdict = fields[2].trim();
+      if (verdict === '判定' || /^-+$/.test(verdict)) continue;
+      if (verdict in counts) { counts[verdict]++; rows++; }
+    }
+    return `${rows} 行,✅/🟡/❌ 三态,${counts['✅']}✅ ${counts['🟡']}🟡 ${counts['❌']}❌`;
+  } catch {
+    return '计数未知';
+  }
+}
+
 function renderMarkdown(results, ccPath, dateStr) {
   const v = mingVersion();
   const lines = [];
@@ -591,7 +665,7 @@ function renderMarkdown(results, ccPath, dateStr) {
   lines.push('> 期望值钉死在 harness 的 EXP 表内,harness 逐格比对,期望 ≠ 实际 → exit 1(实现的任何行为漂移都会让矩阵变红)。');
   lines.push('> 人只读此文档;矩阵变更必须同步探针与 EXP 表(plan §4.15 T4.3 验收:矩阵与探针 100% 一致)。');
   lines.push('>');
-  lines.push('> **与 GUIDE / capabilities 的关系**:`docs/capabilities.md` 是"能力"粗粒度(55 行,✅/🟡/❌ 三态,42✅ 10🟡 3❌);');
+  lines.push(`> **与 GUIDE / capabilities 的关系**:\`docs/capabilities.md\` 是"能力"粗粒度(${capabilitiesSummary()});`);
   lines.push('> `GUIDE.md` 是用户手册语义说明;**本表是"具体语言形态 × 具体后端执行路径"的细粒度事实表**,只追求诚实,不追求追平。');
   lines.push('>');
   lines.push('> **判定口径**:');
@@ -604,7 +678,7 @@ function renderMarkdown(results, ccPath, dateStr) {
   lines.push('>');
   lines.push('> 每格只标最短原因;逐形态完整说明(含 cc 拒绝原文与 AOT 回退口径)见表格下方的"逐形态说明"。探针源程序见 `tests/support_matrix/run.mjs` 的 PROBES 表。');
   lines.push('');
-  lines.push(`**生成时间**:${dateStr}(harness 实测;重新生成:\`node tests/support_matrix/run.mjs --write\`)  `);
+  lines.push(`**生成时间**:${dateStr}(harness 实测;重新生成:\`node tests/support_matrix/run.mjs --write\`)`);
   lines.push(`**Ming**:v${v} · Node ${process.version} · ${process.platform}-${process.arch} · cc 腿:${ccPath ?? '无编译器(整列跳过)'}`);
   lines.push('');
   lines.push('| # | 语言形态 | tree | VM(--no-wasm) | VM+wasm(默认) | cc(C 后端) | AOT dist(ming build) |');
