@@ -2,7 +2,8 @@
 // tests/coverage_gate_test.mjs — P1-C 覆盖率棘轮门禁自检(独立脚本,零依赖;不进 tests/run.mjs)。
 // 用法:node tests/coverage_gate_test.mjs
 // 覆盖:compareCoverage 纯函数(通过/行退化/函数退化/缺文件/新文件/新 src 文件/坏 schema/
-// 坏 current/精确有理数比较/分母 0 边界)+ CLI 正负例(exit 0/1、--json、--write-baseline、坏输入)。
+// 坏 current/环境不匹配/精确有理数比较/分母 0 边界)+ CLI 正负例(exit 0/1、--json、
+// --write-baseline、坏输入、环境不匹配;期望版本读自 package.json,不硬编码版本)。
 
 import * as fs from 'node:fs';
 import * as os from 'node:os';
@@ -20,6 +21,8 @@ import {
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const GATE = path.join(HERE, 'coverage_gate.mjs');
+const PKG_VERSION = JSON.parse(fs.readFileSync(path.join(HERE, '..', 'package.json'), 'utf8')).version;
+const TEST_VER = '0.0.0-test';
 
 let pass = 0, fail = 0;
 function check(name, cond, detail = '') {
@@ -39,6 +42,7 @@ function current(files, metaOver = {}) {
       tool: 'tests/coverage.mjs (v0.57,信息性)',
       date: '2026-12-27',
       node: 'v24.11.0',
+      platform: 'win32',
       scope: 'src/*.js',
       caliber: 'test',
       runMs: 1234,
@@ -63,11 +67,11 @@ const baseCur = current([
   entry('a.js', 90, 100, 8, 10),
   entry('b.js', 50, 100, 4, 8),
 ]);
-const baseline = makeBaseline(baseCur, { version: '1.27.2' });
+const baseline = makeBaseline(baseCur, { version: TEST_VER });
 
 console.log('[1] 纯函数:makeBaseline / validate');
-check('baseline schema 与字段', baseline.schema === BASELINE_SCHEMA && baseline.version === '1.27.2'
-  && baseline.date === '2026-12-27' && baseline.files.length === 2
+check('baseline schema 与字段', baseline.schema === BASELINE_SCHEMA && baseline.version === TEST_VER
+  && baseline.date === '2026-12-27' && baseline.platform === 'win32' && baseline.node === 'v24.11.0' && baseline.files.length === 2
   && baseline.files[0].file === 'a.js' && baseline.files[0].line.covered === 90
   && baseline.files[1].func.covered === 4 && baseline.summary.line.covered === 140, JSON.stringify(baseline.summary));
 check('baseline 扁平字段 line/func 可再校验(往返)', validateBaselinePayload(baseline).ok);
@@ -139,8 +143,36 @@ const pfCur = clone(baseCur);
 pfCur.meta.parseFailures = 1;
 check('current parseFailures=1(截断 JSON 跳过)不单独判无效', compareCoverage(pfCur, baseline).ok);
 
+// 环境身份校验(不设容差):platform 必须一致、Node 主版本必须一致;信息字段 surfaced
+check('environment 汇总 surfaced(baseline/current/coverageJsonFiles/parseFailures)',
+  same.environment && same.environment.baseline.platform === 'win32' && same.environment.current.platform === 'win32'
+  && same.environment.baseline.node === 'v24.11.0' && same.environment.coverageJsonFiles === 100
+  && same.environment.parseFailures === 0 && same.environment.entrySkips === 0, JSON.stringify(same.environment));
+const platCur = clone(baseCur);
+platCur.meta.platform = 'linux';
+const rPlat = compareCoverage(platCur, baseline);
+check('platform 不一致 → ENV_MISMATCH', !rPlat.ok && codes(rPlat).includes('ENV_MISMATCH')
+  && /baseline=win32/.test(rPlat.failures.find((f) => f.code === 'ENV_MISMATCH').message)
+  && /current=linux/.test(rPlat.failures.find((f) => f.code === 'ENV_MISMATCH').message)
+  && /--write-baseline/.test(rPlat.failures.find((f) => f.code === 'ENV_MISMATCH').message), JSON.stringify(rPlat.failures));
+const nodeMajCur = clone(baseCur);
+nodeMajCur.meta.node = 'v22.20.0';
+const rMaj = compareCoverage(nodeMajCur, baseline);
+check('Node 主版本不一致(v24→v22) → ENV_MISMATCH', !rMaj.ok && codes(rMaj).includes('ENV_MISMATCH'), JSON.stringify(rMaj.failures));
+const nodePatchCur = clone(baseCur);
+nodePatchCur.meta.node = 'v24.1.0';
+check('Node 同主版本不同次版本(v24.11→v24.1) → 通过', compareCoverage(nodePatchCur, baseline).ok);
+const noPlatCur = clone(baseCur);
+delete noPlatCur.meta.platform;
+const rNoPlat = compareCoverage(noPlatCur, baseline);
+check('current 缺 platform → CURRENT_INVALID', !rNoPlat.ok && codes(rNoPlat).includes('CURRENT_INVALID'), JSON.stringify(rNoPlat.failures));
+const noPlatBase = clone(baseline);
+delete noPlatBase.platform;
+const rNoPlatB = compareCoverage(baseCur, noPlatBase);
+check('baseline 缺 platform → BASELINE_INVALID', !rNoPlatB.ok && codes(rNoPlatB).includes('BASELINE_INVALID'), JSON.stringify(rNoPlatB.failures));
+
 // 精确有理数比较:不受 pct 四舍五入影响
-const fracBase = makeBaseline(current([entry('f.js', 2, 3, 2, 3)]), { version: '1.27.2' });
+const fracBase = makeBaseline(current([entry('f.js', 2, 3, 2, 3)]), { version: TEST_VER });
 const slightlyLower = current([entry('f.js', 666, 1000, 666, 1000)]); // pct 都 66.7%,实际比率更低
 const rLower = compareCoverage(slightlyLower, fracBase);
 check('2/3 → 666/1000 同 pct(66.7%)但真实下降 → 仍判退化', !rLower.ok && codes(rLower).includes('LINE_DROP') && codes(rLower).includes('FUNC_DROP'), JSON.stringify(rLower.failures));
@@ -153,7 +185,7 @@ check('2/3 → 4/6 等比 → 通过', compareCoverage(equalScale, fracBase).ok)
 const zeroCur = current([entry('f.js', 0, 0, 0, 0)]);
 const rZero = compareCoverage(zeroCur, fracBase);
 check('current total=0 对 baseline 2/3 → 判退化(不被交叉相乘漏掉)', !rZero.ok && codes(rZero).includes('LINE_DROP') && codes(rZero).includes('FUNC_DROP'), JSON.stringify(rZero.failures));
-const zeroBase = makeBaseline(current([entry('z.js', 0, 0, 0, 0)]), { version: '1.27.2' });
+const zeroBase = makeBaseline(current([entry('z.js', 0, 0, 0, 0)]), { version: TEST_VER });
 const zeroCurZ = current([entry('z.js', 0, 0, 0, 0)]);
 check('baseline total=0,current total=0 → 通过', compareCoverage(zeroCurZ, zeroBase).ok);
 
@@ -169,16 +201,25 @@ try {
     return [...files, ...realSrc.filter((f) => !have.has(f)).map((f) => entry(f, 100, 100, 10, 10))];
   };
   const cliCur = current(withRealSrc(clone(baseCur.files)));
+  cliCur.meta.parseFailures = 1; // 信息字段:CLI 应仍 PASS 并在输出中展示
   fs.writeFileSync(curPath, JSON.stringify(cliCur, null, 2));
   const run = (...args) => spawnSync(process.execPath, [GATE, ...args], { encoding: 'utf8', timeout: 60000 });
 
   const w = run(curPath, basePath, '--write-baseline');
   check('--write-baseline exit 0 并写文件', w.status === 0 && fs.existsSync(basePath) && /基线已写入/.test(w.stdout), `status=${w.status} out=${w.stdout} err=${w.stderr}`);
   const written = JSON.parse(fs.readFileSync(basePath, 'utf8'));
-  check('写入基线 schema/version/files(含真实 src)', written.schema === BASELINE_SCHEMA && written.version === '1.27.2' && written.files.length === cliCur.files.length && cliCur.files.every((f) => written.files.some((b) => b.file === f.file)), `written=${written.files.length} cur=${cliCur.files.length}`);
+  check('写入基线 schema/version(package.json)/platform/node/files(含真实 src)',
+    written.schema === BASELINE_SCHEMA && written.version === PKG_VERSION && written.platform === 'win32'
+    && written.node === 'v24.11.0' && written.files.length === cliCur.files.length
+    && cliCur.files.every((f) => written.files.some((b) => b.file === f.file)),
+    `version=${written.version} pkg=${PKG_VERSION} platform=${written.platform} written=${written.files.length} cur=${cliCur.files.length}`);
 
   const ok = run(curPath, basePath);
-  check('当前对基线 exit 0 + PASS 汇总', ok.status === 0 && /coverage gate: PASS/.test(ok.stdout) && /最低行覆盖/.test(ok.stdout) && /最低函数覆盖/.test(ok.stdout), `status=${ok.status} out=${ok.stdout} err=${ok.stderr}`);
+  check('当前对基线 exit 0 + PASS 汇总 + 环境/解析失败信息 surfaced',
+    ok.status === 0 && /coverage gate: PASS/.test(ok.stdout) && /最低行覆盖/.test(ok.stdout)
+    && /最低函数覆盖/.test(ok.stdout) && /环境: 基线 win32\/v24\.11\.0 · 当前 win32\/v24\.11\.0/.test(ok.stdout)
+    && /解析失败 1/.test(ok.stdout) && /coverage JSON \d+ 个/.test(ok.stdout),
+    `status=${ok.status} out=${ok.stdout} err=${ok.stderr}`);
 
   const okJson = run(curPath, basePath, '--json');
   let parsed = null; try { parsed = JSON.parse(okJson.stdout); } catch { /* 断言失败 */ }
@@ -230,6 +271,23 @@ try {
   const badSchema = run(curPath, badSchemaPath);
   check('坏 baseline schema exit 1 + BASELINE_INVALID', badSchema.status === 1 && /BASELINE_INVALID/.test(badSchema.stderr), `status=${badSchema.status} err=${badSchema.stderr}`);
 
+  const envPath = path.join(tmp, 'env-mismatch.json');
+  const envPayload = clone(cliCur);
+  envPayload.meta.platform = 'linux';
+  fs.writeFileSync(envPath, JSON.stringify(envPayload));
+  const envR = run(envPath, basePath);
+  check('环境不匹配(platform linux vs win32) exit 1 + ENV_MISMATCH + 刷新提示',
+    envR.status === 1 && /ENV_MISMATCH/.test(envR.stderr) && /baseline=win32/.test(envR.stderr)
+    && /current=linux/.test(envR.stderr) && /--write-baseline/.test(envR.stderr), `status=${envR.status} err=${envR.stderr}`);
+
+  const envNodePath = path.join(tmp, 'env-node-mismatch.json');
+  const envNodePayload = clone(cliCur);
+  envNodePayload.meta.node = 'v22.20.0';
+  fs.writeFileSync(envNodePath, JSON.stringify(envNodePayload));
+  const envNodeR = run(envNodePath, basePath);
+  check('环境不匹配(Node v22 vs v24) exit 1 + ENV_MISMATCH',
+    envNodeR.status === 1 && /ENV_MISMATCH/.test(envNodeR.stderr) && /Node 大版本不一致/.test(envNodeR.stderr), `status=${envNodeR.status} err=${envNodeR.stderr}`);
+
   // src/ 新文件未入基线(当前结果也未包含):从写入基线删掉一个真实 src 文件
   const srcDropPath = path.join(tmp, 'baseline-src-drop.json');
   const srcDropBase = clone(written);
@@ -248,6 +306,8 @@ try {
   const unknown = run('--bogus', '--json');
   let unknownParsed = null; try { unknownParsed = JSON.parse(unknown.stdout); } catch { /* 断言失败 */ }
   check('未知旗标 exit 1(--json 结构化)', unknown.status === 1 && !!unknownParsed && unknownParsed.failures[0].code === 'USAGE');
+  const help = run('--help');
+  check('--help exit 0 + 用法', help.status === 0 && /用法: node tests\/coverage_gate\.mjs/.test(help.stdout), `status=${help.status}`);
 } finally {
   fs.rmSync(tmp, { recursive: true, force: true });
 }

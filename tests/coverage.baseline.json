@@ -3,6 +3,7 @@
   "version": "1.27.2",
   "date": "2026-12-27",
   "node": "v24.11.0",
+  "platform": "win32",
   "tool": "tests/coverage.mjs (v0.57,信息性)",
   "caliber": "行覆盖为 range 近似口径,非精确语句覆盖;分母为可覆盖行(非空且非纯注释);详见文件头注释",
   "run": {

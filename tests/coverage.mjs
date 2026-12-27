@@ -3,7 +3,7 @@
 // 用法:node tests/coverage.mjs [--json] [--serial]
 //   --json   结构化输出(meta/files/summary;进度信息一律走 stderr)
 //   --serial 插桩运行走串行 tests/run.mjs(默认走 --parallel:并行子进程继承 NODE_V8_COVERAGE,
-//            聚合按并集/最大计数合并,口径与串行一致;P1-2 起默认并行以避免 2844 项串行超 30 分钟)
+//            聚合按并集/最大计数合并,口径与串行一致;P1-2 起默认并行,全量实测 21.8 分钟(win32 Node v24.11))
 //   门禁:node tests/coverage_gate.mjs <current.json> [baseline.json](tests/coverage.baseline.json)
 //
 // 口径(重要):
@@ -26,7 +26,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC_DIR = path.join(ROOT, 'src');
-const RUN_TIMEOUT_MS = 45 * 60 * 1000; // 全量插桩运行上限(平行模式实测 25–40 分钟;CI coverage job timeout 45m);超时则按已写文件聚合并注明
+const RUN_TIMEOUT_MS = 40 * 60 * 1000; // 全量插桩运行上限(本地 win32 Node v24.11 实测 21.8 分钟;低于 CI coverage job 50m,保留聚合/上传余量);超时则按已写文件聚合并注明
 
 // ---------- 阶段 1:插桩跑全量回归(spawnSync;子进程经 env 继承 NODE_V8_COVERAGE) ----------
 // 默认 --parallel(tests/run.mjs 的分节分组子进程):spawn 时 env 传 {...process.env, MING_PAR_CHILD:'1'},
@@ -42,10 +42,9 @@ function instrumentedRun(covDir, parallel) {
     maxBuffer: 64 * 1024 * 1024,
     encoding: 'utf8',
   });
-  // 并行编排 stdout 末尾先有各组 `组N: ... N 通过,M 失败`,最后才是总计 `2844 通过,0 失败`:
-  // 必须取最后一个匹配(旧 /.../.exec 取首个会误拿组0的 655)。
-  const combined = (r.stdout ?? '') + '\n' + (r.stderr ?? '');
-  const summaries = [...combined.matchAll(/(\d+) 通过,(\d+) 失败/g)];
+  // 并行编排 stdout 末尾先有各组 `组N: ... 655 通过,0 失败`,最后才是总计行 `2844 通过,0 失败`。
+  // 只匹配 stdout 的整行总计(^...$),取最后一个匹配;不扫 stderr,避免组状态行/其它文本误匹配。
+  const summaries = [...(r.stdout ?? '').matchAll(/^(\d+) 通过,(\d+) 失败$/gm)];
   return {
     ms: Date.now() - t0,
     mode: parallel ? 'parallel' : 'serial',
@@ -195,6 +194,7 @@ async function main() {
       tool: 'tests/coverage.mjs (v0.57,信息性)',
       date: new Date().toISOString().slice(0, 10),
       node: process.version,
+      platform: process.platform,
       scope: 'src/*.js',
       caliber: '行覆盖为 range 近似口径,非精确语句覆盖;分母为可覆盖行(非空且非纯注释);详见文件头注释',
       runMs: run ? run.ms : null,

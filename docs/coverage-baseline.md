@@ -1,20 +1,20 @@
 # 覆盖率基线(v0.57 首测;v0.60 全表;v0.65 全表;v0.72 全表;v0.84 全表;v1.27.2 当前全量基线)
 
-> 工具:`tests/coverage.mjs`(v0.57 起,零依赖,信息性;plan §4.3.8「覆盖率观测」)。v1.27.2 起 `tests/coverage_gate.mjs` 以本文件顶部当前基线为棘轮(`tests/coverage.baseline.json` 同源)逐文件比较行/函数覆盖率,低于基线/缺文件/新增未登记 `src/*.js` 即 exit 1。
+> 工具:`tests/coverage.mjs`(v0.57 起,零依赖,信息性;plan §4.3.8「覆盖率观测」)。v1.27.2 起 `tests/coverage_gate.mjs` 以本文件顶部当前基线为棘轮(`tests/coverage.baseline.json` 同源)逐文件比较行/函数覆盖率,低于基线/缺文件/新增未登记 `src/*.js`/平台或 Node 主版本不匹配(`ENV_MISMATCH`)即 exit 1。
 > 首个基线:2026-11-13 实测,HEAD `d438aff`(v0.56.0;相对 `583080f` 仅新增 `tests/usage_audit.mjs`,src/bin 无差异),Node v24.11.0,win32-x64。
 > v0.60 全表:2026-11-14,HEAD `52617ae`(v0.60.0),插桩全量 905 项全绿,10.4 分钟(历史快照,见下)。
 > v0.65 全表:2026-11-14,HEAD `6bf5513`(v0.65.0),插桩全量 1035 项全绿,10.8 分钟(历史快照,见下)。
 > v0.72 全表(历史快照):2026-11-15,HEAD `ba34b19`(v0.72.0),插桩全量 1132 项全绿;完整逐文件表与 vm.js 短板分析见下节。
 > **v0.96 全表(历史快照)**:2026-11-20,HEAD `827ba38`(v0.96.0),纯净主树插桩全量 **1586 项全绿**(23.2 分钟),合计 **95.1% 行 / 90.9% 函数**(16 文件,新增 opt.js——行 99.3% 函数 100%,§104–§106 优化专项充分覆盖);vm.js 行 98.9%/函数 76.6%,compiler.js 94.8%/94.5%。与 v0.84 快照比:95.0%/90.3% → 95.1%/90.9%(+0.1pp/+0.6pp;分母 +191 行/+59 函数,主要来自 O1 优化管线与测试增长)。
 > v0.84 全表(历史):2026-11-18,HEAD `3f98e8c`(v0.83.0 + 台账提交;`src/` 与 `1e2ed30` 逐字同),纯净副本插桩全量 **1398 项全绿**(14.7 分钟),合计 **95.0% 行 / 90.3% 函数**;vm.js 短板分析(v0.84 版)见下节。
-> 状态：当前全量基线（v1.27.2，2026-12-27）—— 见下节「v1.27.2 全表（2026-12-27；当前）」；`tests/coverage.baseline.json` 同源（schema `ming-coverage-baseline/1`）。旧 v0.96/v0.84/v0.72 等全表为历史快照（当时 15–16 文件口径，与当前 30 文件不可直接横比）。
+> 状态：当前全量基线（v1.27.2，2026-12-27）—— 见下节「v1.27.2 全表（2026-12-27；当前）」；`tests/coverage.baseline.json` 同源（schema `ming-coverage-baseline/1`，含 `platform: "win32"` / `node: "v24.11.0"` 环境身份）。CI `coverage` job 在 **windows-latest + Node 24** 运行以匹配基线的 win32/Node 主版本；平台或 Node 主版本不一致时 gate 直接 `ENV_MISMATCH` exit 1（不设覆盖率容差）。旧 v0.96/v0.84/v0.72 等全表为历史快照（当时 15–16 文件口径，与当前 30 文件不可直接横比）。
 
 ## v1.27.2 全表（2026-12-27；当前）
 
 > 命令：`node tests/coverage.mjs --json`（默认 `--parallel` 分节分组插桩：4 组子进程继承 `NODE_V8_COVERAGE`，阶段 2 `aggregateCoverage` 按行并集/函数首次 range startOffset 最大计数合并，口径与串行相同，见 `tests/coverage.mjs` 头注）。
-> 插桩全量 **2844 项全绿**（0 失败），退出码 **0**，未超时（`runTimedOut=false`）；插桩用时 **1310809 ms（约 21.8 分钟）**；coverage JSON **8858 个**，解析失败 **1**（被测试过程终止的子进程留下的截断 JSON，聚合跳过并计数；`entrySkips=0`）。
-> 运行环境：Node **v24.11.0**，win32-x64；仓库基线 = `98205e3`（P1-C 仅新增覆盖率工具/门禁/CI/文档，`src/*.js` 自 v1.27.2 `7c6c55d` 未变）。
-> 口径：行覆盖为 range 近似口径（已执行函数体内未走到的分支行也会计入，模块顶层代码不计入），分母为非空非纯注释的可覆盖行；函数覆盖 = `ranges[0].count>0` 的真实函数（排除 V8 顶层包装条目）；只用于同口径纵向趋势，不与 istanbul/nyc/c8 横向比较。下表与 `tests/coverage.baseline.json` 数字同源。
+> 插桩全量 **2844 项全绿**（0 失败），退出码 **0**，未超时（`runTimedOut=false`）；插桩用时 **1310809 ms（约 21.8 分钟；win32 本机实测，CI windows-latest 可能更慢，内层 `RUN_TIMEOUT_MS=40m` / job timeout 50m）**；coverage JSON **8858 个**，解析失败 **1**（见下「parseFailures 说明」；`entrySkips=0`）。
+> 运行环境：`platform=win32`、Node **v24.11.0**、win32-x64；仓库基线 = `98205e3`（P1-C 仅新增覆盖率工具/门禁/CI/文档，`src/*.js` 自 v1.27.2 `7c6c55d` 未变）。`tests/coverage.baseline.json` 顶层记录 `platform: "win32"` 与 `node: "v24.11.0"`；gate 校验 current `platform` 必须一致且 Node **主版本**一致，否则 `[ENV_MISMATCH]` exit 1（提示用 `--write-baseline` 在匹配环境刷新；**不加覆盖率容差**）。
+> 口径：行覆盖为 range 近似口径（已执行函数体内未走到的分支行也会计入；模块顶层代码计入可覆盖行分母但永不计为已覆盖——它不属任何真实函数），分母为非空非纯注释的可覆盖行；函数覆盖 = `ranges[0].count>0` 的真实函数（排除 V8 顶层包装条目）；只用于同口径纵向趋势，不与 istanbul/nyc/c8 横向比较。下表与 `tests/coverage.baseline.json` 数字同源。
 
 | 文件 | 行覆盖(可覆盖行) | 函数覆盖 |
 |------|-----------------|---------|
@@ -54,16 +54,17 @@
 - 范围自 v0.96 的 16 文件扩至 **30 文件**（新增 `allocreport/checkcache/contractcoverage/crosstarget/doc/explain/freenames/perf/proofcert/proofsmt/stdmeta/verdict/webtarget` 等），合计百分比与旧快照非同一分母，不直接横比（旧 v0.96 为 16 文件 95.1% 行 / 90.9% 函数，仅作历史记录保留在下）。
 - 低行覆盖文件多为**表驱动/顶层常量或平台/浏览器胶水**：`stdmeta.js` 5.5%（273 行中绝大多数为顶层 std 元数据表，函数覆盖 4/4=100%）、`webtarget.js` 26.7%、`diag.js` 32.7%（顶层 `CODES` 常量表属口径现象，函数 12/13）、`crosstarget.js` 80.3%（函数 12/12）。
 - 最低函数覆盖为 `vm.js` 79.8%（103/129，未覆盖多为 wasm 宿主导入闭包/防御分支，历史分析见下）；`wasm.js` 92.3% 行 / 95.1% 函数，`checker.js` 94.3% / 93.1%，`interp.js` 93.3% / 93.5%。
-- 基线刷新流程：`node tests/coverage.mjs --json > <tmp>/coverage.json`（成功全量：exit 0、`runTimedOut=false`、`runSummary="2844 通过,0 失败"`、`error=null`）→ `node tests/coverage_gate.mjs <tmp>/coverage.json --write-baseline` 生成 `tests/coverage.baseline.json` → 同步本节表格与状态行 → `node tests/coverage_gate.mjs <tmp>/coverage.json`（PASS，exit 0）。
+- **parseFailures 说明**：测试会主动终止继承 `NODE_V8_COVERAGE` 的 Node 辅助子进程；被终止进程可能留下截断/半写的 coverage JSON，`aggregateCoverage` 解析失败时**跳过并计数**（本次 `parseFailures=1`，其余 8857 个完整 JSON 照常聚合）。哪个辅助进程的 JSON 被截断可能随运行变化；该字段**仅作信息字段在 gate 输出中展示（`解析失败 N`），不作为门禁失败条件**（被截断的通常是 CLI 辅助进程的少量覆盖面，不影响 `runExitCode===0`/`runTimedOut===false`/`error===null` 的完整全量校验）。gate 仍严格要求 `meta.runExitCode===0`、`meta.runTimedOut===false`、`meta.error===null`、`runSummary` 为总计 `2844 通过,0 失败`（coverage.mjs 只匹配 stdout 整行总计）。
+- 基线刷新/维护流程：在**与基线相同平台且同 Node 主版本**的环境运行 `node tests/coverage.mjs --json > <tmp>/coverage.json`（成功全量：exit 0、`runTimedOut=false`、`runSummary="2844 通过,0 失败"`、`error=null`、含 `meta.platform`）→ `node tests/coverage_gate.mjs <tmp>/coverage.json --write-baseline` 重写 `tests/coverage.baseline.json`（`version` 取 `package.json`、记录 `platform`/`node`）→ 同步本节逐文件表、状态行与运行环境说明 → `node tests/coverage_gate.mjs <tmp>/coverage.json`（PASS，exit 0）。若在别的平台/Node 主版本刷新，需按新环境更新 CI coverage job（当前：windows-latest + Node 24）。
 
 ## 口径(先读再比)
 
 - **行覆盖为 range 近似口径,非精确语句覆盖**:一行被覆盖 = 存在 `count>0` 的函数 range 覆盖该行。
-  range 以函数体为单位,已执行函数体内未走到的分支行同样被计入(偏高);模块顶层代码不属于任何真实函数,不计入(偏低)。
+  range 以函数体为单位,已执行函数体内未走到的分支行同样被计入(偏高);模块顶层代码计入可覆盖行分母但永不计为已覆盖(不属任何真实函数,偏低)。
 - 行覆盖分母为**可覆盖行**:非空且非纯注释行(空行与纯注释行不计入)。
 - **函数覆盖** = `ranges[0].count > 0` 的真实函数(V8 顶层包装条目排除)。
 - 数据来源:`NODE_V8_COVERAGE` 插桩跑 `tests/run.mjs` 全量(主进程 + 全部子进程,同一脚本多进程取并集;v1.27.2 起默认 `--parallel` 4 组)。
-- 只用于**同口径纵向趋势对比**,不与 istanbul/nyc/c8 等语句覆盖横向比较。历史阶段(≤v0.96)为信息性不设门槛;v1.27.2 起由 `tests/coverage_gate.mjs` 对 `tests/coverage.baseline.json` 做逐文件行/函数棘轮门禁(只拦退化:低于基线/缺文件/新增未登记 `src/*.js` → exit 1;仍不替代语句级覆盖率工具)。
+- 只用于**同口径纵向趋势对比**,不与 istanbul/nyc/c8 等语句覆盖横向比较。历史阶段(≤v0.96)为信息性不设门槛;v1.27.2 起由 `tests/coverage_gate.mjs` 对 `tests/coverage.baseline.json` 做逐文件行/函数棘轮门禁(只拦退化:平台/Node 主版本不匹配 `ENV_MISMATCH`、低于基线/缺文件/新增未登记 `src/*.js` → exit 1;不设覆盖率容差,仍不替代语句级覆盖率工具)。
 
 ## 首个基线(2026-11-13)
 
@@ -259,6 +260,7 @@ node tests/coverage.mjs --json   # 结构化输出(meta/files/summary;默认 --p
 node tests/coverage.mjs --json > coverage-current.json
 node tests/coverage_gate.mjs coverage-current.json tests/coverage.baseline.json   # 棘轮门禁:0 通过 / 1 退化或输入错误
 node tests/coverage_gate.mjs coverage-current.json tests/coverage.baseline.json --json
+node tests/coverage_gate.mjs coverage-current.json --write-baseline   # 仅在匹配平台/Node 主版本重测后刷新基线(见上「基线刷新/维护流程」)
 node tests/coverage_gate_test.mjs   # 门禁正负例自检(独立脚本,零依赖)
 ```
 

@@ -7,12 +7,15 @@
 //
 // 输入:
 //   current-coverage.json = `node tests/coverage.mjs --json` 的完整输出(meta/files/summary)。
-//   baseline.json         = tests/coverage.baseline.json(schema ming-coverage-baseline/1);
+//   baseline.json         = tests/coverage.baseline.json(schema ming-coverage-baseline/1;
+//                           含 version/date/node/platform/files,由 --write-baseline 生成);
 //                           省略时默认 tests/coverage.baseline.json(相对仓库根)。
 //
 // 规则(确定性,无时间/随机依赖):
 //   - 逐文件比较行(line)与函数(func)覆盖率:用 covered/total 交叉相乘做精确有理数比较
 //     (cur.covered * base.total < base.covered * cur.total 即退化),不受 pct 四舍五入影响;
+//   - 环境身份校验(不设覆盖率容差): current.meta.platform ≠ baseline.platform,或 Node 主版本不同
+//     → FAIL [ENV_MISMATCH],提示在匹配环境重测并 --write-baseline;
 //   - 任一基线文件在当前结果中缺失 → FAIL;
 //   - 任一文件 line 或 func 比率低于基线 → FAIL(列出 file / base / current / 差额);
 //   - 当前结果出现基线未登记的文件,或仓库 src/*.js 出现基线未登记的新文件 → FAIL
@@ -83,6 +86,7 @@ export function validateCurrentPayload(obj) {
     if (meta.error !== null) errors.push(`current coverage 聚合错误: meta.error=${JSON.stringify(meta.error)}(期望 null)`);
     if (typeof meta.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(meta.date)) errors.push('current coverage meta.date 缺失或格式非 YYYY-MM-DD');
     if (typeof meta.node !== 'string' || meta.node === '') errors.push('current coverage meta.node 缺失');
+    if (typeof meta.platform !== 'string' || meta.platform === '') errors.push('current coverage meta.platform 缺失(需 coverage.mjs 实测输出的 platform)');
     // 注:meta.parseFailures 仅作信息字段(被测试主动终止的子进程可能留下截断的 coverage JSON,
     // aggregateCoverage 跳过并计数,不影响其余完整数据的聚合;不据此判无效)。
   }
@@ -118,6 +122,7 @@ export function validateBaselinePayload(obj) {
   if (typeof obj.version !== 'string' || obj.version === '') errors.push('baseline.version 缺失');
   if (typeof obj.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(obj.date)) errors.push('baseline.date 缺失或格式非 YYYY-MM-DD');
   if (typeof obj.node !== 'string' || obj.node === '') errors.push('baseline.node 缺失');
+  if (typeof obj.platform !== 'string' || obj.platform === '') errors.push('baseline.platform 缺失(用 --write-baseline 生成/刷新基线)');
   if (!Array.isArray(obj.files) || obj.files.length === 0) {
     errors.push('baseline 缺少非空 files 数组');
   }
@@ -140,13 +145,15 @@ export function validateBaselinePayload(obj) {
     ok: true,
     errors: [],
     files,
-    meta: { version: obj.version, date: obj.date, node: obj.node },
+    meta: { version: obj.version, date: obj.date, node: obj.node, platform: obj.platform },
   };
 }
 
 // ---------- 比较(纯函数) ----------
-// 返回 { schema, ok, failures, summary, baseline:{version,date,files}, current:{files} }。
+// 返回 { schema, ok, failures, summary, environment, baseline:{version,date,node,platform,files}, current:{files} }。
 // opts.srcFiles: 可选,仓库 src/*.js 实际文件列表(用于发现"新文件甚至未被当前运行加载"的情形)。
+// 环境校验(不设覆盖率容差): current.platform 必须等于 baseline.platform 且 Node 主版本相同,
+// 否则 ENV_MISMATCH(提示在匹配环境重测并 --write-baseline)。
 export function compareCoverage(currentObj, baselineObj, opts = {}) {
   const cur = validateCurrentPayload(currentObj);
   const base = validateBaselinePayload(baselineObj);
@@ -162,13 +169,36 @@ export function compareCoverage(currentObj, baselineObj, opts = {}) {
       schema: GATE_SCHEMA,
       ok: false,
       failures,
-      baseline: base.ok ? { version: base.meta.version, date: base.meta.date, files: base.files.size } : null,
+      baseline: base.ok ? { version: base.meta.version, date: base.meta.date, node: base.meta.node, platform: base.meta.platform, files: base.files.size } : null,
       current: cur.ok ? { files: cur.files.size } : null,
       summary: null,
+      environment: null,
     };
   }
 
   const HINT = '请用实测全量结果刷新基线: node tests/coverage_gate.mjs <current-coverage.json> --write-baseline';
+  const nodeMajor = (v) => { const m = /^v?(\d+)/.exec(String(v)); return m ? m[1] : null; };
+  const environment = {
+    baseline: { platform: base.meta.platform, node: base.meta.node },
+    current: { platform: cur.meta.platform, node: cur.meta.node },
+    coverageJsonFiles: isNonNegInt(cur.meta.coverageJsonFiles) ? cur.meta.coverageJsonFiles : null,
+    parseFailures: isNonNegInt(cur.meta.parseFailures) ? cur.meta.parseFailures : null,
+    entrySkips: isNonNegInt(cur.meta.entrySkips) ? cur.meta.entrySkips : null,
+  };
+  const ENV_HINT = '覆盖率棘轮不设容差: 请在基线同平台/同 Node 大版本环境重测,再用 --write-baseline 刷新基线(见 docs/coverage-baseline.md 刷新流程)';
+  if (base.meta.platform !== cur.meta.platform) {
+    failures.push({
+      code: 'ENV_MISMATCH',
+      message: `运行平台不一致: baseline=${base.meta.platform} → current=${cur.meta.platform}。${ENV_HINT}`,
+    });
+  }
+  const baseMajor = nodeMajor(base.meta.node), curMajor = nodeMajor(cur.meta.node);
+  if (baseMajor === null || curMajor === null || baseMajor !== curMajor) {
+    failures.push({
+      code: 'ENV_MISMATCH',
+      message: `Node 大版本不一致: baseline=${base.meta.node} → current=${cur.meta.node}(要求同主版本)。${ENV_HINT}`,
+    });
+  }
   const names = [...base.files.keys()].sort();
   for (const name of names) {
     const b = base.files.get(name);
@@ -245,9 +275,10 @@ export function compareCoverage(currentObj, baselineObj, opts = {}) {
     schema: GATE_SCHEMA,
     ok: failures.length === 0,
     failures,
-    baseline: { version: base.meta.version, date: base.meta.date, node: base.meta.node, files: base.files.size },
+    baseline: { version: base.meta.version, date: base.meta.date, node: base.meta.node, platform: base.meta.platform, files: base.files.size },
     current: { files: cur.files.size },
     summary,
+    environment,
   };
 }
 
@@ -275,6 +306,7 @@ export function makeBaseline(currentObj, opts = {}) {
     version,
     date,
     node: m.node,
+    platform: m.platform,
     tool: m.tool ?? null,
     caliber: m.caliber ?? null,
     run: {
@@ -294,12 +326,23 @@ export function makeBaseline(currentObj, opts = {}) {
 }
 
 // ---------- 输出 ----------
+function envLine(env) {
+  if (!env || !env.baseline || !env.current) return null;
+  const extra = [];
+  if (env.coverageJsonFiles !== null) extra.push(`coverage JSON ${env.coverageJsonFiles} 个`);
+  if (env.parseFailures !== null) extra.push(`解析失败 ${env.parseFailures}(被终止子进程截断 JSON,跳过并计数;信息性,不阻断)`);
+  if (env.entrySkips !== null) extra.push(`条目跳过 ${env.entrySkips}`);
+  return `  环境: 基线 ${env.baseline.platform}/${env.baseline.node} · 当前 ${env.current.platform}/${env.current.node}${extra.length > 0 ? ` · ${extra.join(', ')}` : ''}`;
+}
+
 function humanReport(result, paths) {
   const lines = [];
   if (result.ok) {
     lines.push('coverage gate: PASS');
-    lines.push(`  基线: ${paths.baseline}${result.baseline ? `(v${result.baseline.version}, ${result.baseline.date}, ${result.baseline.files} 文件)` : ''}`);
+    lines.push(`  基线: ${paths.baseline}${result.baseline ? `(v${result.baseline.version}, ${result.baseline.date}, ${result.baseline.platform}/${result.baseline.node}, ${result.baseline.files} 文件)` : ''}`);
     lines.push(`  当前: ${paths.current}(${result.current?.files ?? 0} 文件)`);
+    const env = envLine(result.environment);
+    if (env) lines.push(env);
     const s = result.summary;
     if (s) {
       lines.push(`  检查: ${s.baselineFiles} 个基线文件全部在位,行/函数覆盖率均不低于基线(无一退化)`);
@@ -309,6 +352,8 @@ function humanReport(result, paths) {
     return lines.join('\n');
   }
   lines.push('coverage gate: FAIL');
+  const env = envLine(result.environment);
+  if (env) lines.push(env);
   for (const f of result.failures) lines.push(`  ✗ [${f.code}] ${f.message}`);
   lines.push(`  失败项: ${result.failures.length}`);
   return lines.join('\n');
@@ -407,14 +452,14 @@ function main(argv) {
       schema: GATE_SCHEMA,
       ok: true,
       wrote: baselinePath,
-      baseline: { version: baseline.version, date: baseline.date, node: baseline.node, files: baseline.files.length },
+      baseline: { version: baseline.version, date: baseline.date, node: baseline.node, platform: baseline.platform, files: baseline.files.length },
       summary: baseline.summary,
       failures: [],
     };
     if (wantJson) console.log(JSON.stringify(res, null, 2));
     else {
       console.log(`coverage gate: 基线已写入 ${baselinePath}`);
-      console.log(`  schema ${BASELINE_SCHEMA} · v${baseline.version} · ${baseline.date} · ${baseline.node} · ${baseline.files.length} 文件`);
+      console.log(`  schema ${BASELINE_SCHEMA} · v${baseline.version} · ${baseline.date} · ${baseline.platform}/${baseline.node} · ${baseline.files.length} 文件`);
       console.log(`  合计 行 ${fmtPct(baseline.summary.line)} / 函数 ${fmtPct(baseline.summary.func)}`);
     }
     process.exitCode = 0;
