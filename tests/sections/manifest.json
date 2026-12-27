@@ -1,0 +1,810 @@
+{
+  "schema": "ming-sections/1",
+  "sections": [
+    {
+      "label": "1",
+      "file": "sec-1.mjs",
+      "group": 2
+    },
+    {
+      "label": "2",
+      "file": "sec-2.mjs",
+      "group": 2
+    },
+    {
+      "label": "3",
+      "file": "sec-3.mjs",
+      "group": 1
+    },
+    {
+      "label": "4",
+      "file": "sec-4.mjs",
+      "group": 2
+    },
+    {
+      "label": "5",
+      "file": "sec-5.mjs",
+      "group": 1
+    },
+    {
+      "label": "6",
+      "file": "sec-6.mjs",
+      "group": 2
+    },
+    {
+      "label": "7",
+      "file": "sec-7.mjs",
+      "group": 3
+    },
+    {
+      "label": "8",
+      "file": "sec-8.mjs",
+      "group": 2
+    },
+    {
+      "label": "9",
+      "file": "sec-9.mjs",
+      "group": 1
+    },
+    {
+      "label": "10",
+      "file": "sec-10.mjs",
+      "group": 0
+    },
+    {
+      "label": "11",
+      "file": "sec-11.mjs",
+      "group": 3
+    },
+    {
+      "label": "12",
+      "file": "sec-12.mjs",
+      "group": 1
+    },
+    {
+      "label": "13",
+      "file": "sec-13.mjs",
+      "group": 1
+    },
+    {
+      "label": "14",
+      "file": "sec-14.mjs",
+      "group": 3
+    },
+    {
+      "label": "15",
+      "file": "sec-15.mjs",
+      "group": 1
+    },
+    {
+      "label": "16",
+      "file": "sec-16.mjs",
+      "group": 2
+    },
+    {
+      "label": "17",
+      "file": "sec-17.mjs",
+      "group": 0
+    },
+    {
+      "label": "18",
+      "file": "sec-18.mjs",
+      "group": 0
+    },
+    {
+      "label": "19",
+      "file": "sec-19.mjs",
+      "group": 1
+    },
+    {
+      "label": "20",
+      "file": "sec-20.mjs",
+      "group": 1
+    },
+    {
+      "label": "21",
+      "file": "sec-21.mjs",
+      "group": 3
+    },
+    {
+      "label": "22",
+      "file": "sec-22.mjs",
+      "group": 2
+    },
+    {
+      "label": "23",
+      "file": "sec-23.mjs",
+      "group": 0
+    },
+    {
+      "label": "24",
+      "file": "sec-24.mjs",
+      "group": 1
+    },
+    {
+      "label": "25",
+      "file": "sec-25.mjs",
+      "group": 2
+    },
+    {
+      "label": "26",
+      "file": "sec-26.mjs",
+      "group": 0
+    },
+    {
+      "label": "27",
+      "file": "sec-27.mjs",
+      "group": 3
+    },
+    {
+      "label": "28",
+      "file": "sec-28.mjs",
+      "group": 2
+    },
+    {
+      "label": "29",
+      "file": "sec-29.mjs",
+      "group": 3
+    },
+    {
+      "label": "30",
+      "file": "sec-30.mjs",
+      "group": 2
+    },
+    {
+      "label": "31",
+      "file": "sec-31.mjs",
+      "group": 3
+    },
+    {
+      "label": "32",
+      "file": "sec-32.mjs",
+      "group": 3
+    },
+    {
+      "label": "33",
+      "file": "sec-33.mjs",
+      "group": 0
+    },
+    {
+      "label": "34",
+      "file": "sec-34.mjs",
+      "group": 2
+    },
+    {
+      "label": "35",
+      "file": "sec-35.mjs",
+      "group": 0
+    },
+    {
+      "label": "36",
+      "file": "sec-36.mjs",
+      "group": 1
+    },
+    {
+      "label": "37",
+      "file": "sec-37.mjs",
+      "group": 0
+    },
+    {
+      "label": "38",
+      "file": "sec-38.mjs",
+      "group": 3
+    },
+    {
+      "label": "34b",
+      "file": "sec-34b.mjs",
+      "group": 3
+    },
+    {
+      "label": "35b",
+      "file": "sec-35b.mjs",
+      "group": 3
+    },
+    {
+      "label": "36b",
+      "file": "sec-36b.mjs",
+      "group": 2
+    },
+    {
+      "label": "37b",
+      "file": "sec-37b.mjs",
+      "group": 2
+    },
+    {
+      "label": "38b",
+      "file": "sec-38b.mjs",
+      "group": 2
+    },
+    {
+      "label": "39",
+      "file": "sec-39.mjs",
+      "group": 2
+    },
+    {
+      "label": "40",
+      "file": "sec-40.mjs",
+      "group": 3
+    },
+    {
+      "label": "41",
+      "file": "sec-41.mjs",
+      "group": 3
+    },
+    {
+      "label": "42",
+      "file": "sec-42.mjs",
+      "group": 0
+    },
+    {
+      "label": "43",
+      "file": "sec-43.mjs",
+      "group": 0
+    },
+    {
+      "label": "44",
+      "file": "sec-44.mjs",
+      "group": 0
+    },
+    {
+      "label": "45",
+      "file": "sec-45.mjs",
+      "group": 0
+    },
+    {
+      "label": "46",
+      "file": "sec-46.mjs",
+      "group": 3
+    },
+    {
+      "label": "47",
+      "file": "sec-47.mjs",
+      "group": 1
+    },
+    {
+      "label": "48",
+      "file": "sec-48.mjs",
+      "group": 3
+    },
+    {
+      "label": "49",
+      "file": "sec-49.mjs",
+      "group": 3
+    },
+    {
+      "label": "50",
+      "file": "sec-50.mjs",
+      "group": 2
+    },
+    {
+      "label": "51",
+      "file": "sec-51.mjs",
+      "group": 0
+    },
+    {
+      "label": "52",
+      "file": "sec-52.mjs",
+      "group": 0
+    },
+    {
+      "label": "53",
+      "file": "sec-53.mjs",
+      "group": 1
+    },
+    {
+      "label": "54",
+      "file": "sec-54.mjs",
+      "group": 0
+    },
+    {
+      "label": "55",
+      "file": "sec-55.mjs",
+      "group": 3
+    },
+    {
+      "label": "56",
+      "file": "sec-56.mjs",
+      "group": 0
+    },
+    {
+      "label": "57",
+      "file": "sec-57.mjs",
+      "group": 3
+    },
+    {
+      "label": "58",
+      "file": "sec-58.mjs",
+      "group": 2
+    },
+    {
+      "label": "59",
+      "file": "sec-59.mjs",
+      "group": 2
+    },
+    {
+      "label": "60",
+      "file": "sec-60.mjs",
+      "group": 0
+    },
+    {
+      "label": "61",
+      "file": "sec-61.mjs",
+      "group": 3
+    },
+    {
+      "label": "62",
+      "file": "sec-62.mjs",
+      "group": 2
+    },
+    {
+      "label": "63",
+      "file": "sec-63.mjs",
+      "group": 2
+    },
+    {
+      "label": "64",
+      "file": "sec-64.mjs",
+      "group": 3
+    },
+    {
+      "label": "65",
+      "file": "sec-65.mjs",
+      "group": 0
+    },
+    {
+      "label": "66",
+      "file": "sec-66.mjs",
+      "group": 0
+    },
+    {
+      "label": "67",
+      "file": "sec-67.mjs",
+      "group": 3
+    },
+    {
+      "label": "68",
+      "file": "sec-68.mjs",
+      "group": 0
+    },
+    {
+      "label": "69",
+      "file": "sec-69.mjs",
+      "group": 2
+    },
+    {
+      "label": "70",
+      "file": "sec-70.mjs",
+      "group": 1
+    },
+    {
+      "label": "71",
+      "file": "sec-71.mjs",
+      "group": 2
+    },
+    {
+      "label": "72",
+      "file": "sec-72.mjs",
+      "group": 0
+    },
+    {
+      "label": "73",
+      "file": "sec-73.mjs",
+      "group": 0
+    },
+    {
+      "label": "74",
+      "file": "sec-74.mjs",
+      "group": 0
+    },
+    {
+      "label": "75",
+      "file": "sec-75.mjs",
+      "group": 2
+    },
+    {
+      "label": "76",
+      "file": "sec-76.mjs",
+      "group": 3
+    },
+    {
+      "label": "77",
+      "file": "sec-77.mjs",
+      "group": 0
+    },
+    {
+      "label": "78",
+      "file": "sec-78.mjs",
+      "group": 2
+    },
+    {
+      "label": "79",
+      "file": "sec-79.mjs",
+      "group": 0
+    },
+    {
+      "label": "84",
+      "file": "sec-84.mjs",
+      "group": 1
+    },
+    {
+      "label": "85",
+      "file": "sec-85.mjs",
+      "group": 1
+    },
+    {
+      "label": "86",
+      "file": "sec-86.mjs",
+      "group": 2
+    },
+    {
+      "label": "87",
+      "file": "sec-87.mjs",
+      "group": 3
+    },
+    {
+      "label": "88",
+      "file": "sec-88.mjs",
+      "group": 0
+    },
+    {
+      "label": "89",
+      "file": "sec-89.mjs",
+      "group": 0
+    },
+    {
+      "label": "90",
+      "file": "sec-90.mjs",
+      "group": 2
+    },
+    {
+      "label": "91",
+      "file": "sec-91.mjs",
+      "group": 3
+    },
+    {
+      "label": "92",
+      "file": "sec-92.mjs",
+      "group": 1
+    },
+    {
+      "label": "93",
+      "file": "sec-93.mjs",
+      "group": 0
+    },
+    {
+      "label": "94",
+      "file": "sec-94.mjs",
+      "group": 3
+    },
+    {
+      "label": "95",
+      "file": "sec-95.mjs",
+      "group": 0
+    },
+    {
+      "label": "96",
+      "file": "sec-96.mjs",
+      "group": 0
+    },
+    {
+      "label": "97",
+      "file": "sec-97.mjs",
+      "group": 3
+    },
+    {
+      "label": "98",
+      "file": "sec-98.mjs",
+      "group": 2
+    },
+    {
+      "label": "99",
+      "file": "sec-99.mjs",
+      "group": 0
+    },
+    {
+      "label": "100",
+      "file": "sec-100.mjs",
+      "group": 3
+    },
+    {
+      "label": "101",
+      "file": "sec-101.mjs",
+      "group": 2
+    },
+    {
+      "label": "103",
+      "file": "sec-103.mjs",
+      "group": 3
+    },
+    {
+      "label": "104",
+      "file": "sec-104.mjs",
+      "group": 3
+    },
+    {
+      "label": "105",
+      "file": "sec-105.mjs",
+      "group": 2
+    },
+    {
+      "label": "106",
+      "file": "sec-106.mjs",
+      "group": 0
+    },
+    {
+      "label": "107",
+      "file": "sec-107.mjs",
+      "group": 0
+    },
+    {
+      "label": "108",
+      "file": "sec-108.mjs",
+      "group": 0
+    },
+    {
+      "label": "109",
+      "file": "sec-109.mjs",
+      "group": 2
+    },
+    {
+      "label": "110",
+      "file": "sec-110.mjs",
+      "group": 2
+    },
+    {
+      "label": "111",
+      "file": "sec-111.mjs",
+      "group": 3
+    },
+    {
+      "label": "112",
+      "file": "sec-112.mjs",
+      "group": 3
+    },
+    {
+      "label": "113",
+      "file": "sec-113.mjs",
+      "group": 3
+    },
+    {
+      "label": "114",
+      "file": "sec-114.mjs",
+      "group": 3
+    },
+    {
+      "label": "115",
+      "file": "sec-115.mjs",
+      "group": 3
+    },
+    {
+      "label": "116",
+      "file": "sec-116.mjs",
+      "group": 3
+    },
+    {
+      "label": "117",
+      "file": "sec-117.mjs",
+      "group": 3
+    },
+    {
+      "label": "118",
+      "file": "sec-118.mjs",
+      "group": 3
+    },
+    {
+      "label": "119",
+      "file": "sec-119.mjs",
+      "group": 0
+    },
+    {
+      "label": "120",
+      "file": "sec-120.mjs",
+      "group": 3
+    },
+    {
+      "label": "121",
+      "file": "sec-121.mjs",
+      "group": 3
+    },
+    {
+      "label": "122",
+      "file": "sec-122.mjs",
+      "group": 2
+    },
+    {
+      "label": "123",
+      "file": "sec-123.mjs",
+      "group": 2
+    },
+    {
+      "label": "124",
+      "file": "sec-124.mjs",
+      "group": 0
+    },
+    {
+      "label": "125",
+      "file": "sec-125.mjs",
+      "group": 0
+    },
+    {
+      "label": "126",
+      "file": "sec-126.mjs",
+      "group": 3
+    },
+    {
+      "label": "127",
+      "file": "sec-127.mjs",
+      "group": 3
+    },
+    {
+      "label": "128",
+      "file": "sec-128.mjs",
+      "group": 3
+    },
+    {
+      "label": "129",
+      "file": "sec-129.mjs",
+      "group": 3
+    },
+    {
+      "label": "130",
+      "file": "sec-130.mjs",
+      "group": 3
+    },
+    {
+      "label": "131",
+      "file": "sec-131.mjs",
+      "group": 3
+    },
+    {
+      "label": "132",
+      "file": "sec-132.mjs",
+      "group": 3
+    },
+    {
+      "label": "133",
+      "file": "sec-133.mjs",
+      "group": 3
+    },
+    {
+      "label": "134",
+      "file": "sec-134.mjs",
+      "group": 3
+    },
+    {
+      "label": "135",
+      "file": "sec-135.mjs",
+      "group": 3
+    },
+    {
+      "label": "136",
+      "file": "sec-136.mjs",
+      "group": 3
+    },
+    {
+      "label": "137",
+      "file": "sec-137.mjs",
+      "group": 3
+    },
+    {
+      "label": "138",
+      "file": "sec-138.mjs",
+      "group": 3
+    },
+    {
+      "label": "139",
+      "file": "sec-139.mjs",
+      "group": 3
+    },
+    {
+      "label": "140",
+      "file": "sec-140.mjs",
+      "group": 3
+    },
+    {
+      "label": "141",
+      "file": "sec-141.mjs",
+      "group": 3
+    },
+    {
+      "label": "142",
+      "file": "sec-142.mjs",
+      "group": 3
+    },
+    {
+      "label": "143",
+      "file": "sec-143.mjs",
+      "group": 3
+    },
+    {
+      "label": "144",
+      "file": "sec-144.mjs",
+      "group": 3
+    },
+    {
+      "label": "145",
+      "file": "sec-145.mjs",
+      "group": 3
+    },
+    {
+      "label": "146",
+      "file": "sec-146.mjs",
+      "group": 3
+    },
+    {
+      "label": "147",
+      "file": "sec-147.mjs",
+      "group": 3
+    },
+    {
+      "label": "148",
+      "file": "sec-148.mjs",
+      "group": 3
+    },
+    {
+      "label": "149",
+      "file": "sec-149.mjs",
+      "group": 3
+    },
+    {
+      "label": "150",
+      "file": "sec-150.mjs",
+      "group": 0
+    },
+    {
+      "label": "151",
+      "file": "sec-151.mjs",
+      "group": 3
+    },
+    {
+      "label": "152",
+      "file": "sec-152.mjs",
+      "group": 3
+    },
+    {
+      "label": "153",
+      "file": "sec-153.mjs",
+      "group": 3
+    },
+    {
+      "label": "154",
+      "file": "sec-154.mjs",
+      "group": 3
+    },
+    {
+      "label": "155",
+      "file": "sec-155.mjs",
+      "group": 3
+    },
+    {
+      "label": "156",
+      "file": "sec-156.mjs",
+      "group": 3
+    },
+    {
+      "label": "157",
+      "file": "sec-157.mjs",
+      "group": 3
+    },
+    {
+      "label": "158",
+      "file": "sec-158.mjs",
+      "group": 3
+    },
+    {
+      "label": "159",
+      "file": "sec-159.mjs",
+      "group": 3
+    },
+    {
+      "label": "160",
+      "file": "sec-160.mjs",
+      "group": 3
+    },
+    {
+      "label": "161",
+      "file": "sec-161.mjs",
+      "group": 3
+    }
+  ]
+}

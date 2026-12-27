@@ -1,9 +1,11 @@
 // tests/known_defects.mjs — 已知缺陷机器可读台账校验器（docs/known-defects.json; §159）。
 //
 // 导出 validateKnownDefects(repoRoot) -> { ok, errors: [{code, id?, message}], counts: {total, open, fixed, 'documented-limit', deferred, wontfix} }
-//   - 读取 <repoRoot>/docs/known-defects.json（schema ming-known-defects/1）与 <repoRoot>/tests/run.mjs；
+//   - 读取 <repoRoot>/docs/known-defects.json（schema ming-known-defects/1）与分节源码
+//     （<repoRoot>/tests/run.mjs 含列 0 secBegin 时直接用——兼容夹具/旧布局；否则按
+//     <repoRoot>/tests/sections/manifest.json 拼接 sec-*.mjs）；
 //   - 校验 schema/日期/必填字段/id 唯一/status 与 severity 枚举/fixed 至少 1 测试引用且 §N 存在于
-//     tests/run.mjs 的 secBegin('N')/documented-limit 至少 1 docs/open·deferred 非空 ruling；
+//     分节源码的 secBegin('N')/documented-limit 至少 1 docs/open·deferred 非空 ruling；
 //   - 错误码：schema、duplicate-id、bad-status、bad-severity、missing-field、fixed-no-test、
 //     test-ref-missing、documented-limit-no-doc、open-no-ruling。
 // CLI: node tests/known_defects.mjs
@@ -33,6 +35,19 @@ export function listSectionLabels(runSource) {
     if (m) labels.add(m[1]);
   }
   return labels;
+}
+
+// 读取仓库分节源码：优先 tests/run.mjs 本身（兼容夹具/旧布局——含列 0 secBegin('N'); 行），
+// 否则按 tests/sections/manifest.json 顺序拼接分节文件（P1-1a 拆分后的仓库布局）。
+export function readRunSourceForRoot(root) {
+  const runSrc = fs.readFileSync(path.join(root, 'tests', 'run.mjs'), 'utf8');
+  if (listSectionLabels(runSrc).size > 0) return runSrc;
+  const sectionsDir = path.join(root, 'tests', 'sections');
+  const manifestPath = path.join(sectionsDir, 'manifest.json');
+  if (!fs.existsSync(manifestPath)) return runSrc;
+  const manifest = JSON.parse(fs.readFileSync(manifestPath, 'utf8'));
+  const sections = manifest && Array.isArray(manifest.sections) ? manifest.sections : [];
+  return sections.map((s) => fs.readFileSync(path.join(sectionsDir, String(s.file)), 'utf8')).join('');
 }
 
 export function validateKnownDefects(repoRoot) {
@@ -75,10 +90,11 @@ export function validateKnownDefects(repoRoot) {
     return done();
   }
 
-  // §N 引用的存在性来源：<root>/tests/run.mjs 的 secBegin('N');（缺失时记录 schema 错误）。
+  // §N 引用的存在性来源：<root>/tests/run.mjs（或拆分后的 tests/sections/manifest.json 清单）
+  // 的 secBegin('N');（缺失时记录 schema 错误）。
   let labels = new Set();
   try {
-    labels = listSectionLabels(fs.readFileSync(path.join(root, 'tests', 'run.mjs'), 'utf8'));
+    labels = listSectionLabels(readRunSourceForRoot(root));
   } catch (e) {
     add('schema', undefined, `无法读取 tests/run.mjs: ${e && e.message ? e.message : String(e)}`);
   }
