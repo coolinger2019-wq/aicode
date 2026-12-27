@@ -9,6 +9,10 @@ name: CI
 # - P1-C:coverage job(windows-latest+Node24,timeout 50m;与实测基线 win32/Node v24.11 同平台同主版本,
 #   内层运行上限 40m 留聚合/上传余量)插桩全量 coverage.mjs --json + coverage_gate.mjs 棘轮
 #   (tests/coverage.baseline.json:v1.27.2 实测基线;平台/Node 主版本不匹配 ENV_MISMATCH exit 1;仅用官方 upload-artifact)
+# - P1-D:perf-trend job(ubuntu-latest+Node22,timeout 15m,非 schedule):ming perf --quick --json 产物 +
+#   scripts/perf_trend.mjs 相对基线阈值(默认 20%,--warn-only 跨机仅 WARN 不阻断;缺文件/坏 JSON/schema
+#   不符仍 exit 2 失败)并上传 perf-current.json/perf-trend.json artifact(官方 upload-artifact@v4);
+#   原 test job 的绝对上限门禁(ming perf --quick --gate)保持不变
 # 约束:只用官方 action(actions/checkout / actions/setup-node / actions/upload-artifact),零运行时 npm 依赖(仓库零依赖)。
 #
 # v0.91 文档漂移防护与支持矩阵(plan §4.15 T4.4/T4.3):
@@ -95,6 +99,40 @@ jobs:
         run: node tests/fuzz.mjs --seed 44044 --count 25
       - name: 静态边界证明模糊(100 例)
         run: node tests/proof_fuzz.mjs --count 100
+
+  # P1-D(P1-6):性能趋势(相对基线阈值)独立 job。绝对上限门禁仍由 test job 的
+  # `ming perf --quick --gate` 承担;此处只产 perf JSON 产物 + 相对趋势报告。
+  # 跨机/跨 Node 相对差异仅 WARN(--warn-only exit 0,不阻断 CI);脚本自检失败、perf 采集失败、
+  # JSON 缺失/损坏/schema 不符仍使 job 失败。真实阈值由同机默认 FAIL 模式使用。
+  perf-trend:
+    name: perf-trend (ubuntu, node 22)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 脚本自检(相对阈值正负例)
+        run: node scripts/perf_trend.mjs --self-test
+      - name: 采集性能指标(ming perf --quick --json;无 --gate 绝对门禁)
+        shell: bash
+        run: node bin/ming.js perf --quick --json > perf-current.json
+      - name: 相对基线趋势报告(--warn-only 跨机仅 WARN 不阻断;坏数据仍失败)
+        shell: bash
+        run: node scripts/perf_trend.mjs perf-current.json tests/perf.baseline.json --threshold 20 --warn-only --json > perf-trend.json
+      - name: 上传性能趋势结果(artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-trend-${{ github.run_id }}
+          path: |
+            perf-current.json
+            perf-trend.json
+          retention-days: 7
 
   c-backend:
     name: c-backend (${{ matrix.os }})
