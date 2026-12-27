@@ -17,7 +17,7 @@
 //       合计 5 + 2 + 6 + 4 + 2 = 19 个函数使用 override。
 //   - P2-1a 增量(STD_SURFACE + stdFunctionInfo):机器可读表面视图(不改变上面任何表/输出,
 //     不改变引擎行为):参数化授权域 fs/net/proc(effect→checker 域键+运行时实参位)、
-//     wasm 导入子集(22 纯 f64 math;不含 min/max/pi/e→已知表面事实,不在此修复)、
+//     wasm 导入子集(26 纯 f64 math 全量,含零参 pi/e)、
 //     C 发射子集(6 math + 16 fs + 1 net + 2 mem)与 mut 字段(当前恒 false)。
 //     wasm/c 标志仅表示引擎存在该 std 函数的导入/发射路径,不等于任意使用它的程序可编译
 //     (整函数形态/效果旗标仍由 wasm.js analyze / cbackend.js emitC 判定)。schema:ming-std-surface/1。

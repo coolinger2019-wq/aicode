@@ -1,7 +1,7 @@
 # Web 目标（C2 · `ming build --target web`）
 
 > 模块：`src/webtarget.js` · 协议版本 `WEB_TARGET_VERSION = 1` · 示例：`examples/web_fib.ming` · 测试：`tests/web_test.mjs`
-> 状态：模块层 + CLI（`bin/ming.js build --target web`）+ 集成测试（§147 / `tests/web_test.mjs` 104 断言）已交付并经实跑验证。
+> 状态：模块层 + CLI（`bin/ming.js build --target web`）+ 集成测试（§147 / `tests/web_test.mjs` 105 断言）已交付并经实跑验证。
 
 ## 1. 设计
 
