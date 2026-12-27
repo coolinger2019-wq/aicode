@@ -11,7 +11,7 @@
 
 ## v1.27.2 全表（2026-12-28；当前）
 
-> 命令：`node tests/coverage.mjs --json`（默认 `--parallel` 分节分组插桩：8 组按可用 CPU 数并发，子进程继承 `NODE_V8_COVERAGE`，阶段 2 `aggregateCoverage` 按行并集/函数首次 range startOffset 最大计数合并，口径与串行相同，见 `tests/coverage.mjs` 头注；本次 P2-1b-1 刷新在 4 核亲和性下以 4 并发实测，串行/并发口径一致）。
+> 命令：`node tests/coverage.mjs --json`（默认 `--parallel` 分节分组插桩：8 组，**并发上限 4 组**（默认 `min(4, 可用 CPU 数)`，向 `tests/run.mjs` 显式传 `--parallel --jobs <N>`；`--jobs 1..4`/`COVERAGE_JOBS` 可调但不可超过 4），子进程继承 `NODE_V8_COVERAGE`，阶段 2 `aggregateCoverage` 按行并集/函数首次 range startOffset 最大计数合并，口径与串行相同，见 `tests/coverage.mjs` 头注；本次 P2-1b-1 刷新在 4 核亲和性下以 4 并发实测，串行/并发口径一致）。
 > 插桩全量 **2878 项全绿**（0 失败），退出码 **0**，未超时（`runTimedOut=false`）；插桩用时 **763870 ms（约 12.7 分钟；win32 本机实测，CI windows-latest 可能更慢，内层 `RUN_TIMEOUT_MS=40m` / job timeout 50m）**；coverage JSON **9093 个**，解析失败 **1**（见下「parseFailures 说明」；`entrySkips=0`）。
 > 运行环境：`platform=win32`、Node **v24.11.0**、win32-x64；仓库基线 = `8de1d11` + P2-1b-1（解环：新增 `src/typestr.js`，`src/stdmeta.js` 接收 `mF`/`STD_MODULES`，`src/checker.js` 消费并重导出；`src/*.js` 31 文件；运行 JSON `meta.date=2026-12-27` UTC，本机日期 2026-12-28）。`tests/coverage.baseline.json` 顶层记录 `platform: "win32"` 与 `node: "v24.11.0"`；gate 校验 current `platform` 必须一致且 Node **主版本**一致，否则 `[ENV_MISMATCH]` exit 1（提示用 `--write-baseline` 在匹配环境刷新；**不加覆盖率容差**）。
 > 口径：行覆盖为 range 近似口径（已执行函数体内未走到的分支行也会计入；模块顶层代码计入可覆盖行分母但永不计为已覆盖——它不属任何真实函数），分母为非空非纯注释的可覆盖行；函数覆盖 = `ranges[0].count>0` 的真实函数（排除 V8 顶层包装条目）；只用于同口径纵向趋势，不与 istanbul/nyc/c8 横向比较。下表与 `tests/coverage.baseline.json` 数字同源。
@@ -56,7 +56,7 @@
 - 低行覆盖文件多为**表驱动/顶层常量或平台/浏览器胶水**：`stdmeta.js` 7.1%（576 行中绝大多数为顶层 std 元数据/`STD_MODULES` 表，函数覆盖 6/6=100%）、`webtarget.js` 26.7%、`diag.js` 32.7%（顶层 `CODES` 常量表属口径现象，函数 12/13）、`crosstarget.js` 80.3%（函数 12/12）。
 - 最低函数覆盖为 `vm.js` 79.8%（103/129，未覆盖多为 wasm 宿主导入闭包/防御分支，历史分析见下）；`wasm.js` 92.3% 行 / 95.1% 函数，`checker.js` 97.9% / 93.3%（P2-1b-1 迁出顶层表/核后行覆盖上升），`interp.js` 93.4% / 93.6%，新增 `typestr.js` 83.6% / 95.0%（20 函数中 19 覆盖，未覆盖为 `resetVarIds` 无调用方）。
 - **parseFailures 说明**：测试会主动终止继承 `NODE_V8_COVERAGE` 的 Node 辅助子进程；被终止进程可能留下截断/半写的 coverage JSON，`aggregateCoverage` 解析失败时**跳过并计数**（本次 `parseFailures=1`，其余 9092 个完整 JSON 照常聚合）。哪个辅助进程的 JSON 被截断可能随运行变化；该字段**仅作信息字段在 gate 输出中展示（`解析失败 N`），不作为门禁失败条件**（被截断的通常是 CLI 辅助进程的少量覆盖面，不影响 `runExitCode===0`/`runTimedOut===false`/`error===null` 的完整全量校验）。gate 仍严格要求 `meta.runExitCode===0`、`meta.runTimedOut===false`、`meta.error===null`、`runSummary` 为总计 `2878 通过,0 失败`（coverage.mjs 只匹配 stdout 整行总计）。
-- 基线刷新/维护流程：在**与基线相同平台且同 Node 主版本**的环境运行 `node tests/coverage.mjs --json > <tmp>/coverage.json`（成功全量：exit 0、`runTimedOut=false`、`runSummary="2878 通过,0 失败"`、`error=null`、含 `meta.platform`）→ `node tests/coverage_gate.mjs <tmp>/coverage.json --write-baseline` 重写 `tests/coverage.baseline.json`（`version` 取 `package.json`、记录 `platform`/`node`）→ 同步本节逐文件表、状态行与运行环境说明 → `node tests/coverage_gate.mjs <tmp>/coverage.json`（PASS，exit 0）。若在别的平台/Node 主版本刷新，需按新环境更新 CI coverage job（当前：windows-latest + Node 24）。
+- 基线刷新/维护流程：在**与基线相同平台且同 Node 主版本**的环境运行 `node tests/coverage.mjs --json > <tmp>/coverage.json`（成功全量：exit 0、`runTimedOut=false`、`runSummary="2878 通过,0 失败"`、`error=null`、含 `meta.platform`）→ `node tests/coverage_gate.mjs <tmp>/coverage.json --write-baseline` 重写 `tests/coverage.baseline.json`（`version` 取 `package.json`、记录 `platform`/`node`）→ 同步本节逐文件表、状态行与运行环境说明 → `node tests/coverage_gate.mjs <tmp>/coverage.json`（PASS，exit 0）。若在别的平台/Node 主版本刷新，需按新环境更新 CI coverage job（当前：windows-latest + Node 24）。**可复现性要求（`--jobs` 上限 4）**：刷新/复测一律保持插桩并发 ≤4 组——默认即 `min(4, 可用 CPU 数)`，也可显式 `node tests/coverage.mjs --json --jobs 4`（等价 `COVERAGE_JOBS=4`）；>4 逻辑核主机不得放开到 >4（`tests/coverage.mjs` 对 `--jobs`/`COVERAGE_JOBS` >4 直接 exit 2 具名拒绝）：`NODE_V8_COVERAGE` 下 >4 组并发会使 §61/§63 的 `tests/bench.mjs` 撞 600s 超时（2 失败、`runExitCode=1`），而 ≤4 并发（4 核亲和性 r1/r2/r3）稳定 2878 通过/0 失败且逐文件行/函数覆盖行完全相同（阶段 2 并集/最大计数合并，并发度不改变数字；本表即 4 并发口径）。
 
 ## 口径(先读再比)
 
@@ -64,7 +64,7 @@
   range 以函数体为单位,已执行函数体内未走到的分支行同样被计入(偏高);模块顶层代码计入可覆盖行分母但永不计为已覆盖(不属任何真实函数,偏低)。
 - 行覆盖分母为**可覆盖行**:非空且非纯注释行(空行与纯注释行不计入)。
 - **函数覆盖** = `ranges[0].count > 0` 的真实函数(V8 顶层包装条目排除)。
-- 数据来源:`NODE_V8_COVERAGE` 插桩跑 `tests/run.mjs` 全量(主进程 + 全部子进程,同一脚本多进程取并集;v1.27.2 起默认 `--parallel` 4 组)。
+- 数据来源:`NODE_V8_COVERAGE` 插桩跑 `tests/run.mjs` 全量(主进程 + 全部子进程,同一脚本多进程取并集;v1.27.2 起默认 `--parallel`,并发上限 4 组: `--jobs min(4, CPU)`;≤4 并发数字确定,>4 并发会触发 bench 超时)。
 - 只用于**同口径纵向趋势对比**,不与 istanbul/nyc/c8 等语句覆盖横向比较。历史阶段(≤v0.96)为信息性不设门槛;v1.27.2 起由 `tests/coverage_gate.mjs` 对 `tests/coverage.baseline.json` 做逐文件行/函数棘轮门禁(只拦退化:平台/Node 主版本不匹配 `ENV_MISMATCH`、低于基线/缺文件/新增未登记 `src/*.js` → exit 1;不设覆盖率容差,仍不替代语句级覆盖率工具)。
 
 ## 首个基线(2026-11-13)
@@ -257,8 +257,8 @@
 
 ```bash
 node tests/coverage.mjs          # 逐文件表 + 汇总(进度走 stderr;信息性 exit 0,mkdtemp 失败除外——见上)
-node tests/coverage.mjs --json   # 结构化输出(meta/files/summary;默认 --parallel 插桩,--serial 保留旧串行口径)
-node tests/coverage.mjs --json > coverage-current.json
+node tests/coverage.mjs --json   # 结构化输出(meta/files/summary;默认 --parallel 插桩,并发上限 4 组,--serial 保留旧串行口径)
+node tests/coverage.mjs --json --jobs 4 > coverage-current.json   # 刷新基线固定 4 并发(默认已封顶 ≤4;--jobs/COVERAGE_JOBS 仅接受 1..4)
 node tests/coverage_gate.mjs coverage-current.json tests/coverage.baseline.json   # 棘轮门禁:0 通过 / 1 退化或输入错误
 node tests/coverage_gate.mjs coverage-current.json tests/coverage.baseline.json --json
 node tests/coverage_gate.mjs coverage-current.json --write-baseline   # 仅在匹配平台/Node 主版本重测后刷新基线(见上「基线刷新/维护流程」)

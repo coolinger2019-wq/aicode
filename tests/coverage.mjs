@@ -1,9 +1,14 @@
 // tests/coverage.mjs — v0.57 覆盖率观测(§4.3.8;信息性指标,不设门槛,始终 exit 0)。
 // 零依赖:用 NODE_V8_COVERAGE 让 Node/V8 原生写覆盖 JSON,再离线聚合 src/*.js 的行/函数覆盖。
-// 用法:node tests/coverage.mjs [--json] [--serial]
+// 用法:node tests/coverage.mjs [--json] [--serial] [--jobs N]
 //   --json   结构化输出(meta/files/summary;进度信息一律走 stderr)
 //   --serial 插桩运行走串行 tests/run.mjs(默认走 --parallel:并行子进程继承 NODE_V8_COVERAGE,
 //            聚合按并集/最大计数合并,口径与串行一致;P1-2 起默认并行,全量实测 21.8 分钟(win32 Node v24.11))
+//   --jobs N 并行模式并发组数上限(1..4;也可用环境变量 COVERAGE_JOBS,命令行优先;仅 --parallel 生效)
+//            默认 = min(4, 可用 CPU 数),并始终向 tests/run.mjs 传 `--parallel --jobs <N>`。
+//            **为何封顶 4**:NODE_V8_COVERAGE 插桩下 >4 组并发时 §61/§63 的 tests/bench.mjs 在 16 逻辑 CPU
+//            主机上会撞 600s 超时(2 失败);≤4 并发(4 核亲和性 r1/r2/r3)稳定 2878 通过/0 失败且逐文件
+//            行/函数覆盖数字完全一致(阶段 2 按并集/最大计数合并,并发度不改变口径)。非法值/超上限 exit 2 具名。
 //   门禁:node tests/coverage_gate.mjs <current.json> [baseline.json](tests/coverage.baseline.json)
 //
 // 口径(重要):
@@ -31,10 +36,53 @@ const RUN_TIMEOUT_MS = 40 * 60 * 1000; // 全量插桩运行上限(本地 win32 
 // ---------- 阶段 1:插桩跑全量回归(spawnSync;子进程经 env 继承 NODE_V8_COVERAGE) ----------
 // 默认 --parallel(tests/run.mjs 的分节分组子进程):spawn 时 env 传 {...process.env, MING_PAR_CHILD:'1'},
 // NODE_V8_COVERAGE 原样继承,每个子进程退出时各自写一份 coverage JSON;阶段 2 按同一脚本并集/最大计数合并。
+// 并行模式并发封顶 4 组(默认 min(4, availableParallelism);显式 --jobs/COVERAGE_JOBS 仅允许 1..4):
+// tests/run.mjs 自身默认 min(8, CPU),在 >4 核主机上会起 8 组;NODE_V8_COVERAGE 下 §61/§63 bench 会 600s 超时,
+// 所以这里总是显式传 `--parallel --jobs <N>`(run.mjs 只接受空格形式 --jobs N,顺序无关,--jobs 在其 argv 解析)。
 // --serial 保留旧口径(单进程跑完整套件;v0.96 串行 23.2 分钟,2844 项可能逼近/超过 30 分钟超时)。
-function instrumentedRun(covDir, parallel) {
+const COVERAGE_MAX_JOBS = 4;
+const availableCpus = () => (typeof os.availableParallelism === 'function'
+  ? os.availableParallelism()
+  : (typeof os.cpus === 'function' ? os.cpus().length : 1));
+
+// 解析并行并发数:命令行 --jobs N > 环境变量 COVERAGE_JOBS > 默认 min(4, 可用 CPU 数)。
+// 非法(等号形式/缺值/非正整数/超过上限 4)返回具名错误(由 main 打到 stderr 并 exit 2),不静默回退。
+export function resolveCoverageJobs(argv, env) {
+  const eq = argv.find((a) => a.startsWith('--jobs='));
+  if (eq !== undefined) {
+    return { error: `不支持 '${eq}' 等号形式\n  Fix: 用空格形式 --jobs <N>(N 为 1..${COVERAGE_MAX_JOBS} 的整数)。` };
+  }
+  const i = argv.indexOf('--jobs');
+  let raw;
+  let source;
+  if (i >= 0) {
+    source = '--jobs';
+    raw = argv[i + 1];
+    if (raw === undefined || raw.startsWith('--')) raw = undefined;
+  } else if (env && env.COVERAGE_JOBS !== undefined) {
+    source = 'COVERAGE_JOBS';
+    raw = env.COVERAGE_JOBS;
+  } else {
+    return { jobs: Math.min(COVERAGE_MAX_JOBS, Math.max(1, availableCpus())), source: 'default' };
+  }
+  if (raw === undefined || !/^[1-9]\d*$/.test(String(raw).trim())) {
+    return { error: `${source} 的值无效(收到 ${raw === undefined ? '(缺值)' : `'${raw}'`})\n  Fix: 用 1..${COVERAGE_MAX_JOBS} 的整数(覆盖默认上限 ${COVERAGE_MAX_JOBS};例如 --jobs 4)。` };
+  }
+  const n = Number(String(raw).trim());
+  if (n > COVERAGE_MAX_JOBS) {
+    return { error: `${source} 的值 ${n} 超过插桩并发上限 ${COVERAGE_MAX_JOBS}\n  Fix: 用 1..${COVERAGE_MAX_JOBS};>4 组并发在 NODE_V8_COVERAGE 下会让 §61/§63 tests/bench.mjs 600s 超时(2 失败)。` };
+  }
+  return { jobs: n, source };
+}
+
+// 子进程 argv 单点构造(可独立验证):并行模式必须同时带 --parallel 与空格形式 --jobs N;串行不带并发旗标。
+export function coverageRunArgs(parallel, jobs) {
+  return [path.join(ROOT, 'tests', 'run.mjs'), ...(parallel ? ['--parallel', '--jobs', String(jobs)] : [])];
+}
+
+function instrumentedRun(covDir, parallel, jobs) {
   const t0 = Date.now();
-  const runArgs = [path.join(ROOT, 'tests', 'run.mjs'), ...(parallel ? ['--parallel'] : [])];
+  const runArgs = coverageRunArgs(parallel, jobs);
   const r = spawnSync(process.execPath, runArgs, {
     cwd: ROOT,
     env: { ...process.env, NODE_V8_COVERAGE: covDir },
@@ -48,6 +96,7 @@ function instrumentedRun(covDir, parallel) {
   return {
     ms: Date.now() - t0,
     mode: parallel ? 'parallel' : 'serial',
+    jobs: parallel ? jobs : null,
     exitCode: r.status,
     timedOut: (r.error && r.error.code === 'ETIMEDOUT') || r.signal === 'SIGTERM',
     summary: summaries.length > 0 ? summaries[summaries.length - 1][0] : null,
@@ -173,12 +222,20 @@ async function main() {
   const serial = process.argv.includes('--serial');
   const note = (s) => process.stderr.write(s + '\n');
 
-  note(`[1/2] 插桩运行 tests/run.mjs${serial ? '(串行)' : ' --parallel(分节分组并行)'}(NODE_V8_COVERAGE;全量套件)…`);
+  const jobsRes = resolveCoverageJobs(process.argv.slice(2), process.env);
+  if (jobsRes.error) {
+    process.stderr.write(`coverage: ${jobsRes.error}\n`);
+    process.exitCode = 2;
+    return;
+  }
+  const jobs = jobsRes.jobs;
+  if (!serial && jobsRes.source !== 'default') note(`      并发组数:${jobs}(${jobsRes.source};默认上限 ${COVERAGE_MAX_JOBS},≤4 避免 V8 插桩下 bench 超时)`);
+  note(`[1/2] 插桩运行 tests/run.mjs${serial ? '(串行)' : ` --parallel --jobs ${jobs}(分节分组并行,并发上限 ${COVERAGE_MAX_JOBS})`}(NODE_V8_COVERAGE;全量套件)…`);
   const covDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-coverage-'));
   let run = null, agg = null, aggErr = null;
   try {
-    run = instrumentedRun(covDir, !serial);
-    note(`      插桩运行完成:用时 ${(run.ms / 60000).toFixed(1)} 分钟,模式 ${run.mode},退出码 ${run.exitCode}${run.timedOut ? '(超时被杀,按已写文件聚合)' : ''}${run.summary ? `,回归:${run.summary}` : ''}`);
+    run = instrumentedRun(covDir, !serial, jobs);
+    note(`      插桩运行完成:用时 ${(run.ms / 60000).toFixed(1)} 分钟,模式 ${run.mode}${run.jobs ? `(--jobs ${run.jobs})` : ''},退出码 ${run.exitCode}${run.timedOut ? '(超时被杀,按已写文件聚合)' : ''}${run.summary ? `,回归:${run.summary}` : ''}`);
     if (run.tailErr.length > 0) note(`      stderr 末尾: ${run.tailErr.join(' | ').slice(0, 400)}`);
     if (run.exitCode !== 0 && run.tailOut.length > 0) note(`      stdout 末尾: ${run.tailOut.join(' | ').slice(0, 800)}`);
     note('[2/2] 聚合 coverage JSON…');
@@ -199,6 +256,7 @@ async function main() {
       caliber: '行覆盖为 range 近似口径,非精确语句覆盖;分母为可覆盖行(非空且非纯注释);详见文件头注释',
       runMs: run ? run.ms : null,
       runMode: run ? run.mode : null,
+      runJobs: run ? run.jobs : null,
       runExitCode: run ? run.exitCode : null,
       runTimedOut: run ? run.timedOut : null,
       runSummary: run ? run.summary : null,
