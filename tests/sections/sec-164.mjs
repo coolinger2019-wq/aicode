@@ -29,6 +29,11 @@ secBegin('164');
 //          无冒号 user@host、user:pass@已授权 host)fail-closed 同码 M3056 解析失败,VM/tree/C 首行逐字。
 //   v164.16 P2-3e C net 授权门 parity:host/scheme 大小写不敏感(授权大写↔URL 小写、授权小写↔
 //          URL 大写、scheme 双向;HTTP:// 不再误报"仅 http";大小写混合越权/前缀不匹配仍拒)。
+//   v164.17 P2-3c 非参数化效果带参 M2008 锁定:15 个效果位置带参(io/time/net/sync/proc/env/rand/
+//          crypto/ffi/unsafe/eval/asm/exec/async/host)+14 个效果键名带参(上述去 net/exec/fs 加 fs)
+//          逐项 check --json --no-cache exit 1、恰 1 条 M2008[invalid-effect-param] 且消息逐字。
+//   v164.18 P2-3c 正例:裸 with env, time 与其他 14 裸效果/裸 exec 均 exit 0 零诊断;合法参数
+//          形态 fs("data/**")/fs("data/x.csv")/net(host=...,scheme=...)/exec(allow=[...])/空 allow 均接受。
 
 {
   const dir164 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v164-'));
@@ -682,6 +687,58 @@ secBegin('164');
       check('v164.16:P2-3e host/scheme 大小写不敏感 parity——授权 host 大写/URL 小写、授权小写/URL 大写、授权 scheme 大写/URL 小写均放行(VM/tree/C exit 0,is_err true 连接保留端口 1);授权 scheme=http/URL=HTTP:// 放行且 C 实走连接失败(非"仅支持 http");越权 scheme 大小写混合(HTTP 授权 vs https 请求)与 host 前缀不匹配(LOCALHOST.evil)仍 M3056 首行与 tree 逐字;无 gcc 优雅跳过',
         allowOk(aHostUp) && allowOk(aHostLo) && allowOk(aSchUp) && urlSchOk && dScheme.ok && dHost.ok,
         `hostUp=${JSON.stringify(aHostUp.cr.run)} hostLo=${JSON.stringify(aHostLo.cr.run)} schUp=${JSON.stringify(aSchUp.cr.run)} schUrl=${JSON.stringify(aSchUrlUp.cr.run)} dScheme=${JSON.stringify(dScheme.x.cr.run)} dHost=${JSON.stringify(dHost.x.cr.run)} vm=${[aHostUp.vm.code, aHostLo.vm.code, aSchUp.vm.code, dScheme.x.vm.code, dHost.x.vm.code].join('/')}`);
+    }
+
+    // ---- v164.17 P2-3c 非参数化效果带参 M2008 锁定(位置/键名两形态全覆盖) ----
+    {
+      const posReject = ['io', 'time', 'net', 'sync', 'proc', 'env', 'rand', 'crypto', 'ffi', 'unsafe', 'eval', 'asm', 'exec', 'async', 'host'];
+      const namedReject = ['io', 'time', 'sync', 'proc', 'env', 'rand', 'crypto', 'ffi', 'unsafe', 'eval', 'asm', 'async', 'host', 'fs'];
+      const posMsg = (eff) => `效果 "${eff}" 不支持位置参数:参数化效果仅 fs("路径模式")/net(host = "...")/exec(allow = [...])(ADR-021/ADR-022 §1)`;
+      const namedMsg = (eff) => `效果 "${eff}" 不支持键名参数(键名形态仅 net(host = "...") / exec(allow = [...]);fs 仅支持位置形态 fs("路径模式"))——ADR-021/ADR-022 §1`;
+      const probeReject = (name, src, wantMsg) => {
+        const f = w164(name + '.ming', [src]);
+        const r = runMing(['check', f, '--json', '--no-cache']);
+        let j = null;
+        try { j = JSON.parse(r.stdout); } catch { /* 具名失败 */ }
+        const ds = j && Array.isArray(j.diagnostics) ? j.diagnostics : null;
+        const d = ds && ds.length === 1 ? ds[0] : null;
+        const ok = r.code === 1 && !!j && j.ok === false && !!d
+          && d.code === 'M2008' && d.name === 'invalid-effect-param' && d.severity === 'error' && d.message === wantMsg;
+        return { name, ok, got: `${r.code}/${d ? d.code + ':' + JSON.stringify(d.message) : JSON.stringify((r.stdout || '').slice(0, 120))}` };
+      };
+      const posRes = posReject.map((eff) => probeReject('p2c3_pos_' + eff, `fn main() with ${eff}("x") { }`, posMsg(eff)));
+      const namedRes = namedReject.map((eff) => probeReject('p2c3_named_' + eff, `fn main() with ${eff}(allow = ["x"]) { }`, namedMsg(eff)));
+      const bad = [...posRes, ...namedRes].filter((x) => !x.ok);
+      check('v164.17:P2-3c 非参数化效果带参 M2008 锁定——15 个效果位置带参(io/time/net/sync/proc/env/rand/crypto/ffi/unsafe/eval/asm/exec/async/host;net/exec 仅键名形态)与 14 个效果键名带参(上述非 net/exec 去 fs 加 fs)逐项 ming check --json --no-cache exit 1、恰 1 条 M2008[invalid-effect-param] error 且消息逐字(仅 fs 位置/net 键名/exec 键名为参数化形态)',
+        bad.length === 0,
+        `bad=${JSON.stringify(bad.slice(0, 6))} total=${posRes.length + namedRes.length} badCount=${bad.length}`);
+    }
+
+    // ---- v164.18 P2-3c 正例:裸效果与合法参数形态均接受 ----
+    {
+      const okCases = [
+        ['bare_env_time', 'fn main() with env, time { }'],
+        ['bare_all_named', 'fn main() with io, time, fs, net, sync, proc, env, rand, crypto, ffi, unsafe, eval, asm, async, host { }'],
+        ['bare_exec', 'fn main() with exec { }'],
+        ['param_fs_dir', 'fn main() with io, fs("data/**") { }'],
+        ['param_fs_exact', 'fn main() with fs("data/x.csv") { }'],
+        ['param_net_host', 'fn main() with net(host = "api.example.com") { }'],
+        ['param_net_host_scheme', 'fn main() with net(host = "api.example.com", scheme = "https") { }'],
+        ['param_exec', 'fn main() with exec(allow = ["git", "make"]) { }'],
+        ['param_exec_empty', 'fn main() with exec(allow = []) { }'],
+      ];
+      const res = okCases.map(([name, src]) => {
+        const f = w164('p2c3_ok_' + name + '.ming', [src]);
+        const r = runMing(['check', f, '--json', '--no-cache']);
+        let j = null;
+        try { j = JSON.parse(r.stdout); } catch { /* 具名失败 */ }
+        const ok = r.code === 0 && !!j && j.ok === true && Array.isArray(j.diagnostics) && j.diagnostics.length === 0;
+        return { name, ok, got: `${r.code}/${JSON.stringify(j ? { ok: j.ok, diagnostics: j.diagnostics } : (r.stdout || '').slice(0, 120))}` };
+      });
+      const bad = res.filter((x) => !x.ok);
+      check('v164.18:P2-3c 正例——裸 with env, time 与全 15 裸效果及裸 exec 均 check exit 0/ok:true/零诊断;合法参数形态 fs("data/**")、fs("data/x.csv")、net(host = "...", scheme = "...")、exec(allow = ["git", "make"])、exec(allow = []) 均接受(exit 0/零诊断)',
+        bad.length === 0,
+        `bad=${JSON.stringify(bad)} total=${res.length}`);
     }
   } finally {
     try { fs.rmSync(dir164, { recursive: true, force: true }); } catch { /* 尽力而为 */ }

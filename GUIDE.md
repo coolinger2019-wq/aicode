@@ -576,7 +576,8 @@ fn stamped() with io, time {         // 多个效果用逗号分隔
 }
 ```
 
-- 当前效果集:`io`、`time`、`fs`(v0.6;**v1.9 起支持参数化路径授权**,见 §14.3)、`net`(v0.7;**v1.11 起支持参数化 host 授权 `net(host = "...")`,v1.12 起 scheme 第二授权维 `net(host = "...", scheme = "https")`——未声明 scheme 键 = 任意 scheme 授权(零破坏)**,见 §14.3.1/§14.3.2)、`sync`(v0.14)、`proc` / `env`(v0.24,外部进程与环境变量;**v1.11 起 proc 域支持参数化 allowlist `exec(allow = [...])`**——exec 是 proc 域的参数化拼写,见 §14.3.1)、`rand`(v0.25)、`crypto`(v0.34)、`ffi`(v0.42,extern fn)、`unsafe`(v0.54,受限指针块;仅 C 原生后端执行)、`eval`(v0.69,运行时编译执行——独立编译单元,失败 Err 化,见 §18 eval 节)、`asm`(v0.74,内联汇编——模板字面量 + i64 操作数经 gcc 约束进出;仅 C 原生后端执行,见 §18 asm 节)。能力全景见 docs/capabilities.md(诚实覆盖率矩阵)。
+- 当前效果集:`io`、`time`、`fs`(v0.6;**v1.9 起支持参数化路径授权**,见 §14.3)、`net`(v0.7;**v1.11 起支持参数化 host 授权 `net(host = "...")`,v1.12 起 scheme 第二授权维 `net(host = "...", scheme = "https")`——未声明 scheme 键 = 任意 scheme 授权(零破坏)**,见 §14.3.1/§14.3.2)、`sync`(v0.14)、`proc` / `env`(v0.24,外部进程与环境变量;**v1.11 起 proc 域支持参数化 allowlist `exec(allow = [...])`**——exec 是 proc 域的参数化拼写,见 §14.3.1)、`rand`(v0.25)、`crypto`(v0.34)、`ffi`(v0.42,extern fn)、`unsafe`(v0.54,受限指针块;仅 C 原生后端执行)、`eval`(v0.69,运行时编译执行——独立编译单元,失败 Err 化,见 §18 eval 节)、`asm`(v0.74,内联汇编——模板字面量 + i64 操作数经 gcc 约束进出;仅 C 原生后端执行,见 §18 asm 节)、`async`(v1.20,挂起/调度)、`host`(v1.21,宿主端口)。能力全景见 docs/capabilities.md(诚实覆盖率矩阵)。
+- **无界设计(P2-3c,2026-12-27)**:参数化授权**仅** `fs`(位置 `fs("路径模式")`)/`net`(键名 `net(host = "...", scheme = "...")`)/`exec`(键名 `exec(allow = ["git", ...])`,`proc` 域参数化拼写)三形态;**其余效果 `io`、`time`、`env`、`rand`、`crypto`、`sync`、`eval`、`ffi`、`unsafe`、`asm`、`async`、`host` 与裸 `proc`/`exec` 均为整体能力、显式无界**(无参数化授权维度)——对这些效果写位置或键名参数一律 **M2008[invalid-effect-param]** 拒绝,`net("...")` 位置形态与 `fs(host = ...)` 键名形态同样 M2008;参数必须是纯字符串字面量(否则 M2001)。**`env("KEY")` 键级 allowlist 未实现**(独立 ADR 候选,当前 `env` 为全进程环境访问;宿主/MCP 可在子进程侧清理环境);逐效果授权粒度总表见 `docs/threat-model.md` §4.5。
 - **传播**:调用带效果的函数,调用方必须声明同样(或更多)的效果,否则 M3029;效果清单就是审计清单。
 - `main` 与 `test` 块是入口,声明自己需要的效果(main)或拥有全部效果(test)。
 - 闭包在**创建处**继承所在函数的效果(已知限制:存入数据结构的闭包在 v0.2 不追踪调用点效果)。
@@ -1783,6 +1784,13 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 ## 24. 修订记录
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
+
+### 未发布（P2-3c）: 非参数化效果「无界设计」明文 + M2008 锁定测试（总 2869）
+
+- **文档**：`docs/threat-model.md` §4.5 新增逐效果授权粒度总表（参数化形态**仅** `fs` 位置路径模式 / `net` 键名 `host`+`scheme` / `exec` 键名 `allow`（`proc` 域参数化拼写）；`io`/`time`/`env`/`rand`/`crypto`/`sync`/`eval`/`ffi`/`unsafe`/`asm`/`async`/`host` 与裸 `proc`/`exec` 为整体能力**显式无界**）；非参数化效果带参（位置或键名）及形态错配（`net("...")` 位置、`fs(host = ...)` 键名）一律 **M2008[invalid-effect-param]** 拒绝；**`env("KEY")` 键级 allowlist 未实现，登记独立 ADR 候选**；§7 修订行。`docs/diagnostics.md` M2008 文案去陈旧（原"MVP 仅 fs 支持参数,net/exec 为登记候选"）。`GUIDE.md` §14 效果集补 `async`/`host` 并加无界设计 bullet；`docs/quickref.md` §7 加 1 行（400 行 ≤ 预算）；`docs/improvement-plan.md` P2-3 状态注记；`skills/ming/SKILL.md` 同步一句。
+- **测试**：§164 追加 v164.17（15 个效果位置带参：`io/time/net/sync/proc/env/rand/crypto/ffi/unsafe/eval/asm/exec/async/host` 与 14 个效果键名带参：上述非 `net`/`exec` 去 `fs` 加 `fs`，逐项 `ming check --json --no-cache` exit 1、恰 1 条 M2008[invalid-effect-param] error 且消息逐字）与 v164.18（正例：裸 `with env, time`、全 15 裸效果、裸 `exec` 均 exit 0/ok:true/零诊断；`fs("data/**")`/`fs("data/x.csv")`/`net(host = "...", scheme = "...")`/`exec(allow = ["git", "make"])`/`exec(allow = [])` 均接受）；不出新 § 分节。
+- **计数与边界**：`README` 三语/`AGENTS.md` §3 2867→2869（§1..§164，163 节；AGENTS 160 行）；未改 `src/`/诊断码/版本（仍 v1.27.2）/workflows/package.json/known-defects/support matrix/coverage baseline/bench。
+- **验证**：`node tests/run.mjs --parallel` **2869 通过 / 0 失败**（8 组 exit 0，§164 `pass=18 fail=0`，墙钟 730.5s）；`node tests/fuzz.mjs --seed 44044 --count 40` 0 分歧（C 腿 7、wasm 真实执行 24）；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 items ✓；`node tests/coverage_gate_test.mjs` 49/49；`git diff --check` 干净；`AGENTS.md` 160 行；`docs/quickref.md` 400 行；未 push。
 
 ### 未发布（P2-3e）: C net 授权门 parity（userinfo fail-closed / 主机方案大小写;总 2867）
 

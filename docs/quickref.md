@@ -124,6 +124,7 @@ nums.map((x) => x * 2).filter((x) => x % 2 == 0)
   - `net(host = "api.example.com")` 精确 host;可加 `scheme = "https"` 第二维(未声明 scheme = 任意 scheme)→ 越权 **M3056**(连接前拒绝)。**N-1 已修**:重定向逐跳复核 host+scheme(直连≤20 跳/代理≤6 跳);userinfo fail-closed;跨 origin 剥离 Authorization/Cookie/Proxy-Authorization;裸 net 不变。
   - `exec(allow = ["git", "make"])`(argv 首参基名匹配;空数组 = 全拒)→ 越权 **M3057**。
   - 裸效果名 = 无界授权(既有程序零破坏);推荐配合 `std.unstr.sanitize_path` / `sanitize_cli_path` 使用(词法规范化不替代污点净化,也不防符号链接/junction/8.3 短名;POSIX 上 `\` 按分隔符归一,POSIX 参数化 fs 避免含 `\` 文件名)。
+  - **无界设计**:仅 `fs`/`net`/`exec` 有参数形态;其余效果 `io` `time` `env` `rand` `crypto` `sync` `eval` `ffi` `unsafe` `asm` `async` `host` 与裸 `proc`/`exec` 为整体能力无界,写参数一律 **M2008** 拒绝(位置或键名;`net("...")`/`fs(host=...)` 同 M2008);`env("KEY")` 键白名单未实现(独立 ADR 候选)。
 - **`unsafe`(仅 `ming cc` 真实执行)**:`with unsafe` + `unsafe { ... }`;类型 `Ptr[mut u8]` / `Ptr[u8]`;方法 `load() store(u8) offset(i64) is_null()`;`std.mem.alloc(n)` / `free(p)`。块外只能 let/赋值/return 传递与 `is_null()`(否则 M3046)。禁止 `p[0]` / 算术 / 打印 / 插值 / `as`。tree/VM 执行到指针操作 → **M4016** panic(exit 101)。悬垂/越界是 UB,语言不捕获。
 - **`eval`**:`eval(src: str) -> Result[str, str]`(效果 `eval`)。独立编译单元,失败一律 Err 化;`Untrusted[str]` 实参 → M3049,没有净化器;嵌套 >64 层 → Err;`serve` handler / 契约内拒绝;`ming build` 回退源码模式。
 - **`asm`(仅 `ming cc`)**:`with asm`;`asm { "模板" out("=a", mut v) in("r", x) clobber("rcx") }`;模板/约束/寄存器名必须是纯字符串字面量;tree/VM 执行到 asm 块 → **M4017** panic(exit 101)。
