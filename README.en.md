@@ -221,7 +221,7 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 | Item | Value |
 |------|-------|
 | Current version | **v1.27.2** (2026-12-27) |
-| Regression suite | **2865 checks, all green** (§1–§164; 163 sections, §163 reserved; full run every time) |
+| Regression suite | **2867 checks, all green** (§1–§164; 163 sections, §163 reserved; full run every time) |
 | Differential fuzzing | fuzz, 3 seeds (44044/777/20261) × 40 — 0 divergences; proof_fuzz 100 cases, 0 false positives |
 | Coverage | **95.1% lines / 90.9% functions** (16 files incl. opt.js 99.3%/100%; vm.js functions 76.6%) |
 | Self-hosted tools | **20** (written in Ming; unified `ming tools` entry) |

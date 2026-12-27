@@ -1784,6 +1784,13 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 未发布（P2-3e）: C net 授权门 parity（userinfo fail-closed / 主机方案大小写;总 2867）
+
+- **`src/cbackend.js`**：`ming_net_url_host` 严格镜像 interp `urlHostOf`——authority = `://` 后至首个 `/`、`?`、`#`；authority 含 `@` userinfo → 解析失败 fail-closed；无 `@` 时首个 `:` 前为 host，端口不进授权；无 `://` 或 host 为空 fail-closed。`ming_net_authorize` host/scheme 比较改 ASCII 大小写不敏感（`ming_net_ci_eq`，对齐 interp `netGate` `toLowerCase`；M3056 消息形态不变、首行逐字对齐 interp）。`ming_net_get` scheme 判定改大小写不敏感（`ming_net_scheme_is`，`HTTP://` 实走请求而非"仅支持 http://" Err）。保留 C net 既有能力边界（无重定向跟随/TLS/代理，ADR-025）。
+- **测试**：§164 追加 v164.15（userinfo `@` fail-closed：`127.0.0.1:80@localhost`/`127.0.0.1@localhost`/`user:pass@localhost` VM/tree/C 三腿 M3056 解析失败首行逐字，C 产物含 `ming_net_ci_eq`）与 v164.16（host/scheme 大小写不敏感双向允许 + `HTTP://` 连接路径 + 混合大小写越权/前缀不匹配仍 M3056；C gcc 门控优雅跳过）。
+- **文档同步**：`src/diag.js` M3056 hint 与 `docs/diagnostics.md` M3056 文案去陈旧（原"scheme 不大小写归一"/"userinfo 切片不匹配"与实现不符）；`docs/adr-025-c-net-emission.md` §2.2 修订注记；`docs/threat-model.md` §4.5/§7；`docs/improvement-plan.md` P2-3 状态；`README` 三语/`AGENTS.md` §3（2867 项/§1..§164，160 行）。未新增诊断码、未 bump 版本、known-defects 仍 15、未改 workflows/package.json/support matrix/coverage baseline/bench。
+- **验证**：`node tests/run.mjs --parallel` **2867 通过 / 0 失败**（8 组 exit 0，§164 `pass=16 fail=0`，墙钟 724.7s）；C 腿实跑 gcc 16.2.0（`C:/w64devkit/bin/gcc.exe`，`u_userinfo` run=101、`u_hostcase` run=0、`u_httpup` run=0 含"连接失败"）；`node tests/fuzz.mjs --seed 44044 --count 40` 0 分歧（C 腿 7、wasm 真实执行 24）；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 items ✓；`node tests/coverage_gate_test.mjs` 49/49；`node --check` 触碰 JS 通过；`git diff --check` 干净；`AGENTS.md` 160 行；未 push。覆盖率算术：`src/cbackend.js` 新增 35 可覆盖行(全在已执行 `emitC` 内) → `(3418+35)/(3468+35)=3453/3503≈98.57%`，函数 79/81 不变；`src/diag.js` 可覆盖行 196 不变（新增 2 行为注释）→ 64/196≈32.65% 不变；无新 `src/*.js`、无新 JS 函数。
+
 ### 未发布（P2-3a）:fs 授权路径词法规范化（安全修复;总 2865，评审修复后）
 
 - **`src/checker.js`**：新增导出 `fsNormPath`/`fsPatternOf`/`fsPatternMatch`（单一事实来源）：`\`≡`/`、重复分隔符折叠、`.` 丢弃、`..` 回退前段、相对保留前导 `..`、绝对/盘符 `X:/`/UNC `//server/share` 根处钳制、win32 仅 ASCII 小写折叠（POSIX 大小写敏感）、NUL/非字符串/空 base/归一后含 `*`/`?` fail-closed；目录模式 `dir/`/`dir/**` 含目录自身，`/*` 仍仅直接子项且不含目录自身；`fsParamCovers` 改为归一后集合语义（exact/dir/child），诊断仍用原始模式文本。**`src/interp.js`**：`fsPatternMatch` 保留为帧匹配入口并委托 checker 导出（17 fs 内建同一点 `fsGate`；消息零改动）。**`src/cbackend.js`**：参数化 fs 授权运行时新增 `ming_fs_norm`/`ming_fs_base_ok`/`ming_fs_match` 三腿镜像（`#ifdef _WIN32` 小写折叠；仅 `fsAuthTables.size > 0` 发射，裸 fs/非参数化 C 产物逐字节不变）；`ming_fs_authorize` 消息不变。

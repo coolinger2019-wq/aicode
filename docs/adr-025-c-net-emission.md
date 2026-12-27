@@ -19,7 +19,7 @@
 ## 2. 设计骨架
 
 1. **资格面**:`opts.netEffects` 仅 cc 路径(fsEffects 同款旗标;wasm 的 net 永不 eligible 现状不变)。
-2. **授权表**:`net_auth_<idx>[]`(host 集)+ `net_scheme_<idx>[]`(scheme 集,可选)——M3055 静态包含已由 checker 保证;**调用点前置 `ming_net_authorize(url)`**:urlHostOf 切片(`://` 后至首个 `/?:`,fail-closed)+ scheme 检查(声明 scheme 键时)——消息与 interp netGate 逐字、exit 101;裸 net = 零表零检查。
+2. **授权表**:`net_auth_<idx>[]`(host 集)+ `net_scheme_<idx>[]`(scheme 集,可选)——M3055 静态包含已由 checker 保证;**调用点前置 `ming_net_authorize(url)`**:urlHostOf 切片(`://` 后至首个 `/`、`?`、`#` 的 authority;`@` userinfo fail-closed;首个 `:` 前为 host,端口不进授权)+ scheme 检查(声明 scheme 键时)——host/scheme 比较 ASCII 大小写不敏感(P2-3e,2026-12-27 修订:对齐 interp netGate;`ming_net_get` scheme 判定同步大小写不敏感,`HTTP://` 不再误落"仅 http 明文"Err)——消息与 interp netGate 逐字、exit 101;裸 net = 零表零检查。
 3. **运行时**(`ming_net_get`):socket/connect/send/recv(POSIX)+ WSAStartup/winsock2(win32,编译旗标条件追加 `-lws2_32`);HTTP/1.1 `GET path HTTP/1.1\r\nHost: ...\r\nConnection: close\r\n\r\n`;响应解析 = 状态行 + 头部(至 `\r\n\r\n`)+ body;**8MB 上限**(对齐 interp CAP,超限 → Err"响应超过 8MB 上限(…字节)")——**尽力对齐家族,不承诺逐字**;**35s 默认超时**(SO_RCVTIMEO/SO_SNDTIMEO 对齐 interp 35000ms——Err"请求超时(35s): …"形态尽力对齐;**connect 阻塞容忍——独立审查 M-2 以实现为准回校:ADR 原拟"非阻塞"未实现,对丢 SYN 主机 C 腿挂起分钟级(TCP 重试)vs 树/VM 35s Err,登记;超时(数据面)路径 35s 上限有界**);**无代理**(interp 经 Node fetch 吃环境代理变量——C 直连,差异如实登记);**无重定向跟随**(3xx 响应体原样 Ok 返回,树/VM fetch 自动跟随——**引擎能力差,如实登记**);**https:// → Err 具名**(消息注明"C 腿无 TLS;https 用 tree/VM 引擎或改 http 明文"——Err 载荷而非 panic,与 Result 错误模型一致;树/VM https 成功时的三引擎值差 = 引擎能力面,如实登记)。
 4. **污点**:body 出向 = Untrusted[str] 运行时擦除 ≡ str(既有穿透);print(body) 透传合法(v0.77 出向透传先例)。
 5. **求值序**:url 实参物化 → authorize → 请求(#90 纪律)。

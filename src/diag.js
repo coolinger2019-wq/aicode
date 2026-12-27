@@ -172,10 +172,12 @@ export const CODE_HINTS = {
   // 派生前 panic exit 101)。hint 修复语义与 interp netGate/execGate panic 消息内"提示:"段
   // 对齐(消息模板终稿见 interp——静态面 agent 登记,hint 文案以此处为准)。
   // v1.12.0(ADR-023 §3):hint 扩 scheme 维——声明了 scheme 授权的函数,请求 URL 的
-  // scheme 段("://"之前)也须落在 scheme 授权集内(精确相等,不大小写归一);未声明
-  // scheme 键 = 任意 scheme 授权(向后兼容裁决)。与 interp netGate panic 消息内
-  // "提示:"段同语义(panic 消息逐字锁定在 §123,本 hint 为 check/doc 面终稿)。
-  M3056: "程序只被授予声明的 net host/scheme 授权集:让请求 URL 的 host 段(\"://\" 之后至首个 \"/\"、\"?\" 或 \":\")落在活跃授权集内(精确相等,不做通配/子域),且所在函数声明了 scheme 授权时请求 URL 的 scheme 段(\"://\" 之前)也须落在活跃 scheme 授权集内(精确相等,不大小写归一),或扩宽所在函数的 with net(host = \"...\", scheme = \"...\") 声明(需同步满足调用链的静态包含关系 M3055;不声明 scheme 键 = 任意 scheme 授权);URL 解析失败按拒绝处理(fail-closed)。",
+  // scheme 段("://"之前)也须落在 scheme 授权集内;未声明 scheme 键 = 任意 scheme 授权
+  // (向后兼容裁决)。与 interp netGate panic 消息内"提示:"段同语义(panic 消息逐字锁定
+  // 在 §123,本 hint 为 check/doc 面终稿)。
+  // P2-3e(2026-12-27):host/scheme 比较大小写不敏感(interp netGate toLowerCase;C 授权门
+  // ASCII 折叠对齐);authority 含 "@"(userinfo)一律 fail-closed;hint 文案同步校准。
+  M3056: "程序只被授予声明的 net host/scheme 授权集:让请求 URL 的 host 段(\"://\" 之后至首个 \"/\"、\"?\" 或 \"#\" 的 authority,含 \"@\" userinfo 一律 fail-closed;无 \"@\" 时取其中首个 \":\" 之前的 host,端口不进授权维度)落在活跃授权集内(大小写不敏感精确相等,不做通配/子域),且所在函数声明了 scheme 授权时请求 URL 的 scheme 段(\"://\" 之前)也须落在活跃 scheme 授权集内(大小写不敏感精确相等),或扩宽所在函数的 with net(host = \"...\", scheme = \"...\") 声明(需同步满足调用链的静态包含关系 M3055;不声明 scheme 键 = 任意 scheme 授权);URL 解析失败按拒绝处理(fail-closed)。",
   M3057: "程序只被授予声明的 exec allow 列表:让命令的 argv 首元素基名(路径剥离到最后一个 \"/\" 或 \"\\\\\" 之后,\"git\" 与 \"/usr/bin/git\" 皆匹配 \"git\")落在 allow 列表内(精确相等),或扩宽所在函数的 with exec(allow = [\"...\"]) 声明(需同步满足调用链的静态包含关系 M3055)。",
   M3053: "这是跨语言边界的前置条件事实报告(纯 check 面,不改运行时/证明语义):调用点字面量不满足桩 requires。修正实参,或与对端核对契约后重新生成桩;若契约不符实际,改对端契约源(TS JSDoc / Python docstring,ADR-018)而非绕过本检查。可判子集与求值语义见 docs/bridge-protocol.md。",
   M4016: 'unsafe 指针操作仅由 C 原生后端(ming cc)执行;tree/VM 不伪装内存语义。',

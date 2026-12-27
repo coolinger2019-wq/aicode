@@ -23,6 +23,12 @@ secBegin('164');
 //          允许而 is_dir("data") → M3054 首行与 tree 逐字相等。
 //   v164.10 AOT 产物:参数化 fs("data/") + data/../secret.txt build → dist run M3054 exit 101;
 //          产物 effectParams 原始模式字节不变(["data/"])。
+//   v164.11–14 评审修复回归:前导 `..` 不向上逃逸(静态+动态+C)、模式 NUL 显式长度 fail-closed、
+//          混合分隔符/win32 折叠/UNC 冒号前缀 C 腿补测。
+//   v164.15 P2-3e C net 授权门 parity:authority 含 `@` userinfo(带端口 userinfo:80@host、
+//          无冒号 user@host、user:pass@已授权 host)fail-closed 同码 M3056 解析失败,VM/tree/C 首行逐字。
+//   v164.16 P2-3e C net 授权门 parity:host/scheme 大小写不敏感(授权大写↔URL 小写、授权小写↔
+//          URL 大写、scheme 双向;HTTP:// 不再误报"仅 http";大小写混合越权/前缀不匹配仍拒)。
 
 {
   const dir164 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v164-'));
@@ -600,6 +606,82 @@ secBegin('164');
       check('v164.14:C 腿补测(评审 Minor 4 / Important 3)——混合分隔符 data/.\\..\\secret.txt C exit 101 首行与 tree 逐字且无泄漏;DATA/a.txt win32 C/tree/VM 允许 exit 0 输出 A、POSIX 三腿 M3054 首行一致;UNC 冒号前缀 //server/C:/a/ 与 //./C:/a/ 不再误匹配 //server/C:a/x、//./C:a/x(tree/VM/C 均 M3054 首行逐字;纯函数矩阵另覆盖 //?/C:/ 归一,源码模式受 M2008 "?" 拒绝不进运行时);无 gcc 优雅跳过',
         mixOk && caseOk && uncOk.every((x) => x.ok),
         `mix=${JSON.stringify({ t: tMix.code, v: vMix.code, c: cMix.run })} case=${JSON.stringify({ win, t: tCase.code, v: vCase.code, c: cCase.run })} unc=${JSON.stringify(uncOk)}`);
+    }
+
+    // ---- v164.15 P2-3e userinfo @ fail-closed 三腿一致(authority 含 @ 一律 M3056 解析失败) ----
+    {
+      const m3056Tail = ';提示:URL 须形如 scheme://host/...,在 with net(host = "...") 声明中加入该 host';
+      const cases = [
+        ['userinfo_colon', 'net(host = "127.0.0.1")', 'http://127.0.0.1:80@localhost:1/secret'],
+        ['userinfo_nocolon', 'net(host = "127.0.0.1")', 'http://127.0.0.1@localhost:1/secret'],
+        ['userinfo_allowed', 'net(host = "localhost")', 'http://user:pass@localhost:1/secret'],
+      ];
+      const legs = cases.map(([base, auth, url]) => {
+        const f = w164(base + '.ming', [
+          'use std.net;',
+          'fn main() -> i64 with io, ' + auth + ' {',
+          '    let r = std.net.http_get("' + url + '");',
+          '    print(str(r.is_err()));',
+          '    return 0;',
+          '}',
+        ]);
+        const vm = runMing(['run', f], { cwd: fixture });
+        const tr = runMing(['run', f, '--tree'], { cwd: fixture });
+        const cr = ccRun164(f, base, 'out_' + base, fixture);
+        const want = ': error M3056[net-host-denied]: net host 解析失败: 函数 main 请求 URL "' + url + '"(fail-closed),活跃授权集 [' + auth + ']' + m3056Tail;
+        return { base, vm, tr, cr, want };
+      });
+      const legOk = (l) => l.vm.code === 101 && l.tr.code === 101 && l.vm.stdout === '' && l.tr.stdout === ''
+        && first164(l.vm).endsWith(l.want) && first164(l.tr).endsWith(l.want) && l.vm.stderr === l.tr.stderr
+        && l.cr.emit.code === 0 && l.cr.csrc.includes('ming_net_ci_eq')
+        && (l.cr.run === null || (l.cr.run.code === 101 && l.cr.run.stdout === '' && first164(l.cr.run) === first164(l.tr)));
+      check('v164.15:P2-3e userinfo @ fail-closed parity——authority 含 @(带端口 127.0.0.1:80@localhost、无冒号 127.0.0.1@localhost、user:pass@已授权 host)VM/tree/C 三腿均 M3056 net host 解析失败 exit 101、stdout 空、首行与 tree 逐字相等(旧 C 按首个 ":" 截成授权 host 放行/误报);C 产物含 ming_net_ci_eq;无 gcc 优雅跳过',
+        legs.every(legOk),
+        legs.map((l) => `${l.base}: vm=${l.vm.code} tr=${l.tr.code} first=${JSON.stringify(first164(l.tr).slice(-120))} c=${JSON.stringify(l.cr.run)}`).join(' | '));
+    }
+
+    // ---- v164.16 P2-3e host/scheme 大小写不敏感 parity + 不过度阻断 ----
+    {
+      const mkRun = (base, auth, url, body) => {
+        const f = w164(base + '.ming', [
+          'use std.net;',
+          'fn main() -> i64 with io, ' + auth + ' {',
+          '    let r = std.net.http_get("' + url + '");',
+          ...body,
+          '    return 0;',
+          '}',
+        ]);
+        const vm = runMing(['run', f], { cwd: fixture });
+        const tr = runMing(['run', f, '--tree'], { cwd: fixture });
+        const cr = ccRun164(f, base, 'out_' + base, fixture);
+        return { vm, tr, cr };
+      };
+      const isErrBody = ['    print(str(r.is_err()));'];
+      const allowOk = (x) => x.vm.code === 0 && x.tr.code === 0 && x.vm.stdout === 'true\n' && x.tr.stdout === 'true\n'
+        && x.cr.emit.code === 0 && (x.cr.run === null || (x.cr.run.code === 0 && x.cr.run.stdout === 'true\n'));
+      const aHostUp = mkRun('net_host_allow_up', 'net(host = "LOCALHOST")', 'http://localhost:1/x', isErrBody);
+      const aHostLo = mkRun('net_host_allow_lo', 'net(host = "localhost")', 'http://LOCALHOST:1/x', isErrBody);
+      const aSchUp = mkRun('net_scheme_allow_up', 'net(host = "127.0.0.1", scheme = "HTTP")', 'http://127.0.0.1:1/x', isErrBody);
+      const aSchUrlUp = mkRun('net_scheme_url_up', 'net(host = "127.0.0.1", scheme = "http")', 'HTTP://127.0.0.1:1/x', ['    print(r.unwrap_err());']);
+      const urlSchOk = aSchUrlUp.vm.code === 0 && aSchUrlUp.tr.code === 0
+        && aSchUrlUp.vm.stdout.length > 0 && aSchUrlUp.tr.stdout.length > 0
+        && aSchUrlUp.cr.emit.code === 0
+        && (aSchUrlUp.cr.run === null || (aSchUrlUp.cr.run.code === 0 && aSchUrlUp.cr.run.stdout.includes('连接失败')
+          && !aSchUrlUp.cr.run.stdout.includes('仅支持 http')));
+      const denyCase = (base, auth, url, wantFirst) => {
+        const x = mkRun(base, auth, url, isErrBody);
+        const ok = x.vm.code === 101 && x.tr.code === 101 && x.vm.stdout === '' && x.tr.stdout === ''
+          && first164(x.vm).endsWith(wantFirst) && first164(x.tr).endsWith(wantFirst) && x.vm.stderr === x.tr.stderr
+          && x.cr.emit.code === 0 && (x.cr.run === null || (x.cr.run.code === 101 && x.cr.run.stdout === '' && first164(x.cr.run) === first164(x.tr)));
+        return { ok, x };
+      };
+      const dScheme = denyCase('net_deny_scheme_case', 'net(host = "localhost", scheme = "HTTP")', 'https://localhost:1/x',
+        ': error M3056[net-host-denied]: net scheme 未授权: 函数 main 请求 URL "https://localhost:1/x",活跃授权集 [net(host = "localhost")],请求 scheme "https",活跃 scheme 授权集 [net(scheme = "HTTP")];提示:在 with net(scheme = "...") 声明中加入该 scheme(不声明 scheme 键 = 任意 scheme 授权)');
+      const dHost = denyCase('net_deny_host_partial', 'net(host = "localhost")', 'http://LOCALHOST.evil:1/x',
+        ': error M3056[net-host-denied]: net host 未授权: 函数 main 请求 host "LOCALHOST.evil"(URL "http://LOCALHOST.evil:1/x"),活跃授权集 [net(host = "localhost")];提示:在 with net(host = "...") 声明中加入该 host');
+      check('v164.16:P2-3e host/scheme 大小写不敏感 parity——授权 host 大写/URL 小写、授权小写/URL 大写、授权 scheme 大写/URL 小写均放行(VM/tree/C exit 0,is_err true 连接保留端口 1);授权 scheme=http/URL=HTTP:// 放行且 C 实走连接失败(非"仅支持 http");越权 scheme 大小写混合(HTTP 授权 vs https 请求)与 host 前缀不匹配(LOCALHOST.evil)仍 M3056 首行与 tree 逐字;无 gcc 优雅跳过',
+        allowOk(aHostUp) && allowOk(aHostLo) && allowOk(aSchUp) && urlSchOk && dScheme.ok && dHost.ok,
+        `hostUp=${JSON.stringify(aHostUp.cr.run)} hostLo=${JSON.stringify(aHostLo.cr.run)} schUp=${JSON.stringify(aSchUp.cr.run)} schUrl=${JSON.stringify(aSchUrlUp.cr.run)} dScheme=${JSON.stringify(dScheme.x.cr.run)} dHost=${JSON.stringify(dHost.x.cr.run)} vm=${[aHostUp.vm.code, aHostLo.vm.code, aSchUp.vm.code, dScheme.x.vm.code, dHost.x.vm.code].join('/')}`);
     }
   } finally {
     try { fs.rmSync(dir164, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
