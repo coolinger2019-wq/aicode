@@ -31,7 +31,7 @@ node tests/fuzz.mjs --seed 44044 --count 40       # 多后端差分模糊（0 �
 新增一个 `tests/run.mjs` 分节时，必须同时完成以下同步（缺一即 `docs_check` / 并行布局失败）：
 
 1. 在 `tests/run.mjs` 文件头分节说明中登记该分节，并新增 `tests/sections/sec-<N>.mjs`（含恰好 1 行列 0 `secBegin('N');`）；
-2. 在 `tests/sections/manifest.json` 的 `sections` 登记 `{ label, file, group }`（单一事实来源；未登记/缺文件/未登记 `sec-*.mjs` 则 `--parallel` / `--groups` 启动即 exit 2 具名缺节；固定端口/非 0 监听类分节同组串行（现行 §66/§68/§111 同组），`listen(0)` 动态端口分节可分散；存在跨节标识符依赖的分节必须同组（§1+§6）；新分节按实测耗时归入当前最轻组以保持 LPT 均衡；现行 8 组，默认并发 = min(组数, 可用 CPU 数)）；
+2. 在 `tests/sections/manifest.json` 的 `sections` 登记 `{ label, file, group }`（单一事实来源；未登记/缺文件/未登记 `sec-*.mjs` 则 `--parallel` / `--groups` 启动即 exit 2 具名缺节；固定端口/非 0 监听类分节同组串行（现行 §66/§68/§111 同组），`listen(0)` 动态端口分节可分散；缓存清/删/命中连续性分节同组串行（现行 §61/§76/§77/§104/§138 同组：全目录删 `.ming-cache/tools` 与命中断言不得跨组）；存在跨节标识符依赖的分节必须同组（§1+§6）；新分节按实测耗时归入当前最轻组以保持 LPT 均衡；现行 8 组，默认并发 = min(组数, 可用 CPU 数)）；
 3. 同步更新 `README.md` 回归测试行（`| 回归测试 | **N 项全绿**(§1–§M;…) |`）、`README.plain.md` 自动测试行、`README.en.md` 对应行与 `AGENTS.md` §3 套件行（`回归套件（N 项，含各版本分节 §1..§M；…）`）；
 4. 遵守 `AGENTS.md` §5（测试与验证）与 §7（提交规范与版本三处同步）；新增诊断码须在 `src/diag.js` `CODES`、`docs/diagnostics.md` 与测试三处登记；文档预算 `AGENTS.md` ≤160 行、`docs/quickref.md` ≤400 行。
 
