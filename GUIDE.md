@@ -1788,6 +1788,12 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 未发布（P2-1b-3）: C 后端表改由 `STD_SURFACE.c` 派生（输出/C1 不变；总 2887）
+
+- **实现（零行为改动）**：`src/cbackend.js` 导入 `STD_SURFACE`（`./stdmeta.js`；导入图 `cbackend → interp/stdmeta → stdmeta → typestr` 无环，wasm.js 仍零导入）；`MATH_SAFE` 改由 `new Set(STD_SURFACE.c.mathSafe)` 派生；`FS_SIGS` 名称/arity/键序由 `Object.entries(STD_SURFACE.c.fs)` 派生、`paths` 由 `STD_SURFACE.auth.fs.args[n].length === 2` 派生（仅 copy_file/rename 保留 `paths: 2`，键序 `arity/ret/paths` 不变；C 载体 ret 表 `C_FS_RET` 本地实现叶）；`NET_SIGS` 由 `STD_SURFACE.c.net` + 本地 `C_NET_RET` 派生；`emitFsCall` 路径实参位改取 `STD_SURFACE.auth.fs.args[name] ?? [0]`（与 interp `FS_PATH_ARGS` 同一对象）；`emitCallRef` mem arity 取 `STD_SURFACE.c.mem.alloc/free`；C 运行时/ret map/C1 消息/资格旗标均未改。
+- **测试（原地加强 §162.5，保持 7 条/总 2887，无新 §）**：断言 `MATH_SAFE`/`FS_SIGS`/`NET_SIGS` 顺序即元数据顺序、`FS_SIGS` 表形（ret 值 + paths 仅 auth args 长 2）、cbackend 静态导入边/无字面表、`cbackend-first`/`stdmeta-first` 子进程导入序无 TDZ、math/fs/net 代表夹具 `--emit-c` 发射一致（fs 授权调用 4 次 = auth args 总长）。
+- **验证**：`node tests/run.mjs --parallel` **2887 通过 / 0 失败**（8 组 exit 0；§162 `pass=7 fail=0`，§164 `pass=27 fail=0`，§165 `pass=9 fail=0`，墙钟 750.5s）；`node tests/fuzz.mjs --seed 44044 --count 40` 0 分歧（C 腿 7、wasm 真实执行 24）；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 items ✓；`node tests/coverage_gate_test.mjs` 49/49；`ming cc --emit-c` math/fs/net/mem 夹具与 3 条 C1 拒绝消息改前改后逐字节相同；`ming api` 4 份快照 sha256 不变；`node --check` 触碰 JS 通过；`git diff --check` 干净；AGENTS 160 行 / quickref 400 行；未 push。覆盖率算术（未刷新基线）：`src/cbackend.js` 可覆盖行 3607→3599（−8），保守投影 `3557/3599≈98.83%` > 基线 `98.61%`（实际新增 2 个顶层 map 回调执行命中约 5 行 ≈`3562/3599≈98.97%`）；函数 `80/82→82/84≈97.62%` > `97.56%`，无退化、无新 `src/*.js`。
+
 ### 未发布（P2-4a）: `Map[K,bool].add(k)` / `remove(k)`（Set-on-Map 便利 mut 方法；总 2887）
 
 - **实现**：`src/checker.js` `MUT_METHODS` 加 `add`（`remove` 原在）；`METHOD_NAMES.map` 加 `add/remove`；`mapMethod` 新增分支——arity 1（M3005）、`checkMutReceiver`（非 mut → M3004）、接收者值类型必须为 bool（否则既有 M3008，消息 `.add()/.remove() 只支持 Map[K, bool](值类型必须为 bool);其他值类型不支持`）、键实参按 K 统一（类型不符 M3002 `map 键类型是 ...,实际 ...`）、Ptr 载荷拒绝；返回 `()`。`src/interp.js` `mapMethodImpl` 新增 `add`（已存在则无操作、不改原值；新键插入 `true` 并按 `Map.set` 口径 `chargeAllocBytes(1, 调用点 span)`；返回 `UNIT`）与 `remove`（存在则删除、缺键无操作、计费 0；返回 `UNIT`）；tree/VM 共用。无新 M 码/opcode/wire/版本。

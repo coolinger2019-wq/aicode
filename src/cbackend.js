@@ -49,6 +49,9 @@ import { Unsupported, analyzeEligibility } from './wasm.js';
 // C 可达形态集上"每函数自声明集 ≡ interp 帧授权"。
 // v1.14(ADR-025):netFrameAuth 同构三值(undefined/null/host 集+非枚举 schemes 属性)。
 import { fsFrameAuth, netFrameAuth } from './interp.js';
+// P2-1b-3:C 面 std 发射表单一事实来源 = STD_SURFACE.c / STD_SURFACE.auth(与 §162.5 守卫同源;
+// 导入图 cbackend → stdmeta → typestr 无环;wasm.js 保持零导入独立例外)。
+import { STD_SURFACE } from './stdmeta.js';
 
 // ---------- 小工具 ----------
 
@@ -66,7 +69,8 @@ const FMT = { i64: '%lld', u64: '%llu' };
 // std.math 位级精确子集:sqrt(IEEE 正确舍入)、fabs/floor/ceil/fmin/fmax(IEEE 定义)。
 // round 单独实现:JS Math.round = floor(x+0.5)(半数向上),C round() 是半数远离零。
 // 其余超越函数 JS/库实现可能差 1 ulp,C1 不收(emit 期 Unsupported → 整体回落)。
-export const MATH_SAFE = new Set(['sqrt', 'abs', 'floor', 'ceil', 'min', 'max']);
+// P2-1b-3:MATH_SAFE 自 STD_SURFACE.c.mathSafe 派生(顺序保持);MATH_CNAME 为 C 名称实现叶。
+export const MATH_SAFE = new Set(STD_SURFACE.c.mathSafe);
 const MATH_CNAME = { sqrt: 'sqrt', abs: 'fabs', floor: 'floor', ceil: 'ceil', min: 'fmin', max: 'fmax' };
 
 // v1.12(ADR-023):C 面 fs 发射 = 五内建(batch 4)+ 载体批 11 内建(v1.13/ADR-024;
@@ -76,36 +80,29 @@ const MATH_CNAME = { sqrt: 'sqrt', abs: 'fabs', floor: 'floor', ceil: 'ceil', mi
 // ≡ Vec[u8])、list_dir → rvecs(Result[Vec[Untrusted[str]],str] 擦除 ≡ Vec[str])、
 // write_bytes/append_bytes → rbool(实参 1 = vu8)、make_dir/remove_file/remove_dir/
 // remove_dir_recursive/copy_file/rename → rbool。
-// 路径实参位:interp FS_PATH_ARGS 同值——单路径内建恒第 0 参;copy_file/rename 双路径位
+// 路径实参位:STD_SURFACE.auth.fs.args 同源——单路径内建恒第 0 参;copy_file/rename 双路径位
 // (paths: 2,emitFsCall 前置两次 authorize,源码序)。metadata 不发射(Untrusted[Json]
 // 载体批,ADR-024 §4,emitFsCall/let 兜底具名拒绝)。
-export const FS_SIGS = {
-  read_file: { arity: 1, ret: 'rstr' },
-  write_file: { arity: 2, ret: 'rbool' },
-  append_file: { arity: 2, ret: 'rbool' },
-  exists: { arity: 1, ret: 'bool' },
-  is_dir: { arity: 1, ret: 'bool' },
-  // v1.13(ADR-024):载体批 11 内建
-  read_bytes: { arity: 1, ret: 'rvec' },
-  read_bytes_range: { arity: 3, ret: 'rvec' },
-  write_bytes: { arity: 2, ret: 'rbool' },
-  append_bytes: { arity: 2, ret: 'rbool' },
-  list_dir: { arity: 1, ret: 'rvecs' },
-  make_dir: { arity: 1, ret: 'rbool' },
-  remove_file: { arity: 1, ret: 'rbool' },
-  remove_dir: { arity: 1, ret: 'rbool' },
-  remove_dir_recursive: { arity: 1, ret: 'rbool' },
-  copy_file: { arity: 2, ret: 'rbool', paths: 2 },
-  rename: { arity: 2, ret: 'rbool', paths: 2 },
+// P2-1b-3:FS_SIGS 名称/arity 顺序自 STD_SURFACE.c.fs 派生、paths 自 STD_SURFACE.auth.fs.args
+// 派生(仅长度 2 时发射 paths:2,保持表键形/键序不变);C_FS_RET 为 C 载体实现叶。
+const C_FS_RET = {
+  read_file: 'rstr', write_file: 'rbool', append_file: 'rbool', exists: 'bool', is_dir: 'bool',
+  read_bytes: 'rvec', read_bytes_range: 'rvec', write_bytes: 'rbool', append_bytes: 'rbool',
+  list_dir: 'rvecs', make_dir: 'rbool', remove_file: 'rbool', remove_dir: 'rbool',
+  remove_dir_recursive: 'rbool', copy_file: 'rbool', rename: 'rbool',
 };
+export const FS_SIGS = Object.fromEntries(Object.entries(STD_SURFACE.c.fs).map(([n, arity]) => {
+  const p = STD_SURFACE.auth.fs.args[n];
+  return [n, Object.assign({ arity, ret: C_FS_RET[n] }, p && p.length === 2 ? { paths: 2 } : {})];
+}));
 
 // v1.14(ADR-025):C 面 net 发射 = net.http_get 单内建 MVP(与 C 运行时 ming_net_get 一一
 // 对应)。ret = rhs(Result[(i64, Untrusted[str]),str]——(status, body) 元组,Untrusted
 // 运行时擦除 ≡ str)。http_request/http_request_opts(需 Json/Map 载体 = 载体泛化批)与
 // serve(C 面服务端 = 独立裁决)不在本批,emitNetCall/let 兜底具名拒绝(ADR-025 §4)。
-export const NET_SIGS = {
-  http_get: { arity: 1, ret: 'rhs' },
-};
+// P2-1b-3:NET_SIGS 名称/arity 顺序自 STD_SURFACE.c.net 派生;C_NET_RET 为 C 载体实现叶。
+const C_NET_RET = { http_get: 'rhs' };
+export const NET_SIGS = Object.fromEntries(Object.entries(STD_SURFACE.c.net).map(([n, arity]) => [n, { arity, ret: C_NET_RET[n] }]));
 
 // 诊断首行(= formatDiag 非TTY 第一行;panic 无 hint,调用栈节 C1 不复刻)
 function diagHead(span, code, name, msg) {
@@ -1024,12 +1021,13 @@ class CEmit {
     const memFn = this.memNameOf(e.callee, ctx);
     if (memFn) {
       const SPm = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
-      if (memFn === 'alloc' && e.args.length === 1) {
+      // P2-1b-3:mem 实参个数自 STD_SURFACE.c.mem 元数据(alloc/free 各 1;其余维持具名拒绝)。
+      if (memFn === 'alloc' && e.args.length === STD_SURFACE.c.mem.alloc) {
         this.usesMemAlloc = true;
         const n = this.emitArgTmp(e.args[0], 'i64', ctx); // #90
         return { call: `ming_mem_alloc(${n}, ${SPm})`, retTy: 'pu8' };
       }
-      if (memFn === 'free' && e.args.length === 1) {
+      if (memFn === 'free' && e.args.length === STD_SURFACE.c.mem.free) {
         const at = this.inferTy(e.args[0], ctx);
         if (at !== 'pu8' && at !== 'pcu8') throw new Unsupported('std.mem.free 参数类型 ' + at);
         const p = this.emitArgTmp(e.args[0], at, ctx); // #90
@@ -1446,7 +1444,9 @@ class CEmit {
     if (ctx.fsAuth !== null && ctx.fsAuth !== undefined) {
       const idx = this.fsAuthIndexOf(ctx.fsAuth);
       const SP = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
-      const pathArgs = sig.paths === 2 ? [0, 1] : [0];
+      // P2-1b-3:路径实参位自 STD_SURFACE.auth.fs.args 派生(与 interp FS_PATH_ARGS 同一对象;
+      // 支持集内恒存在,回退 [0] 为防御)。
+      const pathArgs = STD_SURFACE.auth.fs.args[name] ?? [0];
       for (const pi of pathArgs) {
         ctx.line(`ming_fs_authorize(fs_auth_${idx}, fs_auth_${idx}_len, fs_auth_${idx}_n, ${args[pi]}, ${SP}, "${cstr(ctx.fsFnName)}");`);
       }

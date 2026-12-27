@@ -21,7 +21,10 @@ secBegin('162');
 //          已知表面事实:std.math 26 个中 min/max/pi/e 无 wasm 导入(wasm===false,不在此修复)。
 //   v162.5 C 发射面:MATH_SAFE(6)/FS_SIGS(16)/NET_SIGS(1)/mem(2) 名称/arity 与 STD_MODULES 对齐;
 //          accessor c 非 null 恰为 25 个且 requires 旗标正确(null/fsEffects/netEffects/unsafe);
-//          C 排除 fs.metadata/net.serve/http_request/http_request_opts/proc.exec 记录为表面事实。
+//          C 排除 fs.metadata/net.serve/http_request/http_request_opts/proc.exec 记录为表面事实;
+//          P2-1b-3 表派生:顺序/paths/ret 表形自 STD_SURFACE.c+auth 派生(非字面表/静态导入边)、
+//          cbackend-first/stdmeta-first 导入序无环、math/fs/net 代表夹具 --emit-c 发射一致
+//          (fs 授权调用数 = auth args 总长度 4:read 1 + write 1 + copy 2)。
 //   v162.6 ming api 输出形状不变、无元数据字段泄漏:模块列表/模块详情 JSON 键集合精确,
 //          每项 signature/effects/panics/cost 与 STD_MODULES/STD_META/accessor 一致;
 //          人读输出无 wasm:/requires:/argKind/mut: 等新字段 token;
@@ -289,6 +292,24 @@ secBegin('162');
       && eq162(sortedKeys162(C.fs), [...fsNames].sort())
       && eq162(sortedKeys162(C.net), [...netNames].sort())
       && eq162(sortedKeys162(C.mem), ['alloc', 'free']);
+    // P2-1b-3:表派生非仅集合相等——顺序、表形(paths 仅 auth.fs.args 长度 2 出现且值 2)、C 载体 ret 保持既有值。
+    const orderOk = eq162(mathSafe, C.mathSafe)
+      && eq162(fsNames, Object.keys(C.fs))
+      && eq162(netNames, Object.keys(C.net));
+    const wantFsRet = {
+      read_file: 'rstr', write_file: 'rbool', append_file: 'rbool', exists: 'bool', is_dir: 'bool',
+      read_bytes: 'rvec', read_bytes_range: 'rvec', write_bytes: 'rbool', append_bytes: 'rbool',
+      list_dir: 'rvecs', make_dir: 'rbool', remove_file: 'rbool', remove_dir: 'rbool',
+      remove_dir_recursive: 'rbool', copy_file: 'rbool', rename: 'rbool',
+    };
+    const sigShapeOk = fsNames.every((n) => {
+      const sig = FS_SIGS[n];
+      const A = STD_SURFACE.auth.fs.args[n];
+      const twoPath = !!A && A.length === 2;
+      const wantKeys = twoPath ? ['arity', 'ret', 'paths'] : ['arity', 'ret'];
+      return hasKey162(wantFsRet, n) && eq162(Object.keys(sig), wantKeys) && sig.ret === wantFsRet[n]
+        && (twoPath ? sig.paths === 2 : !hasKey162(sig, 'paths'));
+    }) && netNames.every((n) => eq162(Object.keys(NET_SIGS[n]), ['arity', 'ret']) && NET_SIGS[n].ret === 'rhs');
     const arityOk = fsNames.every((n) => C.fs[n] === FS_SIGS[n].arity && byName162('fs', n)?.params.length === FS_SIGS[n].arity)
       && netNames.every((n) => C.net[n] === NET_SIGS[n].arity && byName162('net', n)?.params.length === NET_SIGS[n].arity)
       && C.mem.alloc === 1 && C.mem.free === 1 && byName162('mem', 'alloc')?.params.length === 1 && byName162('mem', 'free')?.params.length === 1;
@@ -314,9 +335,61 @@ secBegin('162');
       if (!deep162(info.c, wantC(m, f.name))) flagsBad.push(m + '.' + f.name);
     }
     const cTotal = C.mathSafe.length + fsNames.length + netNames.length + Object.keys(C.mem).length;
-    check(`v162.5:C 发射面一致性(mathSafe ${C.mathSafe.length}/fs ${fsNames.length}/net ${netNames.length}/mem ${Object.keys(C.mem).length} 共 ${cTotal}):名称/arity 对齐 STD_MODULES,accessor c 恰为 ${cCount} 个且 requires 旗标正确;排除项记录为事实`,
-      setMatchOk && arityOk && existOk && exclusionsOk && flagsBad.length === 0 && cCount === cTotal,
-      `set=${setMatchOk} arity=${arityOk} exist=${existOk} excl=${exclusionsOk} cCount=${cCount}/${cTotal} bad=${flagsBad.slice(0, 8).join(',')}`);
+    const cbackSrc = fs.readFileSync(path.join(ROOT, 'src', 'cbackend.js'), 'utf8');
+    const staticEdgeOk = /import\s*\{[^}]*\bSTD_SURFACE\b[^}]*\}\s*from\s*['"]\.\/stdmeta\.js['"]/.test(cbackSrc)
+      && /export\s+const\s+MATH_SAFE\s*=\s*new Set\(STD_SURFACE\.c\.mathSafe\)/.test(cbackSrc)
+      && !/export\s+const\s+MATH_SAFE\s*=\s*new Set\(\[/.test(cbackSrc)
+      && !/export\s+const\s+FS_SIGS\s*=\s*\{/.test(cbackSrc)
+      && !/export\s+const\s+NET_SIGS\s*=\s*\{/.test(cbackSrc)
+      && /Object\.entries\(STD_SURFACE\.c\.fs\)/.test(cbackSrc)
+      && /Object\.entries\(STD_SURFACE\.c\.net\)/.test(cbackSrc)
+      && /STD_SURFACE\.auth\.fs\.args\[name\]/.test(cbackSrc)
+      && /STD_SURFACE\.c\.mem\.alloc/.test(cbackSrc)
+      && /STD_SURFACE\.c\.mem\.free/.test(cbackSrc);
+    const { execFileSync: execCb } = await import('node:child_process');
+    const { pathToFileURL: urlCb } = await import('node:url');
+    const uCb = urlCb(path.join(ROOT, 'src', 'cbackend.js')).href;
+    const uSm = urlCb(path.join(ROOT, 'src', 'stdmeta.js')).href;
+    const probeC = (expr) => {
+      try {
+        execCb(process.execPath, ['--input-type=module', '-e', expr], { cwd: ROOT, stdio: 'pipe', timeout: 20000 });
+        return true;
+      } catch { return false; }
+    };
+    const probeBody = `if (JSON.stringify([...c.MATH_SAFE]) !== JSON.stringify(s.STD_SURFACE.c.mathSafe) || JSON.stringify(Object.keys(c.FS_SIGS)) !== JSON.stringify(Object.keys(s.STD_SURFACE.c.fs)) || JSON.stringify(Object.keys(c.NET_SIGS)) !== JSON.stringify(Object.keys(s.STD_SURFACE.c.net))) process.exit(3);`;
+    const importOrderOk = probeC(`import(${JSON.stringify(uCb)}).then(async (c) => { const s = await import(${JSON.stringify(uSm)}); ${probeBody} });`)
+      && probeC(`import(${JSON.stringify(uSm)}).then(async (s) => { const c = await import(${JSON.stringify(uCb)}); ${probeBody} });`);
+    // P2-1b-3:math/fs/net 代表夹具 --emit-c 输出仍按派生表发射(math 6 名 C 映射;fs 授权次数 = auth args 长度和 4;net 表+get)。
+    let emitParityOk = false;
+    let emitDetail = '';
+    const Dc = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v162c-'));
+    try {
+      const W = (name, lines) => {
+        const p = path.join(Dc, name);
+        fs.writeFileSync(p, lines.join('\n') + '\n', 'utf8');
+        return p;
+      };
+      const pMath = W('m.ming', ['fn main() {', '    let a: f64 = 1.5;', '    let b: f64 = 2.5;', '    let _x: f64 = std.math.sqrt(a) + std.math.abs(a) + std.math.floor(a) + std.math.ceil(b) + std.math.min(a, b) + std.math.max(a, b);', '}']);
+      const pFs = W('f.ming', ['use std.fs;', 'fn main() with io, fs("allowed/") {', '    let a = fs.read_file("allowed/a.txt");', '    let b = fs.write_file("allowed/b.txt", "hi");', '    let c = fs.copy_file("allowed/a.txt", "allowed/c.txt");', '}']);
+      const pNet = W('n.ming', ['use std.net;', 'fn main() with net(host = "example.com") {', '    let _ = net.http_get("http://example.com/");', '}']);
+      const rM = runMing(['cc', pMath, '--emit-c', '--out', path.join(Dc, 'om')]);
+      const rF = runMing(['cc', pFs, '--emit-c', '--out', path.join(Dc, 'of')]);
+      const rN = runMing(['cc', pNet, '--emit-c', '--out', path.join(Dc, 'on')]);
+      const cM = rM.code === 0 ? fs.readFileSync(path.join(Dc, 'om', 'm.c'), 'utf8') : '';
+      const cF = rF.code === 0 ? fs.readFileSync(path.join(Dc, 'of', 'f.c'), 'utf8') : '';
+      const cN = rN.code === 0 ? fs.readFileSync(path.join(Dc, 'on', 'n.c'), 'utf8') : '';
+      const mathEmitOk = rM.code === 0 && ['sqrt(', 'fabs(', 'floor(', 'ceil(', 'fmin(', 'fmax('].every((s) => cM.includes(s));
+      const fsAuthCalls = (cF.match(/ming_fs_authorize\(fs_auth_/g) || []).length;
+      const fsEmitOk = rF.code === 0 && cF.includes('ming_fs_read_file') && cF.includes('ming_fs_write_file') && cF.includes('ming_fs_copy_file') && fsAuthCalls === 4;
+      const netEmitOk = rN.code === 0 && cN.includes('ming_net_authorize(net_auth_') && cN.includes('ming_net_get(');
+      emitParityOk = mathEmitOk && fsEmitOk && netEmitOk;
+      emitDetail = `math=${mathEmitOk} fs=${fsEmitOk}(${fsAuthCalls}) net=${netEmitOk}`;
+    } finally {
+      try { fs.rmSync(Dc, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+    }
+    check(`v162.5:C 发射面一致性(mathSafe ${C.mathSafe.length}/fs ${fsNames.length}/net ${netNames.length}/mem ${Object.keys(C.mem).length} 共 ${cTotal}):名称/arity 对齐 STD_MODULES,accessor c 恰为 ${cCount} 个且 requires 旗标正确;排除项记录为事实;P2-1b-3 表自 STD_SURFACE.c/auth 派生(顺序/paths/ret/静态边/双导入序/发射 C 代表夹具)`,
+      setMatchOk && orderOk && sigShapeOk && arityOk && existOk && exclusionsOk && flagsBad.length === 0 && cCount === cTotal && staticEdgeOk && importOrderOk && emitParityOk,
+      `set=${setMatchOk} order=${orderOk} shape=${sigShapeOk} arity=${arityOk} exist=${existOk} excl=${exclusionsOk} cCount=${cCount}/${cTotal} bad=${flagsBad.slice(0, 8).join(',')} static=${staticEdgeOk} importOrder=${importOrderOk} emit=${emitParityOk}(${emitDetail})`);
   }
 
   // ---- v162.6 ming api 输出形状不变/无字段泄漏 ----
