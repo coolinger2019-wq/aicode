@@ -4,7 +4,8 @@
 //   --json   结构化输出(meta/files/summary;进度信息一律走 stderr)
 //   --serial 插桩运行走串行 tests/run.mjs(默认走 --parallel:并行子进程继承 NODE_V8_COVERAGE,
 //            聚合按并集/最大计数合并,口径与串行一致;P1-2 起默认并行,全量实测 21.8 分钟(win32 Node v24.11))
-//   --jobs N 并行模式并发组数上限(1..4;也可用环境变量 COVERAGE_JOBS,命令行优先;仅 --parallel 生效)
+//   --jobs N 并行模式并发组数上限(1..4;也可用环境变量 COVERAGE_JOBS,命令行优先;仅 --parallel 实际生效,
+//            校验始终执行:--serial 下合法值被忽略,非法值/超上限仍具名 exit 2)
 //            默认 = min(4, 可用 CPU 数),并始终向 tests/run.mjs 传 `--parallel --jobs <N>`。
 //            **为何封顶 4**:NODE_V8_COVERAGE 插桩下 >4 组并发时 §61/§63 的 tests/bench.mjs 在 16 逻辑 CPU
 //            主机上会撞 600s 超时(2 失败);≤4 并发(4 核亲和性 r1/r2/r3)稳定 2878 通过/0 失败且逐文件

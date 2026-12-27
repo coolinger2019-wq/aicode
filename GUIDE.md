@@ -1795,7 +1795,7 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 ### 未发布（P2-1b-1 后续）: `tests/coverage.mjs` 插桩并发默认上限 4 组（避免 >4 核主机 bench 超时；刷新流程文档化）
 
-- **`tests/coverage.mjs`**：并行插桩始终向 `tests/run.mjs` 传 `--parallel --jobs <N>`，默认 `N = min(4, 可用 CPU 数)`（`tests/run.mjs` 自身默认 `min(8, CPU)`，在 >4 核主机上 8 组并发时 `NODE_V8_COVERAGE` 下 §61/§63 的 `tests/bench.mjs` 会 600s 超时 2 失败）；新增 `--jobs N` / 环境变量 `COVERAGE_JOBS`（命令行优先，仅 `--parallel` 生效）只接受 1..4 的整数，等号形式/缺值/非正整数/>4 均具名报错 exit 2（不静默回退）；`meta` additive `runJobs`（串行 `null`）；进度文本注明并发组数。≤4 并发数字确定（4 核亲和性 r1/r2/r3 逐文件覆盖一致），阶段 2 合并口径不变。
+- **`tests/coverage.mjs`**：并行插桩始终向 `tests/run.mjs` 传 `--parallel --jobs <N>`，默认 `N = min(4, 可用 CPU 数)`（`tests/run.mjs` 自身默认 `min(8, CPU)`，在 >4 核主机上 8 组并发时 `NODE_V8_COVERAGE` 下 §61/§63 的 `tests/bench.mjs` 会 600s 超时 2 失败）；新增 `--jobs N` / 环境变量 `COVERAGE_JOBS`（命令行优先，仅 `--parallel` 实际生效；校验始终执行，`--serial` 下合法值被忽略）只接受 1..4 的整数，等号形式/缺值/非正整数/>4 均具名报错 exit 2（不静默回退）；`meta` additive `runJobs`（串行 `null`）；进度文本注明并发组数。≤4 并发数字确定（4 核亲和性 r1/r2/r3 逐文件覆盖一致），阶段 2 合并口径不变。
 - **文档**：`docs/coverage-baseline.md` 当前表命令注记/口径/复现/「基线刷新/维护流程」明确刷新与复测须保持 ≤4 并发（推荐 `node tests/coverage.mjs --json --jobs 4`），并说明 >4 逻辑核主机不得放开；`docs/improvement-plan.md` P2-1 状态追加本后续；未改 `tests/coverage.baseline.json` 或任何覆盖数字（r3 即 4 并发口径，逐行确定，无需重跑 22 分钟全量）；未改 `tests/run.mjs`/`src/`/workflows/package.json/known-defects/matrix/bench，未 bump 版本（仍 v1.27.2），AGENTS 160 / quickref 400 行不变。
 - **验证**：`node --check tests/coverage.mjs` 通过；`resolveCoverageJobs` argv/env 解析与非法值 exit 2 探针；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 items ✓；`node tests/coverage_gate_test.mjs` 49/49；`git diff --check` 干净；未 push（未跑全量 `tests/run.mjs`/22 分钟插桩；改动仅在覆盖率包装脚本与文档）。
 
