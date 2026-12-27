@@ -6,7 +6,9 @@ name: CI
 # - C 腿独立 job(ubuntu/macos):有 gcc/clang 时全量回归自动启用 C 测试;无编译器则自跳过
 # - nightly:三种子深模糊(120 程序)+ 随机种子深模糊(120 程序,种子打印日志)+ 证明模糊 300 例
 # - P1-A:typecheck job 安装固定版本 TypeScript + @types/node 到 .ming-cache/ts-tools(仅开发工具)
-# 约束:只用官方 action(actions/checkout / actions/setup-node),零运行时 npm 依赖(仓库零依赖)。
+# - P1-C:coverage job(ubuntu+Node22,timeout 45m)插桩全量 coverage.mjs --json + coverage_gate.mjs 棘轮
+#   (tests/coverage.baseline.json:v1.27.2 实测基线;仅用官方 upload-artifact 上传结果)
+# 约束:只用官方 action(actions/checkout / actions/setup-node / actions/upload-artifact),零运行时 npm 依赖(仓库零依赖)。
 #
 # v0.91 文档漂移防护与支持矩阵(plan §4.15 T4.4/T4.3):
 # - docs-and-matrix job(ubuntu+Node20):node tests/docs_check.mjs(版本三处/README 最新版本/
@@ -193,6 +195,35 @@ jobs:
         run: z3 --version
       - name: Z3 外部消费验证(9 语料逐块对照内部判定)
         run: node tests/z3_check.mjs
+
+  # P1-C(P1-2):覆盖率棘轮门禁。插桩全量运行(默认 --parallel,并行子进程继承 NODE_V8_COVERAGE)
+  # 产出 coverage-current.json,再对 tests/coverage.baseline.json(schema ming-coverage-baseline/1)
+  # 逐文件核对行/函数覆盖率:低于基线/缺文件/新增未登记 src 文件 → exit 1。纯 Node,不依赖 gcc。
+  coverage:
+    name: coverage (ubuntu, node 22)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 门禁自检(正例/负例;零依赖独立脚本)
+        run: node tests/coverage_gate_test.mjs
+      - name: 全量插桩覆盖率(coverage.mjs --json)
+        run: node tests/coverage.mjs --json > coverage-current.json
+      - name: 覆盖率棘轮门禁(逐文件行/函数不低于基线)
+        run: node tests/coverage_gate.mjs coverage-current.json tests/coverage.baseline.json
+      - name: 上传覆盖率结果(artifact)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-current
+          path: coverage-current.json
+          retention-days: 7
 
   nightly:
     name: nightly (seed ${{ matrix.seed }})

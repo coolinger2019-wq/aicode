@@ -39,8 +39,9 @@
 // 12. 计划归位与快照状态:docs/plan.md 前 20 行 当前版本：**vX** 的 X ↔ package.json version +
 //     分工注记(docs/plan.md = 计划台账;根 plan.md = 执行弧线记录);docs/plan.md 含
 //     [improvement-plan.md](improvement-plan.md) 链接且 docs/improvement-plan.md 存在非空;
-//     docs/coverage-baseline.md 与 docs/bench-vs-baselines.md 前 20 行含“状态：历史快照”标记
-//     (旧“历史快照”字样不算,否则未标注也假绿)。成功仅计一次 pass。
+//     docs/coverage-baseline.md 前 20 行含“状态：当前全量基线（v<pkgVersion>…”或“状态：历史快照”
+//     二态之一(P1-2 起刷新为当前基线时锚定 package.json version,未重测时可显式标历史;旧“历史快照”
+//     字样不算);docs/bench-vs-baselines.md 前 20 行仍必须含“状态：历史快照”。成功仅计一次 pass。
 // 13. 治理文件与包元数据:SECURITY.md/CONTRIBUTING.md/CHANGELOG.md 存在且非空;
 //     CHANGELOG.md 含 v<pkgVersion>;SECURITY.md 含 docs/threat-model.md;README.md 含
 //     SECURITY.md 与 CONTRIBUTING.md;package.json.repository.url === 仓库 URL 且 files 含
@@ -413,10 +414,11 @@ function checkSupportMatrixFreshness(pkgVersion) {
   }
 }
 
-// ---------- 12. 计划归位与快照状态(docs/plan.md 头部版本/分工/改进计划链接;快照历史标记) ----------
-// 快照文档是历史数据(不随版本重测);必须带“状态：历史快照”显式标记,避免与当前版本混用。
+// ---------- 12. 计划归位与快照状态(docs/plan.md 头部版本/分工/改进计划链接;快照状态标记) ----------
+// 覆盖率基线二态(P1-2):当前全量基线须标“状态：当前全量基线（v<pkgVersion>…”且版本 ↔ package.json,
+// 未重测时显式标“状态：历史快照”;bench 快照仍必须标“状态：历史快照”,避免与当前版本混用。
 function checkPlanAndSnapshotStatus(pkgVersion) {
-  console.log('[12] 计划归位与快照状态(docs/plan.md 头部版本/分工/改进计划链接;覆盖率/基准快照历史标注)');
+  console.log('[12] 计划归位与快照状态(docs/plan.md 头部版本/分工/改进计划链接;覆盖率基线当前/历史二态 + 基准快照历史标注)');
   let ok = true;
   const exists = (rel) => fs.existsSync(path.join(ROOT, rel));
 
@@ -463,22 +465,36 @@ function checkPlanAndSnapshotStatus(pkgVersion) {
     }
   }
 
-  // (c) 快照文档前 20 行含“状态：历史快照”标记(旧“历史快照”字样不算)
-  for (const file of ['docs/coverage-baseline.md', 'docs/bench-vs-baselines.md']) {
-    if (!exists(file)) {
-      fail(file, null, '快照状态标注', '文件存在且前 20 行含「状态：历史快照」', '文件不存在');
+  // (c) 覆盖率基线二态(P1-2):前 20 行含“状态：当前全量基线（v<pkgVersion>，…”或“状态：历史快照”
+  //     (旧“历史快照”字样不算);bench 快照仍只接受“状态：历史快照”。
+  const coverageFile = 'docs/coverage-baseline.md';
+  const benchFile = 'docs/bench-vs-baselines.md';
+  const escVer = pkgVersion.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const curStatusRe = new RegExp(`状态：当前全量基线（v${escVer}(?=[，,）)])`);
+  const curExpect = `前 20 行含「状态：当前全量基线（v${pkgVersion}，…」或「状态：历史快照」`;
+  if (!exists(coverageFile)) {
+    fail(coverageFile, null, '快照状态标注', `文件存在且${curExpect}`, '文件不存在');
+    ok = false;
+  } else {
+    const head = read(coverageFile).split('\n').slice(0, 20).join('\n');
+    if (!curStatusRe.test(head) && !head.includes('状态：历史快照')) {
+      fail(coverageFile, null, '快照状态标注', curExpect, '两者均未找到（旧「历史快照」字样不算）');
       ok = false;
-      continue;
     }
-    const head = read(file).split('\n').slice(0, 20).join('\n');
+  }
+  if (!exists(benchFile)) {
+    fail(benchFile, null, '快照状态标注', '文件存在且前 20 行含「状态：历史快照」', '文件不存在');
+    ok = false;
+  } else {
+    const head = read(benchFile).split('\n').slice(0, 20).join('\n');
     if (!head.includes('状态：历史快照')) {
-      fail(file, null, '快照状态标注', '前 20 行含「状态：历史快照」', '未找到（旧「历史快照」字样不算）');
+      fail(benchFile, null, '快照状态标注', '前 20 行含「状态：历史快照」', '未找到（旧「历史快照」字样不算）');
       ok = false;
     }
   }
 
   if (ok) {
-    pass(`docs/plan.md 头部版本 = v${pkgVersion} + 分工注记 + improvement-plan 链接(文档非空)+ 覆盖率/基准快照历史标记`);
+    pass(`docs/plan.md 头部版本 = v${pkgVersion} + 分工注记 + improvement-plan 链接(文档非空)+ 覆盖率基线状态(当前 v${pkgVersion} 或历史快照)+ 基准快照历史标记`);
   }
 }
 

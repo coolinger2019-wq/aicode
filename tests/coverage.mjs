@@ -1,6 +1,10 @@
 // tests/coverage.mjs — v0.57 覆盖率观测(§4.3.8;信息性指标,不设门槛,始终 exit 0)。
 // 零依赖:用 NODE_V8_COVERAGE 让 Node/V8 原生写覆盖 JSON,再离线聚合 src/*.js 的行/函数覆盖。
-// 用法:node tests/coverage.mjs [--json](--json 输出结构化结果;进度信息一律走 stderr)
+// 用法:node tests/coverage.mjs [--json] [--serial]
+//   --json   结构化输出(meta/files/summary;进度信息一律走 stderr)
+//   --serial 插桩运行走串行 tests/run.mjs(默认走 --parallel:并行子进程继承 NODE_V8_COVERAGE,
+//            聚合按并集/最大计数合并,口径与串行一致;P1-2 起默认并行以避免 2844 项串行超 30 分钟)
+//   门禁:node tests/coverage_gate.mjs <current.json> [baseline.json](tests/coverage.baseline.json)
 //
 // 口径(重要):
 // - 行覆盖为 range 近似口径,非精确语句覆盖:一行被覆盖 = 存在 count>0 的函数 range 覆盖该行。
@@ -22,22 +26,33 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const SRC_DIR = path.join(ROOT, 'src');
-const RUN_TIMEOUT_MS = 30 * 60 * 1000; // 任务要求 ≥25 分钟,留余量到 30 分钟;超时则按已写文件聚合并注明
+const RUN_TIMEOUT_MS = 45 * 60 * 1000; // 全量插桩运行上限(平行模式实测 25–40 分钟;CI coverage job timeout 45m);超时则按已写文件聚合并注明
 
 // ---------- 阶段 1:插桩跑全量回归(spawnSync;子进程经 env 继承 NODE_V8_COVERAGE) ----------
-function instrumentedRun(covDir) {
+// 默认 --parallel(tests/run.mjs 的分节分组子进程):spawn 时 env 传 {...process.env, MING_PAR_CHILD:'1'},
+// NODE_V8_COVERAGE 原样继承,每个子进程退出时各自写一份 coverage JSON;阶段 2 按同一脚本并集/最大计数合并。
+// --serial 保留旧口径(单进程跑完整套件;v0.96 串行 23.2 分钟,2844 项可能逼近/超过 30 分钟超时)。
+function instrumentedRun(covDir, parallel) {
   const t0 = Date.now();
-  const r = spawnSync(process.execPath, [path.join(ROOT, 'tests', 'run.mjs')], {
+  const runArgs = [path.join(ROOT, 'tests', 'run.mjs'), ...(parallel ? ['--parallel'] : [])];
+  const r = spawnSync(process.execPath, runArgs, {
+    cwd: ROOT,
     env: { ...process.env, NODE_V8_COVERAGE: covDir },
     timeout: RUN_TIMEOUT_MS,
     maxBuffer: 64 * 1024 * 1024,
     encoding: 'utf8',
   });
+  // 并行编排 stdout 末尾先有各组 `组N: ... N 通过,M 失败`,最后才是总计 `2844 通过,0 失败`:
+  // 必须取最后一个匹配(旧 /.../.exec 取首个会误拿组0的 655)。
+  const combined = (r.stdout ?? '') + '\n' + (r.stderr ?? '');
+  const summaries = [...combined.matchAll(/(\d+) 通过,(\d+) 失败/g)];
   return {
     ms: Date.now() - t0,
+    mode: parallel ? 'parallel' : 'serial',
     exitCode: r.status,
     timedOut: (r.error && r.error.code === 'ETIMEDOUT') || r.signal === 'SIGTERM',
-    summary: /(\d+) 通过,(\d+) 失败/.exec(((r.stdout ?? '') + (r.stderr ?? '')))?.[0] ?? null,
+    summary: summaries.length > 0 ? summaries[summaries.length - 1][0] : null,
+    tailOut: (r.stdout ?? '').split('\n').filter((l) => l.trim() !== '').slice(-25),
     tailErr: (r.stderr ?? '').split('\n').filter((l) => l.trim() !== '').slice(-60),
   };
 }
@@ -156,15 +171,17 @@ export function aggregateCoverage(covDir) {
 // ---------- 主流程 ----------
 async function main() {
   const wantJson = process.argv.includes('--json');
+  const serial = process.argv.includes('--serial');
   const note = (s) => process.stderr.write(s + '\n');
 
-  note('[1/2] 插桩运行 tests/run.mjs(NODE_V8_COVERAGE;全量套件预计 15–25 分钟,并行负载下更慢)…');
+  note(`[1/2] 插桩运行 tests/run.mjs${serial ? '(串行)' : ' --parallel(分节分组并行)'}(NODE_V8_COVERAGE;全量套件)…`);
   const covDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-coverage-'));
   let run = null, agg = null, aggErr = null;
   try {
-    run = instrumentedRun(covDir);
-    note(`      插桩运行完成:用时 ${(run.ms / 60000).toFixed(1)} 分钟,退出码 ${run.exitCode}${run.timedOut ? '(超时被杀,按已写文件聚合)' : ''}${run.summary ? `,回归:${run.summary}` : ''}`);
-    if (run.tailErr.length > 0) note(`      stderr 末尾: ${run.tailErr.join(' | ').slice(0, 200)}`);
+    run = instrumentedRun(covDir, !serial);
+    note(`      插桩运行完成:用时 ${(run.ms / 60000).toFixed(1)} 分钟,模式 ${run.mode},退出码 ${run.exitCode}${run.timedOut ? '(超时被杀,按已写文件聚合)' : ''}${run.summary ? `,回归:${run.summary}` : ''}`);
+    if (run.tailErr.length > 0) note(`      stderr 末尾: ${run.tailErr.join(' | ').slice(0, 400)}`);
+    if (run.exitCode !== 0 && run.tailOut.length > 0) note(`      stdout 末尾: ${run.tailOut.join(' | ').slice(0, 800)}`);
     note('[2/2] 聚合 coverage JSON…');
     agg = aggregateCoverage(covDir);
   } catch (e) {
@@ -181,6 +198,7 @@ async function main() {
       scope: 'src/*.js',
       caliber: '行覆盖为 range 近似口径,非精确语句覆盖;分母为可覆盖行(非空且非纯注释);详见文件头注释',
       runMs: run ? run.ms : null,
+      runMode: run ? run.mode : null,
       runExitCode: run ? run.exitCode : null,
       runTimedOut: run ? run.timedOut : null,
       runSummary: run ? run.summary : null,

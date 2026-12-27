@@ -1,0 +1,420 @@
+{
+  "schema": "ming-coverage-baseline/1",
+  "version": "1.27.2",
+  "date": "2026-12-27",
+  "node": "v24.11.0",
+  "tool": "tests/coverage.mjs (v0.57,信息性)",
+  "caliber": "行覆盖为 range 近似口径,非精确语句覆盖;分母为可覆盖行(非空且非纯注释);详见文件头注释",
+  "run": {
+    "mode": "parallel",
+    "exitCode": 0,
+    "timedOut": false,
+    "summary": "2844 通过,0 失败",
+    "runMs": 1310809
+  },
+  "summary": {
+    "files": 30,
+    "line": {
+      "covered": 27507,
+      "total": 30052,
+      "pct": 91.5
+    },
+    "func": {
+      "covered": 1782,
+      "total": 1912,
+      "pct": 93.2
+    }
+  },
+  "files": [
+    {
+      "file": "allocreport.js",
+      "line": {
+        "covered": 111,
+        "total": 112,
+        "pct": 99.1
+      },
+      "func": {
+        "covered": 9,
+        "total": 9,
+        "pct": 100
+      }
+    },
+    {
+      "file": "artifact.js",
+      "line": {
+        "covered": 375,
+        "total": 380,
+        "pct": 98.7
+      },
+      "func": {
+        "covered": 33,
+        "total": 37,
+        "pct": 89.2
+      }
+    },
+    {
+      "file": "bridge.js",
+      "line": {
+        "covered": 1575,
+        "total": 1612,
+        "pct": 97.7
+      },
+      "func": {
+        "covered": 126,
+        "total": 129,
+        "pct": 97.7
+      }
+    },
+    {
+      "file": "cbackend.js",
+      "line": {
+        "covered": 3418,
+        "total": 3468,
+        "pct": 98.6
+      },
+      "func": {
+        "covered": 79,
+        "total": 81,
+        "pct": 97.5
+      }
+    },
+    {
+      "file": "checkcache.js",
+      "line": {
+        "covered": 121,
+        "total": 127,
+        "pct": 95.3
+      },
+      "func": {
+        "covered": 14,
+        "total": 14,
+        "pct": 100
+      }
+    },
+    {
+      "file": "checker.js",
+      "line": {
+        "covered": 5883,
+        "total": 6237,
+        "pct": 94.3
+      },
+      "func": {
+        "covered": 380,
+        "total": 408,
+        "pct": 93.1
+      }
+    },
+    {
+      "file": "compiler.js",
+      "line": {
+        "covered": 1306,
+        "total": 1367,
+        "pct": 95.5
+      },
+      "func": {
+        "covered": 75,
+        "total": 79,
+        "pct": 94.9
+      }
+    },
+    {
+      "file": "contractcoverage.js",
+      "line": {
+        "covered": 140,
+        "total": 152,
+        "pct": 92.1
+      },
+      "func": {
+        "covered": 8,
+        "total": 9,
+        "pct": 88.9
+      }
+    },
+    {
+      "file": "crosstarget.js",
+      "line": {
+        "covered": 122,
+        "total": 152,
+        "pct": 80.3
+      },
+      "func": {
+        "covered": 12,
+        "total": 12,
+        "pct": 100
+      }
+    },
+    {
+      "file": "diag.js",
+      "line": {
+        "covered": 64,
+        "total": 196,
+        "pct": 32.7
+      },
+      "func": {
+        "covered": 12,
+        "total": 13,
+        "pct": 92.3
+      }
+    },
+    {
+      "file": "doc.js",
+      "line": {
+        "covered": 76,
+        "total": 76,
+        "pct": 100
+      },
+      "func": {
+        "covered": 13,
+        "total": 14,
+        "pct": 92.9
+      }
+    },
+    {
+      "file": "explain.js",
+      "line": {
+        "covered": 483,
+        "total": 501,
+        "pct": 96.4
+      },
+      "func": {
+        "covered": 38,
+        "total": 42,
+        "pct": 90.5
+      }
+    },
+    {
+      "file": "fmt.js",
+      "line": {
+        "covered": 689,
+        "total": 740,
+        "pct": 93.1
+      },
+      "func": {
+        "covered": 71,
+        "total": 73,
+        "pct": 97.3
+      }
+    },
+    {
+      "file": "freenames.js",
+      "line": {
+        "covered": 58,
+        "total": 58,
+        "pct": 100
+      },
+      "func": {
+        "covered": 3,
+        "total": 3,
+        "pct": 100
+      }
+    },
+    {
+      "file": "interp.js",
+      "line": {
+        "covered": 4912,
+        "total": 5267,
+        "pct": 93.3
+      },
+      "func": {
+        "covered": 300,
+        "total": 321,
+        "pct": 93.5
+      }
+    },
+    {
+      "file": "lexer.js",
+      "line": {
+        "covered": 230,
+        "total": 254,
+        "pct": 90.6
+      },
+      "func": {
+        "covered": 20,
+        "total": 21,
+        "pct": 95.2
+      }
+    },
+    {
+      "file": "lsp.js",
+      "line": {
+        "covered": 1119,
+        "total": 1131,
+        "pct": 98.9
+      },
+      "func": {
+        "covered": 105,
+        "total": 123,
+        "pct": 85.4
+      }
+    },
+    {
+      "file": "manifest.js",
+      "line": {
+        "covered": 218,
+        "total": 244,
+        "pct": 89.3
+      },
+      "func": {
+        "covered": 20,
+        "total": 21,
+        "pct": 95.2
+      }
+    },
+    {
+      "file": "opt.js",
+      "line": {
+        "covered": 460,
+        "total": 463,
+        "pct": 99.4
+      },
+      "func": {
+        "covered": 17,
+        "total": 17,
+        "pct": 100
+      }
+    },
+    {
+      "file": "parser.js",
+      "line": {
+        "covered": 1367,
+        "total": 1382,
+        "pct": 98.9
+      },
+      "func": {
+        "covered": 85,
+        "total": 86,
+        "pct": 98.8
+      }
+    },
+    {
+      "file": "perf.js",
+      "line": {
+        "covered": 196,
+        "total": 212,
+        "pct": 92.5
+      },
+      "func": {
+        "covered": 22,
+        "total": 22,
+        "pct": 100
+      }
+    },
+    {
+      "file": "proofcert.js",
+      "line": {
+        "covered": 112,
+        "total": 132,
+        "pct": 84.8
+      },
+      "func": {
+        "covered": 14,
+        "total": 14,
+        "pct": 100
+      }
+    },
+    {
+      "file": "proofsmt.js",
+      "line": {
+        "covered": 109,
+        "total": 121,
+        "pct": 90.1
+      },
+      "func": {
+        "covered": 10,
+        "total": 10,
+        "pct": 100
+      }
+    },
+    {
+      "file": "prover.js",
+      "line": {
+        "covered": 309,
+        "total": 312,
+        "pct": 99
+      },
+      "func": {
+        "covered": 21,
+        "total": 21,
+        "pct": 100
+      }
+    },
+    {
+      "file": "repl.js",
+      "line": {
+        "covered": 109,
+        "total": 121,
+        "pct": 90.1
+      },
+      "func": {
+        "covered": 8,
+        "total": 8,
+        "pct": 100
+      }
+    },
+    {
+      "file": "stdmeta.js",
+      "line": {
+        "covered": 15,
+        "total": 273,
+        "pct": 5.5
+      },
+      "func": {
+        "covered": 4,
+        "total": 4,
+        "pct": 100
+      }
+    },
+    {
+      "file": "verdict.js",
+      "line": {
+        "covered": 355,
+        "total": 376,
+        "pct": 94.4
+      },
+      "func": {
+        "covered": 21,
+        "total": 22,
+        "pct": 95.5
+      }
+    },
+    {
+      "file": "vm.js",
+      "line": {
+        "covered": 1454,
+        "total": 1468,
+        "pct": 99
+      },
+      "func": {
+        "covered": 103,
+        "total": 129,
+        "pct": 79.8
+      }
+    },
+    {
+      "file": "wasm.js",
+      "line": {
+        "covered": 1813,
+        "total": 1965,
+        "pct": 92.3
+      },
+      "func": {
+        "covered": 135,
+        "total": 142,
+        "pct": 95.1
+      }
+    },
+    {
+      "file": "webtarget.js",
+      "line": {
+        "covered": 308,
+        "total": 1153,
+        "pct": 26.7
+      },
+      "func": {
+        "covered": 24,
+        "total": 28,
+        "pct": 85.7
+      }
+    }
+  ]
+}
