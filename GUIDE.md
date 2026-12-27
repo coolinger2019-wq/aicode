@@ -418,7 +418,7 @@ for (k, v) in m { ... }            // 插入顺序,永远确定
 | `Vec[u8].bit_test` | `bit_test(i: i64) -> bool` | 否 | 读取该位;越界 → M4003;O(1);计费 0 |
 | `Vec[u8].bit_count` | `bit_count() -> i64` | 否 | 全部字节 popcount 之和,空 Vec → 0(不越界);O(n);计费 0 |
 
-最大堆语义:堆顶恒为最大值;`heap_push`/`heap_pop`/`heapify` 要求接收者为可变位置(非 mut → 既有 M3004),`heap_peek` 非 mut。比较口径与 `Vec.sort` 一致(整数/浮点按 `<`/`>`,str 按 UTF-16 码元字典序;NaN 比较返回 0,不额外定义 NaN 次序);重复元素保留多次。`heap_push` 计 1(调用点 span,超限 M4011);`heap_pop`/`heap_peek`/`heapify` 及四个 `bit_*` 均计 0。位操作仅允许 `Vec[u8]`(其他元素类型 M3008),索引必须是 i64(M3002,arity 错 M3005),越界消息形如 `bit_test 索引越界:长度 N(位数 N*8),访问 I`(M4003,与 Vec 索引越界同族);`bit_count` 空 Vec 为 0,但空 Vec 上的任何 `bit_test`/`bit_set`/`bit_clear` 均 M4003。Set-on-Map:`Map[K,bool]` 直接用既有 `has/set/delete/len/is_empty/clear` 等作集合(`has(k)` 判键存在,约定只存 `true`);**R2 已修（v1.27.2，ADR-036 §8）后承诺 `str`/`bool`/`f64`/整数键（含 `Map[i64,bool]`）**——整数键显示/迭代保型并保留窄位宽/符号（`Map[u8]` 键算术按 u8 溢出 M4002、`Map[u64]` 不误溢；`{1: "a", 200: "b"}`，`Map[f64,*]` 整值键仍 `{1.0: "a"}`，>2^53 大 i64 键精确；AOT 产物与 spawn/serve 跨任务经 wire `kt` 保留标签，旧 wire 缺省保持旧启发式；详见 §18）。`Map.add`/`Map.remove` 本轮未实现;无 O(1) 双端队列/`push_front`/`pop_front`(Vec 前端 `insert(0)`/`remove(0)` 为 O(n))。
+最大堆语义:堆顶恒为最大值;`heap_push`/`heap_pop`/`heapify` 要求接收者为可变位置(非 mut → 既有 M3004),`heap_peek` 非 mut。比较口径与 `Vec.sort` 一致(整数/浮点按 `<`/`>`,str 按 UTF-16 码元字典序;NaN 比较返回 0,不额外定义 NaN 次序);重复元素保留多次。`heap_push` 计 1(调用点 span,超限 M4011);`heap_pop`/`heap_peek`/`heapify` 及四个 `bit_*` 均计 0。位操作仅允许 `Vec[u8]`(其他元素类型 M3008),索引必须是 i64(M3002,arity 错 M3005),越界消息形如 `bit_test 索引越界:长度 N(位数 N*8),访问 I`(M4003,与 Vec 索引越界同族);`bit_count` 空 Vec 为 0,但空 Vec 上的任何 `bit_test`/`bit_set`/`bit_clear` 均 M4003。Set-on-Map:`Map[K,bool]` 可用 P2-4a 便利 mut 方法 `add(k)`/`remove(k)`——仅值类型为 bool 的 Map(其他值类型 M3008),要求 mut 接收者(非 mut → M3004);`add(k)` 已存在则无操作(不改原值)、新键插入 `k -> true` 并按 `Map.set` 口径计 1(重复 add/remove 计 0,超限 M4011),`remove(k)` 缺键无操作;均返回 `()`,保持插入序/键显示/值语义;也可直接用既有 `has/set/delete/len/is_empty/clear` 等作集合(`has(k)` 判键存在,约定只存 `true`)。**R2 已修（v1.27.2，ADR-036 §8）后承诺 `str`/`bool`/`f64`/整数键（含 `Map[i64,bool]`）**——整数键显示/迭代保型并保留窄位宽/符号（`Map[u8]` 键算术按 u8 溢出 M4002、`Map[u64]` 不误溢；`{1: "a", 200: "b"}`，`Map[f64,*]` 整值键仍 `{1.0: "a"}`，>2^53 大 i64 键精确；AOT 产物与 spawn/serve 跨任务经 wire `kt` 保留标签，旧 wire 缺省保持旧启发式；详见 §18）。无 O(1) 双端队列/`push_front`/`pop_front`(Vec 前端 `insert(0)`/`remove(0)` 为 O(n))。
 
 ---
 
@@ -877,7 +877,7 @@ $ node bin/ming.js test mylib.ming
 
 ### collections 的 Option C 用法(ADR-036 T2 Option C,v1.26.x)
 
-> **不是 `std.collections` 模块**:Option C 是既有 `Vec[T]`/`Map[K,V]` 的方法面扩展;没有新类型名、关键字、模块命名空间、诊断码或效果;`STD_MODULES`/`STD_META`/`STD_SIG_OVERRIDES` 与 `ming api` 计数保持 **24 模块/142 函数/19 override**(这些方法不进 stdmeta)。`Map.add(k)`/`Map.remove(k)` 便利方法**本轮未实现**(不发明语义;用既有 `Map.set`/`Map.delete`/`Map.has`)。
+> **不是 `std.collections` 模块**:Option C 是既有 `Vec[T]`/`Map[K,V]` 的方法面扩展;没有新类型名、关键字、模块命名空间、诊断码或效果;`STD_MODULES`/`STD_META`/`STD_SIG_OVERRIDES` 与 `ming api` 计数保持 **24 模块/142 函数/19 override**(这些方法不进 stdmeta)。`Map.add(k)`/`Map.remove(k)` 便利 mut 方法已交付(P2-4a,§165;语义见 §10 与下方第 3 节)。
 
 **1) `BinaryHeap` → `Vec[T]` 最大堆方法族**
 
@@ -912,25 +912,28 @@ bits.bit_clear(7);                                  // 字节 = [1, 1]
 - **mut 与标签**:`bit_set`/`bit_clear` 修改接收者(在 `MUT_METHODS`;非 mut → M3004);`bit_test`/`bit_count` 非 mut。置位/清除后元素仍为 u8 标签(`V.int(v, 8, false)`,值保持 0..255,`v | mask` / `v & ~mask`),不会拓宽为 i64 标签。
 - **计费**:四个方法均 0(原地修改/查询,不新增容器元素)。
 
-**3) `Set` → `Map[K,bool]`(文档化用法,无新类型)**
+**3) `Set` → `Map[K,bool]`(文档化用法,无新类型;P2-4a 补 `add`/`remove`)**
 
 ```ming
 let mut seen: Map[str, bool] = [:];
-seen.set("a", true);
+seen.add("a");                   // 便利 mut 方法:插入 a -> true(已存在则无操作)
 if seen.has("a") { ... }         // 成员检测(按键存在判定)
-let removed = seen.delete("a");  // bool;delete 即移出集合
+seen.remove("a");                // 移除键(不存在则无操作);返回 ()
+seen.set("b", true);             // 既有 Map 等价写法
+let removed = seen.delete("b");  // bool;delete 即移出集合
 let n = seen.len();              // 集合大小;is_empty()/clear() 同既有 Map
 ```
 
-- 用既有 Map 方法:`set(k, true)` 插入(重复 set 不增条目/计费 1 次)、`has(k)` 成员检测、`delete(k)` 删除(返回 bool)、`len()`/`is_empty()`/`clear()`;迭代沿用 Map 插入序。约定集合成员存 `true`:`has(k)` 只看键是否存在,`set(k, false)` 仍保留该键,不要用 false 表示"不在集合中"——移除用 `delete(k)`。
-- **键限制(ADR D3/T2C-3;v1.27.2 R2 修复后更新)**:承诺 **`str`/`bool`/`f64`/整数键（i64/i32/u8…，含 `Map[i64,bool]`）** 的 `Map[K,bool]` 集合用法(含 `has`/`set`/`delete`/`len`/`is_empty` 与 keys/values/items/for-in 显示)。**R2 已修（v1.27.2）**：Map 值携带键类型标签 `__keyTy`（`{kind:'int',bits,signed}` / `{kind:'float',bits}` / `{kind:'bool'}` / `{kind:'str'}`），整数键的 `keys/values/items/debugStr/for-in` 显示为整型（`Map[u8,str]` → `{1: "a", 200: "b"}`）并保留窄整数位宽/符号（`Map[u8,str]` 键算术 `250u8 + 10u8` 按 u8 溢出 M4002；`Map[u64,str]` 大整数键算术按 u64 精确），`Map[f64,*]` 整值键仍为浮点（`{1.0: "a"}`），>2^53 的 i64 大整数键保持精确；wire map 可选 `kt` 字段携带标签（AOT `ming build` 常量 Map 与 `std.sync.spawn`/serve 跨任务一致；旧 wire/产物缺 `kt` 保持旧启发式行为）；不改键存储/Map 相等语义（裁决与实现说明见 `docs/adr-036-std-expansion.md` §8 R2；回归 §158 `v158.1–v158.11`）。
-- **未做**:`Map.add`/`Map.remove` 可选项未实现(上表未列);不新增 `Set` 类型名/结构。
+- **便利 mut 方法(P2-4a,§165)**:`Map[K,bool].add(k) -> ()` 插入 `k -> true`(键已存在则无操作,不改原值;新键按 `Map.set` 口径计 1,超限 M4011,重复 add 计 0);`Map[K,bool].remove(k) -> ()` 存在则移除、缺键无操作、计费 0;两者均要求 mut 接收者(非 mut → M3004),仅允许值类型为 bool 的 Map(其他值类型 → 既有 M3008 `.add()/.remove() 只支持 Map[K, bool](值类型必须为 bool);其他值类型不支持`),arity 1(M3005)、键类型不符 K(M3002);保持插入序(删除后重加移入末尾)/键显示/值语义(赋值/传参深拷贝)。`add`/`remove` 在 `METHOD_NAMES.map`/`MUT_METHODS`;wasm 对 `Map[K,bool]` 形状不资格(`--strict-wasm` `wasm_status:"none"` exit 0),`ming cc` 按既有 C1 fail-closed 拒绝。
+- 亦可用既有 Map 方法:`set(k, true)` 插入(重复 set 不增条目/计费 1 次)、`has(k)` 成员检测、`delete(k)` 删除(返回 bool)、`len()`/`is_empty()`/`clear()`;迭代沿用 Map 插入序。约定集合成员存 `true`:`has(k)` 只看键是否存在,`set(k, false)` 仍保留该键,不要用 false 表示"不在集合中"——移除用 `delete(k)` 或 `remove(k)`。
+- **键限制(ADR D3/T2C-3;v1.27.2 R2 修复后更新)**:承诺 **`str`/`bool`/`f64`/整数键（i64/i32/u8…，含 `Map[i64,bool]`）** 的 `Map[K,bool]` 集合用法(含 `add`/`remove`/`has`/`set`/`delete`/`len`/`is_empty` 与 keys/values/items/for-in 显示)。**R2 已修（v1.27.2）**：Map 值携带键类型标签 `__keyTy`（`{kind:'int',bits,signed}` / `{kind:'float',bits}` / `{kind:'bool'}` / `{kind:'str'}`），整数键的 `keys/values/items/debugStr/for-in` 显示为整型（`Map[u8,str]` → `{1: "a", 200: "b"}`）并保留窄整数位宽/符号（`Map[u8,str]` 键算术 `250u8 + 10u8` 按 u8 溢出 M4002；`Map[u64,str]` 大整数键算术按 u64 精确），`Map[f64,*]` 整值键仍为浮点（`{1.0: "a"}`），>2^53 的 i64 大整数键保持精确；wire map 可选 `kt` 字段携带标签（AOT `ming build` 常量 Map 与 `std.sync.spawn`/serve 跨任务一致；旧 wire/产物缺 `kt` 保持旧启发式行为）；不改键存储/Map 相等语义（裁决与实现说明见 `docs/adr-036-std-expansion.md` §8 R2；回归 §158 `v158.1–v158.11` 与 §165）。
+- **未做**:不新增 `Set` 类型名/结构;无 O(1) `Deque`/`push_front`/`pop_front`(Vec 前端 `insert(0)`/`remove(0)` 为 O(n) 登记)。
 
 **4) Deque 与范围限制**
 
 - **无 O(1) 双端队列**:不提供 `Deque[T]` 类型,也不新增 `push_front`/`pop_front`。Vec 尾部 `push/pop` 保持 O(1) 摊还;若用既有 `insert(0, x)`/`remove(0)` 在 Vec 前端增删则为 **O(n)**(数组搬移),只登记该限制、不包装成双端队列承诺。真 O(1) deque 需新容器表示(Option B 或另立 ADR,不做)。
 - **工具面现状**:`ming explain` 对 Vec 方法调用点仍为 `kind:"unresolved"`(note 说明方法/成员不在静态元数据范围,不假冒 std);LSP 对本地 `Vec`/`Map` 值仍不提供内置方法补全(`typeOfLocal` 仅 struct);方法不进 `STD_META`,无新模块。
-- **诊断/效果面**:零新增诊断码/效果/关键字/类型;复用 M3008(元素类型限制)、M3004(mut 接收者)、M3002/M3005(实参类型/arity)、M3015(未知方法 nearest)、M4003(位越界)、M4011(计费超限)。
+- **诊断/效果面**:零新增诊断码/效果/关键字/类型;复用 M3008(元素/值类型限制)、M3004(mut 接收者)、M3002/M3005(实参类型/arity)、M3015(未知方法 nearest)、M4003(位越界)、M4011(计费超限)。
 
 ### std.math
 
@@ -1784,6 +1787,14 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 ## 24. 修订记录
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
+
+### 未发布（P2-4a）: `Map[K,bool].add(k)` / `remove(k)`（Set-on-Map 便利 mut 方法；总 2887）
+
+- **实现**：`src/checker.js` `MUT_METHODS` 加 `add`（`remove` 原在）；`METHOD_NAMES.map` 加 `add/remove`；`mapMethod` 新增分支——arity 1（M3005）、`checkMutReceiver`（非 mut → M3004）、接收者值类型必须为 bool（否则既有 M3008，消息 `.add()/.remove() 只支持 Map[K, bool](值类型必须为 bool);其他值类型不支持`）、键实参按 K 统一（类型不符 M3002 `map 键类型是 ...,实际 ...`）、Ptr 载荷拒绝；返回 `()`。`src/interp.js` `mapMethodImpl` 新增 `add`（已存在则无操作、不改原值；新键插入 `true` 并按 `Map.set` 口径 `chargeAllocBytes(1, 调用点 span)`；返回 `UNIT`）与 `remove`（存在则删除、缺键无操作、计费 0；返回 `UNIT`）；tree/VM 共用。无新 M 码/opcode/wire/版本。
+- **引擎**：wasm 对 `Map[K,bool]` 不资格（`--strict-wasm` `wasm_status:"none"` exit 0，非回落错误）；`ming cc --emit-c` 按既有 C1 fail-closed 拒绝（exit 1、stdout 空、stderr `C1 不支持`；Map[str,bool] 不在 C 子集）。`mut` 形参/赋值副本/传参深拷贝与值语义沿用 Map。R2 后整数/窄整数/浮点/布尔键均可用（`Map[i64,bool]` 显示 `{1: true, 200: true}` 等）。
+- **测试**：新增 `tests/sections/sec-165.mjs`（manifest 组1；**9 条** `v165.1–v165.9`）：核心 add/remove（重复 add 无操作、缺键 remove 无操作、删后重加移入末尾、已存在 false 上 add 不改值、has/len/debug/keys/values/items/for-in、三腿一致）、值语义/深拷贝、非 mut M3004、非 bool M3008 + M3002/M3005 逐条、R2 整数/u8/bool/f64 键、`--mem-report` 与 `--max-alloc` 计费、strict-wasm none + cc C1、登记与用户 trait `add` 无碰撞、Vec.remove/Vec.add 回归；套件 2878→2887。
+- **文档**：GUIDE §10/§18 Set-on-Map 更新；`docs/quickref.md` 行内（400 行保持）；ADR-036 状态/§7 实施状态；`docs/improvement-plan.md` P2-4 状态；README 三语/AGENTS §3/§10 计数（2887/§1..§165，AGENTS 160 行）；`tests/run.mjs` 头布局与依赖审计注记；未改 workflows/package.json/known-defects/支持矩阵/coverage baseline/bench/版本（仍 v1.27.2）/诊断码。
+- **验证**：`node tests/run.mjs --parallel` **2887 通过 / 0 失败**（8 组 exit 0；§165 `pass=9 fail=0`，§162 `pass=7 fail=0`，§164 `pass=27 fail=0`，全部既有分节 fail=0，墙钟 764.2s）；`node tests/fuzz.mjs --seed 44044 --count 40` 0 分歧（C 腿 7、wasm 真实执行 24）；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 items ✓；`node tests/coverage_gate_test.mjs` 49/49；`ming api` 4 份快照 sha256 逐字节不变（`bb662695…`/`a49e306e…`/`41283d47…`/`554cd2ad…`）；`node --check` 触碰 JS 通过；`git diff --check` 干净；AGENTS 160 行 / quickref 400 行；未 push。覆盖率算术（未刷新基线）：`src/checker.js` 新增非注释代码 12 行（另有 2 行为既有常量行改写）→ `(5916+12)/(6041+12)=5928/6053≈97.935%`（基线 97.931%）；`src/interp.js` 新增非注释代码 12 行 → `(4943+12)/(5294+12)=4955/5306≈93.385%`（基线 93.370%）；新增行均由 §165 命中，合计 `27821/30422≈91.450%`（基线 91.444%），棘轮不降。
 
 ### 未发布（P2-1b-1）: 解环 `stdmeta.js → checker.js`（抽 `src/typestr.js` 叶子 + `mF`/`STD_MODULES` 迁入 `stdmeta`；checker 消费；覆盖率基线刷新；总 2878）
 

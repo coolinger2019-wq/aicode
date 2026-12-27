@@ -11,7 +11,7 @@
 //   node tests/run.mjs --groups                布局自检:生成各组子文件 + node --check 校验,不执行测试
 //   无旗标 = 全量串行,行为与并行机制引入前一致(CI 与默认调用不受影响)。
 // 机制(P1-1a 拆分 + P1-1b 重均衡):分节正文位于 tests/sections/sec-<节>.mjs,顺序与分组的单一事实来源 =
-// tests/sections/manifest.json(8 组 / 163 节;组内执行顺序 = 清单顺序 = 原文件顺序);
+// tests/sections/manifest.json(8 组 / 164 节;组内执行顺序 = 清单顺序 = 原文件顺序);
 // 编排器按清单拼装子文件(tests/.par-child-<pid>-<i>.mjs,临时文件,与 run.mjs 同目录以保持
 // '../src/...' 相对导入与 import.meta 语义;node --check 校验后 spawn,退出即删);串行模式
 // 拼装 tests/.par-child-<pid>-serial.mjs 并以 --serial-child 标记运行(stdio 继承,退出即删)。
@@ -23,9 +23,9 @@
 // 每个子进程有独立 mkdtemp TMP。组内分节按文件顺序串行执行;末尾总计口径与串行一致
 // (`${passed} 通过,${failed} 失败`,失败 > 0 → exit 1;编排配置错误 → exit 2)。
 // 分节计时行两种模式统一为 `§N x.xs pass=P fail=F`,P/F 为**本节自身**通过/失败数(串行为增量输出,断言零改动)。
-// 组布局(8 组 / 163 节,覆盖全部分节;现行成员 = tests/sections/manifest.json 每节 group 字段;组内顺序 = 文件顺序;定稿依据 = 2026-12-27 --parallel 实测逐节耗时 LPT 均衡(基线 1112.9s / 161 节总和 2725.5s;8 组基线负载 324.9–347.9s/组;约束:缓存串行 lane=组2、固定端口 lane=组3、§1+§6=组5) + 依赖审计;§162/§164 追加至实测最轻的组1):
+// 组布局(8 组 / 164 节,覆盖全部分节;现行成员 = tests/sections/manifest.json 每节 group 字段;组内顺序 = 文件顺序;定稿依据 = 2026-12-27 --parallel 实测逐节耗时 LPT 均衡(基线 1112.9s / 161 节总和 2725.5s;8 组基线负载 324.9–347.9s/组;约束:缓存串行 lane=组2、固定端口 lane=组3、§1+§6=组5) + 依赖审计;§162/§164/§165 追加至实测最轻的组1):
 //   组0:7 15 22 38 73 84 88 90 100 109 113 121 122 123 127 130 149 155 157 159 160
-//   组1(§5 载体):5 55 94 110 114 126 156 162 164
+//   组1(§5 载体):5 55 94 110 114 126 156 162 164 165
 //   组2(缓存串行 lane: §61/§76 清/删 .ming-cache/tools;§77/§104/§138 命中连续性):3 8 19 24 27 32 34 48 51 52 54 59 61 72 76 77 85 95 98 103 104 108 117 124 131 138
 //   组3(固定端口组):11 13 18 26 30 39 40 42 53 57 62 66 68 78 79 91 92 93 97 101 111 137 148 154 158 161
 //   组4:16 17 35 36 34b 35b 37b 46 49 50 65 70 89 96 105 106 112 116 132 139 143 146
@@ -66,6 +66,7 @@
 //      (§161 = P1-5 性质测试:fmt 幂等/诊断保留/解析往返/运行确定性 = 独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§162 = P2-1a std 表面元数据单源化:进程内导入 checker/stdmeta/interp/wasm/cbackend/explain + 独立 mkdtemp + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§164 = P2-3a fs 授权路径词法规范化:独立 mkdtemp + 显式 cwd + 一次性 CLI 子进程 + gcc 门控 C 腿 + 进程内导入 checker,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§165 = P2-4a Map.add/remove(Set-on-Map 便利 mut 方法):独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 checker,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组5)。
 //   2) 固定端口(非 0 listen/绑定)的分节仅 §66(serve,26000 段漂移)/§68(serve,28100–28199 段)
@@ -106,6 +107,7 @@
 //      §161:性质测试语料副本/诊断夹具/临时格式化输出全部在独立 mkdtemp 内(仓库 examples/tools 只读)+ 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §162:std 表面元数据一致性守卫全部在进程内导入 checker/stdmeta/interp/wasm/cbackend/explain(只读 src)+ 独立 mkdtemp 运行时探针夹具 + 一次性 CLI 子进程,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §164:P2-3a fs 授权路径词法规范化全部夹具/C 产物/AOT 项目在独立 mkdtemp 内 + 显式 cwd + 一次性 CLI 子进程(cc 编译运行 gcc 缺失优雅跳过)+ 进程内导入 checker,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
+//      §165:P2-4a Map.add/remove 夹具全部在独立 mkdtemp 内 + 一次性 CLI 子进程(含 cc --emit-c 拒绝探针)+ 进程内导入 checker,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';

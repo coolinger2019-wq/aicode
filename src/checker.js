@@ -467,14 +467,14 @@ export const SERVE_HANDLER_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'env', 
 // mut: true 表示修改接收者,要求接收者是可变位置。
 // special: 'map' | 'fold' 等需要在 checkMethod 中特殊处理。
 
-export const MUT_METHODS = new Set(['push', 'pop', 'reverse', 'sort', 'sort_by', 'insert', 'remove', 'extend', 'clear', 'set', 'delete', 'heap_push', 'heap_pop', 'heapify', 'bit_set', 'bit_clear']);
+export const MUT_METHODS = new Set(['push', 'pop', 'reverse', 'sort', 'sort_by', 'insert', 'remove', 'extend', 'clear', 'set', 'delete', 'add', 'heap_push', 'heap_pop', 'heapify', 'bit_set', 'bit_clear']);
 export const METHOD_NAMES = {
   vec: ['len', 'push', 'pop', 'get', 'first', 'last', 'contains', 'index_of', 'reverse',
     'sort', 'sort_by', 'map', 'filter', 'fold', 'join', 'slice', 'insert', 'remove',
     'extend', 'clear', 'clone', 'is_empty', 'min', 'max', 'to_str', 'take', 'skip',
     'enumerate', 'zip', 'heap_push', 'heap_pop', 'heap_peek', 'heapify',
     'bit_set', 'bit_clear', 'bit_test', 'bit_count'],
-  map: ['len', 'get', 'set', 'has', 'delete', 'keys', 'values', 'items', 'clear', 'clone', 'is_empty'],
+  map: ['len', 'get', 'set', 'has', 'delete', 'keys', 'values', 'items', 'clear', 'clone', 'is_empty', 'add', 'remove'],
   str: ['char_len', 'byte_len', 'chars', 'bytes', 'split', 'trim', 'trim_start', 'trim_end',
     'to_upper', 'to_lower', 'starts_with', 'ends_with', 'contains', 'replace', 'repeat',
     'get', 'slice_chars', 'parse_i64', 'parse_f64', 'is_empty',
@@ -6235,6 +6235,21 @@ export class Checker {
         this.checkMutReceiver(fieldCallee.base, ctx, name, span);
         { const t = aT(0, K); if (!this.untrustedMismatchDiag(t, K, args[0].span, 'map 键类型不匹配') && !unify(t, K, binds)) this.diags.push(err('M3002', `map 键类型是 ${typeStr(K, binds)}`, args[0].span)); }
         return T_BOOL;
+      // P2-4a(ADR-036 T2C-3):Set-on-Map 便利 mut 方法——仅 Map[K, bool](值类型必须为 bool,
+      // 否则既有 M3008);add(k) 插入 k -> true(已存在则无操作),remove(k) 移除键(不存在则无操作),
+      // 均返回 ()。mut 接收者要求经 checkMutReceiver(既有 M3004);两方法 ∈ MUT_METHODS。
+      case 'add': case 'remove': {
+        if (!this.arityCheck(name, args, 1, 1, span)) return null;
+        this.checkMutReceiver(fieldCallee.base, ctx, name, span);
+        const rv = resolveT(V, new Map());
+        if (rv?.k !== 'bool') {
+          this.diags.push(err('M3008', `.${name}() 只支持 Map[K, bool](值类型必须为 bool);其他值类型不支持`, span));
+        }
+        const t = aT(0, K);
+        if (!this.untrustedMismatchDiag(t, K, args[0].span, 'map 键类型不匹配') && !unify(t, K, binds)) this.diags.push(err('M3002', `map 键类型是 ${typeStr(K, binds)},实际 ${typeStr(t, binds)}`, args[0].span));
+        this.checkPtrPayload(t, args[0].span, ctx, 'Map 键');
+        return T_UNIT;
+      }
       case 'keys':
         if (!this.arityCheck(name, args, 0, 0, span)) return null;
         return mkVec(K);

@@ -6090,6 +6090,21 @@ export class Interp {
       }
       case 'has': return V.bool(m.has(normKey(args[0])));
       case 'delete': return V.bool(m.delete(normKey(args[0])));
+      // P2-4a(ADR-036 T2C-3):Set-on-Map 便利 mut 方法(仅 Map[K,bool] 由 checker 把关)。
+      // add: 已存在则无操作(不改原值/不计费);新键插入 true 并按 Map.set 口径计费 1(调用点 span)。
+      // remove: 存在则移除,不存在则无操作;计费 0。均返回 ()。
+      case 'add': {
+        const k = normKey(args[0]);
+        if (!m.has(k)) {
+          this.chargeAllocBytes(1, span);
+          m.set(k, V.bool(true));
+        }
+        return UNIT;
+      }
+      case 'remove': {
+        m.delete(normKey(args[0]));
+        return UNIT;
+      }
       case 'keys': return V.vec([...m.keys()].map((k) => keyValue(k, recv.__keyTy ?? null)));
       case 'values': return V.vec([...m.values()].map(deepCopy));
       case 'items': return V.vec([...m.entries()].map(([k, v]) => V.tuple([keyValue(k, recv.__keyTy ?? null), deepCopy(v)])));
