@@ -442,12 +442,31 @@ function regNetExecParams(effectParams, e) {
 const netParamDisp = (arr) => 'net(' + arr.map((h) => `host = "${h}"`).join(', ') + ')';
 const netSchemeParamDisp = (arr) => 'net(' + arr.map((s) => `scheme = "${s}"`).join(', ') + ')';
 const execParamDisp = (arr) => 'exec(allow = [' + arr.map((c) => `"${c}"`).join(', ') + '])';
+// P2-3b:exec allow 条目形态/覆盖关系(与 interp.execEntryAllows 同口径;ASCII 空白切分):
+//   * 无空白条目 = legacy 基名授权(任意参数):覆盖同条目及首 token 基名等于它的模板条目;
+//   * 含空白条目 = 精确 argv 模板:只被逐字相同条目或首 token 基名相等的 legacy 条目覆盖;
+//     模板调用方不能反向覆盖 legacy 基名条目,也不做 token 归一化相等(除非 p===q);
+//   * 空串/纯空白条目永不匹配:只被逐字相同条目(p===q)覆盖,其余一律不覆盖(保守 fail-closed)。
+const execEntryHasWs = (s) => /[ \t\r\n\f\v]/.test(s);
+const execTemplateTokens = (s) => s.split(/[ \t\r\n\f\v]+/).filter((t) => t.length > 0);
+const execCmdBaseName = (cmd) => {
+  const i = Math.max(cmd.lastIndexOf('/'), cmd.lastIndexOf('\\'));
+  return i === -1 ? cmd : cmd.slice(i + 1);
+};
+function execParamCovers(p, q) {
+  if (p === q) return true;
+  if (!execEntryHasWs(q)) return false;
+  if (typeof p !== 'string' || p.length === 0 || execEntryHasWs(p)) return false;
+  const toks = execTemplateTokens(q);
+  if (toks.length === 0) return false;
+  return p === execCmdBaseName(toks[0]);
+}
 const M3055_HINT_NET = '扩调用方的 with net(host = "...") 声明使每个被调方 host 都被覆盖(精确相等,不做通配/子域),或把被调方声明收窄为调用方已授予的子集;调用方改裸 net(无参)即无界授权(覆盖一切)。';
 // v1.12.0(ADR-023 §3):net scheme 域 hint——裁决口径:调用方不声明 scheme 键 = 任意
 // scheme 授权(覆盖一切,向后兼容);被调方未声明 scheme 键 = 任意 scheme 请求(无界要求,
 // 窄授权调用方不可证明覆盖)。
 const M3055_HINT_NET_SCHEME = '扩调用方的 with net(host = "...", scheme = "...") 声明使每个被调方 scheme 都被覆盖(精确相等),或把被调方声明收窄为调用方已授予的子集;调用方不声明 scheme 键即任意 scheme 授权(覆盖一切)。';
-const M3055_HINT_EXEC = '扩调用方的 with exec(allow = ["..."]) 列表使每个被调方命令都被覆盖(argv 首参基名精确相等),或把被调方声明收窄为调用方已授予的子集;调用方改裸 exec(无参)即无界授权(覆盖一切)。';
+const M3055_HINT_EXEC = '扩调用方的 with exec(allow = ["..."]) 列表使每个被调方命令都被覆盖(无空白条目按 argv 首参基名精确相等并覆盖该命令的任意模板;含空白条目是精确 argv 模板,仅被相同模板或首 token 基名相等的无空白条目覆盖),或把被调方声明收窄为调用方已授予的子集;调用方改裸 exec(无参)即无界授权(覆盖一切)。';
 
 // ===================== prelude traits =====================
 // Eq / ToStr 隐式存在,无需 use。Self 表示"实现者类型"。
@@ -2627,7 +2646,8 @@ export class Checker {
         span, hint));
       return;
     }
-    const uncovered = Q.filter((q) => !P.includes(q));
+    const covers = domain === 'exec' ? execParamCovers : (p, q) => p === q;
+    const uncovered = Q.filter((q) => !P.some((p) => covers(p, q)));
     if (uncovered.length) {
       this.diags.push(err('M3055',
         `效果 ${domain} 参数包含失败:被调方 "${calleeName}" 需要 ${disp(Q)},调用方 "${caller}" 仅授予 ${disp(P)}——以下${domain === 'net' ? ' host ' : '命令'}不可证明覆盖: ${uncovered.map((s) => `"${s}"`).join(', ')}`,

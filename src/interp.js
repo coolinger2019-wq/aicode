@@ -1944,6 +1944,34 @@ function cmdBaseName(cmd) {
   return i === -1 ? cmd : cmd.slice(i + 1);
 }
 
+// P2-3b:v1.27.2 增量——exec allow 条目两形态(ASCII 空白 = space/tab/CR/LF/FF/VT;
+// 与 checker.execParamCovers 同口径,单一语义双实现):
+//   * 无空白条目 = legacy 基名精确匹配,参数不限;
+//   * 含空白条目 = 精确 argv 模板:按 ASCII 空白切分(连续空白折叠,首尾忽略),无引号/转义;
+//     argv[0] 基名须等于首 token 基名,其余参数个数相等且逐项 ===;
+//   * 空串与纯空白条目永不匹配(fail-closed)。
+const EXEC_WS_RE = /[ \t\r\n\f\v]/;
+function execEntryHasWs(s) { return EXEC_WS_RE.test(s); }
+function execTemplateTokens(s) {
+  const parts = s.split(/[ \t\r\n\f\v]+/);
+  const out = [];
+  for (const p of parts) if (p.length > 0) out.push(p);
+  return out;
+}
+function execEntryAllows(entry, base, argVals) {
+  if (typeof entry !== 'string' || entry.length === 0) return false;
+  if (!execEntryHasWs(entry)) return base === entry;
+  const toks = execTemplateTokens(entry);
+  if (toks.length === 0) return false;
+  if (cmdBaseName(toks[0]) !== base) return false;
+  const need = toks.length - 1;
+  if (!Array.isArray(argVals) || argVals.length !== need) return false;
+  for (let i = 0; i < need; i++) {
+    if (argVals[i] !== toks[i + 1]) return false;
+  }
+  return true;
+}
+
 class BrkSig { }
 class ContSig { }
 
@@ -3721,19 +3749,30 @@ export class Interp {
   // M3057[exec-cmd-denied] 具名 panic(exit 101,M3054/M3056 同族)。ADR-022 §2
   // batch 3:强制点 = proc.exec 的 callStd 分派入口——spawn/spawn_all 的子任务
   // worker 内同样经本点(子任务 VMInterp 根帧 = 被孵化函数自己的声明集,worker 启动
-  // 走 interp.callUser,无独立旁路)。匹配 = argv 首参(cmd)基名(cmdBaseName,末
-  // "/"或"\\"之后)在 allowlist 内精确相等。仅在活跃帧链存在参数化 exec 时可达
-  //(execAuth !== null 由 callStd 短路保证)。
+  // 走 interp.callUser,无独立旁路)。匹配 = 遍历 allow 条目 OR(execEntryAllows):
+  // 无空白条目按 argv 首参基名精确相等(legacy);含空白条目为精确 argv 模板(P2-3b)。
+  // 仅在活跃帧链存在参数化 exec 时可达(execAuth !== null 由 callStd 短路保证)。
   execGate(fnName, args, span) {
     if (fnName !== 'exec') return; // proc 模块现仅 exec(穷举);防御性具名
     const cmd = args[STD_SURFACE.auth.proc.args.exec]?.v; // P2-1b-2:argv0 实参位单源取自 STD_SURFACE.auth.proc
     if (typeof cmd !== 'string') return; // 防御:命令位非字符串不检(类型层不可能形态)
     const base = cmdBaseName(cmd);
-    if (this.execAuth.includes(base)) return;
+    const rawArgs = args[1];
+    const argVals = rawArgs && Array.isArray(rawArgs.a) ? rawArgs.a.map((x) => x?.v) : null;
+    for (const entry of this.execAuth) {
+      if (execEntryAllows(entry, base, argVals)) return;
+    }
     const curFn = this.callStack[this.callStack.length - 1]?.name ?? '<unknown>';
     const pats = `exec(allow = [${this.execAuth.map((c) => `"${c}"`).join(', ')}])`;
+    // legacy-only 活跃集保留原消息逐字节(既有 v123.65/v123.66 契约);含模板条目时具名模板规则。
+    if (!this.execAuth.some((c) => execEntryHasWs(c))) {
+      throw new Panic('M3057',
+        `exec 命令未授权: 函数 ${curFn} 请求 "${cmd}",活跃授权集 [${pats}];提示:在 with exec(allow = ["..."]) 声明中加入该命令(按 argv 首参基名匹配:"git" 与 "/usr/bin/git" 皆匹配 "git")`,
+        span ?? null);
+    }
+    const argDisp = `[${(argVals ?? []).map((s) => (typeof s === 'string' ? `"${s}"` : String(s))).join(', ')}]`;
     throw new Panic('M3057',
-      `exec 命令未授权: 函数 ${curFn} 请求 "${cmd}",活跃授权集 [${pats}];提示:在 with exec(allow = ["..."]) 声明中加入该命令(按 argv 首参基名匹配:"git" 与 "/usr/bin/git" 皆匹配 "git")`,
+      `exec 命令未授权: 函数 ${curFn} 请求 "${cmd}" 参数 ${argDisp},活跃授权集 [${pats}];提示:在 with exec(allow = ["..."]) 声明中加入该命令(无空白的条目按 argv 首参基名匹配任意参数;含空白的条目为精确 argv 模板,按 ASCII 空白切分且参数须逐项精确相等,例如 "git status" 仅匹配 ["git", "status"])`,
       span ?? null);
   }
 

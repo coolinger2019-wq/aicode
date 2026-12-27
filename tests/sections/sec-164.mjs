@@ -34,6 +34,12 @@ secBegin('164');
 //          逐项 check --json --no-cache exit 1、恰 1 条 M2008[invalid-effect-param] 且消息逐字。
 //   v164.18 P2-3c 正例:裸 with env, time 与其他 14 裸效果/裸 exec 均 exit 0 零诊断;合法参数
 //          形态 fs("data/**")/fs("data/x.csv")/net(host=...,scheme=...)/exec(allow=[...])/空 allow 均接受。
+//   v164.19–27 P2-3b exec(allow) 精确 argv 模板:无空白 legacy 基名兼容与旧 M3057 消息逐字节;
+//          含 ASCII 空白模板(split/trim/连续空白折叠、argv[0] 基名 vs 首 token 基名、参数逐项相等)、
+//          多出/缺少/不同参数与 argv0 前缀/子串拒绝、模板与 legacy 基名 OR 交互(含空白条目仅模板匹配)、
+//          空串/纯空白条目永不匹配 fail-closed、静态 M3055 包含矩阵(正向 legacy 覆盖模板/反向拒绝/
+//          模板仅逐字相同/空白条目保守拒绝)、spawn worker 穿透、AOT wire effectParams 保留模板;
+//          VM/tree 逐例一致。
 
 {
   const dir164 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v164-'));
@@ -739,6 +745,206 @@ secBegin('164');
       check('v164.18:P2-3c 正例——裸 with env, time 与全 15 裸效果及裸 exec 均 check exit 0/ok:true/零诊断;合法参数形态 fs("data/**")、fs("data/x.csv")、net(host = "...", scheme = "...")、exec(allow = ["git", "make"])、exec(allow = []) 均接受(exit 0/零诊断)',
         bad.length === 0,
         `bad=${JSON.stringify(bad)} total=${res.length}`);
+    }
+
+    // ---- v164.19–27 P2-3b:exec(allow) 精确 argv 模板(无空白条目 legacy 兼容) ----
+    {
+      const q164 = (s) => JSON.stringify(s);
+      const allowLit = (arr) => arr.map(q164).join(', ');
+      let eN = 0;
+      const eCall = (cmd, args) => { const v = 'r' + (eN++); return `    let ${v} = std.proc.exec(${q164(cmd)}, [${args.map(q164).join(', ')}]); print(str(${v}.is_err()));`; };
+      const eProg = (name, allow, calls) => w164(name, [
+        'use std.proc;',
+        `fn main() with io, exec(allow = [${allowLit(allow)}]) {`,
+        ...calls,
+        '}',
+      ]);
+      const bothEng = (f) => [runMing(['run', f], { cwd: dir164 }), runMing(['run', f, '--tree'], { cwd: dir164 })];
+      const eLegacyMsg = (cmd, allow) => 'error M3057[exec-cmd-denied]: exec 命令未授权: 函数 main 请求 "' + cmd + '",活跃授权集 [exec(allow = [' + allow.map((a) => '"' + a + '"').join(', ') + '])];提示:在 with exec(allow = ["..."]) 声明中加入该命令(按 argv 首参基名匹配:"git" 与 "/usr/bin/git" 皆匹配 "git")';
+      const E_TPL_TAIL = ';提示:在 with exec(allow = ["..."]) 声明中加入该命令(无空白的条目按 argv 首参基名匹配任意参数;含空白的条目为精确 argv 模板,按 ASCII 空白切分且参数须逐项精确相等,例如 "git status" 仅匹配 ["git", "status"])';
+      const eTplMsg = (cmd, args, allow) => 'error M3057[exec-cmd-denied]: exec 命令未授权: 函数 main 请求 "' + cmd + '" 参数 [' + args.map((a) => '"' + a + '"').join(', ') + '],活跃授权集 [exec(allow = [' + allow.map((a) => '"' + a + '"').join(', ') + '])]' + E_TPL_TAIL;
+      const eDeny = (res, want) => res[0].code === 101 && res[1].code === 101 && res[0].stdout === '' && res[1].stdout === ''
+        && first164(res[0]) === first164(res[1]) && first164(res[0]).endsWith(want);
+
+      // v164.19 legacy 基名允许/拒绝 + 旧消息逐字节
+      {
+        const fOk = eProg('p23b_legacy_ok.ming', ['git'], [eCall('/nonexistent-b164/git', ['--version'])]);
+        const fBad = eProg('p23b_legacy_bad.ming', ['git'], [eCall('make', ['--version'])]);
+        const ok = bothEng(fOk), bad = bothEng(fBad);
+        check('v164.19:P2-3b legacy 兼容——无空白 allow ["git"] 基名匹配(绝对路径 /nonexistent-b164/git 剥离后过门,VM/tree exit 0 stdout "false\\n" 无 M3057);越权 make VM/tree exit 101、stdout 空、首行逐字节等于旧版 M3057 消息(legacy 文案零变化)',
+          ok[0].code === 0 && ok[1].code === 0 && ok[0].stdout === 'false\n' && ok[1].stdout === 'false\n'
+          && !ok[0].stderr.includes('M3057') && !ok[1].stderr.includes('M3057')
+          && eDeny(bad, eLegacyMsg('make', ['git'])),
+          `ok=${ok[0].code}/${JSON.stringify(ok[0].stdout)} bad=${bad[0].code}/${JSON.stringify(first164(bad[0]).slice(-100))}`);
+      }
+
+      // v164.20 精确模板允许(空白切分/修剪/连续空白折叠/首 token 基名)
+      {
+        const allow = ['  /usr/bin/git\tstatus\n', 'make   all'];
+        const f = eProg('p23b_tpl_ok.ming', allow, [
+          eCall('/nonexistent-b164/git', ['status']),
+          eCall('/nonexistent-b164/make', ['all']),
+        ]);
+        const res = bothEng(f);
+        check('v164.20:P2-3b 精确 argv 模板允许——allow ["  /usr/bin/git\\tstatus\\n", "make   all"](首尾空白修剪/连续空白折叠/\\t\\n 计入 ASCII 空白)下 exec("/nonexistent-b164/git", ["status"]) 与 exec("/nonexistent-b164/make", ["all"]) 均过门(首 token 基名 git/make 对 argv0 基名),VM/tree exit 0 stdout 两行 "false" 无 M3057',
+          res[0].code === 0 && res[1].code === 0 && res[0].stdout === 'false\nfalse\n' && res[1].stdout === res[0].stdout
+          && !res[0].stderr.includes('M3057') && !res[1].stderr.includes('M3057'),
+          `vm=${res[0].code}/${JSON.stringify(res[0].stdout)} tree=${res[1].code}/${JSON.stringify(res[1].stdout)}`);
+      }
+
+      // v164.21 模板拒绝:缺少/多出/不同参数 + 模板感知消息逐字锁定
+      {
+        const allow = ['git status'];
+        const cases = [
+          ['missing', []],
+          ['extra', ['status', '--short']],
+          ['different', ['log']],
+        ];
+        const bad = [];
+        for (const [tag, args] of cases) {
+          const f = eProg('p23b_tpl_deny_' + tag + '.ming', allow, [eCall('git', args)]);
+          const res = bothEng(f);
+          if (!eDeny(res, eTplMsg('git', args, allow))) bad.push(`${tag}:${res[0].code}/${JSON.stringify(first164(res[0]).slice(-120))}`);
+        }
+        check('v164.21:P2-3b 模板拒绝(缺少参数 []、多出参数 ["status","--short"]、不同参数 ["log"])——allow ["git status"] 下均 M3057 exit 101、stdout 空、VM/tree 首行一致且逐字等于模板感知消息(含完整参数 ["..."]、活跃授权集与模板提示),拒绝先于任何进程启动',
+          bad.length === 0, `bad=${JSON.stringify(bad)}`);
+      }
+
+      // v164.22 argv0 前缀/子串拒绝(template + legacy)
+      {
+        const d1 = bothEng(eProg('p23b_pref1.ming', ['git status'], [eCall('git2', ['status'])]));
+        const d2 = bothEng(eProg('p23b_pref2.ming', ['git status'], [eCall('igit', ['status'])]));
+        const d3 = bothEng(eProg('p23b_pref3.ming', ['git status'], [eCall('git-extra', ['status'])]));
+        const d4 = bothEng(eProg('p23b_pref4.ming', ['git'], [eCall('git2', [])]));
+        const wants = [
+          eTplMsg('git2', ['status'], ['git status']),
+          eTplMsg('igit', ['status'], ['git status']),
+          eTplMsg('git-extra', ['status'], ['git status']),
+          eLegacyMsg('git2', ['git']),
+        ];
+        const res = [d1, d2, d3, d4];
+        const bad = res.map((r, i) => (eDeny(r, wants[i]) ? null : `${i}:${r[0].code}/${JSON.stringify(first164(r[0]).slice(-100))}`)).filter(Boolean);
+        check('v164.22:P2-3b argv0 前缀/子串拒绝——模板 allow ["git status"] 下 git2/igit/git-extra 均不匹配(git2 前缀;igit 子串;git-extra 后缀),legacy allow ["git"] 下 git2 亦拒(基名精确相等);四项均 M3057 exit 101、VM/tree 首行逐字一致(模板/legacy 各自消息)',
+          bad.length === 0, `bad=${JSON.stringify(bad)}`);
+      }
+
+      // v164.23 模板 vs legacy 基名交互(OR 语义;含空白条目仅模板匹配)
+      {
+        const fMix1 = eProg('p23b_mix1.ming', ['git', 'git status'], [eCall('/nonexistent-b164/git', ['log', '-1'])]);
+        const fMix2 = eProg('p23b_mix2.ming', ['git', 'git status'], [eCall('/nonexistent-b164/git', ['status'])]);
+        const fMixDeny = bothEng(eProg('p23b_mix3.ming', ['git', 'git status'], [eCall('make', ['status'])]));
+        const fLit1 = eProg('p23b_lit1.ming', ['make'], [eCall('/nonexistent-b164/make', ['status', 'all'])]);
+        const fLitDeny = bothEng(eProg('p23b_lit2.ming', ['my tool'], [eCall('/x/my tool', [])]));
+        const m1 = bothEng(fMix1), m2 = bothEng(fMix2), l1 = bothEng(fLit1);
+        check('v164.23:P2-3b 模板/legacy 交互——allow ["git","git status"] 为条目 OR:git 任意参数(["log","-1"])与模板精确(["status"])均过门(exit 0 stdout "false");因列表含模板,越权 make ["status"] 走模板感知 M3057;legacy allow ["make"] 任意参数过门;含空白条目 ["my tool"] 仅按模板匹配,argv0 字面基名 "my tool" 不匹配(→模板感知 M3057,非 legacy 字面基名)',
+          m1[0].code === 0 && m1[1].code === 0 && m1[0].stdout === 'false\n' && m1[1].stdout === 'false\n'
+          && m2[0].code === 0 && m2[1].code === 0 && m2[0].stdout === 'false\n' && m2[1].stdout === 'false\n'
+          && l1[0].code === 0 && l1[1].code === 0 && l1[0].stdout === 'false\n' && l1[1].stdout === 'false\n'
+          && eDeny(fMixDeny, eTplMsg('make', ['status'], ['git', 'git status']))
+          && eDeny(fLitDeny, eTplMsg('/x/my tool', [], ['my tool'])),
+          `m1=${m1[0].code}/${JSON.stringify(m1[0].stdout)} m2=${m2[0].code} md=${fMixDeny[0].code}/${JSON.stringify(first164(fMixDeny[0]).slice(-100))} ld=${fLitDeny[0].code}/${JSON.stringify(first164(fLitDeny[0]).slice(-100))}`);
+      }
+
+      // v164.24 空串/纯空白条目 fail-closed(永不匹配)
+      {
+        const e1 = bothEng(eProg('p23b_empty1.ming', [''], [eCall('/', [])]));
+        const e2 = bothEng(eProg('p23b_empty2.ming', [''], [eCall('git', [])]));
+        const ws1 = bothEng(eProg('p23b_ws1.ming', ['   '], [eCall('   ', [])]));
+        const ws2 = bothEng(eProg('p23b_ws2.ming', ['\t'], [eCall('git', ['status'])]));
+        const fCoexist = eProg('p23b_ws_ok.ming', ['git status', '   '], [eCall('/nonexistent-b164/git', ['status'])]);
+        const co = bothEng(fCoexist);
+        check('v164.24:P2-3b 空串/纯空白条目 fail-closed——allow [""] 对 argv0 "/"(旧字面空基名边角)与 "git" 均 M3057 exit 101(legacy 消息);allow ["   "] 对 argv0 "   " 不匹配(→模板感知 M3057 参数 []),allow ["\\t"] 对 git status 亦拒;空/纯空白条目不破坏同列表合法模板 ["git status","   "] 允许(exit 0 stdout "false")',
+          eDeny(e1, eLegacyMsg('/', [''])) && eDeny(e2, eLegacyMsg('git', ['']))
+          && eDeny(ws1, eTplMsg('   ', [], ['   '])) && eDeny(ws2, eTplMsg('git', ['status'], ['\t']))
+          && co[0].code === 0 && co[1].code === 0 && co[0].stdout === 'false\n' && co[1].stdout === 'false\n',
+          `e1=${e1[0].code} ws1=${ws1[0].code}/${JSON.stringify(first164(ws1[0]).slice(-100))} co=${co[0].code}/${JSON.stringify(co[0].stdout)}`);
+      }
+
+      // v164.25 静态 M3055 包含矩阵(legacy 覆盖模板/反向拒/模板仅逐字相同/空白条目保守拒)
+      {
+        const mCheck = (name, callerAllow, calleeAllow) => {
+          const f = w164('p23b_m_' + name + '.ming', [
+            `fn probe() -> bool with exec(allow = [${allowLit(calleeAllow)}]) { return true; }`,
+            `fn main() with exec(allow = [${allowLit(callerAllow)}]), io { print(str(probe())); }`,
+          ]);
+          const r = runMing(['check', f, '--json', '--no-cache'], { cwd: dir164 });
+          let ds = null;
+          try { ds = JSON.parse(r.stdout).diagnostics ?? []; } catch { /* 具名失败 */ }
+          const ms = Array.isArray(ds) ? ds.filter((d) => d.code === 'M3055') : [];
+          return { code: r.code, ds, ms };
+        };
+        const posCases = [
+          ['legacy_covers_tpl', ['git'], ['git status']],
+          ['tpl_exact', ['git status'], ['git status']],
+          ['mixed', ['git', 'make all'], ['git status', 'make all']],
+          ['token0_path', ['git'], ['/usr/bin/git status']],
+          ['legacy_covers_multi_tpl', ['git'], ['git status', 'git log']],
+        ];
+        const negCases = [
+          ['tpl_not_legacy', ['git status'], ['git'], '效果 exec 参数包含失败:被调方 "probe" 需要 exec(allow = ["git"]),调用方 "main" 仅授予 exec(allow = ["git status"])——以下命令不可证明覆盖: "git"'],
+          ['tpl_diff', ['git status'], ['git log'], '以下命令不可证明覆盖: "git log"'],
+          ['tpl_partial', ['git status'], ['git status', 'git log'], '以下命令不可证明覆盖: "git log"'],
+          ['legacy_wrong_cmd', ['git'], ['make status'], '以下命令不可证明覆盖: "make status"'],
+          ['p_not_basename', ['/usr/bin/git'], ['git status'], '以下命令不可证明覆盖: "git status"'],
+          ['ws_only_not_covered', ['git'], ['   '], '以下命令不可证明覆盖: "   "'],
+          ['tpl_no_normalize', ['git status'], ['git  status'], '以下命令不可证明覆盖: "git  status"'],
+        ];
+        const bad = [];
+        for (const [tag, p, ql] of posCases) {
+          const r = mCheck(tag, p, ql);
+          if (!(r.code === 0 && Array.isArray(r.ds) && r.ds.length === 0)) bad.push(`pos:${tag}:${r.code}/${JSON.stringify((r.ds ?? []).map((d) => d.code))}`);
+        }
+        for (const [tag, p, ql, frag] of negCases) {
+          const r = mCheck(tag, p, ql);
+          if (!(r.code === 1 && r.ms.length === 1 && r.ms[0].message.includes(frag) && String(r.ms[0].hint || '').includes('精确 argv 模板'))) {
+            bad.push(`neg:${tag}:${r.code}/${JSON.stringify((r.ms[0]?.message ?? '').slice(0, 140))}`);
+          }
+        }
+        check('v164.25:P2-3b 静态 M3055 包含矩阵——正向 5 例 exit 0 零诊断(legacy ["git"] 覆盖模板 ["git status"]/首 token 路径模板/多模板;相同模板;混合);反向 7 例各恰 1 条 M3055 且消息列未覆盖命令(hint 含模板规则):模板 ["git status"] 不覆盖 legacy ["git"]、异模板 ["git log"]、部分未覆盖 ["git log"]、异命令 ["make status"]、非基名调用方 ["/usr/bin/git"] 不覆盖 ["git status"]、纯空白被调方 ["   "] 保守拒、模板不做空白归一 ["git  status"]',
+          bad.length === 0, `bad=${JSON.stringify(bad)}`);
+      }
+
+      // v164.26 spawn worker 穿透(模板拒绝经 join Err 回传,外层存活)
+      {
+        const f = w164('p23b_spawn_tpl.ming', [
+          'fn wdenied() -> i64 with io, exec(allow = ["git status"]) {',
+          '    let _ = std.proc.exec("git", ["log"]);',
+          '    return 9;',
+          '}',
+          'fn main() with io, sync {',
+          '    let h = std.sync.spawn(wdenied);',
+          '    match std.sync.join(h) { Ok(_) => print("j:ok"), Err(e) => print("j:err:" + e) }',
+          '}',
+        ]);
+        const res = bothEng(f);
+        const want = 'j:err:exec 命令未授权: 函数 wdenied 请求 "git" 参数 ["log"],活跃授权集 [exec(allow = ["git status"])]' + E_TPL_TAIL;
+        check('v164.26:P2-3b spawn worker 穿透——子任务 fn wdenied with exec(allow = ["git status"]) 内 exec("git", ["log"]) 经同一 callStd 强制点 → 模板感知 M3057 消息经 join Err 回传(含参数 ["log"] 与模板提示),外层 exit 0;VM/tree stdout 逐字一致',
+          res[0].code === 0 && res[1].code === 0 && res[0].stdout === res[1].stdout
+          && res[0].stdout.trimEnd().endsWith(want) && res[0].stdout.startsWith('j:err:'),
+          `vm=${res[0].code}/${JSON.stringify(res[0].stdout.slice(0, 130))} tree=${res[1].code}`);
+      }
+
+      // v164.27 AOT wire 保留模板条目且 gate 生效
+      {
+        const proj = path.join(dir164, 'proj_p23b');
+        fs.mkdirSync(proj, { recursive: true });
+        fs.writeFileSync(path.join(proj, 'ming.toml'), '[project]\nname = "proj_p23b"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+        fs.writeFileSync(path.join(proj, 'main.ming'), [
+          'use std.proc;',
+          'fn main() with io, exec(allow = ["git status"]) {',
+          '    let r = std.proc.exec("/nonexistent-b164/git", ["status"]);',
+          '    print(str(r.is_err()));',
+          '}',
+        ].join('\n') + '\n', 'utf8');
+        const b = runMing(['build'], { cwd: proj });
+        const dist = spawnSync(process.execPath, [path.join(proj, 'dist', 'ming-app.mjs')], { cwd: proj, encoding: 'utf8', timeout: 60000 });
+        let ep = null;
+        try { ep = JSON.parse(fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json'), 'utf8')).functions.find((x) => x.name === 'main').sig.effectParams; } catch { /* 具名失败 */ }
+        check('v164.27:P2-3b AOT 产物——模板 exec(allow = ["git status"]) build exit 0,产物 main.sig.effectParams 原样保留 {exec:["git status"]};dist 运行精确模板允许(exit 0 stdout "false\\n")',
+          b.code === 0 && dist.status === 0 && dist.stdout === 'false\n'
+          && JSON.stringify(ep) === JSON.stringify({ exec: ['git status'] }),
+          `build=${b.code} dist=${dist.status}/${JSON.stringify(dist.stdout)} ep=${JSON.stringify(ep)} berr=${JSON.stringify((b.stderr || '').slice(0, 120))}`);
+      }
     }
   } finally {
     try { fs.rmSync(dir164, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
