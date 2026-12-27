@@ -65,7 +65,7 @@ const FMT = { i64: '%lld', u64: '%llu' };
 // std.math 位级精确子集:sqrt(IEEE 正确舍入)、fabs/floor/ceil/fmin/fmax(IEEE 定义)。
 // round 单独实现:JS Math.round = floor(x+0.5)(半数向上),C round() 是半数远离零。
 // 其余超越函数 JS/库实现可能差 1 ulp,C1 不收(emit 期 Unsupported → 整体回落)。
-const MATH_SAFE = new Set(['sqrt', 'abs', 'floor', 'ceil', 'min', 'max']);
+export const MATH_SAFE = new Set(['sqrt', 'abs', 'floor', 'ceil', 'min', 'max']);
 const MATH_CNAME = { sqrt: 'sqrt', abs: 'fabs', floor: 'floor', ceil: 'ceil', min: 'fmin', max: 'fmax' };
 
 // v1.12(ADR-023):C 面 fs 发射 = 五内建(batch 4)+ 载体批 11 内建(v1.13/ADR-024;
@@ -78,7 +78,7 @@ const MATH_CNAME = { sqrt: 'sqrt', abs: 'fabs', floor: 'floor', ceil: 'ceil', mi
 // 路径实参位:interp FS_PATH_ARGS 同值——单路径内建恒第 0 参;copy_file/rename 双路径位
 // (paths: 2,emitFsCall 前置两次 authorize,源码序)。metadata 不发射(Untrusted[Json]
 // 载体批,ADR-024 §4,emitFsCall/let 兜底具名拒绝)。
-const FS_SIGS = {
+export const FS_SIGS = {
   read_file: { arity: 1, ret: 'rstr' },
   write_file: { arity: 2, ret: 'rbool' },
   append_file: { arity: 2, ret: 'rbool' },
@@ -102,7 +102,7 @@ const FS_SIGS = {
 // 对应)。ret = rhs(Result[(i64, Untrusted[str]),str]——(status, body) 元组,Untrusted
 // 运行时擦除 ≡ str)。http_request/http_request_opts(需 Json/Map 载体 = 载体泛化批)与
 // serve(C 面服务端 = 独立裁决)不在本批,emitNetCall/let 兜底具名拒绝(ADR-025 §4)。
-const NET_SIGS = {
+export const NET_SIGS = {
   http_get: { arity: 1, ret: 'rhs' },
 };
 

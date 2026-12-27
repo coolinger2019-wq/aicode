@@ -78,7 +78,7 @@
 
 **P2 引擎维护成本与支持面（1–2 个月，落地前每项独立 ADR/评审）**
 
-- **P2-1 语义元数据单源化（预留 §162）**：以 `src/stdmeta.js`（已是 24 模块/142 函数 panics/cost 的单一事实源，`docs_check` 已有 3 项覆盖）为基础，增加机器可读字段（effects、mut、参数化授权、wasm/C 资格旗标），由 checker/interp/vm/wasm/cbackend/`ming doc`/`explain` 共同消费；新增 std 函数只改“元数据 + 实现叶”。验收：§162 校验元数据 ↔ 各引擎表层一致；`node tests/docs_check.mjs` 绿；`ming api` 输出不变。
+- **P2-1 语义元数据单源化（预留 §162）**：以 `src/stdmeta.js`（已是 24 模块/142 函数 panics/cost 的单一事实源，`docs_check` 已有 3 项覆盖）为基础，增加机器可读字段（effects、mut、参数化授权、wasm/C 资格旗标），由 checker/interp/vm/wasm/cbackend/`ming doc`/`explain` 共同消费；新增 std 函数只改“元数据 + 实现叶”。验收：§162 校验元数据 ↔ 各引擎表层一致；`node tests/docs_check.mjs` 绿；`ming api` 输出不变。**状态（2026-12-27，未发布 P2-1a，增量非破坏）**：`src/stdmeta.js` 新增 `STD_SURFACE`（schema `ming-std-surface/1`：auth fs/net/proc、wasm imports 22、C mathSafe/fs/net/mem、mut=false）与 `stdFunctionInfo(mod,name)`（`{effects,mut,auth,wasm,c}`；effects 仍派生自 `STD_MODULES`）；`src/interp.js` 仅 `export` 既有 `FS_PATH_ARGS`/`NET_URL_ARGS`，`src/cbackend.js` 仅 `export` 既有 `MATH_SAFE`/`FS_SIGS`/`NET_SIGS`（零行为改动，wasm 未改）；新增 §162（`tests/sections/sec-162.mjs`，7 条；manifest 组1）：表面完备/分派静态锁/授权表+3 运行时 M3054/M3056/M3057 探针/wasm 旗标（记录 min/max/pi/e 无 wasm 导入的已知表面事实）/C 旗标（25 函数，排除项记录为事实）/`ming api` 无泄漏/`explain` 同源且 `src/doc.js` 不引用 stdmeta；`ming api` 4 份快照前后 sha256 逐字节相同；`docs_check` 保持 30/30。P2-1b（引擎真正消费元数据）仍待独立推进。
 - **P2-2 C/wasm 资格扩面（预留 §163+）**：按 `docs/rattle-followup-eval.md` §5.3，优先 `Vec[str]` 构造/拼接与 `Map` 更新等形态；每项配套正/负 C1、`--strict-wasm`、bench 形态 × 后端自动矩阵、类型化临时变量差分回归（防 `Vec[u8]` 类静默误译）。验收：`node tests/support_matrix/run.mjs` 全格一致且矩阵纳入 v1.15–v1.27 新形态；`node tests/bench.mjs` 不倒退超过 WARN 阈值；`ming build --target native` 运行结果与 tree/VM 一致。
 - **P2-3 安全边界加固（预留 §164+，逐项裁决、版本化语义）**：fs 授权路径规范化（`..`/符号链接策略/Windows 大小写与短名）；exec 可选 argv allowlist；为 io/time/env/rand/crypto/sync/eval 评估参数化授权或写明“无界”；MCP 增加超时、取消与沙箱旗标；每项更新 `docs/threat-model.md` 与回归测试。验收：新增 § 分节全绿；`node tests/fuzz.mjs` 三固定种子 0 分歧；威胁模型条目与实现同步。
 - **P2-4 标准库后续（预留 §165+）**：R2 关闭后实现 `Map.add/remove` 与 ADR-036 下评估 Deque/BinaryHeap/BitSet；ADR-035 维持 Defer（除非出现“长生命周期句柄”需求证据并满足其触发条件）。验收：`stdmeta` 与 docs_check 同步；三引擎差分测试。
@@ -105,11 +105,11 @@
 | 复用 §115 | #93 求值序 / #94 移位复合死分支（既有 v115.34–v115.40） | P0-4 只读复核 | 不变 | 0 |
 | §161+ | 预留：P1-5 性质测试、P2 各项 | P1/P2 | 无端口→组 3 | 批次内定 |
 
-**每新增一个 § 的固定动作（缺一不可）：**
+**每新增一个 § 的固定动作（缺一不可；P1-1a/P1-1b 后已更新，下方 P0 期旧写法仅存档）：**
 
-1. 在 `tests/run.mjs` 末尾 `secEndAll();` 之前插入 `secBegin('<N>');` 块，块头注释写明“覆盖（… → `PAR_GROUPS` 组 3）”。
-2. `PAR_GROUPS` 组 3 数组追加 `'<N>'`（`--groups` 自检会拒绝漏登记）。
-3. 更新 `tests/run.mjs` 文件头分节说明（末尾追加 §155–§157 之后的行）。
+1. 在 `tests/sections/sec-<N>.mjs` 写分节正文，文件恰含 1 行列 0 `secBegin('<N>');`，块头注释写明覆盖与无端口/无监听归属。
+2. 在 `tests/sections/manifest.json` 的 `sections` 追加 `{ "label": "<N>", "file": "sec-<N>.mjs", "group": <G> }`；组由 `tests/sections/manifest.json` 单一来源派生（`--groups` 自检会拒绝漏登记/坏清单），按 LPT 选非固定端口组（固定端口 lane = 组3；缓存串行 lane = 组2；§1+§6 = 组5）。
+3. 更新 `tests/run.mjs` 文件头分节说明（组布局成员 + 分节说明 + 依赖审计注记）。
 4. 同步 4 处计数文档：`README.md` 回归测试行（N 项 / §1–§M）、`README.plain.md` 自动测试行、`README.en.md` 回归行、`AGENTS.md` §3 套件行；`node tests/docs_check.mjs` 验证。
 5. 在 `GUIDE.md` 修订记录（未发布条目）登记；在 `docs/known-defects.json` 对应条目更新 `tests`/`status`（P0-2 之后）。
 

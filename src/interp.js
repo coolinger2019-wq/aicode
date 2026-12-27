@@ -1639,7 +1639,7 @@ function fsPatternMatch(p, path) {
 
 // fs 内建的路径实参位(未知 fs 函数默认首参 fail-closed;write 家族第 2 参是内容,不检)。
 // 全部 fs 内建(17 个)经 callStd 单点进门禁,本表只决定"检哪些实参位"。
-const FS_PATH_ARGS = {
+export const FS_PATH_ARGS = {
   read_file: [0], read_bytes: [0], read_bytes_range: [0],
   write_bytes: [0], append_bytes: [0], write_file: [0], append_file: [0],
   exists: [0], is_dir: [0], list_dir: [0], make_dir: [0], metadata: [0],
@@ -1650,7 +1650,7 @@ const FS_PATH_ARGS = {
 // ADR-022(batch 3):net 内建的 URL 实参位(仅三个 http 入口有出站 URL;serve 是本地
 // 回环监听,无出站 URL 语义,不在 net 门范围)。http_request/http_request_opts 的
 // method 在第 0 位、URL 在第 1 位(与 callStd 分派处的实参序一致)。
-const NET_URL_ARGS = { http_get: 0, http_request: 1, http_request_opts: 1 };
+export const NET_URL_ARGS = { http_get: 0, http_request: 1, http_request_opts: 1 };
 
 // net 出站代理支持(2026-12-06;env 驱动,零 API 面变更)。
 // 动机:Node 24.11.0 的 --use-env-proxy 对 fetch 与 node:https 均不生效(实测出口 IP 不变),

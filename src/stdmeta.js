@@ -14,6 +14,12 @@
 //       · base64.encode/decode 与 utf8.decode/encode(ADR-036 T1)4 个函数、以及
 //         compress.gzip/gunzip(ADR-036 T3)2 个函数同属载体分派签名;
 //       合计 5 + 2 + 6 + 4 + 2 = 19 个函数使用 override。
+//   - P2-1a 增量(STD_SURFACE + stdFunctionInfo):机器可读表面视图(不改变上面任何表/输出,
+//     不改变引擎行为):参数化授权域 fs/net/proc(effect→checker 域键+运行时实参位)、
+//     wasm 导入子集(22 纯 f64 math;不含 min/max/pi/e→已知表面事实,不在此修复)、
+//     C 发射子集(6 math + 16 fs + 1 net + 2 mem)与 mut 字段(当前恒 false)。
+//     wasm/c 标志仅表示引擎存在该 std 函数的导入/发射路径,不等于任意使用它的程序可编译
+//     (整函数形态/效果旗标仍由 wasm.js analyze / cbackend.js emitC 判定)。schema:ming-std-surface/1。
 //
 // 口径说明:
 //   - panics:列出该函数可能触发的 panic 码(直接 throw 的 M 码 + 经由 fs/net/exec 授权门
@@ -21,7 +27,7 @@
 //     返回 Result/Option 且不 panic 的函数写「无」或「无(返回 Result/... )」。
 //   - cost:简短复杂度/代价描述,非形式化上限;阻塞/网络类给出主要代价来源。
 
-import { typeStr } from './checker.js';
+import { typeStr, STD_MODULES } from './checker.js';
 
 export const STD_MODULE_DESC = {
   math: '浮点数学(纯函数)',
@@ -315,4 +321,90 @@ export function renderSignature(mod, fn) {
 
 export function effectsOf(fn) {
   return fn.effect ? [fn.effect] : [];
+}
+
+// ---------- P2-1a:机器可读 std 表面视图(增量;不改 STD_META / 不改变任何引擎行为) ----------
+// 声明式表面:参数化授权域(argKind/args 与 interp FS_PATH_ARGS/NET_URL_ARGS 对齐)、
+// wasm 导入子集(纯 f64 math;22)、C 发射子集与 mut 字段(当前恒 false:无 std 函数项 mut/mutParams;
+// mem.free 的 Ptr[mut u8] 属类型层指针可变性,不是 mut 方法/形参)。
+// 已知表面事实(不在此修复):std.math 26 个中 wasm 仅 22 个(min/max/pi/e 无 wasm 导入);
+// C MATH_SAFE 6 个。schema 版本:ming-std-surface/1。
+export const STD_SURFACE = {
+  schema: 'ming-std-surface/1',
+  auth: {
+    fs: {
+      effect: 'fs',
+      domains: ['fs'],
+      argKind: 'path',
+      args: {
+        read_file: [0], read_bytes: [0], read_bytes_range: [0],
+        write_bytes: [0], append_bytes: [0], write_file: [0], append_file: [0],
+        exists: [0], is_dir: [0], list_dir: [0], make_dir: [0], metadata: [0],
+        copy_file: [0, 1], rename: [0, 1],
+        remove_file: [0], remove_dir: [0], remove_dir_recursive: [0],
+      },
+    },
+    net: {
+      effect: 'net',
+      domains: ['net', 'net-scheme'],
+      argKind: 'url',
+      args: { http_get: 0, http_request: 1, http_request_opts: 1 },
+    },
+    proc: {
+      effect: 'proc',
+      domains: ['exec'],
+      argKind: 'argv0',
+      args: { exec: 0 },
+    },
+  },
+  wasm: {
+    // = src/wasm.js MATH_IMPORTS 顺序/集合(纯 f64 math;导入序只追加不插删)
+    imports: [
+      'sqrt', 'pow', 'abs', 'floor', 'ceil', 'round', 'exp', 'ln',
+      'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
+      'sinh', 'cosh', 'tanh', 'log2', 'log10', 'cbrt', 'hypot',
+    ],
+  },
+  c: {
+    mathSafe: ['sqrt', 'abs', 'floor', 'ceil', 'min', 'max'],
+    fs: {
+      read_file: 1, write_file: 2, append_file: 2, exists: 1, is_dir: 1,
+      read_bytes: 1, read_bytes_range: 3, write_bytes: 2, append_bytes: 2,
+      list_dir: 1, make_dir: 1, remove_file: 1, remove_dir: 1,
+      remove_dir_recursive: 1, copy_file: 2, rename: 2,
+    },
+    net: { http_get: 1 },
+    mem: { alloc: 1, free: 1 },
+  },
+  mut: false,
+};
+
+// 每函数统一视图(供 §162 一致性守卫与 P2-1b 消费方):{ effects, mut, auth, wasm, c }。
+// effects 派生自 STD_MODULES(仍为签名/效果单一事实来源),其余字段取自 STD_SURFACE。
+// auth:仅参数化授权参与的 fs(17)/net(3 http)/proc.exec 返回 { domain, args };domain 为
+// checker 效果域键('fs'/'net'/'exec')。wasm:布尔(仅 math 22)。c:null 或 { kind, requires }。
+export function stdFunctionInfo(mod, name) {
+  const fns = STD_MODULES[mod]?.fns;
+  let f = null;
+  if (fns) {
+    for (const x of fns) if (x.name === name) { f = x; break; }
+  }
+  if (!f) return null;
+  const A = STD_SURFACE.auth;
+  let auth = null;
+  if (mod === 'fs' && Object.prototype.hasOwnProperty.call(A.fs.args, name)) {
+    auth = { domain: 'fs', args: A.fs.args[name].slice() };
+  } else if (mod === 'net' && Object.prototype.hasOwnProperty.call(A.net.args, name)) {
+    auth = { domain: 'net', args: [A.net.args[name]] };
+  } else if (mod === 'proc' && Object.prototype.hasOwnProperty.call(A.proc.args, name)) {
+    auth = { domain: 'exec', args: [A.proc.args[name]] };
+  }
+  let wasm = false;
+  if (mod === 'math' && STD_SURFACE.wasm.imports.includes(name)) wasm = true;
+  let c = null;
+  if (mod === 'math' && STD_SURFACE.c.mathSafe.includes(name)) c = { kind: 'mathSafe', requires: null };
+  else if (mod === 'fs' && Object.prototype.hasOwnProperty.call(STD_SURFACE.c.fs, name)) c = { kind: 'fs', requires: 'fsEffects' };
+  else if (mod === 'net' && Object.prototype.hasOwnProperty.call(STD_SURFACE.c.net, name)) c = { kind: 'net', requires: 'netEffects' };
+  else if (mod === 'mem' && Object.prototype.hasOwnProperty.call(STD_SURFACE.c.mem, name)) c = { kind: 'mem', requires: 'unsafe' };
+  return { effects: effectsOf(f), mut: STD_SURFACE.mut, auth, wasm, c };
 }

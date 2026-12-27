@@ -1,0 +1,328 @@
+// ===================== 162. P2-1a:std 表面元数据单源视图 + 元数据↔引擎一致性守卫 =====================
+secBegin('162');
+// 覆盖（进程内导入 checker/stdmeta/interp/wasm/cbackend/explain + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 测试分组见 manifest）:
+//   v162.1 STD_SURFACE/stdFunctionInfo 表面完备:24 模块/142 函数(STD_MODULES 动态推导)、
+//          STD_MODULE_DESC/STD_META/STD_SIG_OVERRIDES 对应、每函数 {effects,mut,auth,wasm,c}
+//          形状/effects 派生一致/mut=false、未知函数返回 null、STD_MODULES 函数项无 mut/mutParams 键
+//          (mem.free 的 Ptr[mut u8] 是类型层指针可变性,不是函数 mut 项)。
+//   v162.2 interp callStd switch 静态锁定:142 case 标签与 STD_MODULES 集合相等(缺=0 多=0 重=0)。
+//   v162.3 参数化授权面:STD_SURFACE.auth.fs/net 深等于 interp FS_PATH_ARGS/NET_URL_ARGS;
+//          proc.exec=0;域键 ∈ checker {fs,net,net-scheme,exec};arg 位合法且 accessor auth 一致;
+//          3 个运行时探针 copy_file 第 2 参 → M3054、http_request URL 第 1 参 → M3056、
+//          proc.exec argv0 → M3057(exit 101,门禁先于实际 I/O/网络/子进程)。
+//   v162.4 wasm 导入面:STD_SURFACE.wasm.imports 顺序/集合 == wasm.js MATH_IMPORTS(22 纯 f64 math);
+//          已知表面事实:std.math 26 个中 min/max/pi/e 无 wasm 导入(wasm===false,不在此修复)。
+//   v162.5 C 发射面:MATH_SAFE(6)/FS_SIGS(16)/NET_SIGS(1)/mem(2) 名称/arity 与 STD_MODULES 对齐;
+//          accessor c 非 null 恰为 25 个且 requires 旗标正确(null/fsEffects/netEffects/unsafe);
+//          C 排除 fs.metadata/net.serve/http_request/http_request_opts/proc.exec 记录为表面事实。
+//   v162.6 ming api 输出形状不变、无元数据字段泄漏:模块列表/模块详情 JSON 键集合精确,
+//          每项 signature/effects/panics/cost 与 STD_MODULES/STD_META/accessor 一致;
+//          人读输出无 wasm:/requires:/argKind/mut: 等新字段 token。
+//   v162.7 explain 与元数据同源:explainAt std.net.http_get(std)与 std.json.parse(纯)的
+//          signature/effects/panics/cost 与 stdmeta/accessor 一致、键集合不变;src/doc.js 不引用 stdmeta。
+{
+  const eq162 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const canon162 = (v) => {
+    if (Array.isArray(v)) return '[' + v.map(canon162).join(',') + ']';
+    if (v && typeof v === 'object') return '{' + Object.keys(v).sort().map((k) => JSON.stringify(k) + ':' + canon162(v[k])).join(',') + '}';
+    return JSON.stringify(v);
+  };
+  const deep162 = (a, b) => canon162(a) === canon162(b);
+  const sortedKeys162 = (o) => Object.keys(o).sort();
+  const sameKeySet162 = (a, b) => eq162(sortedKeys162(a), sortedKeys162(b));
+  const hasKey162 = (o, k) => Object.prototype.hasOwnProperty.call(o, k);
+
+  const { STD_MODULES } = await import('../src/checker.js');
+  const { STD_META, STD_MODULE_DESC, STD_SIG_OVERRIDES, STD_SURFACE, stdFunctionInfo, effectsOf, renderSignature } = await import('../src/stdmeta.js');
+  const mods162 = Object.keys(STD_MODULES);
+  const all162 = [];
+  for (const m of mods162) for (const f of STD_MODULES[m].fns) all162.push([m, f]);
+  const modCount162 = mods162.length;
+  const fnCount162 = all162.length;
+  const byName162 = (mod, name) => STD_MODULES[mod]?.fns.find((f) => f.name === name);
+
+  // ---- v162.1 表面完备 ----
+  {
+    const bad = [];
+    const surfaceOk = !!STD_SURFACE && STD_SURFACE.schema === 'ming-std-surface/1'
+      && eq162(sortedKeys162(STD_SURFACE.auth), ['fs', 'net', 'proc'])
+      && eq162(sortedKeys162(STD_SURFACE.c), ['fs', 'mathSafe', 'mem', 'net'])
+      && Array.isArray(STD_SURFACE.wasm?.imports) && STD_SURFACE.mut === false;
+    if (!surfaceOk) bad.push('surface-shape');
+    if (!sameKeySet162(STD_MODULE_DESC, STD_MODULES)) bad.push('desc-modules');
+    for (const m of mods162) {
+      const d = STD_MODULE_DESC[m];
+      if (typeof d !== 'string' || !d.trim()) bad.push('desc:' + m);
+    }
+    if (!sameKeySet162(STD_META, STD_MODULES)) bad.push('meta-modules');
+    const overrideMods = Object.keys(STD_SIG_OVERRIDES);
+    for (const m of overrideMods) {
+      if (!hasKey162(STD_MODULES, m)) { bad.push('override-mod:' + m); continue; }
+      const names = new Set(STD_MODULES[m].fns.map((f) => f.name));
+      for (const n of Object.keys(STD_SIG_OVERRIDES[m])) if (!names.has(n)) bad.push('override-fn:' + m + '.' + n);
+    }
+    for (const [m, f] of all162) {
+      const key = m + '.' + f.name;
+      const meta = STD_META[m]?.[f.name];
+      if (!meta || typeof meta.panics !== 'string' || !meta.panics.trim() || typeof meta.cost !== 'string' || !meta.cost.trim()) bad.push('meta:' + key);
+      if (hasKey162(f, 'mut') || hasKey162(f, 'mutParams')) bad.push('mut-key:' + key);
+      const info = stdFunctionInfo(m, f.name);
+      if (!info) { bad.push('info-null:' + key); continue; }
+      if (!eq162(sortedKeys162(info), ['auth', 'c', 'effects', 'mut', 'wasm'])) bad.push('info-keys:' + key);
+      const eff = f.effect ? [f.effect] : [];
+      if (!eq162(info.effects, eff) || !eq162(info.effects, effectsOf(f))) bad.push('info-effects:' + key);
+      if (info.mut !== false) bad.push('info-mut:' + key);
+      const sig = renderSignature(m, f);
+      if (typeof sig !== 'string' || !sig.startsWith('fn ' + f.name + '(')) bad.push('sig:' + key);
+    }
+    const unknownOk = stdFunctionInfo('__no_mod__', 'x') === null && stdFunctionInfo('math', '__no_fn__') === null;
+    check(`v162.1:STD_SURFACE/stdFunctionInfo 表面完备(${modCount162} 模块/${fnCount162} 函数):schema/auth/c/mut/desc/meta/override/effects/mut 全一致,未知返回 null`,
+      surfaceOk && bad.length === 0 && unknownOk,
+      `surface=${surfaceOk} unknown=${unknownOk} bad=${bad.slice(0, 10).join(',')}`);
+  }
+
+  // ---- v162.2 interp callStd 静态分派锁 ----
+  {
+    const interpSrc = fs.readFileSync(path.join(ROOT, 'src', 'interp.js'), 'utf8');
+    const start = interpSrc.indexOf('  callStd(modName, fnName, args, span) {');
+    const end = start >= 0 ? interpSrc.indexOf('\n  toMingJson(', start) : -1;
+    const body = start >= 0 && end > start ? interpSrc.slice(start, end) : '';
+    const cases = [...body.matchAll(/case '([a-z0-9_]+)\.([a-z0-9_]+)':/g)].map((mm) => mm[1] + '.' + mm[2]);
+    const unique = [...new Set(cases)];
+    const expected = all162.map(([m, f]) => m + '.' + f.name);
+    const missing = expected.filter((x) => !unique.includes(x));
+    const extra = unique.filter((x) => !expected.includes(x));
+    const dupes = cases.length - unique.length;
+    check(`v162.2:interp callStd switch 静态锁定(${unique.length} case 标签):与 STD_MODULES 集合相等,缺=0 多=0 重=0`,
+      start >= 0 && end > start && body.includes('this.fsGate(') && body.includes('this.netGate(') && body.includes('this.execGate(')
+      && cases.length === expected.length && dupes === 0 && missing.length === 0 && extra.length === 0,
+      `start=${start} end=${end} cases=${cases.length} unique=${unique.length} dupes=${dupes} missing=${missing.slice(0, 8).join(',')} extra=${extra.slice(0, 8).join(',')}`);
+  }
+
+  // ---- v162.3 参数化授权面 + 3 运行时探针 ----
+  {
+    const { FS_PATH_ARGS, NET_URL_ARGS } = await import('../src/interp.js');
+    const A = STD_SURFACE.auth;
+    const checkerDomains = ['fs', 'net', 'net-scheme', 'exec'];
+    const domainsOk = A.fs.domains.concat(A.net.domains, A.proc.domains).every((d) => checkerDomains.includes(d));
+    const tablesOk = deep162(A.fs.args, FS_PATH_ARGS) && deep162(A.net.args, NET_URL_ARGS)
+      && A.fs.effect === 'fs' && A.fs.argKind === 'path' && eq162(A.fs.domains, ['fs'])
+      && A.net.effect === 'net' && A.net.argKind === 'url' && eq162(A.net.domains, ['net', 'net-scheme'])
+      && A.proc.effect === 'proc' && A.proc.argKind === 'argv0' && eq162(A.proc.domains, ['exec'])
+      && sameKeySet162(A.proc.args, { exec: 0 }) && A.proc.args.exec === 0;
+    const fsNames = STD_MODULES.fs.fns.map((f) => f.name);
+    const netNames = STD_MODULES.net.fns.map((f) => f.name);
+    const procNames = STD_MODULES.proc.fns.map((f) => f.name);
+    const keySetsOk = eq162(sortedKeys162(A.fs.args), [...fsNames].sort())
+      && Object.keys(A.net.args).every((n) => netNames.includes(n) && n !== 'serve')
+      && deep162(A.net.args, { http_get: 0, http_request: 1, http_request_opts: 1 })
+      && eq162(sortedKeys162(A.proc.args), [...procNames].sort());
+    const idxOk = [];
+    for (const n of Object.keys(A.fs.args)) {
+      const f = byName162('fs', n);
+      const idxs = A.fs.args[n];
+      if (!f || !Array.isArray(idxs) || !idxs.every((i) => Number.isInteger(i) && i >= 0 && i < f.params.length)) idxOk.push('fs:' + n);
+      if ((n === 'copy_file' || n === 'rename') ? !eq162(idxs, [0, 1]) : !eq162(idxs, [0])) idxOk.push('fs-idx:' + n);
+    }
+    for (const n of Object.keys(A.net.args)) {
+      const f = byName162('net', n);
+      const idx = A.net.args[n];
+      if (!f || !Number.isInteger(idx) || idx < 0 || idx >= f.params.length) idxOk.push('net:' + n);
+    }
+    for (const n of Object.keys(A.proc.args)) {
+      const f = byName162('proc', n);
+      const idx = A.proc.args[n];
+      if (!f || !Number.isInteger(idx) || idx < 0 || idx >= f.params.length) idxOk.push('proc:' + n);
+    }
+    const infoAuthOk = [];
+    for (const [m, f] of all162) {
+      const info = stdFunctionInfo(m, f.name);
+      let want = null;
+      if (m === 'fs' && hasKey162(A.fs.args, f.name)) want = { domain: 'fs', args: A.fs.args[f.name] };
+      else if (m === 'net' && hasKey162(A.net.args, f.name)) want = { domain: 'net', args: [A.net.args[f.name]] };
+      else if (m === 'proc' && hasKey162(A.proc.args, f.name)) want = { domain: 'exec', args: [A.proc.args[f.name]] };
+      if (!deep162(info.auth, want)) infoAuthOk.push(m + '.' + f.name);
+    }
+    const fAuth = byName162('fs', 'copy_file');
+    const fNet = byName162('net', 'http_request');
+    const fExec = byName162('proc', 'exec');
+    const effOk = fAuth.effect === 'fs' && fNet.effect === 'net' && fExec.effect === 'proc';
+    const D162 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v162-'));
+    let probesOk = false;
+    let probeDetail = '';
+    try {
+      const W = (name, lines) => {
+        const p = path.join(D162, name);
+        fs.writeFileSync(p, lines.join('\n') + '\n', 'utf8');
+        return p;
+      };
+      const pFs = W('auth_fs.ming', [
+        'use std.fs;',
+        'fn main() with io, fs("allowed/") {',
+        '    let _ = std.fs.copy_file("allowed/a", "denied/b");',
+        '}',
+      ]);
+      const pNet = W('auth_net.ming', [
+        'use std.net;',
+        'fn main() with io, net(host = "allowed.example") {',
+        '    let mut h: Map[str, str] = [:];',
+        '    let _ = std.net.http_request("GET", "http://denied.example/", h);',
+        '}',
+      ]);
+      const pExec = W('auth_exec.ming', [
+        'fn main() with io, exec(allow = ["git"]) {',
+        '    let _ = std.proc.exec("make", ["--version"]);',
+        '}',
+      ]);
+      const rFs = runMing(['run', pFs], { cwd: D162 });
+      const rNet = runMing(['run', pNet], { cwd: D162 });
+      const rExec = runMing(['run', pExec], { cwd: D162 });
+      probesOk = rFs.code === 101 && rFs.stdout === '' && !rFs.timedOut
+        && rFs.stderr.includes('error M3054[fs-path-denied]') && rFs.stderr.includes('请求 "denied/b"') && rFs.stderr.includes('fs("allowed/")')
+        && rNet.code === 101 && rNet.stdout === '' && !rNet.timedOut
+        && rNet.stderr.includes('error M3056[net-host-denied]') && rNet.stderr.includes('host "denied.example"') && rNet.stderr.includes('net(host = "allowed.example")')
+        && rExec.code === 101 && rExec.stdout === '' && !rExec.timedOut
+        && rExec.stderr.includes('error M3057[exec-cmd-denied]') && rExec.stderr.includes('请求 "make"') && rExec.stderr.includes('exec(allow = ["git"])');
+      probeDetail = `fs=${rFs.code}:${JSON.stringify(rFs.stderr.split('\n')[0])} net=${rNet.code}:${JSON.stringify(rNet.stderr.split('\n')[0])} exec=${rExec.code}:${JSON.stringify(rExec.stderr.split('\n')[0])}`;
+    } finally {
+      try { fs.rmSync(D162, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+    }
+    check(`v162.3:授权面元数据 ↔ interp FS_PATH_ARGS(${Object.keys(FS_PATH_ARGS).length})/NET_URL_ARGS(${Object.keys(NET_URL_ARGS).length})/proc.exec(0) 深等;域键合法;3 运行时探针 M3054/M3056/M3057 exit 101`,
+      tablesOk && domainsOk && keySetsOk && idxOk.length === 0 && infoAuthOk.length === 0 && effOk && probesOk,
+      `tables=${tablesOk} domains=${domainsOk} keySets=${keySetsOk} idx=${idxOk.slice(0, 6).join(',')} infoAuth=${infoAuthOk.slice(0, 6).join(',')} probes=${probesOk} ${probeDetail}`);
+  }
+
+  // ---- v162.4 wasm 导入面 ----
+  {
+    const { MATH_IMPORTS } = await import('../src/wasm.js');
+    const importNames = MATH_IMPORTS.map(([n]) => n);
+    const w = STD_SURFACE.wasm.imports;
+    const pureF64Ok = w.every((n) => {
+      const f = byName162('math', n);
+      return !!f && !f.effect && f.params.every((p) => p.k === 'float' && p.bits === 64) && f.ret.k === 'float' && f.ret.bits === 64;
+    });
+    const flagsOk = all162.every(([m, f]) => stdFunctionInfo(m, f.name).wasm === (m === 'math' && w.includes(f.name)));
+    const diff = STD_MODULES.math.fns.map((f) => f.name).filter((n) => !w.includes(n)).sort();
+    const factOk = deep162(diff, ['e', 'max', 'min', 'pi']) && diff.every((n) => stdFunctionInfo('math', n).wasm === false);
+    check(`v162.4:wasm 导入面一致性(${w.length} 个纯 f64 math):STD_SURFACE.wasm.imports == MATH_IMPORTS 顺序/集合;差集 ${diff.join('/')} wasm=false(已知表面事实,不修)`,
+      eq162(w, importNames) && new Set(w).size === w.length && pureF64Ok && flagsOk && factOk,
+      `eqImports=${eq162(w, importNames)} uniq=${new Set(w).size} pureF64=${pureF64Ok} flags=${flagsOk} diff=${diff.join(',')} fact=${factOk}`);
+  }
+
+  // ---- v162.5 C 发射面 ----
+  {
+    const { MATH_SAFE, FS_SIGS, NET_SIGS } = await import('../src/cbackend.js');
+    const C = STD_SURFACE.c;
+    const mathSafe = [...MATH_SAFE];
+    const fsNames = Object.keys(FS_SIGS);
+    const netNames = Object.keys(NET_SIGS);
+    const setMatchOk = deep162([...C.mathSafe].sort(), [...mathSafe].sort())
+      && eq162(sortedKeys162(C.fs), [...fsNames].sort())
+      && eq162(sortedKeys162(C.net), [...netNames].sort())
+      && eq162(sortedKeys162(C.mem), ['alloc', 'free']);
+    const arityOk = fsNames.every((n) => C.fs[n] === FS_SIGS[n].arity && byName162('fs', n)?.params.length === FS_SIGS[n].arity)
+      && netNames.every((n) => C.net[n] === NET_SIGS[n].arity && byName162('net', n)?.params.length === NET_SIGS[n].arity)
+      && C.mem.alloc === 1 && C.mem.free === 1 && byName162('mem', 'alloc')?.params.length === 1 && byName162('mem', 'free')?.params.length === 1;
+    const existOk = C.mathSafe.every((n) => byName162('math', n) && !byName162('math', n).effect)
+      && fsNames.every((n) => byName162('fs', n)?.effect === 'fs')
+      && netNames.every((n) => byName162('net', n)?.effect === 'net')
+      && Object.keys(C.mem).every((n) => byName162('mem', n)?.effect === 'unsafe');
+    const exclusionsOk = !hasKey162(C.fs, 'metadata') && !hasKey162(C.net, 'serve')
+      && !hasKey162(C.net, 'http_request') && !hasKey162(C.net, 'http_request_opts')
+      && !C.mathSafe.includes('pi') && !C.mathSafe.includes('e');
+    const wantC = (m, n) => {
+      if (m === 'math' && C.mathSafe.includes(n)) return { kind: 'mathSafe', requires: null };
+      if (m === 'fs' && hasKey162(C.fs, n)) return { kind: 'fs', requires: 'fsEffects' };
+      if (m === 'net' && hasKey162(C.net, n)) return { kind: 'net', requires: 'netEffects' };
+      if (m === 'mem' && hasKey162(C.mem, n)) return { kind: 'mem', requires: 'unsafe' };
+      return null;
+    };
+    const flagsBad = [];
+    let cCount = 0;
+    for (const [m, f] of all162) {
+      const info = stdFunctionInfo(m, f.name);
+      if (info.c !== null) cCount++;
+      if (!deep162(info.c, wantC(m, f.name))) flagsBad.push(m + '.' + f.name);
+    }
+    const cTotal = C.mathSafe.length + fsNames.length + netNames.length + Object.keys(C.mem).length;
+    check(`v162.5:C 发射面一致性(mathSafe ${C.mathSafe.length}/fs ${fsNames.length}/net ${netNames.length}/mem ${Object.keys(C.mem).length} 共 ${cTotal}):名称/arity 对齐 STD_MODULES,accessor c 恰为 ${cCount} 个且 requires 旗标正确;排除项记录为事实`,
+      setMatchOk && arityOk && existOk && exclusionsOk && flagsBad.length === 0 && cCount === cTotal,
+      `set=${setMatchOk} arity=${arityOk} exist=${existOk} excl=${exclusionsOk} cCount=${cCount}/${cTotal} bad=${flagsBad.slice(0, 8).join(',')}`);
+  }
+
+  // ---- v162.6 ming api 输出形状不变/无字段泄漏 ----
+  {
+    const parseJ = (s) => { try { return JSON.parse(s); } catch { return null; } };
+    const rList = runMing(['api', '--json']);
+    const jList = parseJ(rList.stdout);
+    const listOk = rList.code === 0 && !!jList && eq162(sortedKeys162(jList), ['modules', 'ok']) && jList.ok === true
+      && Array.isArray(jList.modules) && jList.modules.length === modCount162
+      && jList.modules.every((it) => eq162(sortedKeys162(it), ['functions', 'module', 'name', 'summary'])
+        && hasKey162(STD_MODULES, it.name) && it.module === 'std.' + it.name
+        && it.functions === STD_MODULES[it.name].fns.length && it.summary === STD_MODULE_DESC[it.name]);
+    const rNet = runMing(['api', 'std.net', '--json']);
+    const jNet = parseJ(rNet.stdout);
+    let netItemsOk = rNet.code === 0 && !!jNet && eq162(sortedKeys162(jNet), ['functions', 'module', 'ok'])
+      && jNet.ok === true && jNet.module === 'std.net' && Array.isArray(jNet.functions)
+      && jNet.functions.length === STD_MODULES.net.fns.length;
+    const netBad = [];
+    if (netItemsOk) {
+      for (const it of jNet.functions) {
+        const f = byName162('net', it.name);
+        if (!f) { netBad.push('missing:' + it.name); continue; }
+        const wantKeys = ['cost', 'effects', 'name', 'panics', 'signature'].concat(f.min !== undefined ? ['min'] : [], f.max !== undefined ? ['max'] : []).sort();
+        if (!eq162(sortedKeys162(it), wantKeys)) netBad.push('keys:' + it.name);
+        const meta = STD_META.net[it.name];
+        const info = stdFunctionInfo('net', it.name);
+        if (it.signature !== renderSignature('net', f)) netBad.push('sig:' + it.name);
+        if (!eq162(it.effects, effectsOf(f)) || !eq162(it.effects, info.effects)) netBad.push('eff:' + it.name);
+        if (it.panics !== meta.panics || it.cost !== meta.cost) netBad.push('meta:' + it.name);
+        for (const leak of ['wasm', 'c', 'auth', 'mut', 'requires', 'kind', 'schema']) if (hasKey162(it, leak)) netBad.push('leak:' + leak + ':' + it.name);
+      }
+    } else netBad.push('net-shape');
+    const rOne = runMing(['api', 'net', 'http_get', '--json']);
+    const jOne = parseJ(rOne.stdout);
+    const oneOk = rOne.code === 0 && !!jOne && eq162(sortedKeys162(jOne), ['functions', 'module', 'ok'])
+      && jOne.ok === true && jOne.module === 'std.net' && jOne.functions.length === 1
+      && eq162(sortedKeys162(jOne.functions[0]), ['cost', 'effects', 'name', 'panics', 'signature'])
+      && jOne.functions[0].name === 'http_get';
+    const rHuman = runMing(['api', 'net']);
+    const humanOk = rHuman.code === 0 && rHuman.stdout.includes(`std.net (${STD_MODULES.net.fns.length} 个函数)`)
+      && !rHuman.stdout.includes('wasm:') && !rHuman.stdout.includes('requires:')
+      && !rHuman.stdout.includes('argKind') && !rHuman.stdout.includes('mut:');
+    check('v162.6:ming api 输出形状不变、无元数据字段泄漏:list/模块/单函数 JSON 键集合精确,signature/effects/panics/cost 一致;人读无新字段 token',
+      listOk && netItemsOk && netBad.length === 0 && oneOk && humanOk,
+      `list=${listOk} net=${netItemsOk} bad=${netBad.slice(0, 8).join(',')} one=${oneOk} human=${humanOk}`);
+  }
+
+  // ---- v162.7 explain 与元数据同源 + doc 非耦合 ----
+  {
+    const { explainAt } = await import('../src/explain.js');
+    const srcNet = ['use std.net;', 'fn main() with net {', '    net.http_get("http://example.com/x");', '}', ''].join('\n');
+    const exNet = explainAt('p.ming', srcNet, 3);
+    const fGet = byName162('net', 'http_get');
+    const infoGet = stdFunctionInfo('net', 'http_get');
+    const netOk = eq162(sortedKeys162(exNet), ['callee', 'cost', 'effects', 'found', 'kind', 'ok', 'panics', 'signature'])
+      && exNet.ok === true && exNet.found === true && exNet.kind === 'std' && exNet.callee === 'std.net.http_get'
+      && exNet.signature === renderSignature('net', fGet)
+      && eq162(exNet.effects, effectsOf(fGet)) && eq162(exNet.effects, infoGet.effects)
+      && exNet.panics === STD_META.net.http_get.panics && exNet.cost === STD_META.net.http_get.cost
+      && deep162(infoGet.auth, { domain: 'net', args: [0] })
+      && deep162(infoGet.c, { kind: 'net', requires: 'netEffects' });
+    const srcJson = ['fn main() {', '    let _ = std.json.parse("{}");', '}', ''].join('\n');
+    const exJson = explainAt('q.ming', srcJson, 2);
+    const fParse = byName162('json', 'parse');
+    const infoParse = stdFunctionInfo('json', 'parse');
+    const jsonOk = eq162(sortedKeys162(exJson), ['callee', 'cost', 'effects', 'found', 'kind', 'ok', 'panics', 'signature'])
+      && exJson.ok === true && exJson.found === true && exJson.kind === 'std' && exJson.callee === 'std.json.parse'
+      && exJson.signature === renderSignature('json', fParse)
+      && eq162(exJson.effects, []) && eq162(exJson.effects, effectsOf(fParse)) && eq162(exJson.effects, infoParse.effects)
+      && exJson.panics === STD_META.json.parse.panics && exJson.cost === STD_META.json.parse.cost
+      && infoParse.auth === null && infoParse.wasm === false && infoParse.c === null && infoParse.mut === false;
+    const docSrc = fs.readFileSync(path.join(ROOT, 'src', 'doc.js'), 'utf8');
+    const docOk = !docSrc.includes('stdmeta');
+    check('v162.7:explain 与元数据同源(std.net.http_get/std.json.parse):signature/effects/panics/cost 与 STD_MODULES/STD_META/accessor 一致且键集合不变;src/doc.js 不引用 stdmeta',
+      netOk && jsonOk && docOk,
+      `net=${netOk} json=${jsonOk} doc=${docOk} exNet=${JSON.stringify(exNet).slice(0, 240)} exJson=${JSON.stringify(exJson).slice(0, 200)}`);
+  }
+}
