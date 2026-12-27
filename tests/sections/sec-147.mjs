@@ -88,7 +88,7 @@ secBegin('147');
   const imp147 = WebAssembly.Module.imports(wmod147);
   check('v147.9:Node import 产物 ming-web.js → createRuntime 实例化,全部 wasm imports(module=ming)由 glue 覆盖',
     glue147.program && glue147.program.target === 'web' && rt147 && rt147.exports && rt147.memory instanceof WebAssembly.Memory
-      && imp147.length === 82 && imp147.every((i) => i.module === 'ming' && typeof rt147.imports[i.name] === 'function'),
+      && imp147.length === 86 && imp147.every((i) => i.module === 'ming' && typeof rt147.imports[i.name] === 'function'),
     JSON.stringify({ imports: imp147.length, missing: imp147.filter((i) => typeof rt147.imports[i.name] !== 'function').map((i) => i.name) }));
   check('v147.10:web runtime fib(10)=55、fib(20)=6765、gcd(48,18)=6、addf(0.5,0.25)=0.75、greet("ming")="hi ming"',
     rt147.call('fib', [10]) === '55' && rt147.call('fib', [20]) === '6765' && rt147.call('gcd', [48, 18]) === '6'

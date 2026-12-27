@@ -25,8 +25,8 @@ export const WEB_FILES = ['index.html', 'ming-web.js', 'program.json', 'app.wasm
 export const WEB_NO_ELIGIBLE_MSG = 'web 目标: 程序没有 wasm 可资格函数(需要纯数值/str 函数;无 io/fs/net)';
 export const WEB_DEFAULT_TITLE = 'Ming Web 目标';
 
-// math 导入名/JS 实现与 src/wasm.js 同源(导入表变更时自动跟随;如 ln → Math.log)
-const MATH_SPECS = MATH_IMPORTS.map(([n, fn]) => [n, fn.name]);
+// math 导入名/JS 实现与 src/wasm.js 同源(导入表变更时自动跟随;如 ln → Math.log;pi/e 零参常量取 Math.PI/Math.E)
+const MATH_SPECS = MATH_IMPORTS.map(([n, fn]) => [n, (n === 'pi' || n === 'e') ? (n === 'pi' ? 'PI' : 'E') : fn.name]);
 
 export class WebTargetError extends Error {
   constructor(message, code = 'MING_WEB_TARGET') {
@@ -586,7 +586,8 @@ function mingWebRuntimeBundle(config) {
     };
     for (let i = 0; i < MATH_SPECS.length; i++) {
       const spec = MATH_SPECS[i];
-      imports['math_' + spec[0]] = Math[spec[1]];
+      const fn = (spec[0] === 'pi' || spec[0] === 'e') ? function () { return Math[spec[1]]; } : Math[spec[1]];
+      imports['math_' + spec[0]] = fn;
     }
 
     let mod;

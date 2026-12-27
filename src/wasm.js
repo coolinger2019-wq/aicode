@@ -75,6 +75,8 @@ export const MATH_IMPORTS = [
   ['asin', Math.asin], ['acos', Math.acos], ['atan', Math.atan], ['atan2', Math.atan2],
   ['sinh', Math.sinh], ['cosh', Math.cosh], ['tanh', Math.tanh],
   ['log2', Math.log2], ['log10', Math.log10], ['cbrt', Math.cbrt], ['hypot', Math.hypot],
+  // P2-2a 补全(追加在尾部,索引动态推导):min/max 二元;pi/e 零参常量
+  ['min', Math.min], ['max', Math.max], ['pi', () => Math.PI], ['e', () => Math.E],
 ];
 const MATH_IDX = new Map(MATH_IMPORTS.map(([n], i) => [n, 3 + i]));
 
@@ -636,6 +638,7 @@ export class WasmCompiler {
     };
     const T_VOID = typeOf([], []);
     const T_PANIC = typeOf([I32], []);
+    const T_MATH0 = typeOf([], [F64]);
     const T_MATH1 = typeOf([F64], [F64]);
     const T_MATH2 = typeOf([F64, F64], [F64]);
 
@@ -648,7 +651,8 @@ export class WasmCompiler {
         // v0.39 修复:双参清单此前漏了 atan2/hypot(v0.29 补函数)——它们被声明为
         // 单参导入,调用只消费栈顶一个实参,其余留在栈上参与后续运算 → 静默错值
         const two = ['pow', 'min', 'max', 'atan2', 'hypot'].includes(n);
-        return [...nameBytes('ming'), ...nameBytes('math_' + n), 0x00, ...ulebBytes(two ? T_MATH2 : T_MATH1)];
+        const zero = n === 'pi' || n === 'e';
+        return [...nameBytes('ming'), ...nameBytes('math_' + n), 0x00, ...ulebBytes(zero ? T_MATH0 : (two ? T_MATH2 : T_MATH1))];
       }),
       ...STR_IMPORTS.map((n, i) => {
         // str_const(I32)->I32, str_cat(I32,I32)->I32, str_eq(I32,I32)->I32, str_len(I32)->I64

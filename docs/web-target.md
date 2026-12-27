@@ -113,7 +113,7 @@ const r = renderWebTarget({ check, compiled, title }); // → { html, glue, wasm
 
 - 签名：`i64`（`u64` 位型同）、`f64`、`str` 标量形参/返回；`unit` 返回；`Vec[...]`/`Map[...]` 仅**形参**（`Vec/Map` 返回值当前 wasm 发射期拒绝：`tryCompileWasm` 返回 null → `MING_WEB_E_WASM_COMPILE`）。
 - wasm 形状已支持的容器形参：`Vec[i64]` / `Vec[f64]`（线性内存指针）、`Vec[str]` / `Map[str, i64|f64|str]`（`objTable` 句柄）；运行时已按 VM 语义实现封送，测试覆盖 `Vec[i64]`、`Vec[str]`、`Map[str, i64]` 形参（JS 数组/对象或 JSON 字符串输入）。
-- 纯函数体：算术/控制流/递归/循环、字符串常量/拼接/比较/内建 `str` 方法（`str_len/str_from_*` 等经插值发射）、`std.math.*` 直接调用（22 个导入）。
+- 纯函数体：算术/控制流/递归/循环、字符串常量/拼接/比较/内建 `str` 方法（`str_len/str_from_*` 等经插值发射）、`std.math.*` 直接调用（26 个导入）。
 - 示例 `examples/web_fib.ming`：`fib(i64)->i64`、`gcd(i64,i64)->i64`、`addf(f64,f64)->f64`、`greet(str)->str` 均 `wasm:true`；`main with io` 为 `wasm:false`。
 
 **不可导出（在 `program.json` 中 `wasm:false` 或导致整模块回落）**
@@ -129,9 +129,9 @@ const r = renderWebTarget({ check, compiled, title }); // → { html, glue, wasm
 运行时核心 `mingWebRuntimeBundle(config)` 是 `webtarget.js` 内的真实 JS 函数，经 `Function.prototype.toString()` 原样嵌入 `ming-web.js` / `index.html`；零外部依赖、只用 `config` 与标准全局。
 
 - **实例化**：`new WebAssembly.Module(bytes)` + `new WebAssembly.Instance(mod, { ming: imports })`（同步，Node/浏览器通用）；`mem` 导出即线性内存，`grow` 按 64KiB 页对齐（`ensureMem` 与 `vm.js` 同式）。
-- **导入表（实测 82 项，模块名全为 `ming`）**，逐一覆盖：
+- **导入表（实测 86 项，模块名全为 `ming`）**，逐一覆盖：
   - 3：`tick`（步数 +50、`maxSteps` 默认 `Infinity`、每 16384 步轮询 `maxMs` 默认 600000ms → M4001/M4012 同文）、`panic_m4002`、`panic_m4004`（旧 AOT 泛化文案保留）。
-  - 22：`math_*`（名称→`Math` 实现映射取自 `wasm.js MATH_IMPORTS`，含 `ln → Math.log`、`pow/atan2/hypot` 二元；由 `MATH_SPECS` 注入运行时）。
+  - 26：`math_*`（名称→`Math` 实现映射取自 `wasm.js MATH_IMPORTS`，含 `ln → Math.log`、`pow/atan2/hypot/min/max` 二元、`pi/e` 零参常量映射 `Math.PI/Math.E`；由 `MATH_SPECS` 注入运行时）。
   - 4：`str_const`、`str_cat`、`str_eq`、`str_len`（`str_len` 按码点 `[...s].length`；`strConsts` 在实例化前预填 `strTable`）。
   - 34（VECMAP 表）：`vec_new/len/get_i64/get_f64/get_str/push_i64/push_f64/push_str`、`map_new/len/get_i64/get_f64/get_str/set_i64/set_f64/set_str`、`ming_grow`、`str_from_i64/f64/bool`、`str_lt/le/gt/ge`、`str_trim/trim_start/trim_end/upper/lower/replace/contains/starts/ends`、`map_key_at`。
   - 2：`ming_alloc`（按字节计费 + bump）、`ming_copy_vec`（派生拷贝不计费，与 v0.63 裁决一致）。
@@ -139,7 +139,7 @@ const r = renderWebTarget({ check, compiled, title }); // → { html, glue, wasm
   - 1：`ming_alloc_elem`（按 n 元素计费 + `16+8n` bump）。
   - 11：`panic_expect`、`map_has`、`vecstr_get`、`res_new_i64/f64/str`、`res_unwrap_i64/f64/str`、`frame_push`、`frame_pop`。
   - 2：`panic_m4002_op`（溢出/移位/取负携带操作数组模板，含 u64 重解释与 `op` 字符映射）、`panic_m4004_op`（除零/取模零携带操作数组模板）。
-  - 合计 `3+22+4+53 = 82`；测试用 `WebAssembly.Module.imports(new WebAssembly.Module(bytes))` 断言**全部 82 项** module 为 `ming` 且 `typeof runtime.imports[name] === 'function'`，并以实例化签名校验兜底。
+  - 合计 `3+26+4+53 = 86`；测试用 `WebAssembly.Module.imports(new WebAssembly.Module(bytes))` 断言**全部 86 项** module 为 `ming` 且 `typeof runtime.imports[name] === 'function'`，并以实例化签名校验兜底。
 - **值模型**：`strTable` / `objTable`（`int` 内部用 BigInt 存值、`float`、`str`、`vec`、`map`、`enum` Result）；`keyStr`/`debugStr`/`displayStr` 与 `interp.js` 同口径（float 显示 `1.0`、`NaN/Infinity/-Infinity`）。
 - **输出目录保护**：`--out` 指向已存在普通文件,或目录中已有同名产物但非 web 目标输出（无 `program.json` 或 `target!=="web"`）→ `WebTargetError(MING_WEB_E_OUTDIR)` 具名失败,不覆盖用户文件;重建本工具产出目录（含 `program.json`）允许覆盖。
 - **panic**：导入抛 `MingWebError { code, message, span }`；`Error.toString()` 返回 `M40xx: 消息`；wasm trap 映射为 `M4005 wasm 执行异常:<msg>`（与 VM 同模板）。
@@ -177,10 +177,10 @@ const r = renderWebTarget({ check, compiled, title }); // → { html, glue, wasm
 
 ```bash
 node --check src/webtarget.js tests/web_test.mjs
-node tests/web_test.mjs        # → Web 测试: 104 通过, 0 失败;exit 0/1;临时目录用后清理
+node tests/web_test.mjs        # → Web 测试: 105 通过, 0 失败;exit 0/1;临时目录用后清理
 ```
 
-覆盖：示例 `ming check` / `run --tree` / `--no-wasm` / 默认 / `--strict-wasm`（均输出 `55`）、`fmt --check`；四件产物存在与 `program.json` schema/声明序/`wasm:false`；两次构建 + 全新 `check/compile` 再构建逐字节相同；HTML 卡片/控件（number×5、text×1）/结果与错误区/内联 base64 与 `app.wasm` 一致/manifest 内联一致/无外网/无 `eval`/内联脚本 `node --check`；XSS 转义与 `</script>` 唯一；Node `import(ming-web.js)` + `createRuntime` 调用 `fib(10)=55`、`fib(20)=6765`、`fib(0/1/-3)`、`gcd(48,18)=6`、`gcd(0,5)`、`gcd(5,0)`、`gcd(0,0)`、`addf(0.5,0.25)=0.75`、`addf(1,2)=3.0`、`greet("ming")="hi ming"`、`greet("明")`、`callRaw` 类型、exportName 调用、内嵌运行时；与 `--tree`/`--no-wasm`/默认输出逐行一致；82 项导入全覆盖；除零 M4004 / 溢出 M4002 / `Vec[i64]`/`Vec[str]` 越界 M4003 / Map 缺键 M4007 消息与 CLI 对照、panic 后 runtime 可复用；Vec/Map 形参、插值 `str_from_i64/f64`、`std.math`(hypot/ln)；无 eligible 具名错误且不落盘；模拟 DOM `boot()`/`window.MingWeb`/表单成功与错误提交；API 表面与 `formatWebManifest` 确定性。
+覆盖：示例 `ming check` / `run --tree` / `--no-wasm` / 默认 / `--strict-wasm`（均输出 `55`）、`fmt --check`；四件产物存在与 `program.json` schema/声明序/`wasm:false`；两次构建 + 全新 `check/compile` 再构建逐字节相同；HTML 卡片/控件（number×5、text×1）/结果与错误区/内联 base64 与 `app.wasm` 一致/manifest 内联一致/无外网/无 `eval`/内联脚本 `node --check`；XSS 转义与 `</script>` 唯一；Node `import(ming-web.js)` + `createRuntime` 调用 `fib(10)=55`、`fib(20)=6765`、`fib(0/1/-3)`、`gcd(48,18)=6`、`gcd(0,5)`、`gcd(5,0)`、`gcd(0,0)`、`addf(0.5,0.25)=0.75`、`addf(1,2)=3.0`、`greet("ming")="hi ming"`、`greet("明")`、`callRaw` 类型、exportName 调用、内嵌运行时；与 `--tree`/`--no-wasm`/默认输出逐行一致；86 项导入全覆盖；除零 M4004 / 溢出 M4002 / `Vec[i64]`/`Vec[str]` 越界 M4003 / Map 缺键 M4007 消息与 CLI 对照、panic 后 runtime 可复用；Vec/Map 形参、插值 `str_from_i64/f64`、`std.math`(hypot/ln 与 min/max/pi/e 的 NaN/±0/±Infinity 边界)；无 eligible 具名错误且不落盘；模拟 DOM `boot()`/`window.MingWeb`/表单成功与错误提交；API 表面与 `formatWebManifest` 确定性。
 
 ## 9. 示例
 
@@ -235,7 +235,7 @@ fn main() with io {
 
 1. （已完成）`bin/ming.js build --target web` 已集成（`--out` 默认 `dist/web`、`--title`；`WebTargetError` → stderr + exit 1）；`tests/run.mjs` §147 + `tests/web_test.mjs` 双重覆盖。
 2. 把 `compiled.spans`（仅函数/表达式的精简表）写入 `program.json`，页面错误显示行号。
-3. 按实际 import 使用量裁剪 glue（当前为 82 项全表，保证任意 eligible 程序即插即用；运行时文本约 30KB 级）。
+3. 按实际 import 使用量裁剪 glue（当前为 86 项全表，保证任意 eligible 程序即插即用；运行时文本约 30KB 级）。
 4. 发射期拒绝的形态（数值 `VecLit`/`MapLit`、`Vec.len()`/`Map.len()`）在 `wasm.js` 修复后自动进入可导出面（webtarget 零改动）。
 5. 页面增强：示例参数预设、调用历史、键盘快捷键、复制结果、`--template` 自定义主题；可选 `WebAssembly.instantiateStreaming` 外部 `.wasm` 模式。
 6. `Vec`/`Map` 返回值支持需先修 `src/wasm.js` 发射面（当前拒绝）；之后页面显示与输入预设自动纳入；更多 UI 回归（真实 headless 浏览器）。

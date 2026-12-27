@@ -638,9 +638,9 @@ export function effectsOf(fn) {
 
 // ---------- P2-1a:机器可读 std 表面视图(增量;不改 STD_META / 不改变任何引擎行为) ----------
 // 声明式表面:参数化授权域(argKind/args;P2-1b-2 起 interp FS_PATH_ARGS/NET_URL_ARGS 及 execGate 实参位由本表派生)、
-// wasm 导入子集(纯 f64 math;22)、C 发射子集与 mut 字段(当前恒 false:无 std 函数项 mut/mutParams;
+// wasm 导入子集(纯 f64 math;26 全量,含零参 pi/e)、C 发射子集与 mut 字段(当前恒 false:无 std 函数项 mut/mutParams;
 // mem.free 的 Ptr[mut u8] 属类型层指针可变性,不是 mut 方法/形参)。
-// 已知表面事实(不在此修复):std.math 26 个中 wasm 仅 22 个(min/max/pi/e 无 wasm 导入);
+// std.math 26 个全部有 wasm 导入(P2-2a 补齐 min/max/pi/e);
 // C MATH_SAFE 6 个。schema 版本:ming-std-surface/1。
 export const STD_SURFACE = {
   schema: 'ming-std-surface/1',
@@ -671,11 +671,11 @@ export const STD_SURFACE = {
     },
   },
   wasm: {
-    // = src/wasm.js MATH_IMPORTS 顺序/集合(纯 f64 math;导入序只追加不插删)
+    // = src/wasm.js MATH_IMPORTS 顺序/集合(纯 f64 math 26 项;导入序只追加不插删)
     imports: [
       'sqrt', 'pow', 'abs', 'floor', 'ceil', 'round', 'exp', 'ln',
       'sin', 'cos', 'tan', 'asin', 'acos', 'atan', 'atan2',
-      'sinh', 'cosh', 'tanh', 'log2', 'log10', 'cbrt', 'hypot',
+      'sinh', 'cosh', 'tanh', 'log2', 'log10', 'cbrt', 'hypot', 'min', 'max', 'pi', 'e',
     ],
   },
   c: {
@@ -695,7 +695,7 @@ export const STD_SURFACE = {
 // 每函数统一视图(供 §162 一致性守卫与 P2-1b 消费方):{ effects, mut, auth, wasm, c }。
 // effects 派生自 STD_MODULES(仍为签名/效果单一事实来源),其余字段取自 STD_SURFACE。
 // auth:仅参数化授权参与的 fs(17)/net(3 http)/proc.exec 返回 { domain, args };domain 为
-// checker 效果域键('fs'/'net'/'exec')。wasm:布尔(仅 math 22)。c:null 或 { kind, requires }。
+// checker 效果域键('fs'/'net'/'exec')。wasm:布尔(仅 math 26)。c:null 或 { kind, requires }。
 export function stdFunctionInfo(mod, name) {
   const fns = STD_MODULES[mod]?.fns;
   let f = null;

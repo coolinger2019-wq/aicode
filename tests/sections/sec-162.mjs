@@ -17,8 +17,9 @@ secBegin('162');
 //          proc.exec=0;域键 ∈ checker {fs,net,net-scheme,exec};arg 位合法且 accessor auth 一致;
 //          3 个运行时探针 copy_file 第 2 参 → M3054、http_request URL 第 1 参 → M3056、
 //          proc.exec argv0 → M3057(exit 101,门禁先于实际 I/O/网络/子进程)。
-//   v162.4 wasm 导入面:STD_SURFACE.wasm.imports 顺序/集合 == wasm.js MATH_IMPORTS(22 纯 f64 math);
-//          已知表面事实:std.math 26 个中 min/max/pi/e 无 wasm 导入(wasm===false,不在此修复)。
+//   v162.4 wasm 导入面:STD_SURFACE.wasm.imports 顺序/集合 == wasm.js MATH_IMPORTS(26 纯 f64 math,
+//          含零参 pi/e;P2-2a 补齐 min/max/pi/e,无缺口);--strict-wasm 真实执行 wasm_status:"ok"
+//          且 tree/no-wasm/默认输出逐字一致(NaN/±0/±Infinity/常量与普通值边界)。
 //   v162.5 C 发射面:MATH_SAFE(6)/FS_SIGS(16)/NET_SIGS(1)/mem(2) 名称/arity 与 STD_MODULES 对齐;
 //          accessor c 非 null 恰为 25 个且 requires 旗标正确(null/fsEffects/netEffects/unsafe);
 //          C 排除 fs.metadata/net.serve/http_request/http_request_opts/proc.exec 记录为表面事实;
@@ -273,12 +274,58 @@ secBegin('162');
       const f = byName162('math', n);
       return !!f && !f.effect && f.params.every((p) => p.k === 'float' && p.bits === 64) && f.ret.k === 'float' && f.ret.bits === 64;
     });
+    const arityOk = ['min', 'max', 'pi', 'e'].every((n) => w.includes(n))
+      && byName162('math', 'min').params.length === 2 && byName162('math', 'max').params.length === 2
+      && byName162('math', 'pi').params.length === 0 && byName162('math', 'e').params.length === 0;
     const flagsOk = all162.every(([m, f]) => stdFunctionInfo(m, f.name).wasm === (m === 'math' && w.includes(f.name)));
     const diff = STD_MODULES.math.fns.map((f) => f.name).filter((n) => !w.includes(n)).sort();
-    const factOk = deep162(diff, ['e', 'max', 'min', 'pi']) && diff.every((n) => stdFunctionInfo('math', n).wasm === false);
-    check(`v162.4:wasm 导入面一致性(${w.length} 个纯 f64 math):STD_SURFACE.wasm.imports == MATH_IMPORTS 顺序/集合;差集 ${diff.join('/')} wasm=false(已知表面事实,不修)`,
-      eq162(w, importNames) && new Set(w).size === w.length && pureF64Ok && flagsOk && factOk,
-      `eqImports=${eq162(w, importNames)} uniq=${new Set(w).size} pureF64=${pureF64Ok} flags=${flagsOk} diff=${diff.join(',')} fact=${factOk}`);
+    const factOk = diff.length === 0 && w.length === 26 && STD_MODULES.math.fns.length === 26
+      && STD_MODULES.math.fns.every((f) => stdFunctionInfo('math', f.name).wasm === true);
+    let execOk = false;
+    let execDetail = '';
+    const D162m = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v162m-'));
+    try {
+      const pM = path.join(D162m, 'math26.ming');
+      const srcM = [
+        'fn mmin(a: f64, b: f64) -> f64 { return std.math.min(a, b); }',
+        'fn mmax(a: f64, b: f64) -> f64 { return std.math.max(a, b); }',
+        'fn mpi() -> f64 { return std.math.pi(); }',
+        'fn me() -> f64 { return std.math.e(); }',
+        'fn inv(x: f64) -> f64 { return 1.0 / x; }',
+        'fn main() with io {',
+        '    print(str(mmin(1.5, 2.5)));',
+        '    print(str(mmax(1.5, 2.5)));',
+        '    print(str(mpi()));',
+        '    print(str(me()));',
+        '    print(str(mmin(0.0 / 0.0, 1.0)));',
+        '    print(str(mmax(1.0, 0.0 / 0.0)));',
+        '    print(str(inv(mmin(0.0, -0.0))));',
+        '    print(str(inv(mmax(0.0, -0.0))));',
+        '    print(str(mmin(1.0, 1.0 / 0.0)));',
+        '    print(str(mmax(1.0, 1.0 / 0.0)));',
+        '    print(str(mmin(-1.0 / 0.0, 3.0)));',
+        '    print(str(mmax(-1.0 / 0.0, 3.0)));',
+        '}',
+      ].join('\n') + '\n';
+      fs.writeFileSync(pM, srcM, 'utf8');
+      const golden = '1.5\n2.5\n3.141592653589793\n2.718281828459045\nNaN\nNaN\n-Infinity\nInfinity\n1.0\nInfinity\n-Infinity\n3.0\n';
+      const rTree = runMing(['run', pM, '--tree']);
+      const rNo = runMing(['run', pM, '--no-wasm']);
+      const rDef = runMing(['run', pM]);
+      const rStrict = runMing(['run', pM, '--strict-wasm', '--json']);
+      let jStrict = null;
+      try { jStrict = JSON.parse(rStrict.stdout); } catch { /* 解析失败按不通过 */ }
+      execOk = rTree.code === 0 && rTree.stdout === golden && rNo.code === 0 && rNo.stdout === golden
+        && rDef.code === 0 && rDef.stdout === golden
+        && rStrict.code === 0 && !!jStrict && jStrict.ok === true && jStrict.wasm_status === 'ok'
+        && jStrict.stdout === golden && jStrict.stderr === '';
+      execDetail = `tree=${rTree.code} no=${rNo.code} def=${rDef.code} strict=${rStrict.code}/${jStrict?.wasm_status} out=${JSON.stringify(jStrict?.stdout ?? rTree.stdout).slice(0, 100)}`;
+    } finally {
+      try { fs.rmSync(D162m, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+    }
+    check(`v162.4:wasm 导入面一致性(${w.length} 个纯 f64 math):STD_SURFACE.wasm.imports == MATH_IMPORTS 顺序/集合(26/26 含 min/max/pi/e 无缺口);--strict-wasm 真实执行 wasm_status:ok 且 tree/no-wasm/默认逐字一致(NaN/±0/±Infinity/常量)`,
+      eq162(w, importNames) && new Set(w).size === w.length && pureF64Ok && arityOk && flagsOk && factOk && execOk,
+      `eqImports=${eq162(w, importNames)} uniq=${new Set(w).size} pureF64=${pureF64Ok} arity=${arityOk} flags=${flagsOk} diff=${diff.join(',')} fact=${factOk} exec=${execOk}(${execDetail})`);
   }
 
   // ---- v162.5 C 发射面 ----

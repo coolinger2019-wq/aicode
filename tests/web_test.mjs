@@ -259,7 +259,7 @@ async function main() {
   const impList = WebAssembly.Module.imports(wmod);
   const impNames = new Set(impList.map((i) => i.name));
   const missingImp = impList.filter((i) => i.module !== 'ming' || typeof rt.imports[i.name] !== 'function');
-  check('wasm imports 全表(module=ming)均由 glue 提供(实例化签名校验通过)', missingImp.length === 0 && impList.length === 82,
+  check('wasm imports 全表(module=ming)均由 glue 提供(实例化签名校验通过)', missingImp.length === 0 && impList.length === 86,
     `count=${impList.length} bad=${missingImp.map((i) => i.module + '.' + i.name).join(',')}`);
   const MUST_IMPORTS = [
     'tick', 'panic_m4002', 'panic_m4004', 'panic_m4002_op', 'panic_m4004_op',
@@ -274,8 +274,9 @@ async function main() {
     'frame_push', 'frame_pop',
     'math_sqrt', 'math_pow', 'math_abs', 'math_floor', 'math_ceil', 'math_round', 'math_exp', 'math_ln', 'math_sin', 'math_cos', 'math_tan',
     'math_asin', 'math_acos', 'math_atan', 'math_atan2', 'math_sinh', 'math_cosh', 'math_tanh', 'math_log2', 'math_log10', 'math_cbrt', 'math_hypot',
+    'math_min', 'math_max', 'math_pi', 'math_e',
   ];
-  check('导入名覆盖 wasm.js 导入表(含泛化 panic/math_ln 等全部 82 项)', MUST_IMPORTS.every((n) => impNames.has(n)) && impNames.size === MUST_IMPORTS.length,
+  check('导入名覆盖 wasm.js 导入表(含泛化 panic/math_ln 等全部 86 项)', MUST_IMPORTS.every((n) => impNames.has(n)) && impNames.size === MUST_IMPORTS.length,
     `must=${MUST_IMPORTS.length} actual=${impNames.size} missing=${MUST_IMPORTS.filter((n) => !impNames.has(n)).join(',')}`);
 
   const callCases = [
@@ -375,6 +376,18 @@ async function main() {
       'fn mget(m: Map[str, i64], k: str) -> i64 { return m[k]; }',
       'fn hyp(a: f64, b: f64) -> f64 { return std.math.hypot(a, b); }',
       'fn ln1(x: f64) -> f64 { return std.math.ln(x); }',
+      'fn mmin(a: f64, b: f64) -> f64 { return std.math.min(a, b); }',
+      'fn mmax(a: f64, b: f64) -> f64 { return std.math.max(a, b); }',
+      'fn mpi() -> f64 { return std.math.pi(); }',
+      'fn me() -> f64 { return std.math.e(); }',
+      'fn min_nan() -> f64 { return std.math.min(0.0 / 0.0, 1.0); }',
+      'fn max_nan() -> f64 { return std.math.max(1.0, 0.0 / 0.0); }',
+      'fn min_zero() -> f64 { return 1.0 / std.math.min(0.0, -0.0); }',
+      'fn max_zero() -> f64 { return 1.0 / std.math.max(0.0, -0.0); }',
+      'fn min_inf() -> f64 { return std.math.min(3.0, 1.0 / 0.0); }',
+      'fn max_ninf() -> f64 { return std.math.max(3.0, -1.0 / 0.0); }',
+      'fn min_ninf() -> f64 { return std.math.min(3.0, -1.0 / 0.0); }',
+      'fn max_inf() -> f64 { return std.math.max(3.0, 1.0 / 0.0); }',
       'fn main() with io { print("ok"); }',
     ].join('\n');
     const errFile = path.join(TMP, 'errprog.ming');
@@ -391,6 +404,16 @@ async function main() {
     check('Map[str,i64] 形参可用(对象 / JSON 字符串)', ert.call('mget', [{ a: 1, b: 2 }, 'b']) === '2' && ert.call('mget', ['{"x": 42}', 'x']) === '42');
     check('字符串插值 str_from_i64 / str_from_f64 与 VM 一致', ert.call('interp', [42]) === 'v=42' && ert.call('fmt', [1.5]) === 'x=1.5' && ert.call('fmt', [2]) === 'x=2.0');
     check('std.math 导入(hypot/ln)可用', ert.call('hyp', [3, 4]) === '5.0' && ert.call('ln1', [1]) === '0.0');
+    check('std.math 导入(min/max/pi/e)可用且 NaN/±0/±Infinity 语义与 JS Math 一致',
+      ert.call('mmin', [1.5, 2.5]) === '1.5' && ert.call('mmax', [1.5, 2.5]) === '2.5'
+      && ert.call('mpi', []) === '3.141592653589793' && ert.call('me', []) === '2.718281828459045'
+      && ert.call('min_nan', []) === 'NaN' && ert.call('max_nan', []) === 'NaN'
+      && ert.call('min_zero', []) === '-Infinity' && ert.call('max_zero', []) === 'Infinity'
+      && ert.call('min_inf', []) === '3.0' && ert.call('max_ninf', []) === '3.0'
+      && ert.call('min_ninf', []) === '-Infinity' && ert.call('max_inf', []) === 'Infinity',
+      [ert.call('mmin', [1.5, 2.5]), ert.call('mmax', [1.5, 2.5]), ert.call('mpi', []), ert.call('me', []),
+        ert.call('min_nan', []), ert.call('max_nan', []), ert.call('min_zero', []), ert.call('max_zero', []),
+        ert.call('min_inf', []), ert.call('max_ninf', []), ert.call('min_ninf', []), ert.call('max_inf', [])].join('|'));
     check('正常除法 divz(7,2)=3', ert.call('divz', [7, 2]) === '3');
 
     const eDiv = grab(() => ert.call('divz', [5, 0]));
