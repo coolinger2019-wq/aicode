@@ -20,11 +20,11 @@
 // 每个子进程有独立 mkdtemp TMP。组内分节按文件顺序串行执行;末尾总计口径与串行一致
 // (`${passed} 通过,${failed} 失败`,失败 > 0 → exit 1;编排配置错误 → exit 2)。
 // 分节计时行两种模式统一为 `§N x.xs pass=P fail=F`,P/F 为**本节自身**通过/失败数(串行为增量输出,断言零改动)。
-// 组布局(4 组 / 160 节,覆盖全部分节;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
+// 组布局(4 组 / 161 节,覆盖全部分节;组内顺序 = 文件顺序;定稿依据 = 串行基线逐节耗时 LPT 均衡 269.4–269.5s/组 + 依赖审计):
 //   组0(端口组):10 17 18 23 26 33 35 37 42 43 44 45 51 52 54 56 60 65 66 68 72 73 74 77 79 88 89 93 95 96 99 106 107 108 119 124 125 150
 //   组1(§5 载体):3 5 9 12 13 15 19 20 24 36 47 53 70 84 85 92
 //   组2(§1+§6 同组):1 2 4 6 8 16 22 25 28 30 34 36b 37b 38b 39 50 58 59 62 122 123 63 69 71 75 78 86 90 98 101 105 109 110
-//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157 158 159 160
+//   组3:7 11 14 21 27 29 31 32 38 34b 35b 40 41 46 48 49 55 57 61 64 67 76 87 91 94 97 100 103 104 111 112 113 114 115 116 117 118 120 121 126 127 128 129 130 131 132 133 134 135 136 137 138 139 140 141 142 143 144 145 146 147 148 149 151 152 153 154 155 156 157 158 159 160 161
 //      (§129 = 宿主 Future 桥:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§130 = tree 同步宿主 / 未决 M4021:一次性 CLI 子进程 + 临时目录,无端口/无监听 → 组3)
 //      (§131 = v1.23 多挂起点:进程内 + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
@@ -56,6 +56,7 @@
 //      (§158 = R2 Map 整数键类型保真:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 组3)
 //      (§159 = 已知缺陷台账 docs/known-defects.json + 校验器 tests/known_defects.mjs:临时目录 + 一次性 CLI 子进程 + 进程内导入,无端口/无监听 → 组3)
 //      (§160 = #77 模块 const 分配计费三腿对齐:临时目录 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无监听 → 组3)
+//      (§161 = P1-5 性质测试:fmt 幂等/诊断保留/解析往返/运行确定性 = 独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无监听 → 组3)
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组2)。
 //   2) 真实监听端口的分节:§26(回显探针)/§66(serve,26000 段漂移)/§68(serve,18190)/§79(http 探针)
@@ -89,6 +90,7 @@
 //      §158:R2 Map 整数键夹具/输出全部在独立 mkdtemp 内,仅一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
 //      §159:known-defects 负例夹具在独立 mkdtemp 内 + 进程内导入 tests/known_defects.mjs + 一次性 CLI 子进程,无端口/无跨节标识符 → 组3。
 //      §160:#77 const 计费夹具/构建 dist 在独立 mkdtemp 内 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无跨节标识符 → 组3。
+//      §161:性质测试语料副本/诊断夹具/临时格式化输出全部在独立 mkdtemp 内(仓库 examples/tools 只读)+ 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无跨节标识符 → 组3。
 
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';
@@ -260,8 +262,8 @@ if (PAR_DRY || PARALLEL) {
     ['3', '5', '9', '12', '13', '15', '19', '20', '24', '36', '47', '53', '70', '84', '85', '92'],
     // 组2 = §1+§6 同组(GOLDEN 常量依赖)+ 均衡填充;§122 与 LSP 先例 §62 同组(就近,无端口);基线 269.4s
     ['1', '2', '4', '6', '8', '16', '22', '25', '28', '30', '34', '36b', '37b', '38b', '39', '50', '58', '59', '62', '122', '123', '63', '69', '71', '75', '78', '86', '90', '98', '101', '105', '109', '110'],
-    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听;§136 fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听);基线 269.4s
-    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147', '148', '149', '151', '152', '153', '154', '155', '156', '157', '158', '159', '160'],
+    // 组3 = 均衡填充(契约桥 §114/§120/§121 同组,无端口;§129 宿主 Future 桥 = 进程内 + 一次性 CLI 子进程,无端口/无监听;§130 tree 同步宿主 = 一次性 CLI 子进程 + 临时目录,无端口/无监听;§131 多挂起点 = 进程内 + 一次性 CLI 子进程 + 临时目录,无端口/无监听;§132 tree 生成器化等价性骨架 = 子进程跑判据脚本 + 临时副本,无端口/无监听;§133 tree 生成器化验收 = 一次性 CLI 子进程 + 进程内解释器,无端口/无监听;§136 fmt 往返守卫 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 fmt/parser,无端口/无监听;§161 性质测试 = 独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无监听);基线 269.4s
+    ['7', '11', '14', '21', '27', '29', '31', '32', '38', '34b', '35b', '40', '41', '46', '48', '49', '55', '57', '61', '64', '67', '76', '87', '91', '94', '97', '100', '103', '104', '111', '112', '113', '114', '115', '116', '117', '118', '120', '121', '126', '127', '128', '129', '130', '131', '132', '133', '134', '135', '136', '137', '138', '139', '140', '141', '142', '143', '144', '145', '146', '147', '148', '149', '151', '152', '153', '154', '155', '156', '157', '158', '159', '160', '161'],
   ];
   const parSeen = new Set();
   for (const g of PAR_GROUPS) for (const lb of g) {
@@ -4234,15 +4236,18 @@ secBegin('57');
   // ---------- E. v0.53 任务1/6:CI workflow 结构与版本收口(静态)----------
   // 零依赖静态校验:不解析 YAML,只锁定结构关键行(与 .github/workflows/ci.yml 同步维护)。
   // 实际矩阵执行结果以 GitHub Actions 记录为准;本测试防的是"workflow 丢失/矩阵缩水/引入 npm"。
+  // v53.20 P1-A 校准 2026-12-27:Node 24 加入矩阵(12 组合);typecheck job 允许唯一一处
+  // 固定版本开发工具安装(npm install --no-save ... --prefix .ming-cache/ts-tools typescript@5.9.3
+  // @types/node@26.6.12),仍禁止 npm ci 与任何运行时依赖安装(ci.yml 仅此一处 npm install)。
   const ciPath = path.join(ROOT, '.github', 'workflows', 'ci.yml');
   const ci = fs.existsSync(ciPath) ? fs.readFileSync(ciPath, 'utf8') : '';
   const ciUses = [...ci.matchAll(/^\s*uses:\s*(\S+)\s*$/gm)].map(m => m[1]);
   const ciHas = (s) => ci.includes(s);
-  check('v53.20:CI workflow 结构(触发器/九组合/C 腿/nightly/官方 action/零 npm/timeout)',
+  check('v53.20:CI workflow 结构(触发器/十二组合/C 腿/nightly/官方 action/零运行时 npm/timeout)',
     ci.length > 0
     && ciHas('push:') && ciHas('pull_request:') && ciHas('schedule:') && ciHas("cron: '17 3 * * *'")
     && ciHas('os: [ubuntu-latest, macos-latest, windows-latest]')
-    && ciHas('node: [18, 20, 22]')
+    && ciHas('node: [18, 20, 22, 24]')
     && ciHas('c-backend:') && ciHas('os: [ubuntu-latest, macos-latest]')
     && ciHas('seed: [44044, 7, 2026]')
     && ciHas('node tests/run.mjs') && ciHas('--seed 44044 --count 25') && ciHas('--count 100')
@@ -4251,7 +4256,9 @@ secBegin('57');
     && ciHas('timeout-minutes: 20') && ciHas('timeout-minutes: 40')
     && ciUses.length >= 6 && ciUses.every(u => /^actions\/[^@]+@v\d+$/.test(u)) // v0.91 校准理由化:docs-and-matrix job(T4.3/T4.4)使 uses 6→8;断言从精确计数改为官方 action 白名单(actions/*)——保留零第三方依赖原意,计数 pin 不再适应合法的 job 增量
     && ciHas('node tests/docs_check.mjs') && ciHas('node tests/support_matrix/run.mjs') // v0.91:新 job 两步在位
-    && !ciHas('npm install') && !ciHas('npm ci'),
+    && !ciHas('npm ci')
+    && (ci.match(/npm install/g) || []).length === 1 // P1-A:唯一允许项 = typecheck job 固定版本开发工具(见下行)
+    && ciHas('npm install --no-save --no-audit --no-fund --prefix .ming-cache/ts-tools typescript@5.9.3 @types/node@26.6.12'),
     'exists=' + (ci.length > 0) + ' uses=' + JSON.stringify(ciUses));
 
   // 版本三处一致 + GUIDE 修订记录存在(与 package.json 动态比对,未来版本无需改测试)
@@ -50808,6 +50815,275 @@ secBegin('160');
   }
 
   try { fs.rmSync(D160, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+}
+
+// ===================== 161. 性质测试（P1-5）：语料 fmt 幂等 / 诊断保留 / 解析往返 / 运行确定性 =====================
+secBegin('161');
+// 覆盖（独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无监听 → PAR_GROUPS 组3）:
+//   v161.1 语料 fmt 幂等/固定点：examples/*.ming + tools/*.ming（仓库语料本身已是规范格式，批量 --check
+//          断言）→ 临时副本首尾加空行构造非规范输入（不增删任何 token/注释）→ 逐文件 CLI `fmt` 输出写回
+//          → `--check` exit 0“已是规范格式” → 再 `fmt` 无输出、文件逐字节不变；格式化结果 == 仓库原文件。
+//   v161.2 诊断保留：同一语料格式化前后 `check <dir> --json --no-cache` 退出码相等、诊断
+//          {severity,code,message} 多重集合与顺序稳定（忽略 file/line/col/span）；另有 4 个含诊断的非规范
+//          夹具逐文件 `check --json` 前后同集合（覆盖 M3002/W3101、W3102+W3101、M3029；exit 0/1 均有）。
+//   v161.3 解析往返：全语料 verifyRoundTrip(非规范原文→格式化结果 + 原文件→格式化结果) 不抛 FmtError、
+//          进程内 formatProgram 与 CLI 输出逐字节一致（== 仓库原文件）、格式化输出再 lex/parse 零诊断且再格式化固定点。
+//   v161.4 运行确定性：6 个确定性示例（hello/fib/closures/generics/shapes/traits；仅 with io，静态守卫确认
+//          无 time/rand/net/host/fs/proc/browser/serve/listen）三腿（--tree/--no-wasm/默认）各跑两次，
+//          stdout/stderr/exit 逐字节相同且跨腿一致；hello 与 traits 的 `check --json --no-cache` 两次逐字节相同。
+// 注：P1-5 路线中“新 std 函数注册到差分生成器资产表”本轮延后（tests/fuzz.mjs 现无资产表，本任务不改 fuzz）。
+{
+  const D161 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v161-'));
+  try {
+    const { verifyRoundTrip, formatProgram, FmtError } = await import('../src/fmt.js');
+    const { parse } = await import('../src/parser.js');
+    const { lex } = await import('../src/lexer.js');
+    const deform161 = (src) => '\n\n' + src + '\n\n\n';
+    const parseJson161 = (s) => { try { return JSON.parse(s); } catch { return null; } };
+    const diagKey161 = (d) => [String(d.severity), String(d.code), String(d.message)].join('\u0000');
+    const diagKeys161 = (j) => (j && Array.isArray(j.diagnostics) ? j.diagnostics.map(diagKey161) : null);
+    const sameDiag161 = (a, b) => {
+      if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
+      for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false; // 顺序稳定（位置字段已忽略）
+      const sa = [...a].sort(), sb = [...b].sort();
+      for (let i = 0; i < sa.length; i++) if (sa[i] !== sb[i]) return false; // 多重集合相等
+      return true;
+    };
+
+    // ---- 语料枚举：examples/*.ming + tools/*.ming（顶层，按子目录+文件名排序） ----
+    const corpus = [];
+    for (const sub of ['examples', 'tools']) {
+      const dir = path.join(ROOT, sub);
+      for (const name of fs.readdirSync(dir).filter((f) => f.endsWith('.ming')).sort()) {
+        corpus.push({ sub, name, rel: `${sub}/${name}`, src: fs.readFileSync(path.join(dir, name), 'utf8') });
+      }
+    }
+    const corpusN = corpus.length;
+    const corpusShapeOk = corpusN >= 2
+      && corpus.some((c) => c.sub === 'examples') && corpus.some((c) => c.sub === 'tools');
+    const origRoot = path.join(D161, 'orig');
+    const preRoot = path.join(D161, 'pre');
+    const workRoot = path.join(D161, 'work');
+    const cPath161 = (root, item) => path.join(root, item.sub, item.name);
+    for (const item of corpus) {
+      for (const [root, content] of [
+        [origRoot, item.src],
+        [preRoot, deform161(item.src)],
+        [workRoot, deform161(item.src)],
+      ]) {
+        const fp = cPath161(root, item);
+        fs.mkdirSync(path.dirname(fp), { recursive: true });
+        fs.writeFileSync(fp, content, 'utf8');
+      }
+    }
+
+    // ---- v161.1 语料 fmt 幂等/固定点（逐文件 CLI：fmt dry-run → 写回 → --check → 再 fmt） ----
+    {
+      const fail1 = [];
+      let normalized1 = 0;
+      const pristineList = corpus.map((it) => cPath161(origRoot, it));
+      const rPristine = corpusN > 0
+        ? runMing(['fmt', ...pristineList, '--check'])
+        : { code: -1, stdout: '', stderr: 'empty corpus' };
+      const pristineLines = String(rPristine.stdout || '').split(/\r?\n/)
+        .filter((l) => l.includes('已是规范格式'));
+      const pristineOk = rPristine.code === 0 && rPristine.stderr === '' && pristineLines.length === corpusN;
+      if (!pristineOk) {
+        fail1.push(`pristine-batch(exit=${rPristine.code},canonical=${pristineLines.length}/${corpusN},err=${String(rPristine.stderr).slice(0, 100)})`);
+      }
+      for (const item of corpus) {
+        const wp = cPath161(workRoot, item);
+        const def = deform161(item.src);
+        const f1 = runMing(['fmt', wp]);
+        if (f1.code !== 0 || f1.stderr !== '' || f1.stdout === '' || f1.stdout === def) {
+          fail1.push(`${item.rel}:fmt1(code=${f1.code},out=${f1.stdout.length},err=${String(f1.stderr).slice(0, 80)})`);
+          continue;
+        }
+        if (f1.stdout !== item.src) fail1.push(`${item.rel}:fmt1!=canonical`);
+        fs.writeFileSync(wp, f1.stdout, 'utf8');
+        const fcheck = runMing(['fmt', wp, '--check']);
+        if (fcheck.code !== 0 || fcheck.stderr !== '' || !fcheck.stdout.includes('已是规范格式')) {
+          fail1.push(`${item.rel}:check(code=${fcheck.code},out=${JSON.stringify(fcheck.stdout.slice(0, 60))})`);
+        }
+        const afterCheck = fs.readFileSync(wp, 'utf8');
+        const f2 = runMing(['fmt', wp]);
+        const afterFmt2 = fs.readFileSync(wp, 'utf8');
+        if (f2.code !== 0 || f2.stderr !== '' || f2.stdout !== '' || afterCheck !== f1.stdout || afterFmt2 !== f1.stdout) {
+          fail1.push(`${item.rel}:fixed(code=${f2.code},out=${f2.stdout.length},checkStable=${afterCheck === f1.stdout},fmtStable=${afterFmt2 === f1.stdout})`);
+        }
+        if (afterFmt2 === item.src) normalized1++;
+      }
+      check('v161.1:全语料 fmt 幂等/固定点——仓库原文件批量 --check exit 0 全“已是规范格式”；非规范副本逐文件 CLI fmt exit 0 且输出==仓库原文件、写回后 --check exit 0、再 fmt 无输出且文件不变',
+        corpusShapeOk && fail1.length === 0 && normalized1 === corpusN && pristineOk,
+        `corpus=${corpusN} normalized=${normalized1} pristine=${pristineOk} fails=${fail1.length}: ${fail1.slice(0, 8).join(' | ')}`);
+    }
+
+    // ---- v161.2 诊断保留（格式化前后 check --json：语料目录级 + 含诊断非规范夹具逐文件） ----
+    {
+      const fail2 = [];
+      const cBefore = runMing(['check', preRoot, '--json', '--no-cache']);
+      const cAfter = runMing(['check', workRoot, '--json', '--no-cache']);
+      const jb = parseJson161(cBefore.stdout);
+      const ja = parseJson161(cAfter.stdout);
+      const kb = diagKeys161(jb);
+      const ka = diagKeys161(ja);
+      const filesB = jb && Array.isArray(jb.files) ? jb.files.length : -1;
+      const filesA = ja && Array.isArray(ja.files) ? ja.files.length : -1;
+      const corpusDiagOk = cBefore.code === cAfter.code && !!jb && !!ja && jb.ok === ja.ok
+        && filesB === corpusN && filesA === corpusN && sameDiag161(kb, ka);
+      if (!corpusDiagOk) {
+        fail2.push(`corpus(exit=${cBefore.code}/${cAfter.code},files=${filesB}/${filesA},diags=${kb ? kb.length : 'null'}/${ka ? ka.length : 'null'},err=${String(cAfter.stderr).slice(0, 80)})`);
+      }
+      const corpusDiagInfo = kb && ka ? `corpusExit=${cBefore.code}/${cAfter.code} corpusDiags=${kb.length}/${ka.length}` : 'corpusDiags=parse-fail';
+
+      const diagFixtures = [
+        ['err_type_unused', 'fn main() {\nlet x: i64 = true;\n}\n'],
+        ['warn_unused', 'fn main() with io {let unused = 1;print("ok");}\n'],
+        ['err_effect', 'fn f() with io {print("x");}\nfn main() {f();}\n'],
+        ['warn_float_eq_unused', 'fn main() with io {let a=1.0;let b=2.0;if a==b {print("eq");} let mut dead: i64 = 5; return;}\n'],
+      ];
+      let sawErr = false, sawWarn = false, sawExit1 = false, sawExit0 = false, fixtureOk = 0;
+      for (const [name, src] of diagFixtures) {
+        const fp = path.join(D161, 'diag', name + '.ming');
+        fs.mkdirSync(path.dirname(fp), { recursive: true });
+        fs.writeFileSync(fp, src, 'utf8');
+        const b1 = runMing(['check', fp, '--json', '--no-cache']);
+        const j1 = parseJson161(b1.stdout);
+        const k1 = diagKeys161(j1);
+        if (!k1 || k1.length === 0) { fail2.push(`${name}:before-empty-or-bad`); continue; }
+        const f = runMing(['fmt', fp]);
+        if (f.code !== 0 || f.stderr !== '' || f.stdout === '' || f.stdout === src) {
+          fail2.push(`${name}:fmt(code=${f.code},changed=${f.stdout !== src})`);
+          continue;
+        }
+        fs.writeFileSync(fp, f.stdout, 'utf8');
+        const a1 = runMing(['check', fp, '--json', '--no-cache']);
+        const j2 = parseJson161(a1.stdout);
+        const k2 = diagKeys161(j2);
+        if (!(b1.code === a1.code && !!j1 && !!j2 && j1.ok === j2.ok && sameDiag161(k1, k2))) {
+          fail2.push(`${name}:diag-drift(exit=${b1.code}/${a1.code},before=${k1.join('|')},after=${k2 ? k2.join('|') : 'null'})`);
+        } else {
+          fixtureOk++;
+        }
+        for (const d of j1.diagnostics) {
+          if (d.severity === 'error') sawErr = true;
+          if (d.severity === 'warning') sawWarn = true;
+        }
+        if (b1.code === 1) sawExit1 = true;
+        if (b1.code === 0) sawExit0 = true;
+      }
+      check('v161.2:fmt 保留诊断——语料目录级 check --json --no-cache 格式化前后 exit 相等、诊断 {severity,code,message} 多重集合与顺序一致（忽略 file/line/col/span）；4 个含诊断非规范夹具（error M3002/M3029 + warning W3101/W3102；exit 0/1 均有）逐文件前后同集合',
+        corpusShapeOk && corpusDiagOk && fail2.length === 0
+          && fixtureOk === diagFixtures.length && sawErr && sawWarn && sawExit1 && sawExit0,
+        `${corpusDiagInfo} fixtures=${fixtureOk}/${diagFixtures.length} sawErr=${sawErr} sawWarn=${sawWarn} sawExit1=${sawExit1} sawExit0=${sawExit0} fails=${fail2.length}: ${fail2.slice(0, 6).join(' | ')}`);
+    }
+
+    // ---- v161.3 解析往返（全语料 verifyRoundTrip + 再 lex/parse 零诊断 + 固定点） ----
+    {
+      const rtFail = [];
+      const lexFail = [];
+      let rtOk = 0, lexOk = 0;
+      for (const item of corpus) {
+        const rel = item.rel;
+        const originalSrc = deform161(item.src);
+        const formattedSrc = fs.readFileSync(cPath161(workRoot, item), 'utf8');
+        try {
+          const p = parse(rel, originalSrc);
+          if (p.diags.length !== 0) {
+            rtFail.push(`${rel}:parse-orig-diags=${p.diags.length}`);
+          } else {
+            const out = formatProgram(p.program.items, p.comments);
+            if (out !== item.src) rtFail.push(`${rel}:formatProgram!=corpus-canonical`);
+            if (out !== formattedSrc) rtFail.push(`${rel}:formatProgram!=CLI`);
+            if (verifyRoundTrip(rel, originalSrc, out) !== true) rtFail.push(`${rel}:verify!=true`);
+            if (verifyRoundTrip(rel, item.src, formattedSrc) !== true) rtFail.push(`${rel}:verify-pristine!=true`);
+            rtOk++;
+          }
+        } catch (e) {
+          rtFail.push(`${rel}:${e instanceof FmtError ? 'FmtError' : 'Error'}:${String(e && e.message).slice(0, 100)}`);
+        }
+        try {
+          const lx = lex(rel, formattedSrc);
+          if (!lx || !Array.isArray(lx.tokens) || lx.tokens.length < 2
+            || lx.tokens[lx.tokens.length - 1].kind !== 'eof') {
+            lexFail.push(`${rel}:lex-bad`);
+            continue;
+          }
+          const p2 = parse(rel, formattedSrc);
+          if (p2.diags.length !== 0) {
+            lexFail.push(`${rel}:parse-diags=${p2.diags.length}`);
+          } else {
+            const out2 = formatProgram(p2.program.items, p2.comments);
+            if (out2 !== formattedSrc) lexFail.push(`${rel}:refmt-drift`);
+            else lexOk++;
+          }
+        } catch (e) {
+          lexFail.push(`${rel}:${String(e && e.message).slice(0, 100)}`);
+        }
+      }
+      check('v161.3:全语料解析往返——verifyRoundTrip(非规范原文→格式化结果 与 原文件→格式化结果)不抛 FmtError；进程内 formatProgram 与 CLI 输出逐字节一致(==仓库原文件)；格式化输出再 lex/parse 零诊断且再格式化固定点',
+        corpusShapeOk && rtFail.length === 0 && lexFail.length === 0 && rtOk === corpusN && lexOk === corpusN,
+        `corpus=${corpusN} rtOk=${rtOk} lexOk=${lexOk} rtFail=${rtFail.length}: ${rtFail.slice(0, 6).join(' | ')} lexFail=${lexFail.length}: ${lexFail.slice(0, 6).join(' | ')}`);
+    }
+
+    // ---- v161.4 运行确定性（6 个仅 io 示例 × 三腿 × 两次；2 个 check --json × 两次） ----
+    {
+      const DET161 = ['hello.ming', 'fib.ming', 'closures.ming', 'generics.ming', 'shapes.ming', 'traits.ming'];
+      const detGuard = /\bstd\.(?:time|net|proc|rand|fs)\b|\bwith\s+[^{]*\b(?:time|net|proc|rand|host|fs|sync|async)\b|\bbrowser_auto\b|\bserve\s*\(|\blisten\s*\(/;
+      const srcFail = [];
+      for (const name of DET161) {
+        const fp = path.join(ROOT, 'examples', name);
+        if (!fs.existsSync(fp)) { srcFail.push(`${name}:missing`); continue; }
+        const m = fs.readFileSync(fp, 'utf8').match(detGuard);
+        if (m) srcFail.push(`${name}:nondet-token:${m[0]}`);
+      }
+      const legs161 = [['tree', ['--tree']], ['nowasm', ['--no-wasm']], ['default', []]];
+      const runFail = [];
+      let runs161 = 0, legRunsOk = 0;
+      for (const name of DET161) {
+        const fp = path.join(ROOT, 'examples', name);
+        if (!fs.existsSync(fp)) continue;
+        const legResults = [];
+        for (const [leg, flags] of legs161) {
+          const r1 = runMing(['run', fp, ...flags]);
+          const r2 = runMing(['run', fp, ...flags]);
+          runs161 += 2;
+          if (r1.code === 0 && r2.code === 0 && r1.stdout.length > 0
+            && r1.stdout === r2.stdout && r1.stderr === r2.stderr) {
+            legRunsOk++;
+          } else {
+            runFail.push(`${name}/${leg}:code=${r1.code}/${r2.code},outSame=${r1.stdout === r2.stdout},errSame=${r1.stderr === r2.stderr},err=${String(r1.stderr).slice(0, 60)}`);
+          }
+          legResults.push([leg, r1]);
+        }
+        const [baseLeg, base] = legResults[0];
+        for (const [leg, r] of legResults.slice(1)) {
+          if (r.code !== base.code || r.stdout !== base.stdout || r.stderr !== base.stderr) {
+            runFail.push(`${name}:leg-diff(${baseLeg} vs ${leg})`);
+          }
+        }
+      }
+      const checkDet = [];
+      for (const name of ['hello.ming', 'traits.ming']) {
+        const fp = path.join(ROOT, 'examples', name);
+        const c1 = runMing(['check', fp, '--json', '--no-cache']);
+        const c2 = runMing(['check', fp, '--json', '--no-cache']);
+        const j = parseJson161(c1.stdout);
+        if (c1.code === 0 && c2.code === 0 && c1.stdout === c2.stdout && c1.stderr === c2.stderr
+          && c1.stderr === '' && !!j && j.ok === true && Array.isArray(j.diagnostics)) {
+          checkDet.push(name);
+        } else {
+          runFail.push(`check/${name}:code=${c1.code}/${c2.code},outSame=${c1.stdout === c2.stdout},errSame=${c1.stderr === c2.stderr}`);
+        }
+      }
+      check('v161.4:运行确定性——6 个仅 io 示例(hello/fib/closures/generics/shapes/traits；静态守卫无 time/rand/net/host/fs/proc/browser/serve/listen)三腿(--tree/--no-wasm/默认)各跑两次 stdout/stderr/exit 逐字节相同且跨腿一致；hello 与 traits 的 check --json --no-cache 两次 stdout/stderr/exit 逐字节相同',
+        srcFail.length === 0 && runFail.length === 0
+          && legRunsOk === DET161.length * 3 && runs161 === DET161.length * 3 * 2 && checkDet.length === 2,
+        `legsOk=${legRunsOk}/${DET161.length * 3} runs=${runs161} checkDet=${checkDet.join(',')} srcFail=${srcFail.join('|')} fails=${runFail.length}: ${runFail.slice(0, 8).join(' | ')}`);
+    }
+  } finally {
+    try { fs.rmSync(D161, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+  }
 }
 
 secEndAll();

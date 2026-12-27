@@ -1784,6 +1784,17 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 未发布（P1-B）:性质测试 §161 — fmt 幂等/诊断保留/解析往返/运行确定性(总 2844)
+
+- **新增 §161（`tests/run.mjs`，`v161.1–v161.4` 共 4 条；登记 `PAR_GROUPS` 组 3；总 2840→2844，分节 §1..§161）**：语料 = 仓库确定性 `examples/*.ming`（25）+ `tools/*.ming`（20）共 45 文件；独立 `mkdtemp` 复制（保留 `examples/`、`tools/` 相对结构，仓库只读），副本首尾加空行（仅空白变更、不增删 token/注释）构造真实非规范输入。
+  - **v161.1 语料 fmt 幂等/固定点**：原文件批量 `fmt --check` exit 0 全"已是规范格式"；45 个非规范副本逐文件 CLI `fmt`（dry-run）exit 0 且输出 == 仓库原文件 → 写回 → `fmt --check` exit 0"已是规范格式" → 再 `fmt` 无输出、文件逐字节不变（固定点；45/45 实际发生格式化归一）。
+  - **v161.2 fmt 保留诊断**：同一语料目录格式化前后 `check <dir> --json --no-cache` 退出码相等、诊断 `{severity,code,message}` 多重集合与顺序稳定（忽略 file/line/col/span；语料含 2 条 W3102）；另有 4 个含诊断非规范夹具（M3002+W3101 / W3101 / M3029 / W3102+W3101；exit 1/0 均有）逐文件前后 `check --json` 同集合。
+  - **v161.3 解析往返**：全语料 `verifyRoundTrip`（非规范原文→格式化结果 与 原文件→格式化结果）不抛 `FmtError`；进程内 `formatProgram` 与 CLI 输出逐字节一致（== 仓库原文件）；格式化输出再 `lex`/`parse` 零诊断且再格式化固定点。
+  - **v161.4 运行确定性**：6 个确定性示例（hello/fib/closures/generics/shapes/traits；静态守卫确认无 time/rand/net/host/fs/proc/browser/serve/listen，仅 `with io`）三腿（`--tree`/`--no-wasm`/默认）各跑两次，stdout/stderr/exit 逐字节相同且跨腿一致（36 次运行）；hello 与 traits 的 `check --json --no-cache` 两次 stdout/stderr/exit 逐字节相同。
+  - **延后**：P1-5 路线中"新 std 函数注册到差分生成器资产表"本轮不做（`tests/fuzz.mjs` 无资产表、未改动），留待 std 扩面时立表。
+- **文档同步**：`README.md` 回归测试行（2844 项/§1–§161）、`README.en.md` 对应行、`README.plain.md` 自动测试行、`AGENTS.md` §3 套件行（维持 160 行）；`docs_check` 保持 30/30（无新增 docs_check 断言）。未改 `src/` 行为/诊断码/依赖/工作流，未 bump 版本（仍 v1.27.2）。
+- **验证**：见 `node tests/run.mjs --parallel` 全量结果（§161 4/4，总 2844 通过/0 失败）；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 items ✓；`node tests/fuzz.mjs --seed 44044 --count 40` 0 分歧；`node --check tests/run.mjs`；`git diff --check`；`AGENTS.md` 160 行。
+
 ### 未发布（P1-A）:CI 硬化 — Node 24 矩阵 / typecheck job / nightly 随机种子(总 2840)
 
 - **CI 矩阵（Node 24 + Node 18 EOL）**：`.github/workflows/ci.yml` `test` job `matrix.node: [18, 20, 22, 24]`（3 OS × 4 = 12 组合；Node 20/22/24 全量 `tests/run.mjs --parallel`）；保留 `include: node: 18, smoke: true` 仅冒烟级兼容信号（`docs_check` + check/run/test 语义抽样；不跑全量套件）；明确注释 Node 18 已于 2025-04 EOL，`engines.node >=18` 不动；文件头注释同步为 Node 18/20/22/24。
