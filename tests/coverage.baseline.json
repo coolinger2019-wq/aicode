@@ -10,20 +10,20 @@
     "mode": "parallel",
     "exitCode": 0,
     "timedOut": false,
-    "summary": "2844 通过,0 失败",
-    "runMs": 1310809
+    "summary": "2878 通过,0 失败",
+    "runMs": 763870
   },
   "summary": {
-    "files": 30,
+    "files": 31,
     "line": {
-      "covered": 27507,
-      "total": 30052,
-      "pct": 91.5
+      "covered": 27797,
+      "total": 30398,
+      "pct": 91.4
     },
     "func": {
-      "covered": 1782,
-      "total": 1912,
-      "pct": 93.2
+      "covered": 1803,
+      "total": 1933,
+      "pct": 93.3
     }
   },
   "files": [
@@ -69,14 +69,14 @@
     {
       "file": "cbackend.js",
       "line": {
-        "covered": 3418,
-        "total": 3468,
+        "covered": 3557,
+        "total": 3607,
         "pct": 98.6
       },
       "func": {
-        "covered": 79,
-        "total": 81,
-        "pct": 97.5
+        "covered": 80,
+        "total": 82,
+        "pct": 97.6
       }
     },
     {
@@ -95,14 +95,14 @@
     {
       "file": "checker.js",
       "line": {
-        "covered": 5883,
-        "total": 6237,
-        "pct": 94.3
+        "covered": 5916,
+        "total": 6041,
+        "pct": 97.9
       },
       "func": {
-        "covered": 380,
-        "total": 408,
-        "pct": 93.1
+        "covered": 373,
+        "total": 400,
+        "pct": 93.3
       }
     },
     {
@@ -212,14 +212,14 @@
     {
       "file": "interp.js",
       "line": {
-        "covered": 4912,
-        "total": 5267,
-        "pct": 93.3
+        "covered": 4943,
+        "total": 5294,
+        "pct": 93.4
       },
       "func": {
-        "covered": 300,
-        "total": 321,
-        "pct": 93.5
+        "covered": 306,
+        "total": 327,
+        "pct": 93.6
       }
     },
     {
@@ -355,14 +355,27 @@
     {
       "file": "stdmeta.js",
       "line": {
-        "covered": 15,
-        "total": 273,
-        "pct": 5.5
+        "covered": 41,
+        "total": 576,
+        "pct": 7.1
       },
       "func": {
-        "covered": 4,
-        "total": 4,
+        "covered": 6,
+        "total": 6,
         "pct": 100
+      }
+    },
+    {
+      "file": "typestr.js",
+      "line": {
+        "covered": 61,
+        "total": 73,
+        "pct": 83.6
+      },
+      "func": {
+        "covered": 19,
+        "total": 20,
+        "pct": 95
       }
     },
     {

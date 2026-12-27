@@ -7,13 +7,13 @@
 > v0.72 全表(历史快照):2026-11-15,HEAD `ba34b19`(v0.72.0),插桩全量 1132 项全绿;完整逐文件表与 vm.js 短板分析见下节。
 > **v0.96 全表(历史快照)**:2026-11-20,HEAD `827ba38`(v0.96.0),纯净主树插桩全量 **1586 项全绿**(23.2 分钟),合计 **95.1% 行 / 90.9% 函数**(16 文件,新增 opt.js——行 99.3% 函数 100%,§104–§106 优化专项充分覆盖);vm.js 行 98.9%/函数 76.6%,compiler.js 94.8%/94.5%。与 v0.84 快照比:95.0%/90.3% → 95.1%/90.9%(+0.1pp/+0.6pp;分母 +191 行/+59 函数,主要来自 O1 优化管线与测试增长)。
 > v0.84 全表(历史):2026-11-18,HEAD `3f98e8c`(v0.83.0 + 台账提交;`src/` 与 `1e2ed30` 逐字同),纯净副本插桩全量 **1398 项全绿**(14.7 分钟),合计 **95.0% 行 / 90.3% 函数**;vm.js 短板分析(v0.84 版)见下节。
-> 状态：当前全量基线（v1.27.2，2026-12-27）—— 见下节「v1.27.2 全表（2026-12-27；当前）」；`tests/coverage.baseline.json` 同源（schema `ming-coverage-baseline/1`，含 `platform: "win32"` / `node: "v24.11.0"` 环境身份）。CI `coverage` job 在 **windows-latest + Node 24** 运行以匹配基线的 win32/Node 主版本；平台或 Node 主版本不一致时 gate 直接 `ENV_MISMATCH` exit 1（不设覆盖率容差）。旧 v0.96/v0.84/v0.72 等全表为历史快照（当时 15–16 文件口径，与当前 30 文件不可直接横比）。
+> 状态：当前全量基线（v1.27.2，2026-12-28）—— 见下节「v1.27.2 全表（2026-12-28；当前）」；`tests/coverage.baseline.json` 同源（schema `ming-coverage-baseline/1`，含 `platform: "win32"` / `node: "v24.11.0"` 环境身份）。CI `coverage` job 在 **windows-latest + Node 24** 运行以匹配基线的 win32/Node 主版本；平台或 Node 主版本不一致时 gate 直接 `ENV_MISMATCH` exit 1（不设覆盖率容差）。旧 v0.96/v0.84/v0.72 等全表为历史快照（当时 15–16 文件口径，与当前 31 文件不可直接横比）。
 
-## v1.27.2 全表（2026-12-27；当前）
+## v1.27.2 全表（2026-12-28；当前）
 
-> 命令：`node tests/coverage.mjs --json`（默认 `--parallel` 分节分组插桩：4 组子进程继承 `NODE_V8_COVERAGE`，阶段 2 `aggregateCoverage` 按行并集/函数首次 range startOffset 最大计数合并，口径与串行相同，见 `tests/coverage.mjs` 头注）。
-> 插桩全量 **2844 项全绿**（0 失败），退出码 **0**，未超时（`runTimedOut=false`）；插桩用时 **1310809 ms（约 21.8 分钟；win32 本机实测，CI windows-latest 可能更慢，内层 `RUN_TIMEOUT_MS=40m` / job timeout 50m）**；coverage JSON **8858 个**，解析失败 **1**（见下「parseFailures 说明」；`entrySkips=0`）。
-> 运行环境：`platform=win32`、Node **v24.11.0**、win32-x64；仓库基线 = `98205e3`（P1-C 仅新增覆盖率工具/门禁/CI/文档，`src/*.js` 自 v1.27.2 `7c6c55d` 未变）。`tests/coverage.baseline.json` 顶层记录 `platform: "win32"` 与 `node: "v24.11.0"`；gate 校验 current `platform` 必须一致且 Node **主版本**一致，否则 `[ENV_MISMATCH]` exit 1（提示用 `--write-baseline` 在匹配环境刷新；**不加覆盖率容差**）。
+> 命令：`node tests/coverage.mjs --json`（默认 `--parallel` 分节分组插桩：8 组按可用 CPU 数并发，子进程继承 `NODE_V8_COVERAGE`，阶段 2 `aggregateCoverage` 按行并集/函数首次 range startOffset 最大计数合并，口径与串行相同，见 `tests/coverage.mjs` 头注；本次 P2-1b-1 刷新在 4 核亲和性下以 4 并发实测，串行/并发口径一致）。
+> 插桩全量 **2878 项全绿**（0 失败），退出码 **0**，未超时（`runTimedOut=false`）；插桩用时 **763870 ms（约 12.7 分钟；win32 本机实测，CI windows-latest 可能更慢，内层 `RUN_TIMEOUT_MS=40m` / job timeout 50m）**；coverage JSON **9093 个**，解析失败 **1**（见下「parseFailures 说明」；`entrySkips=0`）。
+> 运行环境：`platform=win32`、Node **v24.11.0**、win32-x64；仓库基线 = `8de1d11` + P2-1b-1（解环：新增 `src/typestr.js`，`src/stdmeta.js` 接收 `mF`/`STD_MODULES`，`src/checker.js` 消费并重导出；`src/*.js` 31 文件；运行 JSON `meta.date=2026-12-27` UTC，本机日期 2026-12-28）。`tests/coverage.baseline.json` 顶层记录 `platform: "win32"` 与 `node: "v24.11.0"`；gate 校验 current `platform` 必须一致且 Node **主版本**一致，否则 `[ENV_MISMATCH]` exit 1（提示用 `--write-baseline` 在匹配环境刷新；**不加覆盖率容差**）。
 > 口径：行覆盖为 range 近似口径（已执行函数体内未走到的分支行也会计入；模块顶层代码计入可覆盖行分母但永不计为已覆盖——它不属任何真实函数），分母为非空非纯注释的可覆盖行；函数覆盖 = `ranges[0].count>0` 的真实函数（排除 V8 顶层包装条目）；只用于同口径纵向趋势，不与 istanbul/nyc/c8 横向比较。下表与 `tests/coverage.baseline.json` 数字同源。
 
 | 文件 | 行覆盖(可覆盖行) | 函数覆盖 |
@@ -21,9 +21,9 @@
 | allocreport.js | 99.1%(111/112) | 100.0%(9/9) |
 | artifact.js | 98.7%(375/380) | 89.2%(33/37) |
 | bridge.js | 97.7%(1575/1612) | 97.7%(126/129) |
-| cbackend.js | 98.6%(3418/3468) | 97.5%(79/81) |
+| cbackend.js | 98.6%(3557/3607) | 97.6%(80/82) |
 | checkcache.js | 95.3%(121/127) | 100.0%(14/14) |
-| checker.js | 94.3%(5883/6237) | 93.1%(380/408) |
+| checker.js | 97.9%(5916/6041) | 93.3%(373/400) |
 | compiler.js | 95.5%(1306/1367) | 94.9%(75/79) |
 | contractcoverage.js | 92.1%(140/152) | 88.9%(8/9) |
 | crosstarget.js | 80.3%(122/152) | 100.0%(12/12) |
@@ -32,7 +32,7 @@
 | explain.js | 96.4%(483/501) | 90.5%(38/42) |
 | fmt.js | 93.1%(689/740) | 97.3%(71/73) |
 | freenames.js | 100.0%(58/58) | 100.0%(3/3) |
-| interp.js | 93.3%(4912/5267) | 93.5%(300/321) |
+| interp.js | 93.4%(4943/5294) | 93.6%(306/327) |
 | lexer.js | 90.6%(230/254) | 95.2%(20/21) |
 | lsp.js | 98.9%(1119/1131) | 85.4%(105/123) |
 | manifest.js | 89.3%(218/244) | 95.2%(20/21) |
@@ -43,19 +43,20 @@
 | proofsmt.js | 90.1%(109/121) | 100.0%(10/10) |
 | prover.js | 99.0%(309/312) | 100.0%(21/21) |
 | repl.js | 90.1%(109/121) | 100.0%(8/8) |
-| stdmeta.js | 5.5%(15/273) | 100.0%(4/4) |
+| stdmeta.js | 7.1%(41/576) | 100.0%(6/6) |
+| typestr.js | 83.6%(61/73) | 95.0%(19/20) |
 | verdict.js | 94.4%(355/376) | 95.5%(21/22) |
 | vm.js | 99.0%(1454/1468) | 79.8%(103/129) |
 | wasm.js | 92.3%(1813/1965) | 95.1%(135/142) |
 | webtarget.js | 26.7%(308/1153) | 85.7%(24/28) |
-| **合计(30 文件)** | **91.5%(27507/30052)** | **93.2%(1782/1912)** |
+| **合计(31 文件)** | **91.4%(27797/30398)** | **93.3%(1803/1933)** |
 
 要点：
-- 范围自 v0.96 的 16 文件扩至 **30 文件**（新增 `allocreport/checkcache/contractcoverage/crosstarget/doc/explain/freenames/perf/proofcert/proofsmt/stdmeta/verdict/webtarget` 等），合计百分比与旧快照非同一分母，不直接横比（旧 v0.96 为 16 文件 95.1% 行 / 90.9% 函数，仅作历史记录保留在下）。
-- 低行覆盖文件多为**表驱动/顶层常量或平台/浏览器胶水**：`stdmeta.js` 5.5%（273 行中绝大多数为顶层 std 元数据表，函数覆盖 4/4=100%）、`webtarget.js` 26.7%、`diag.js` 32.7%（顶层 `CODES` 常量表属口径现象，函数 12/13）、`crosstarget.js` 80.3%（函数 12/12）。
-- 最低函数覆盖为 `vm.js` 79.8%（103/129，未覆盖多为 wasm 宿主导入闭包/防御分支，历史分析见下）；`wasm.js` 92.3% 行 / 95.1% 函数，`checker.js` 94.3% / 93.1%，`interp.js` 93.3% / 93.5%。
-- **parseFailures 说明**：测试会主动终止继承 `NODE_V8_COVERAGE` 的 Node 辅助子进程；被终止进程可能留下截断/半写的 coverage JSON，`aggregateCoverage` 解析失败时**跳过并计数**（本次 `parseFailures=1`，其余 8857 个完整 JSON 照常聚合）。哪个辅助进程的 JSON 被截断可能随运行变化；该字段**仅作信息字段在 gate 输出中展示（`解析失败 N`），不作为门禁失败条件**（被截断的通常是 CLI 辅助进程的少量覆盖面，不影响 `runExitCode===0`/`runTimedOut===false`/`error===null` 的完整全量校验）。gate 仍严格要求 `meta.runExitCode===0`、`meta.runTimedOut===false`、`meta.error===null`、`runSummary` 为总计 `2844 通过,0 失败`（coverage.mjs 只匹配 stdout 整行总计）。
-- 基线刷新/维护流程：在**与基线相同平台且同 Node 主版本**的环境运行 `node tests/coverage.mjs --json > <tmp>/coverage.json`（成功全量：exit 0、`runTimedOut=false`、`runSummary="2844 通过,0 失败"`、`error=null`、含 `meta.platform`）→ `node tests/coverage_gate.mjs <tmp>/coverage.json --write-baseline` 重写 `tests/coverage.baseline.json`（`version` 取 `package.json`、记录 `platform`/`node`）→ 同步本节逐文件表、状态行与运行环境说明 → `node tests/coverage_gate.mjs <tmp>/coverage.json`（PASS，exit 0）。若在别的平台/Node 主版本刷新，需按新环境更新 CI coverage job（当前：windows-latest + Node 24）。
+- 范围自 v0.96 的 16 文件扩至 **31 文件**（新增 `allocreport/checkcache/contractcoverage/crosstarget/doc/explain/freenames/perf/proofcert/proofsmt/stdmeta/typestr/verdict/webtarget` 等；`typestr.js` 为 P2-1b-1 新叶子），合计百分比与旧快照非同一分母，不直接横比（旧 v0.96 为 16 文件 95.1% 行 / 90.9% 函数，仅作历史记录保留在下）。
+- 低行覆盖文件多为**表驱动/顶层常量或平台/浏览器胶水**：`stdmeta.js` 7.1%（576 行中绝大多数为顶层 std 元数据/`STD_MODULES` 表，函数覆盖 6/6=100%）、`webtarget.js` 26.7%、`diag.js` 32.7%（顶层 `CODES` 常量表属口径现象，函数 12/13）、`crosstarget.js` 80.3%（函数 12/12）。
+- 最低函数覆盖为 `vm.js` 79.8%（103/129，未覆盖多为 wasm 宿主导入闭包/防御分支，历史分析见下）；`wasm.js` 92.3% 行 / 95.1% 函数，`checker.js` 97.9% / 93.3%（P2-1b-1 迁出顶层表/核后行覆盖上升），`interp.js` 93.4% / 93.6%，新增 `typestr.js` 83.6% / 95.0%（20 函数中 19 覆盖，未覆盖为 `resetVarIds` 无调用方）。
+- **parseFailures 说明**：测试会主动终止继承 `NODE_V8_COVERAGE` 的 Node 辅助子进程；被终止进程可能留下截断/半写的 coverage JSON，`aggregateCoverage` 解析失败时**跳过并计数**（本次 `parseFailures=1`，其余 9092 个完整 JSON 照常聚合）。哪个辅助进程的 JSON 被截断可能随运行变化；该字段**仅作信息字段在 gate 输出中展示（`解析失败 N`），不作为门禁失败条件**（被截断的通常是 CLI 辅助进程的少量覆盖面，不影响 `runExitCode===0`/`runTimedOut===false`/`error===null` 的完整全量校验）。gate 仍严格要求 `meta.runExitCode===0`、`meta.runTimedOut===false`、`meta.error===null`、`runSummary` 为总计 `2878 通过,0 失败`（coverage.mjs 只匹配 stdout 整行总计）。
+- 基线刷新/维护流程：在**与基线相同平台且同 Node 主版本**的环境运行 `node tests/coverage.mjs --json > <tmp>/coverage.json`（成功全量：exit 0、`runTimedOut=false`、`runSummary="2878 通过,0 失败"`、`error=null`、含 `meta.platform`）→ `node tests/coverage_gate.mjs <tmp>/coverage.json --write-baseline` 重写 `tests/coverage.baseline.json`（`version` 取 `package.json`、记录 `platform`/`node`）→ 同步本节逐文件表、状态行与运行环境说明 → `node tests/coverage_gate.mjs <tmp>/coverage.json`（PASS，exit 0）。若在别的平台/Node 主版本刷新，需按新环境更新 CI coverage job（当前：windows-latest + Node 24）。
 
 ## 口径(先读再比)
 

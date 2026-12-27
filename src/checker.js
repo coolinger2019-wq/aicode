@@ -19,6 +19,20 @@ import { parse, patternBrief } from './parser.js';
 import { linFromInt, linAdd, linMulConst, linIsConst, linEvalAt, proveImplication, solveDiffConstraints, computeSummaries } from './prover.js';
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
+// P2-1b-1:类型核/渲染叶子与 STD_MODULES 单源化(source-of-truth: typestr.js / stdmeta.js)。
+// 此处导入供 checker 内部使用,并重导出旧公共名保持消费方(interp/compiler/vm/lsp/explain/测试)同一对象/函数引用。
+import {
+  T_BOOL, T_STR, T_UNIT, T_NEVER, tint, tfloat, mkVec, mkMap, mkOpt, mkRes, mkTuple, mkFn,
+  mkRange, mkJoin, mkSlice, mkPtr, mkUntrusted, mkFuture, INT_TYPES, PRIM_TYPES,
+  tvar, resolveT, typeStr,
+} from './typestr.js';
+import { STD_MODULES } from './stdmeta.js';
+export {
+  T_BOOL, T_STR, T_UNIT, T_NEVER, tint, tfloat, mkVec, mkMap, mkOpt, mkRes, mkTuple, mkFn,
+  mkRange, mkJoin, mkSlice, mkPtr, mkUntrusted, mkFuture, INT_TYPES, FLOAT_TYPES, PRIM_TYPES,
+  tvar, resetVarIds, resolveT, typeStr,
+} from './typestr.js';
+export { STD_MODULES } from './stdmeta.js';
 
 // C1(plan §26.1):线性形式的共享空系数表(只读)。linAdd/linMulConst/substLinearForm 等
 // 代数 helper 一律新建 Map(不原地改输入);linOfExpr/linOfBoundExpr 可直接复用已存形式的
@@ -26,54 +40,7 @@ import * as nodePath from 'node:path';
 const EMPTY_LIN_COEFFS = new Map();
 
 // ===================== 类型工具 =====================
-
-export const T_BOOL = { k: 'bool' };
-export const T_STR = { k: 'str' };
-export const T_UNIT = { k: 'unit' };
-export const T_NEVER = { k: 'never' };
-
-export function tint(bits, signed = true) { return { k: 'int', bits, signed }; }
-export function tfloat(bits) { return { k: 'float', bits }; }
-export function mkVec(el) { return { k: 'vec', el }; }
-export function mkMap(kt, vt) { return { k: 'map', kt, vt }; }
-export function mkOpt(el) { return { k: 'opt', el }; }
-export function mkRes(ok, er) { return { k: 'res', ok, err: er }; }
-export function mkTuple(ts) { return { k: 'tuple', ts }; }
-export function mkFn(ps, ret, effects = new Set()) { return { k: 'fn', ps, ret, effects }; }
-export function mkRange(el) { return { k: 'range', el }; }
-export function mkJoin(el) { return { k: 'join', el }; }
-// v0.54:Ptr 类型面 {k:'ptr', el, mut};el 当前只允许 u8(检查器 resolveTypeAst 强制)
-// v0.87(ADR-009 S2):Slice 类型面 {k:'slice', el};el 当前只允许 u8(ADR-009 §2.2:v1 仅
-// 字节视图,Slice[str]/泛型 Slice 登记另裁)。块内线性不由类型面表达,由 M3051 逃逸门禁保证。
-export function mkSlice(el) { return { k: 'slice', el }; }
-export function mkPtr(el, mut = false) { return { k: 'ptr', el, mut: !!mut }; }
-// v0.61(ADR-002):污点标签 {k:'untrusted', el};el 允许 str/Json(载体 v1 仅 str,
-// v0.68 ADR-004 §2.4 扩 Json,resolveTypeAst 白名单强制)。
-// 编译期标签、运行时擦除:值表示与载体相同,运行时分发零改动。
-export function mkUntrusted(el) { return { k: 'untrusted', el }; }
-// v1.20.0(plan §16.1/§16.3,ADR-027 §7.2):future 类型形态 {k:'future', el}——只由
-// `async fn f(...) -> U` 的**调用类型**产生(fn(T) -> Future[U]);`await` 是唯一消费者
-// (Future[U] → U)。D1 三条硬口径:
-//   ① 用户不可构造(无字面量/无构造器/类型标注位不识别 Future 名——M3001);
-//   ② 不可 `as` 转换(As 只认数值),不参与与普通类型的 unify(M3002);
-//   ③ Future[T] 之间可统一(同构递归)——支持 let 存储/传递/赋值。
-// 运行时擦除(v1 调用点急切求值,§7.2.2 明文允许"已就绪优化为同步取结果"):值表示 = U。
-export function mkFuture(el) { return { k: 'future', el }; }
-
-export const INT_TYPES = {
-  i8: tint(8, true), i16: tint(16, true), i32: tint(32, true), i64: tint(64, true),
-  u8: tint(8, false), u16: tint(16, false), u32: tint(32, false), u64: tint(64, false),
-};
-export const FLOAT_TYPES = { f32: tfloat(32), f64: tfloat(64) };
-export const PRIM_TYPES = { ...INT_TYPES, ...FLOAT_TYPES, bool: T_BOOL, str: T_STR };
-
-export function tvar(binds = null) {
-  const t = { k: 'var', id: nextVarId++ };
-  if (binds) binds.set(t.id, t);
-  return t;
-}
-let nextVarId = 0;
-export function resetVarIds() { nextVarId = 0; }
+// P2-1b-1:类型核与 typeStr 已迁至 src/typestr.js(叶子,零 import);见顶部 import/re-export。
 
 // v0.55:调用结果符号前缀。Ming 标识符只允许 [A-Za-z0-9_],`$` 不会出现在用户标识符中
 // → 符号既不会与形参/局部变量冲突,也不会与 prover 的锚点 '\u0000src' 冲突。
@@ -94,11 +61,6 @@ const CHECK_DEPTH_LIMIT = 450;
 // v0.75:const 初始化器走 constExprType 独立递归(不经 checkExpr),实测裸崩点 ~2200
 // (2100 存活/2200 崩)——同口径守卫,1200 层 ≈ 54%。
 const CONST_DEPTH_LIMIT = 1200;
-
-export function resolveT(t, binds) {
-  while (t && t.k === 'var' && binds.has(t.id)) t = binds.get(t.id);
-  return t;
-}
 
 function occurs(t, id, binds) {
   t = resolveT(t, binds);
@@ -176,45 +138,6 @@ export function unify(a, b, binds) {
       return a.def === b.def && (a.targs ?? []).length === (b.targs ?? []).length
         && (a.targs ?? []).every((x, i) => unify(x, b.targs[i], binds));
     default: return false;
-  }
-}
-
-export function typeStr(t, binds = null) {
-  const b = binds ?? new Map();
-  const r = (x) => typeStr(x, b);
-  t = resolveT(t, b);
-  if (!t) return '?';
-  switch (t.k) {
-    case 'int': return Object.entries(INT_TYPES).find(([, v]) => v.bits === t.bits && v.signed === t.signed)?.[0] ?? `i${t.bits}`;
-    case 'float': return t.bits === 32 ? 'f32' : 'f64';
-    case 'bool': return 'bool';
-    case 'str': return 'str';
-    case 'json': return 'Json';
-    case 'unit': return '()';
-    case 'never': return '!';
-    case 'var': return '?';
-    case 'vec': return `Vec[${r(t.el)}]`;
-    case 'map': return `Map[${r(t.kt)}, ${r(t.vt)}]`;
-    case 'opt': return `Option[${r(t.el)}]`;
-    case 'res': return `Result[${r(t.ok)}, ${r(t.err)}]`;
-    case 'range': return `Range[${r(t.el)}]`;
-    case 'join': return `Join[${r(t.el)}]`;
-    case 'ptr': return `Ptr[${t.mut ? 'mut ' : ''}${r(t.el)}]`; // v0.54
-    case 'slice': return `Slice[${r(t.el)}]`; // v0.87(ADR-009 S2)
-    case 'untrusted': return `Untrusted[${r(t.el)}]`; // v0.61(ADR-002 清单 15:doc/LSP/接口哈希随渲染串自动覆盖)
-    case 'future': return `Future[${r(t.el)}]`; // v1.20.0(plan §16.3):async fn 调用类型
-    case 'tuple': return t.ts.length === 0 ? '()' : `(${t.ts.map(r).join(', ')})`;
-    case 'fn': { const base = `(${t.ps.map(r).join(', ')}) -> ${r(t.ret)}`; const es = [...(t.effects ?? [])]; return es.length ? base + ' with ' + es.join(', ') : base; }
-    case 'param': return t.name;
-    case 'typename': case 'typeobj': return t.prim ?? t.name;
-    case 'typeref': return t.entry?.decl?.name ?? t.name;
-    case 'ctor': return `${t.enumT?.name ?? '?'}.${t.variant}`;
-    case 'builtinmod': return `std.${t.mod}.${t.fn?.name}`;
-    case 'struct': case 'enum': {
-      const base = t.targs?.length ? `${t.name}[${t.targs.map(r).join(', ')}]` : t.name;
-      return base;
-    }
-    default: return '?';
   }
 }
 
@@ -534,319 +457,10 @@ const PRELUDE_VARIANT_NAMES = new Set(Object.keys(PRELUDE_VARIANTS));
 
 // ===================== stdlib 模块签名 =====================
 
-function mF(name, params, ret, extra = {}) { return { name, params, ret, ...extra }; }
 // v0.62(ADR-001 清单 2):std.net.serve 的 handler 效果白名单——语言效果全集
 // {io, time, fs, net, env, rand, crypto, proc, sync, unsafe, ffi} 减去三禁效果
 // (sync/unsafe/ffi)恰为本集,白名单外一律编译期拒绝(零新增 M 码,清单 4)。
 export const SERVE_HANDLER_EFFECTS = new Set(['io', 'time', 'fs', 'net', 'env', 'rand', 'crypto', 'proc', 'exec']); // v1.11(ADR-022):exec = proc 域参数化拼写,白名单同权(裸 proc handler 既有口径不变)
-
-export const STD_MODULES = {
-  math: {
-    fns: [
-      mF('sqrt', [tfloat(64)], tfloat(64)), mF('pow', [tfloat(64), tfloat(64)], tfloat(64)),
-      mF('abs', [tfloat(64)], tfloat(64)), mF('floor', [tfloat(64)], tfloat(64)),
-      mF('ceil', [tfloat(64)], tfloat(64)), mF('round', [tfloat(64)], tfloat(64)),
-      mF('min', [tfloat(64), tfloat(64)], tfloat(64)), mF('max', [tfloat(64), tfloat(64)], tfloat(64)),
-      mF('exp', [tfloat(64)], tfloat(64)), mF('ln', [tfloat(64)], tfloat(64)),
-      mF('sin', [tfloat(64)], tfloat(64)), mF('cos', [tfloat(64)], tfloat(64)),
-      mF('tan', [tfloat(64)], tfloat(64)),
-      mF('asin', [tfloat(64)], tfloat(64)), mF('acos', [tfloat(64)], tfloat(64)),
-      mF('atan', [tfloat(64)], tfloat(64)), mF('atan2', [tfloat(64), tfloat(64)], tfloat(64)),
-      mF('sinh', [tfloat(64)], tfloat(64)), mF('cosh', [tfloat(64)], tfloat(64)),
-      mF('tanh', [tfloat(64)], tfloat(64)),
-      mF('log2', [tfloat(64)], tfloat(64)), mF('log10', [tfloat(64)], tfloat(64)),
-      mF('cbrt', [tfloat(64)], tfloat(64)), mF('hypot', [tfloat(64), tfloat(64)], tfloat(64)),
-      mF('pi', [], tfloat(64)), mF('e', [], tfloat(64)),
-    ],
-  },
-  io: {
-    fns: [
-      // v0.61(ADR-002 §3.1 窄源 v1):read_line 返回 Untrusted[str](stdin 整行不可信)。
-      // v0.77(ADR-007 审查 M1 裁决:翻转):stdin 全量内容与 read_line 同源同污——
-      // "来源必污一次到位"对本源同样成立;重复注册两行(HEAD 预存)一并清理。
-      mF('read_line', [], mkUntrusted(T_STR), { effect: 'io' }),
-      mF('read_to_end', [], mkUntrusted(T_STR), { effect: 'io' }),
-    ],
-  },
-  time: {
-    fns: [
-      mF('now_ms', [], INT_TYPES.i64, { effect: 'time' }),
-      mF('sleep', [INT_TYPES.i64], T_UNIT, { effect: 'time' }),
-      mF('monotonic_ms', [], INT_TYPES.i64, { effect: 'time' }),
-      mF('date_parts', [INT_TYPES.i64], { k: 'json' }, { effect: 'time' }),
-      mF('format_iso', [INT_TYPES.i64], T_STR, { effect: 'time' }),
-      mF('parse_iso', [T_STR], mkRes(INT_TYPES.i64, T_STR), { effect: 'time' }),
-    ],
-  },
-  // 文件系统(capability:必须声明 fs 效果才可调用)
-  // v0.77(ADR-007 清单 1/2/3/6)来源必污一次到位 + 出向透传:
-  //   · 源(source,返回污):read_file → Result[Untrusted[str], str];
-  //     read_bytes → Result[Untrusted[Vec[u8]], str](第三载体,清单 3);
-  //     list_dir → Result[Vec[Untrusted[str]], str](路径条目,sanitize_cli_path 机械净化器直接适用)。
-  //   · 出向透传参数位(标记 'outstr'/'outbytes',清单 6):write_file/append_file 内容、
-  //     write_bytes/append_bytes 数据——污值合法写盘(存储不是边界穿越,§2.5);
-  //     路径参数保持净槽(sink):污路径必须先过 std.unstr.sanitize_path / sanitize_cli_path。
-  //   · sink 槽位登记(污值流入 → M3049):fs 全部 path 参数(本模块 #1 与 copy/rename 的 #1#2)。
-  fs: {
-    fns: [
-      mF('read_file', [T_STR], mkRes(mkUntrusted(T_STR), T_STR), { effect: 'fs' }),
-      mF('write_file', [T_STR, 'outstr'], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      mF('append_file', [T_STR, 'outstr'], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      mF('exists', [T_STR], T_BOOL, { effect: 'fs' }),
-      mF('is_dir', [T_STR], T_BOOL, { effect: 'fs' }),
-      mF('list_dir', [T_STR], mkRes(mkVec(mkUntrusted(T_STR)), T_STR), { effect: 'fs' }),
-      mF('make_dir', [T_STR], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      mF('remove_file', [T_STR], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      // v0.82(ADR-008 清单 6):metadata 是文件系统元数据源(路径/大小/时间 = 外部状态,
-      // 身份等同内容源)→ Result[Untrusted[Json], str]。Json 载体 v0.68 已存在,投影表
-      // (as_str/as_num/is_*/get...)直接适用;运行时零改动(污点编译期标签/运行时擦除)。
-      mF('metadata', [T_STR], mkRes(mkUntrusted({ k: 'json' }), T_STR), { effect: 'fs' }),
-      mF('copy_file', [T_STR, T_STR], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      mF('rename', [T_STR, T_STR], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      mF('remove_dir', [T_STR], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      mF('remove_dir_recursive', [T_STR], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      mF('read_bytes', [T_STR], mkRes(mkUntrusted(mkVec(INT_TYPES.u8)), T_STR), { effect: 'fs' }),
-      // v0.86(ADR-009 §2.1 S1):最小流式范围读——单次 len ≤ 8MB 上限保留(总量无限制,
-      // 用户循环分段 = rossum 30 帧缓冲解法);短读截断合法;外部内容源同源同污(第三载体
-      // Untrusted[Vec[u8]],载体白名单不扩/无净旁路)。path 保持净槽(sink)。
-      mF('read_bytes_range', [T_STR, INT_TYPES.i64, INT_TYPES.i64], mkRes(mkUntrusted(mkVec(INT_TYPES.u8)), T_STR), { effect: 'fs' }),
-      mF('write_bytes', [T_STR, 'outbytes'], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-      mF('append_bytes', [T_STR, 'outbytes'], mkRes(T_BOOL, T_STR), { effect: 'fs' }),
-    ],
-  },
-  // 正则(JS RegExp 桥接;pattern 非法 = 程序员错误 → panic;纯函数,wasm 内自动回落)
-  re: {
-    fns: [
-      mF('is_match', [T_STR, T_STR], T_BOOL),
-      mF('find', [T_STR, T_STR], mkOpt(T_STR)),
-      mF('find_all', [T_STR, T_STR], mkVec(T_STR)),
-      mF('replace', [T_STR, T_STR, T_STR], T_STR),
-      mF('split', [T_STR, T_STR], mkVec(T_STR)),
-      mF('is_match_bytes', [T_STR, mkVec(INT_TYPES.u8)], T_BOOL),
-      mF('find_bytes', [T_STR, mkVec(INT_TYPES.u8)], mkOpt(mkVec(INT_TYPES.u8))),
-      mF('replace_bytes', [T_STR, mkVec(INT_TYPES.u8), mkVec(INT_TYPES.u8)], mkVec(INT_TYPES.u8)),
-    ],
-  },
-  // 随机数(能力:rand;确定性模式:seed 后同序列)
-  rand: {
-    fns: [
-      mF('u64', [], INT_TYPES.u64, { effect: 'rand' }),
-      mF('f64', [], tfloat(64), { effect: 'rand' }),
-      mF('range', [INT_TYPES.i64, INT_TYPES.i64], INT_TYPES.i64, { effect: 'rand' }),
-      mF('seed', [INT_TYPES.u64], T_UNIT, { effect: 'rand' }),
-    ],
-  },
-  // 密码学哈希(能力:crypto;node:crypto 桥接;安全工具之北支柱 6 第一块,v0.34)
-  crypto: {
-    fns: [
-      mF('md5', [T_STR], T_STR, { effect: 'crypto' }),
-      mF('sha1', [T_STR], T_STR, { effect: 'crypto' }),
-      mF('sha256', [T_STR], T_STR, { effect: 'crypto' }),
-      mF('sha384', [T_STR], T_STR, { effect: 'crypto' }),
-      mF('sha512', [T_STR], T_STR, { effect: 'crypto' }),
-      mF('hmac_md5', [T_STR, T_STR], T_STR, { effect: 'crypto' }),
-      mF('hmac_sha1', [T_STR, T_STR], T_STR, { effect: 'crypto' }),
-      mF('hmac_sha256', [T_STR, T_STR], T_STR, { effect: 'crypto' }),
-      mF('hmac_sha384', [T_STR, T_STR], T_STR, { effect: 'crypto' }),
-      mF('hmac_sha512', [T_STR, T_STR], T_STR, { effect: 'crypto' }),
-      mF('aes256_encrypt', [T_STR, T_STR], mkRes(mkVec(INT_TYPES.u8), T_STR), { effect: 'crypto' }),
-      mF('aes256_decrypt', [T_STR, mkVec(INT_TYPES.u8)], mkRes(T_STR, T_STR), { effect: 'crypto' }),
-      mF('aes256_gcm_encrypt', [T_STR, T_STR], mkRes(mkVec(INT_TYPES.u8), T_STR), { effect: 'crypto' }),
-      mF('aes256_gcm_decrypt', [T_STR, mkVec(INT_TYPES.u8)], mkRes(T_STR, T_STR), { effect: 'crypto' }),
-    ],
-  },
-  // 二进制显式字节序打包/解包(纯函数;安全工具之北支柱 1:拒绝隐式端序,be/le 显式枚举;v0.35)
-  bin: {
-    fns: [
-      mF('pack_u16_le', [INT_TYPES.i64], mkVec(INT_TYPES.u8)),
-      mF('pack_u16_be', [INT_TYPES.i64], mkVec(INT_TYPES.u8)),
-      mF('pack_u32_le', [INT_TYPES.i64], mkVec(INT_TYPES.u8)),
-      mF('pack_u32_be', [INT_TYPES.i64], mkVec(INT_TYPES.u8)),
-      mF('pack_u64_le', [INT_TYPES.i64], mkVec(INT_TYPES.u8)),
-      mF('pack_u64_be', [INT_TYPES.i64], mkVec(INT_TYPES.u8)),
-      mF('unpack_u16_le', [mkVec(INT_TYPES.u8), INT_TYPES.i64], mkRes(INT_TYPES.i64, T_STR)),
-      mF('unpack_u16_be', [mkVec(INT_TYPES.u8), INT_TYPES.i64], mkRes(INT_TYPES.i64, T_STR)),
-      mF('unpack_u32_le', [mkVec(INT_TYPES.u8), INT_TYPES.i64], mkRes(INT_TYPES.i64, T_STR)),
-      mF('unpack_u32_be', [mkVec(INT_TYPES.u8), INT_TYPES.i64], mkRes(INT_TYPES.i64, T_STR)),
-      mF('unpack_u64_le', [mkVec(INT_TYPES.u8), INT_TYPES.i64], mkRes(INT_TYPES.i64, T_STR)),
-      mF('unpack_u64_be', [mkVec(INT_TYPES.u8), INT_TYPES.i64], mkRes(INT_TYPES.i64, T_STR)),
-    ],
-  },
-  // HTTP 客户端(capability:必须声明 net 效果;同步实现:worker + Atomics)
-  // v0.77(ADR-007 清单 8):响应 body → Untrusted[str](外部内容源);请求侧 url/method/
-  // headers 保持净槽(sink):url = 目的地控制面(头注入/SSRF 面),headers = CR/LF 头注入面,
-  // method 污值流入 → M3049 不变。
-  // v1.5(ADR-016 §2.1):body 参数位标 'outstr'(v0.77 清单 6 write_file 同款出向透传,
-  // 本地存储 → 网络出向数据面扩面)——污值合法流入 body:发送是存储的远端形态("存储不是
-  // 边界穿越"同构);门禁原始目标不受损——渗出通道要件 = 污数据 + 攻击者控制的目的地,
-  // url/headers 仍是净槽(攻击者不能选择外传目的地/不能注头),残余风险与 write_file 同级
-  // (v0.77 已同等接受)。
-  // v0.82(ADR-008 清单 4):http_request_opts 响应头(第二元)→ Untrusted[Map[str,str]]
-  // 第四载体——头名与头值同为对端控制,.keys() 洗白通道不留(键值同污,§2.2);
-  // 投影表 = UNTRUSTED_METHODS.map(untrustedMapMethod 分派,只读 v1.3)。
-  // http_get/http_request 不返回头(签名不动)。
-  net: {
-    fns: [
-      mF('http_get', [T_STR], mkRes(mkTuple([INT_TYPES.i64, mkUntrusted(T_STR)]), T_STR), { effect: 'net' }),
-      mF('http_request', [T_STR, T_STR, mkMap(T_STR, T_STR), 'outstr'], mkRes(mkTuple([INT_TYPES.i64, mkUntrusted(T_STR)]), T_STR), { effect: 'net', min: 3, max: 4 }),
-      mF('http_request_opts', [T_STR, T_STR, mkMap(T_STR, T_STR), 'outstr', INT_TYPES.i64], mkRes(mkTuple([INT_TYPES.i64, mkUntrusted(mkMap(T_STR, T_STR)), mkUntrusted(T_STR)]), T_STR), { effect: 'net' }),
-      // v0.62(ADR-001 §5.2 任务 1):TCP 服务端 v1——固定绑 127.0.0.1(清单 15:签名无
-      // host 参数 = 隐式回环);handler 为命名模块函数引用(fn(Untrusted[Json]) -> Json,
-      // v0.68 ADR-004 §2.1 候选 A:请求载荷不可信,整树以 Untrusted[Json] 进入 handler,
-      // 清单 3 请求/响应键集固定 additive 由 GUIDE/§66 锁定);Ok 路径 v1 不可达,Result
-      // 为将来 shutdown API 预留(清单 5)。调用面走 checkStdCall 特例(handler 效果
-      // 白名单 + 形态检查,参照 sync.spawn);Ok 的 Err = 绑定/参数失败。
-      mF('serve', [INT_TYPES.i64, mkFn([mkUntrusted({ k: 'json' })], { k: 'json' })], mkRes(INT_TYPES.i64, T_STR), { effect: 'net' }),
-    ],
-  },
-  // 格式化(纯函数;v0.27)
-  fmt: {
-    fns: [
-      mF('fixed', [tfloat(64), INT_TYPES.i64], T_STR),
-      mF('hex', [INT_TYPES.i64], T_STR),
-      mF('bin', [INT_TYPES.i64], T_STR),
-      mF('exp', [tfloat(64), INT_TYPES.i64], T_STR),
-      mF('align', [T_STR, INT_TYPES.i64, T_STR], T_STR),
-    ],
-  },
-  // 日志(能力:io;级别过滤,stderr 输出;v0.28)
-  log: {
-    fns: [
-      mF('debug', [T_STR], T_UNIT, { effect: 'io' }),
-      mF('info', [T_STR], T_UNIT, { effect: 'io' }),
-      mF('warn', [T_STR], T_UNIT, { effect: 'io' }),
-      mF('error', [T_STR], T_UNIT, { effect: 'io' }),
-      mF('set_level', [T_STR], T_UNIT, { effect: 'io' }),
-      mF('get_level', [], T_STR, { effect: 'io' }),
-    ],
-  },
-  // 操作系统进程(能力:proc;worker 同步化)
-  // v0.77(ADR-007 清单 7,唯一双向函数):cmd/args 是命令注入 sink(污值流入 → M3049,
-  // #1/#2 槽位);stdout/stderr 是 source(返回 Untrusted[str])。sync.spawn 的对应口径 =
-  // 任务参数污值经形参载体位合法流入(既有 unify),任务返回白名单扩入污载体(checkStdCall)。
-  proc: {
-    fns: [
-      mF('exec', [T_STR, mkVec(T_STR)], mkRes(mkTuple([INT_TYPES.i64, mkUntrusted(T_STR), mkUntrusted(T_STR)]), T_STR), { effect: 'proc' }),
-    ],
-  },
-  // 环境变量(能力:env)
-  env: {
-    fns: [
-      // v0.61(ADR-002 §3.1 窄源 v1):环境变量值不可信 → Option[Untrusted[str]]
-      mF('get', [T_STR], mkOpt(mkUntrusted(T_STR)), { effect: 'env' }),
-      mF('set', [T_STR, T_STR], mkRes(T_BOOL, T_STR), { effect: 'env' }),
-      mF('remove', [T_STR], T_BOOL, { effect: 'env' }),
-    ],
-  },
-  // 污点净化族(v0.61 ADR-002 §3.4;全部纯函数、无效果——契约可用性的关键约束)。
-  // 唯一类型跃迁出口:Untrusted[str] -> Result[str, str](可信根单点化;族扩展 = 可信根扩权)。
-  //   mark:把干净值标脏(标脏只会更严,公开无危害;测试块与已知干净场景用)
-  //   mark_json:v0.68(ADR-004 §3.3 清单 4)——Json 的标脏入口(非净化出口,sanitize_json
-  //     不预支);测试块与 Option[Untrusted[Json]] 的 unwrap_or fallback 需要它
-  //   sanitize_path:拒绝绝对路径/.. 段等非法形态,Ok 为规范化相对路径(路径实参位授权)
-  //   sanitize_cli_path:校验不改写——拒绝 NUL/C0 控制字符,Ok 原串原样返回
-  //     (CLI 匹配/比较串授权位,2026-11-14 裁决,ADR §3.4)
-  unstr: {
-    fns: [
-      mF('mark', [T_STR], mkUntrusted(T_STR)),
-      mF('mark_json', [{ k: 'json' }], mkUntrusted({ k: 'json' })),
-      mF('sanitize_path', [mkUntrusted(T_STR)], mkRes(T_STR, T_STR)),
-      mF('sanitize_cli_path', [mkUntrusted(T_STR)], mkRes(T_STR, T_STR)),
-    ],
-  },
-  // 结构化并发(能力:sync;spawn/join/join_detailed 走特例签名)
-  sync: {
-    fns: [
-      mF('spawn', [], mkJoin(tvar()), { effect: 'sync' }),
-      mF('spawn_all', [], mkVec(mkRes(tvar(), T_STR)), { effect: 'sync' }),
-      mF('join', [], mkRes(tvar(), T_STR), { effect: 'sync' }),
-      mF('join_detailed', [], mkRes(tvar(), { k: 'json' }), { effect: 'sync' }),
-      mF('cancel', [], T_BOOL, { effect: 'sync' }),
-    ],
-  },
-  // JSON(纯函数)
-  // v1.5(ADR-016 §2.2):stringify_untrusted——v0.68 登记候选落地(Json→str 第二出口)。
-  // 载体分派在 checkStdCall 特例(下方 json.parse/unpack 先例同款):净 Json → 净 str
-  // (与 stringify 同编码);Untrusted[Json] → Untrusted[str](污进污出,编码保污)。
-  // 签名 ret = T_STR 仅为错误路径兜底,真实返回类型由特例按载体分派。
-  json: {
-    fns: [
-      mF('stringify', ['jsonval'], T_STR),
-      mF('stringify_untrusted', ['jsonval'], T_STR),
-      mF('parse', [T_STR], mkRes({ k: 'json' }, T_STR)),
-    ],
-  },
-  // 路径工具(纯函数,无效果)
-  path: {
-    fns: [
-      mF('join', [T_STR, T_STR], T_STR),
-      mF('base_name', [T_STR], T_STR),
-      mF('dir_name', [T_STR], T_STR),
-      mF('extension', [T_STR], T_STR),
-    ],
-  },
-  // 字符串工具(纯函数,无效果;v0.58:join 单次 O(n) 拼接——Builder 方案的最小替代,plan §4.3.5 调整)
-  // v0.77(ADR-007 清单 4):index_of 补齐污值代数最小集(定位唯一匹配——mingkit/edit
-  // 迁移面实测缺口;返回字符下标,与 .slice_chars 同口径,与 Vec[i64].index_of 一致用
-  // Option 承载"未找到")。hay 是载体感知参数位('outstr'):污 str 合法流入纯函数计算,
-  // 输出 = 位置(标量净,污点在计数上终结);needle 保持净槽(sink)。
-  str: {
-    fns: [
-      mF('join', [mkVec(T_STR)], T_STR),
-      mF('index_of', ['outstr', T_STR], mkOpt(INT_TYPES.i64)),
-    ],
-  },
-  // ADR-036 Wave 2 B3 T1(2026-12-17):严格编解码与码点算法(纯函数,无效果)。
-  // 载体感知:base64.encode/decode、utf8.decode/encode 在 checkStdCall 特例按实参载体
-  // 分派污返回类型;utf8.is_valid/char_count/char_boundary('outbytes')、unicode.char_len
-  // ('outstr')经通用出向透传槽接受污载体、返回净标量。ret 写净结果仅为错误路径/展示兜底。
-  base64: {
-    fns: [
-      mF('encode', [mkVec(INT_TYPES.u8)], T_STR),
-      mF('decode', [T_STR], mkRes(mkVec(INT_TYPES.u8), T_STR)),
-    ],
-  },
-  utf8: {
-    fns: [
-      mF('is_valid', ['outbytes'], T_BOOL),
-      mF('decode', [mkVec(INT_TYPES.u8)], mkRes(T_STR, T_STR)),
-      mF('encode', [T_STR], mkRes(mkVec(INT_TYPES.u8), T_STR)),
-      mF('char_count', ['outbytes'], mkRes(INT_TYPES.i64, T_STR)),
-      mF('char_boundary', ['outbytes', INT_TYPES.i64], T_BOOL),
-    ],
-  },
-  unicode: {
-    fns: [
-      mF('char_len', ['outstr'], INT_TYPES.i64),
-      mF('codepoints', [T_STR], mkVec(INT_TYPES.i64)),
-      mF('is_scalar', [INT_TYPES.i64], T_BOOL),
-      mF('from_codepoint', [INT_TYPES.i64], mkRes(T_STR, T_STR)),
-    ],
-  },
-  // ADR-036 Wave 2 B3 T3/T4(2026-12-17):gzip 封装与 CLI flag 解析(纯函数,无效果)。
-  // compress.gzip/gunzip 在 checkStdCall 特例按实参载体分派污返回类型(同 base64/utf8);
-  // ret 写净结果仅为错误路径/展示兜底。flag.parse 无载体特例:argv 类型即
-  // Vec[Untrusted[str]],返回值保持污(键来自干净的 spec)。
-  compress: {
-    fns: [
-      mF('gzip', [mkVec(INT_TYPES.u8)], mkRes(mkVec(INT_TYPES.u8), T_STR)),
-      mF('gunzip', [mkVec(INT_TYPES.u8), INT_TYPES.i64], mkRes(mkVec(INT_TYPES.u8), T_STR)),
-    ],
-  },
-  flag: {
-    fns: [
-      mF('parse', [mkVec(mkUntrusted(T_STR)), mkVec(T_STR), mkVec(T_STR)],
-        mkRes(mkTuple([mkMap(T_STR, mkUntrusted(T_STR)), mkVec(mkUntrusted(T_STR))]), T_STR)),
-    ],
-  },
-  // v0.54:原生存取(能力 unsafe;C 后端兑现,tree/VM 运行时 M4016 诚实拒绝)
-  mem: {
-    fns: [
-      mF('alloc', [INT_TYPES.i64], mkPtr(INT_TYPES.u8, true), { effect: 'unsafe' }),
-      mF('free', [mkPtr(INT_TYPES.u8, true)], T_UNIT, { effect: 'unsafe' }),
-    ],
-  },
-};
 
 // ===================== 方法表(签名)=====================
 // 每个方法:recv → 参数类型/返回类型的求解函数。T 表示接收者元素类型。

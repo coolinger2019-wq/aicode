@@ -2,14 +2,18 @@
 secBegin('162');
 // 覆盖（进程内导入 checker/stdmeta/interp/wasm/cbackend/explain + 临时目录 + 一次性 CLI 子进程,无端口/无监听 → 测试分组见 manifest）:
 //   v162.1 STD_SURFACE/stdFunctionInfo 表面完备:24 模块/142 函数(STD_MODULES 动态推导)、
-//          stdmeta.STD_MODULES === checker.STD_MODULES 同一对象引用(P2-1b-4 重导出)、
+//          stdmeta.STD_MODULES === checker.STD_MODULES 同一对象引用(P2-1b-1 定义归位 stdmeta,checker 重导出)、
 //          STD_MODULE_DESC/STD_META/STD_SIG_OVERRIDES 对应、每函数 {effects,mut,auth,wasm,c}
 //          形状/effects 派生一致/mut=false、未知函数返回 null、STD_MODULES 函数项无 mut/mutParams 键
-//          (mem.free 的 Ptr[mut u8] 是类型层指针可变性,不是函数 mut 项)。
+//          (mem.free 的 Ptr[mut u8] 是类型层指针可变性,不是函数 mut 项);
+//          P2-1b-1 静态边/导入序:typestr.js 零 import 叶子、stdmeta 不导入 checker(导入 typestr)、
+//          checker 导入 stdmeta+typestr 并重导出;stdmeta-first/checker-first/typestr-first/explain-first
+//          子进程导入序无 TDZ,api 子进程可用。
 //   v162.2 interp callStd switch 静态锁定:142 case 标签与 STD_MODULES 集合相等(缺=0 多=0 重=0)。
 //   v162.3 参数化授权面:STD_SURFACE.auth.fs/net 深等于 interp FS_PATH_ARGS/NET_URL_ARGS;
 //          P2-1b-2 起断言引用同一对象(单源派生)、interp 无字面表且导入 stdmeta、
-//          stdmeta/checker 无回边 interp、interp-first/stdmeta-first 子进程导入序无环;
+//          stdmeta/checker 无回边 interp、stdmeta 不导入 checker / checker 导入 stdmeta(无环,
+//          P2-1b-1)、interp-first/stdmeta-first 子进程导入序无环;
 //          proc.exec=0;域键 ∈ checker {fs,net,net-scheme,exec};arg 位合法且 accessor auth 一致;
 //          3 个运行时探针 copy_file 第 2 参 → M3054、http_request URL 第 1 参 → M3056、
 //          proc.exec argv0 → M3057(exit 101,门禁先于实际 I/O/网络/子进程)。
@@ -25,7 +29,8 @@ secBegin('162');
 //   v162.7 explain 与元数据同源:explainAt std.net.http_get(std)与 std.json.parse(纯)的
 //          signature/effects/panics/cost 与 stdmeta/accessor 一致、键集合不变;src/doc.js 不引用 stdmeta;
 //          静态边:explain.js 从 stdmeta.js 导入 STD_MODULES、BUILTIN_FNS 仍来自 checker.js,
-//          stdmeta.js 从 checker.js 导入并重导出 STD_MODULES(P2-1b-4)。
+//          stdmeta.js 定义并导出 STD_MODULES、从 typestr.js 导入 typeStr、不导入 checker.js;
+//          checker.js 从 stdmeta.js 导入并重导出 STD_MODULES,从 typestr.js 导入并重导出(P2-1b-1)。
 {
   const eq162 = (a, b) => JSON.stringify(a) === JSON.stringify(b);
   const canon162 = (v) => {
@@ -83,9 +88,40 @@ secBegin('162');
       if (typeof sig !== 'string' || !sig.startsWith('fn ' + f.name + '(')) bad.push('sig:' + key);
     }
     const unknownOk = stdFunctionInfo('__no_mod__', 'x') === null && stdFunctionInfo('math', '__no_fn__') === null;
-    check(`v162.1:STD_SURFACE/stdFunctionInfo 表面完备(${modCount162} 模块/${fnCount162} 函数):schema/auth/c/mut/desc/meta/override/effects/mut 全一致,stdmeta/checker STD_MODULES 同引用,未知返回 null`,
-      surfaceOk && identity162 && bad.length === 0 && unknownOk,
-      `surface=${surfaceOk} identity=${identity162} unknown=${unknownOk} bad=${bad.slice(0, 10).join(',')}`);
+    const checkerSrc162 = fs.readFileSync(path.join(ROOT, 'src', 'checker.js'), 'utf8');
+    const stdmetaSrc162 = fs.readFileSync(path.join(ROOT, 'src', 'stdmeta.js'), 'utf8');
+    const typestrSrc162 = fs.readFileSync(path.join(ROOT, 'src', 'typestr.js'), 'utf8');
+    const typestrLeafOk = !/^\s*import\b/m.test(typestrSrc162)
+      && !/\bfrom\s+['"]\.\//.test(typestrSrc162)
+      && /export\s+function\s+typeStr\s*\(/.test(typestrSrc162)
+      && /export\s+function\s+resolveT\s*\(/.test(typestrSrc162);
+    const importEdgesOk = !/from\s+['"]\.\/checker\.js['"]/.test(stdmetaSrc162)
+      && /import\s*\{[^}]*\btypeStr\b[^}]*\}\s*from\s*['"]\.\/typestr\.js['"]/.test(stdmetaSrc162)
+      && /export\s+const\s+STD_MODULES\s*=\s*\{/.test(stdmetaSrc162)
+      && /import\s*\{[^}]*\bSTD_MODULES\b[^}]*\}\s*from\s*['"]\.\/stdmeta\.js['"]/.test(checkerSrc162)
+      && /export\s*\{[^}]*\bSTD_MODULES\b[^}]*\}\s*from\s*['"]\.\/stdmeta\.js['"]/.test(checkerSrc162)
+      && /import\s*\{[^}]*\btypeStr\b[^}]*\}\s*from\s*['"]\.\/typestr\.js['"]/.test(checkerSrc162)
+      && /export\s*\{[^}]*\btypeStr\b[^}]*\}\s*from\s*['"]\.\/typestr\.js['"]/.test(checkerSrc162);
+    const { execFileSync: execFileSync162 } = await import('node:child_process');
+    const { pathToFileURL: pathToFileURL162 } = await import('node:url');
+    const u162 = (rel) => pathToFileURL162(path.join(ROOT, 'src', rel)).href;
+    const probe162 = (expr) => {
+      try {
+        execFileSync162(process.execPath, ['--input-type=module', '-e', expr], { cwd: ROOT, stdio: 'pipe', timeout: 20000 });
+        return true;
+      } catch { return false; }
+    };
+    const identityProbe = (first, second) => probe162(
+      `import(${JSON.stringify(first)}).then(async (a) => { const b = await import(${JSON.stringify(second)}); const c = await import(${JSON.stringify(u162('checker.js'))}); const t = await import(${JSON.stringify(u162('typestr.js'))}); if (!a.STD_MODULES || a.STD_MODULES !== b.STD_MODULES || c.STD_MODULES !== a.STD_MODULES || c.typeStr !== t.typeStr) process.exit(3); });`
+    );
+    const orderOk162 = identityProbe(u162('stdmeta.js'), u162('checker.js'))
+      && identityProbe(u162('checker.js'), u162('stdmeta.js'))
+      && probe162(`import(${JSON.stringify(u162('typestr.js'))}).then(async (t) => { const s = await import(${JSON.stringify(u162('stdmeta.js'))}); const c = await import(${JSON.stringify(u162('checker.js'))}); if (typeof t.typeStr !== 'function' || c.typeStr !== t.typeStr || s.STD_MODULES !== c.STD_MODULES || s.renderType({ k: 'int', bits: 64, signed: true }) !== 'i64') process.exit(3); });`)
+      && probe162(`import(${JSON.stringify(u162('explain.js'))}).then(async (e) => { const s = await import(${JSON.stringify(u162('stdmeta.js'))}); const c = await import(${JSON.stringify(u162('checker.js'))}); if (typeof e.explainAt !== 'function' || s.STD_MODULES !== c.STD_MODULES) process.exit(3); });`);
+    const apiOrderOk = runMing(['api', 'net', 'http_get', '--json']).code === 0;
+    check(`v162.1:STD_SURFACE/stdFunctionInfo 表面完备(${modCount162} 模块/${fnCount162} 函数):schema/auth/c/mut/desc/meta/override/effects/mut 全一致,stdmeta/checker STD_MODULES 同引用,未知返回 null;typestr 叶子/stdmeta 无 checker 边/导入序 4 探针+api`,
+      surfaceOk && identity162 && bad.length === 0 && unknownOk && typestrLeafOk && importEdgesOk && orderOk162 && apiOrderOk,
+      `surface=${surfaceOk} identity=${identity162} unknown=${unknownOk} bad=${bad.slice(0, 10).join(',')} leaf=${typestrLeafOk} edges=${importEdgesOk} order=${orderOk162} api=${apiOrderOk}`);
   }
 
   // ---- v162.2 interp callStd 静态分派锁 ----
@@ -126,7 +162,8 @@ secBegin('162');
       && interpSrc.includes('args[STD_SURFACE.auth.proc.args.exec]')
       && !/^\s*import\b[^\n]*from ['"]\.\/interp\.js['"]/m.test(stdmetaSrc)
       && !/^\s*import\b[^\n]*from ['"]\.\/interp\.js['"]/m.test(checkerSrc)
-      && !/^\s*import\b[^\n]*from ['"]\.\/stdmeta\.js['"]/m.test(checkerSrc);
+      && !/\bfrom\s+['"]\.\/checker\.js['"]/.test(stdmetaSrc)
+      && /^\s*import\s*\{[^}]*\bSTD_MODULES\b[^}]*\}\s*from\s*['"]\.\/stdmeta\.js['"]/m.test(checkerSrc);
     const { execFileSync } = await import('node:child_process');
     const { pathToFileURL } = await import('node:url');
     const uInterp = pathToFileURL(path.join(ROOT, 'src', 'interp.js')).href;
@@ -367,9 +404,15 @@ secBegin('162');
     const explainEdgeOk = /import\s*\{[^}]*\bSTD_MODULES\b[^}]*\}\s*from\s*['"]\.\/stdmeta\.js['"]/.test(explainSrc)
       && !/import\s*\{[^}]*\bSTD_MODULES\b[^}]*\}\s*from\s*['"]\.\/checker\.js['"]/.test(explainSrc)
       && /import\s*\{[^}]*\bBUILTIN_FNS\b[^}]*\}\s*from\s*['"]\.\/checker\.js['"]/.test(explainSrc);
-    const stdmetaEdgeOk = /import\s*\{[^}]*\bSTD_MODULES\b[^}]*\}\s*from\s*['"]\.\/checker\.js['"]/.test(stdmetaSrc)
-      && /export\s*\{\s*STD_MODULES\s*\};/.test(stdmetaSrc);
-    check('v162.7:explain 与元数据同源(std.net.http_get/std.json.parse):signature/effects/panics/cost 与 STD_MODULES/STD_META/accessor 一致且键集合不变;src/doc.js 不引用 stdmeta;explain/stdmeta 静态导入边正确',
+    const checkerSrc7 = fs.readFileSync(path.join(ROOT, 'src', 'checker.js'), 'utf8');
+    const typestrSrc7 = fs.readFileSync(path.join(ROOT, 'src', 'typestr.js'), 'utf8');
+    const stdmetaEdgeOk = !/from\s+['"]\.\/checker\.js['"]/.test(stdmetaSrc)
+      && /export\s+const\s+STD_MODULES\s*=\s*\{/.test(stdmetaSrc)
+      && /import\s*\{[^}]*\btypeStr\b[^}]*\}\s*from\s*['"]\.\/typestr\.js['"]/.test(stdmetaSrc)
+      && /import\s*\{[^}]*\bSTD_MODULES\b[^}]*\}\s*from\s*['"]\.\/stdmeta\.js['"]/.test(checkerSrc7)
+      && /export\s*\{[^}]*\bSTD_MODULES\b[^}]*\}\s*from\s*['"]\.\/stdmeta\.js['"]/.test(checkerSrc7)
+      && !/^\s*import\b/m.test(typestrSrc7);
+    check('v162.7:explain 与元数据同源(std.net.http_get/std.json.parse):signature/effects/panics/cost 与 STD_MODULES/STD_META/accessor 一致且键集合不变;src/doc.js 不引用 stdmeta;explain/stdmeta/checker/typestr 静态导入边正确',
       netOk && jsonOk && docOk && explainEdgeOk && stdmetaEdgeOk,
       `net=${netOk} json=${jsonOk} doc=${docOk} explainEdge=${explainEdgeOk} stdmetaEdge=${stdmetaEdgeOk} exNet=${JSON.stringify(exNet).slice(0, 240)} exJson=${JSON.stringify(exJson).slice(0, 200)}`);
   }

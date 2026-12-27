@@ -236,7 +236,7 @@ Ming(明)v${VERSION} — 为 AI 与人类协作设计的编程语言
   * --verdict / --verdict-out(check,plan §28.3/v1.27.0):统一裁决/假设工件(确定性 JSON,协议见 docs/verdict.md):--verdict 让 stdout 只输出单个裁决 JSON(schema "ming-verdict/1";ok/exit_code 仍按 check 语义 0/1,--strict-wasm 回落 2),stderr 默认空(人读诊断/proofs/strict-wasm 提示/空目录与读取告警/缓存日志均抑制,数据进 JSON);--verdict-out <path> 把同一 JSON 原子写文件(失败具名 stderr、exit 1、不留半文件;单独 "-"/空串拒绝;不能与任一输入或已加载模块源文件重合,否则具名 stderr exit 1 不写),对能完成检查的普通 check(文本/--json)stdout/stderr/exit 逐字不变(前置错误走 stderr、exit 1、stdout 空;写失败在正常输出后追加 stderr 行并 exit 1);等号形式只按第一个 "=" 切分(--verdict-out=a=b.json → a=b.json);两者互斥 --watch 与 --proof-report/--proof-format/--proof-manifest(--watch+--json+verdict 报 verdict×watch 互斥),仅在 check 接受(其他命令/无命令 ming --verdict 具名 stderr exit 1,含 --json 时不写 JSON 到 stdout);允许 --stub/--strict-wasm/--deny-warnings/--warn-unproven-index/--no-cache/--json(--verdict 同用时仍输出裁决文档);含这两个旗标的调用绕过增量缓存(不读不写、无 [check-cache] 日志);裁决含 diagnostics/summary、与 collectProofs 同源的 obligations/proof_summary(id=vc:<fn>:<n>,module 模块标识;目录模式 file 归一绝对路径;M3022/M3025/M1/M2/部分入口失败时 scan.complete=false 且 proof_summary.collected=false+not_collected/notes 说明不完整,部分成功的 obligations 仍保留)、assumptions(stubs/extern_fns/host_fns/unsafe/asm/flags/scan/not_claimed/not_checked;extern/host/unsafe/asm 带 file/module,unsafe/asm 只列实际块)与 engines(wasm 状态/C 未运行);proven 仅指已采集的 QF_LIA Vec 索引边界义务
   * --contract-coverage(check,plan §30.1/v1.27.x):契约覆盖率指标(协议见 docs/contract-coverage.md):统计本次 check 实际解析出的模块中有函数体的 FnDecl(顶层/impl 方法/本地函数)是否声明 requires/ensures;--json 时 additive 输出 contract_coverage(schema "ming-contract-coverage/1":summary/functions/complete/note/not_claimed),文本模式在既有诊断与 --proof-report 证明报告之后、目录模式逐文件汇总之前输出确定性块(contract-coverage: ... + 每函数一行);退出码/诊断/证明语义不变,零新诊断码;仅 check 接受(其他命令/无命令具名 stderr exit 1);互斥 --verdict/--verdict-out/--proof-format/--proof-manifest/--watch(具名 stderr exit 1、stdout 空、不写文件;先于 proof-format 取值校验);允许 --json/--proof-report/--deny-warnings/--warn-unproven-index/--stub/--strict-wasm/--no-cache;含该旗标的调用绕过增量缓存(不读不写、无 [check-cache] 日志);覆盖率只统计源码 requires/ensures 声明,不等于契约充分/正确/被证明/运行时正确,未计入 extern/host/trait 无体签名/未加载模块;M3022/M3025/M1/M2/部分入口失败时 complete=false+note 说明原因及可能遗漏,仍统计已加载 AST;空函数列表 functions=[]、percent_with_any=null(文本显示 n/a)
   * ming doctor [--json]:逐项 ✓/⚠/✗;任一 ✗ → exit 1,C 编译器缺失/无 ming.toml 只告警;只接受 --json(未知旗标/位置参数/--host 具名拒绝)
-  * ming api [模块] [函数名] [--json]:std 模块/函数 API 查询——模块名接受 std.net 或 net;std 表/签名为 src/stdmeta.js 重导出的 STD_MODULES(同 src/checker.js 表),panics:/cost: 来自 src/stdmeta.js;--json 输出 {ok,module(s),functions:[{name,signature,effects,panics,cost}]};未知模块/函数 exit 1(具名+最接近函数建议)
+  * ming api [模块] [函数名] [--json]:std 模块/函数 API 查询——模块名接受 std.net 或 net;std 表/签名由 src/stdmeta.js 定义(STD_MODULES,checker 重导出同一对象引用),panics:/cost: 来自 src/stdmeta.js;--json 输出 {ok,module(s),functions:[{name,signature,effects,panics,cost}]};未知模块/函数 exit 1(具名+最接近函数建议)
   * ming explain <file>:<line>[:<col>] [--json](位置 1 基):静态定位该位置最内层函数调用并给出 kind/callee/signature/effects/panics/cost;建模词法作用域(局部绑定遮蔽同名 std 模块/内建时不误报,返回 unresolved+note);解析同文件顶层 fn(同名重复 → unresolved)、host fn(→ hostfn,effects [host, async])、仅显式 use std.<mod> 绑定(含 as 别名)或 std.<mod>.<fn> 的 std 函数、块级本地 fn 与内建(未 use 的 <mod>.<fn> → unresolved + 未导入 note);无调用/位置格式错/文件不存在/语法错误 exit 1 具名错误;--json 输出同一结构(错误为 {ok:false,error});仅接受 --json
   * ming effects <file> [--json]:列出文件顶层 fn 与 host fn(声明序):line/signature/effects(声明序;host fn 为 [host, async];无效果函数为 []);--json 输出 {ok,file,functions:[{name,line,signature,effects}]};仅接受 --json
   * ming perf(C1,plan §26.1):实测 node_boot_ms(node -e 0)/startup_ms(ming version)/startup_overhead_ms(=startup−node_boot)/check_50k_ms(50,000 条赋值语句 fixture,ming check)/run_hello_ms(ming run examples/hello.ming)/peak_rss_mb(check 50k 子进程 maxRSS);人读多行;--json 输出 {date,node,ming,quick,metrics,limits,gate};--gate 对比基线阈值(tests/perf.baseline.json;quick 模式只核对 startup/check_50k/peak_rss 三项,超限 exit 1 且 stderr 具名 FAIL;通过 exit 0);--baseline <path> 指定基线;--write-baseline [path] 写基线(阈值=实测×余量:startup/check/run/overhead ×1.5,peak_rss ×1.3;缺省 tests/perf.baseline.json);--limit-startup-ms/--limit-check-ms/--limit-rss-mb 覆盖阈值(非负数字,可小数);--count N 取样次数;--quick 单次取样;只接受上述旗标
@@ -3068,8 +3068,9 @@ async function cmdBuild(flags, opts = {}, rest = []) {
     // O1(plan §4.16.3):opt.js 随 compiler.js 进 dist runtime(compiler.js 已 import 它);
     // v0.98 ADR-011 P0:freenames.js 同款登记(自由变量分析单源化新叶模块,compiler.js 已 import 它)
     // ADR-034:allocreport.js 随 interp.js 进 dist runtime(interp.js 已 import 它)。
-    // P2-1b-2:stdmeta.js 随 interp.js 进 dist runtime(interp.js 已 import 它;stdmeta 复用 runtime/checker.js)。
-    for (const m of ['allocreport.js', 'checker.js', 'compiler.js', 'freenames.js', 'interp.js', 'stdmeta.js', 'vm.js', 'wasm.js', 'lexer.js', 'parser.js', 'diag.js', 'artifact.js', 'prover.js', 'opt.js']) {
+    // P2-1b-2:stdmeta.js 随 interp.js 进 dist runtime(interp.js 已 import 它)。
+    // P2-1b-1:typestr.js 随 checker.js/stdmeta.js 进 dist runtime(两者均 import 它;stdmeta 不再依赖 checker)。
+    for (const m of ['allocreport.js', 'checker.js', 'compiler.js', 'freenames.js', 'interp.js', 'stdmeta.js', 'typestr.js', 'vm.js', 'wasm.js', 'lexer.js', 'parser.js', 'diag.js', 'artifact.js', 'prover.js', 'opt.js']) {
       fs.copyFileSync(path.join(__dirname, '..', 'src', m), path.join(distDir, 'runtime', m));
     }
     // AOT 资格:无 sync(spawn 子任务需源码编译)、无用户 trait/impl 方法分发
@@ -3596,7 +3597,7 @@ async function cmdDoctor(rest, flags) {
 }
 
 // ---------- api(std API 查询,plan §23 Wave 1 A5)----------
-// std 表/元数据经 src/stdmeta.js 取(STD_MODULES 重导出自 src/checker.js,同一对象引用);
+// std 表/元数据经 src/stdmeta.js 取(STD_MODULES 由 src/stdmeta.js 定义;src/checker.js 重导出同一对象引用);
 // 签名/效果 = STD_MODULES,panics/cost = STD_META。
 function editDistance(a, b) {
   const m = a.length, n = b.length;
