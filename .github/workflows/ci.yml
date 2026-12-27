@@ -1,10 +1,12 @@
 name: CI
 
 # v0.53 可信构建与跨平台验证基线:
-# - push / PR:ubuntu+macoS+windows × Node 18/20/22 九组合跑全量回归 + 差分模糊 + 证明模糊
+# - push / PR:ubuntu+macos+windows × Node 18/20/22/24 十二组合;Node 20/22/24 跑全量回归,
+#   Node 18 已于 2025-04 EOL,仅作冒烟级兼容信号(见 test job 注释);另跑差分模糊 + 证明模糊
 # - C 腿独立 job(ubuntu/macos):有 gcc/clang 时全量回归自动启用 C 测试;无编译器则自跳过
-# - nightly:三种子深模糊(120 程序)+ 证明模糊 300 例
-# 约束:只用官方 action(actions/checkout / actions/setup-node),零 npm 依赖(仓库零依赖)。
+# - nightly:三种子深模糊(120 程序)+ 随机种子深模糊(120 程序,种子打印日志)+ 证明模糊 300 例
+# - P1-A:typecheck job 安装固定版本 TypeScript + @types/node 到 .ming-cache/ts-tools(仅开发工具)
+# 约束:只用官方 action(actions/checkout / actions/setup-node),零运行时 npm 依赖(仓库零依赖)。
 #
 # v0.91 文档漂移防护与支持矩阵(plan §4.15 T4.4/T4.3):
 # - docs-and-matrix job(ubuntu+Node20):node tests/docs_check.mjs(版本三处/README 最新版本/
@@ -29,19 +31,20 @@ jobs:
     if: github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     # v1.0.0-rc.1 起:套件分节并行化(逐节一致验收,countMismatches=0;plan §4.19)。
-    # CI 策略(架构师裁决 2026-11-22,第六轮后):
-    # - node20/22:全量回归 --parallel(第五轮实测 6 组合全绿)——语义合同由现役引擎验证;
-    # - node18:冒烟级(wasm 严格存活 + docs_check + fuzz×25 + proof_fuzz×100)——node18 双核
-    #   runner 上全量回归的并发/serve 类分节(§13/§15/§16/§30)在并行放大 10-100 倍、串行下也
-    #   600-720s(spawnT 120s 连环超时;同机同测试 node22 全绿,系 runner 性能 × node18 衰减,
-    #   非引擎语义 bug);node18 于 2025-04 EOL,engines >=18 兼容声明不收缩,冒烟级保持
-    #   "旧引擎可启动、核心语义可执行"的信号。full run 每次 = node20/22 腿 + 本机。
+    # CI 策略(架构师裁决 2026-11-22,第六轮后;P1-A 2026-12-27 增 Node 24):
+    # - node20/22/24:全量回归 --parallel——语义合同由现役引擎验证;Node 24 与本机测量一致;
+    # - node18:冒烟级(docs_check + check/run/test 语义抽样;所有矩阵节点另跑 perf/wasm strict/
+    #   fuzz×25 + proof_fuzz×100)——node18 双核 runner 上全量回归的并发/serve 类分节
+    #   (§13/§15/§16/§30)在并行放大 10-100 倍、串行下也 600-720s(spawnT 120s 连环超时;
+    #   同机同测试 node22 全绿,系 runner 性能 × node18 衰减,非引擎语义 bug);node18 于
+    #   2025-04 EOL,engines >=18 兼容声明不收缩,冒烟级保持"旧引擎可启动、核心语义可执行"
+    #   的明确信号。full run 每次 = node20/22/24 腿 + 本机。
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest, windows-latest]
-        node: [18, 20, 22]
+        node: [18, 20, 22, 24]
         include:
           - node: 18
             smoke: true
@@ -143,6 +146,29 @@ jobs:
       - name: 支持矩阵逐格实测(21 形态 × 5 列;cc 缺席自动跳列)
         run: node tests/support_matrix/run.mjs
 
+  # P1-A(P1-3):渐进式类型检查进 CI。tsc/@types/node 仅为开发工具,固定版本装入
+  # git-ignored 的 .ming-cache/ts-tools(--no-save 不写 package.json,运行时仍零依赖)。
+  # 版本固定(实测):typescript@7.1.2 对现有非 strict tsconfig(checkJs)报 13 个存量错误
+  # (TS2810 new Promise() 缺 JSDoc ×3 + TS2339 pool.mjs 对象属性 ×10);typescript@5.9.3
+  # 实测 exit 0。--tsc 显式注入后 scripts/typecheck.mjs 直接运行 tsc(不探测/不跳过),
+  # tsc 有错误即非 0 使 job 失败。
+  typecheck:
+    name: typecheck (ubuntu, node 22)
+    if: github.event_name != 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 安装固定版本 TypeScript + @types/node(仅开发工具;装入 .ming-cache/ts-tools)
+        run: npm install --no-save --no-audit --no-fund --prefix .ming-cache/ts-tools typescript@5.9.3 @types/node@26.6.12
+      - name: 类型检查(scripts/typecheck.mjs;实际运行 tsc,不跳过)
+        run: node scripts/typecheck.mjs --tsc .ming-cache/ts-tools/node_modules/typescript/bin/tsc -- --typeRoots .ming-cache/ts-tools/node_modules/@types
+
   # Z3 外部消费验证(plan §4.20 R-15 剩余子项;roadmap §5.1 交付物):
   # ming check --proof-format smt-lib 的 VC 脚本由外部 SMT 求解器独立消费并逐块对照
   # 内部判定(docs/proof-protocol.md §6)。apt 安装失败即 job 失败,不吞——本 job 是
@@ -188,3 +214,24 @@ jobs:
         run: node tests/fuzz.mjs --seed ${{ matrix.seed }} --count 120
       - name: 静态边界证明模糊(300 例)
         run: node tests/proof_fuzz.mjs --count 300
+
+  # P1-A(P1-4):nightly 随机种子 fuzz(仅 schedule;PR/push 的 test job 保持固定种子 44044×25)。
+  # 随机种子由 bash $RANDOM 生成并先打印再跑,失败时日志/摘要可复现;proof_fuzz 300 保持在上方矩阵。
+  nightly-random:
+    name: nightly-random (random seed)
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - name: 检出
+        uses: actions/checkout@v4
+      - name: 安装 Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: 随机种子差分模糊(seed 打印到日志;120 程序)
+        run: |
+          SEED=$(( (RANDOM % 900000) + 100000 ))
+          echo "nightly random fuzz seed: $SEED"
+          echo "**nightly random fuzz seed**: $SEED" >> "$GITHUB_STEP_SUMMARY" || true
+          node tests/fuzz.mjs --seed "$SEED" --count 120

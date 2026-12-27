@@ -1784,6 +1784,14 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 未发布（P1-A）:CI 硬化 — Node 24 矩阵 / typecheck job / nightly 随机种子(总 2840)
+
+- **CI 矩阵（Node 24 + Node 18 EOL）**：`.github/workflows/ci.yml` `test` job `matrix.node: [18, 20, 22, 24]`（3 OS × 4 = 12 组合；Node 20/22/24 全量 `tests/run.mjs --parallel`）；保留 `include: node: 18, smoke: true` 仅冒烟级兼容信号（`docs_check` + check/run/test 语义抽样；不跑全量套件）；明确注释 Node 18 已于 2025-04 EOL，`engines.node >=18` 不动；文件头注释同步为 Node 18/20/22/24。
+- **typecheck job**：ubuntu + Node 22（timeout 20m、仅非 schedule）先 `npm install --no-save --no-audit --no-fund --prefix .ming-cache/ts-tools typescript@5.9.3 @types/node@26.6.12`（git-ignored，不写 `package.json`，运行时零依赖），再跑 `node scripts/typecheck.mjs --tsc .ming-cache/ts-tools/node_modules/typescript/bin/tsc -- --typeRoots .ming-cache/ts-tools/node_modules/@types`（显式注入后实际运行 tsc、有错即失败，不跳过）。版本固定原因：`typescript@7.1.2`（latest）对现有非 strict tsconfig 报 13 个存量错误（`TS2810` new Promise() 缺 JSDoc ×3 + `TS2339` pool.mjs 对象属性 ×10）；`typescript@5.9.3` 实测 exit 0。
+- **nightly 随机种子**：仅 schedule 触发的 `nightly` 保留固定三种子（44044/7/2026）×120 + proof_fuzz 300；新增 `nightly-random` job（ubuntu + Node 22，仅 schedule）用 bash `$RANDOM` 生成 6 位 seed 并 `echo "nightly random fuzz seed: $SEED"`（同时写 step summary）后跑 `node tests/fuzz.mjs --seed "$SEED" --count 120`；PR/push 的 `test` job 固定种子 44044×25 + proof_fuzz 100 不变。
+- **文档同步**：`docs/threat-model.md` §3/§4.2/§4.6/§7（Node 18/20/22/24 与 EOL 口径、typecheck job、nightly 随机种子；§7 修订记录新增 2026-12-27 P1-A 行）。
+- **验证**：本地固定版本安装后 `node .ming-cache/ts-tools/node_modules/typescript/bin/tsc --version` → `Version 5.9.3`；`node scripts/typecheck.mjs --tsc .ming-cache/ts-tools/node_modules/typescript/bin/tsc -- --typeRoots .ming-cache/ts-tools/node_modules/@types` → `[typecheck] using injected: ...` 且 exit 0；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 items ✓；PyYAML `yaml.safe_load` 解析 ci.yml 通过；`git diff --check` 干净；`AGENTS.md` 160 行。未 bump 版本（仍 v1.27.2），未改 `tests/run.mjs`（总 2840）。
+
 ### v1.27.2(2026-12-27):P0 批次 — R2/#77 修复 + 已知缺陷台账 + 文档/治理门禁(总 2840)
 
 - **正确性修复**：① **R2** Map 整数键类型保真（`__keyTy` 标签；`keys/values/items/debugStr/for-in` 整数键显示为整型并保留窄键位宽/符号；`Map[f64,*]` 整值键仍浮点；>2^53 大 i64 键精确；wire `kt` 使 AOT/spawn 跨边界保型；§158 11 条）；② **#77** 模块 const 初始化分配计费与 tree 对齐（编译期 owner 标记 `constBilling` + VM 首次 `OP.CONST` 物化重放到同一 `chargeAllocBytes` sink；`--max-alloc`/`--mem-report` 三腿同判；优化器守卫 + AOT additive；§160 12 条）。
