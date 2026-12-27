@@ -1,7 +1,8 @@
 // src/stdmeta.js — std 模块 API 元数据(panics/cost)与签名渲染(plan §23 Wave 1 A5)。
 //
 // 单一事实来源:
-//   - 函数集合 / 参数 / 返回类型 / 效果 → src/checker.js 的 STD_MODULES(本文件不抄签名);
+//   - 函数集合 / 参数 / 返回类型 / 效果 → src/checker.js 的 STD_MODULES(本文件不抄签名;
+//     P2-1b-4 起本文件重导出 STD_MODULES 供 `ming api`/`explain` 从 stdmeta 取表,同一对象引用);
 //   - 本文件只补两类信息:
 //       1) STD_META:每模块每函数的 panics / cost 文本(docs_check [9] 强制与 STD_MODULES
 //          一一对应:无缺无多,且两字段非空);
@@ -28,6 +29,8 @@
 //   - cost:简短复杂度/代价描述,非形式化上限;阻塞/网络类给出主要代价来源。
 
 import { typeStr, STD_MODULES } from './checker.js';
+// P2-1b-4:重导出 checker 的 STD_MODULES(同一对象引用),供 api/explain 消费者经 stdmeta 取表。
+export { STD_MODULES };
 
 export const STD_MODULE_DESC = {
   math: '浮点数学(纯函数)',

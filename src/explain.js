@@ -1,6 +1,6 @@
 // src/explain.js — 调用点可见性静态分析(plan §24 Wave 2 B1)。
 //
-// 纯静态:只解析源码并查询 STD_MODULES + src/stdmeta.js 的固定元数据;
+// 纯静态:只解析源码并查询 src/stdmeta.js(STD_MODULES 重导出 + 固定元数据);
 // 不执行、不写盘、不引入第三方依赖、无时间/随机/哈希序依赖(确定性输出)。
 // 口径:
 //   - 语法/词法错误 → {ok:false, error}(错误串含首条诊断的码与位置);
@@ -15,8 +15,8 @@
 //     未导入的 `<mod>.<fn>` 不再隐式兜底。
 
 import { parse } from './parser.js';
-import { STD_MODULES, BUILTIN_FNS } from './checker.js';
-import { STD_META, renderSignature, effectsOf, renderType } from './stdmeta.js';
+import { BUILTIN_FNS } from './checker.js';
+import { STD_MODULES, STD_META, renderSignature, effectsOf, renderType } from './stdmeta.js';
 import { sigType, effectNames } from './doc.js';
 
 // 解析失败 → {ok:false, error}。lexer 的词法错误会抛 MingError(带 diags);
