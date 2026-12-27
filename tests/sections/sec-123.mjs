@@ -1182,39 +1182,42 @@ secBegin('123');
       }
     }
 
-    // ---- v123.89:is_dir/exists 越权同样 M3054(两内建同走 ming_fs_authorize 前置;前置一条
-    //      read_file 保证 ming_res_s typedef 在产物——块头发现②)----
+    // ---- v123.89:(P2-3a 重校准)is_dir/exists 目录自匹配 —— 原断言"d" 在 fs("d/") 下 M3054
+    //      锁定的是字面前缀旧语义;P2-3a 词法规范化后目录模式 `dir/` 含目录自身(安全放宽,见 §164、
+    //      GUIDE §14.3、stability §4.2 安全修复例外登记)——is_dir("d")/exists("d") 授权读命中
+    //      后 exit 0,stdout 双腿逐字节一致;实测检查双引擎(含 C)同为新语义 ----
     {
-      const fIs = w4('b4_deny_isdir.ming', [
+      const fIs = w4('b4_self_isdir.ming', [
         'use std.fs;',
         '',
         'fn main() -> i64 with io, fs("d/") {',
         '    let r = std.fs.read_file("d/a.txt");',
         '    print(r.unwrap());',
-        '    std.fs.is_dir("d");',
+        '    let b = std.fs.is_dir("d");',
+        '    print(str(b));',
         '    return 0;',
         '}']);
-      const fEx = w4('b4_deny_exists.ming', [
+      const fEx = w4('b4_self_exists.ming', [
         'use std.fs;',
         '',
         'fn main() -> i64 with io, fs("d/") {',
         '    let r = std.fs.read_file("d/a.txt");',
         '    print(r.unwrap());',
-        '    std.fs.exists("d");',
+        '    let b = std.fs.exists("d");',
+        '    print(str(b));',
         '    return 0;',
         '}']);
       const fix = mkFix4('fix89');
       const tIs = runMing(['run', fIs, '--tree'], { cwd: fix });
       const tEx = runMing(['run', fEx, '--tree'], { cwd: fix });
-      const crIs = ccRun4(fIs, 'b4_deny_isdir', 'out89a', fix, () => mkFix4('fix89'));
-      const crEx = ccRun4(fEx, 'b4_deny_exists', 'out89b', fix, () => mkFix4('fix89'));
-      const tail89 = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "d",活跃授权集 [fs("d/")]' + M3054_TAIL;
-      check('v123.89:is_dir/exists 越权同门(ADR-023 §2.3)——授权读命中(stdout 双腿一致)后 is_dir("d")/exists("d")(目录本身非目录前缀覆盖,interp 冒烟同口径)→ M3054 双引擎同发 exit 101 + stderr 首行逐字相等;无 gcc 优雅跳过',
-        tIs.code === 101 && tEx.code === 101
-        && (tIs.stderr || '').split('\n')[0].endsWith(tail89) && (tEx.stderr || '').split('\n')[0].endsWith(tail89)
-        && (crIs.run === null || (crIs.run.code === 101 && crIs.run.stdout === tIs.stdout && first4(crIs.run) === (tIs.stderr || '').split('\n')[0]))
-        && (crEx.run === null || (crEx.run.code === 101 && crEx.run.stdout === tEx.stdout && first4(crEx.run) === (tEx.stderr || '').split('\n')[0])),
-        `tIs=${tIs.code}/${JSON.stringify((tIs.stderr || '').split('\n')[0])} tEx=${tEx.code}/${JSON.stringify((tEx.stderr || '').split('\n')[0])} runIs=${JSON.stringify(crIs.run)} runEx=${JSON.stringify(crEx.run)}`);
+      const crIs = ccRun4(fIs, 'b4_self_isdir', 'out89a', fix, () => mkFix4('fix89'));
+      const crEx = ccRun4(fEx, 'b4_self_exists', 'out89b', fix, () => mkFix4('fix89'));
+      check('v123.89:(P2-3a 重校准)目录自匹配——fs("d/") 下 is_dir("d")/exists("d") 由旧 M3054 改为允许(词法规范化后 dir/ 含自身;零校准审计:P2-3a 安全修复例外登记,行为变化显式);授权读命中 stdout 双腿逐字节一致,exit 0;无 gcc 优雅跳过',
+        tIs.code === 0 && tEx.code === 0
+        && tIs.stdout === 'b4-fs-fixture\ntrue\n' && tEx.stdout === tIs.stdout
+        && (crIs.run === null || (crIs.run.code === 0 && crIs.run.stdout === tIs.stdout))
+        && (crEx.run === null || (crEx.run.code === 0 && crEx.run.stdout === tEx.stdout)),
+        `tIs=${tIs.code}/${JSON.stringify(tIs.stdout)}/${JSON.stringify((tIs.stderr || '').split('\n')[0])} tEx=${tEx.code}/${JSON.stringify(tEx.stdout)} runIs=${JSON.stringify(crIs.run)} runEx=${JSON.stringify(crEx.run)}`);
     }
 
     // ---- v123.90:ming cc 默认模式(发射+编译+运行一体)冒烟——产物 ming-cc-out/<名>.c+.exe 于调用

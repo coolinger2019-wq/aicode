@@ -941,6 +941,83 @@ class Module {
 
 // ===================== 检查器 =====================
 
+// P2-3a(安全修复,stability-contract §4.2 例外):fs 授权路径词法规范化单一事实来源。
+// interp fsPatternMatch 与 checker fsParamCovers 共用;cbackend ming_fs_norm/ming_fs_match
+// 逐行镜像(§164 锁定三腿一致)。纯字符串算法,无文件系统 I/O/realpath:
+//   `\`≡`/`;重复分隔符折叠;`.` 丢弃;`..` 回退前一段;相对路径保留前导 `..`;
+//   绝对路径/盘符根 `X:/`/UNC `//server/share` 根处钳制;保留根类;win32 仅 ASCII 小写折叠
+//   (与真实文件系统同口径),POSIX 大小写敏感;NUL/非字符串 → null(fail-closed)。
+//   符号链接/junction/8.3 短名不在此层(P2-3a2 独立 ADR 登记为已知洞)。
+export function fsNormPath(raw) {
+  if (typeof raw !== 'string' || raw.includes('\0')) return null;
+  let s = raw;
+  if (process.platform === 'win32') {
+    let folded = '';
+    for (let i = 0; i < s.length; i++) {
+      const c = s.charCodeAt(i);
+      folded += c >= 65 && c <= 90 ? String.fromCharCode(c + 32) : s[i];
+    }
+    s = folded;
+  }
+  s = s.replace(/\\/g, '/');
+  let prefix = '';
+  let body = s;
+  let rel = true;
+  if (body.length >= 2 && body.charCodeAt(1) === 58 && /[A-Za-z]/.test(body[0])) {
+    prefix = body.slice(0, 2);
+    body = body.slice(2);
+    if (body.startsWith('/')) { prefix += '/'; rel = false; body = body.replace(/^\/+/, ''); }
+  } else if (body.startsWith('//') && body.length > 2 && body[2] !== '/') {
+    const toks = body.slice(2).split('/').filter((t) => t.length > 0);
+    prefix = '//' + toks.slice(0, 2).join('/');
+    body = toks.slice(2).join('/');
+    rel = false;
+  } else if (body.startsWith('/')) {
+    prefix = '/';
+    rel = false;
+    body = body.replace(/^\/+/, '');
+  }
+  const out = [];
+  for (const seg of body.split('/')) {
+    if (seg === '' || seg === '.') continue;
+    if (seg === '..') {
+      if (out.length > 0 && out[out.length - 1] !== '..') out.pop();
+      else if (rel) out.push('..');
+      continue;
+    }
+    out.push(seg);
+  }
+  const tail = out.join('/');
+  if (prefix === '') return tail;
+  if (prefix.endsWith('/') || prefix.endsWith(':')) return prefix + tail;
+  return tail === '' ? prefix : prefix + '/' + tail;
+}
+
+// 模式 → {kind, base} 或 null(fail-closed):`/**` 与尾 `/` = dir(目录自匹配 + 其下全部),
+// 尾 `/*` = child(直接子项,余段非空且不含 `/`),其余 = exact;模式归一后含 `*`/`?` 或空 base 一律拒绝。
+export function fsPatternOf(p) {
+  if (typeof p !== 'string' || p.includes('\0')) return null;
+  let kind = 'exact';
+  let rawBase = p;
+  if (p.endsWith('/**')) { kind = 'dir'; rawBase = p.slice(0, -2); }
+  else if (p.endsWith('/*')) { kind = 'child'; rawBase = p.slice(0, -1); }
+  else if (p.endsWith('/')) { kind = 'dir'; }
+  const base = fsNormPath(rawBase);
+  if (base === null || base === '' || base.includes('*') || base.includes('?')) return null;
+  return { kind, base };
+}
+
+// 三形态匹配(归一后键):精确相等 / dir 含自身+前缀 / child 直接子项(非空余段不含 `/`)。
+export function fsPatternMatch(pat, path) {
+  const P = fsPatternOf(pat);
+  const key = fsNormPath(path);
+  if (P === null || key === null) return false;
+  if (P.kind === 'exact') return key === P.base;
+  const pfx = P.base.endsWith('/') ? P.base : P.base + '/';
+  if (P.kind === 'dir') return key === P.base || key.startsWith(pfx);
+  return key.length > pfx.length && key.startsWith(pfx) && !key.slice(pfx.length).includes('/');
+}
+
 export class Checker {
   constructor(entryFile, readFile = null, options = null) {
     this.readFile = readFile ?? ((p) => nodeFs.readFileSync(p, 'utf8'));
@@ -2457,25 +2534,34 @@ export class Checker {
   // ---------- v1.9.0 参数化效果 fs(ADR-021)----------
   // 效果有无判定不变(裸名 M3029 面,既有核对路径零改动);本节只新增"参数包含"面。
 
-  // 覆盖公式(§123 锁定;ADR-021 §2:逐字符前缀比较,按字面处理,不做 `..`/符号链接解析):
+  // 覆盖公式(§123 锁定;P2-3a 起先按 fsNormPath/fsPatternOf 词法归一,集合语义对齐运行时):
   //   covers(p, q):p = 授权模式(调用方),q = 要求模式(被调方),均为 parser 已验证文法的模式。
-  //   1. p 尾 "/**" 先归一为目录前缀 p.slice(0, -2)(/** ≡ 目录前缀);
-  //   2. q 尾 "/**" → 递归 covers(p, q.slice(0, -2))(递归必终止:去尾后无 "**");
-  //   3. q === p → 精确相等覆盖(含文件对文件、目录前缀对目录前缀);
-  //   4. p 以 "/" 结尾(目录前缀)→ q.startsWith(p)(授其下全部,含子目录与自身);
-  //   5. p 以 "/*" 结尾(直接子项)→ q 落于 p 去尾 "*" 的目录前缀下、且仅多一段
-  //      (q.slice(base).length > 0 且不含 "/")——q 为深路径或该目录本身 → 不覆盖(§123 边界);
-  //   6. 其余(p 为精确文件模式)→ 仅第 3 条精确相等。
+  //   归一后模式 = {kind: exact|dir|child, base};dir grants base 自身及其下全部(目录自匹配),
+  //   child grants base 的直接子项(非空余段且不含 `/`)。
+  //   exact ⊇ exact:同 base;exact ⊇ dir:仅 exact 同 base 且 dir 无其他路径(不可能)→ false;
+  //   dir ⊇ exact:Q.base 在 P 目录内(含相等);dir ⊇ dir/child:Q.base 在 P 目录内;
+  //   child ⊇ exact:Q.base 是 P 的直接子项;child ⊇ child:同 base;child ⊇ dir:false。
+  //   诊断消息仍用原始模式文本(零消息改动)。
   fsParamCovers(p, q) {
-    const pBase = p.endsWith('/**') ? p.slice(0, -2) : p;
-    if (q.endsWith('/**')) return this.fsParamCovers(pBase, q.slice(0, -2));
-    if (q === pBase) return true;
-    if (pBase.endsWith('/')) return q.startsWith(pBase);
-    if (pBase.endsWith('/*')) {
-      const base = pBase.slice(0, -1);
-      return q.startsWith(base) && q.length > base.length && !q.slice(base.length).includes('/');
+    const P = fsPatternOf(p);
+    const Q = fsPatternOf(q);
+    if (P === null || Q === null) return false;
+    if (Q.kind === 'exact') {
+      if (P.kind === 'exact') return P.base === Q.base;
+      const pfx = P.base.endsWith('/') ? P.base : P.base + '/';
+      if (P.kind === 'dir') return Q.base === P.base || Q.base.startsWith(pfx);
+      return Q.base.length > pfx.length && Q.base.startsWith(pfx) && !Q.base.slice(pfx.length).includes('/');
     }
-    return false;
+    if (Q.kind === 'dir') {
+      if (P.kind !== 'dir') return false;
+      const pfx = P.base.endsWith('/') ? P.base : P.base + '/';
+      return Q.base === P.base || Q.base.startsWith(pfx);
+    }
+    if (P.kind === 'dir') {
+      const pfx = P.base.endsWith('/') ? P.base : P.base + '/';
+      return Q.base === P.base || Q.base.startsWith(pfx);
+    }
+    return P.kind === 'child' && P.base === Q.base;
   }
 
   // 调用点包含判定(M3055[fs-effect-param-containment];span = 调用表达式,ADR-021 §3):

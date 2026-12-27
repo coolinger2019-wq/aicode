@@ -1,0 +1,412 @@
+// ===================== 164. P2-3a:fs 授权路径词法规范化(.. / 分隔符 / 目录自匹配,三腿对齐) =====================
+secBegin('164');
+// 覆盖(独立 mkdtemp + 显式 cwd;无端口/无监听;gcc 校验门控优雅跳过 → 分组见 manifest group 1):
+//   v164.1 纯函数矩阵:fsNormPath/fsPatternOf/fsPatternMatch(相对/绝对/盘符/UNC、`.`/`..`、
+//          前导 `..` 保留、根钳制、`\`≡`/`、重复分隔符、目录自匹配、`/*` 自目录拒绝、NUL/畸形 fail-closed)。
+//   v164.2 运行时逃逸拒绝:fs("data/") 下 data/../secret.txt 与混合分隔符 data/.\..\secret.txt →
+//          M3054 exit 101(VM/tree 一致,消息展示原始请求路径,不泄漏 secret 内容)。
+//   v164.3 运行时授权内规范化路径与目录自匹配:data/./a.txt、data/sub/../a.txt、data//a.txt、
+//          is_dir("data")/exists("data/sub/..") → 允许,VM/tree stdout 一致。
+//   v164.4 模式归一:目录模式 fs("data/sub/../")/fs("data/./**") 允许 data/a.txt;前导 `..` 保留:
+//          fs("../data/") 允许 ../data/a.txt,拒绝归一后逃逸的 ../data/../secret.txt。
+//   v164.5 静态 M3055 归一:data/./ 覆盖 data/、data/ 覆盖 data/./sub/*、精确 data/a.txt 覆盖
+//          data/./a.txt、目录 data/ 覆盖 data(目录自匹配);data/ 不覆盖 data/../secret/(旧字面前缀漏洞)、
+//          data/* 仍不覆盖 data(目录本身)。
+//   v164.6 win32 大小写(平台守卫):win32 下 fs("data/") 允许 DATA/a.txt 且静态 DATA/ 被 data/ 覆盖;
+//          POSIX 保持大小写敏感(DATA/a.txt → M3054;静态 DATA/ → M3055)。
+//   v164.7 裸 fs 零变化锚:with io, fs 读 data/../secret.txt 仍成功;非参数化 C 产物不含
+//          ming_fs_norm/ming_fs_authorize/fs_auth_(零授权面虚设,gcc 可用则运行成功)。
+//   v164.8 C 腿逃逸拒绝(gcc 门控):fs("data/") read_file("data/../secret.txt") → exit 101,
+//          stderr 首行与 tree 逐字相等,stdout 空且不泄漏内容。
+//   v164.9 C 腿归一正例与目录自匹配/子项边界(gcc 门控):fs("data/sub/../") 下 data/./a.txt、
+//          data/sub/../a.txt、is_dir("data") 与 tree stdout 一致;fs("data/*") 下 data/sub/../a.txt
+//          允许而 is_dir("data") → M3054 首行与 tree 逐字相等。
+//   v164.10 AOT 产物:参数化 fs("data/") + data/../secret.txt build → dist run M3054 exit 101;
+//          产物 effectParams 原始模式字节不变(["data/"])。
+
+{
+  const dir164 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v164-'));
+  const w164 = (name, lines) => { const f = path.join(dir164, name); fs.writeFileSync(f, lines.join('\n') + '\n', 'utf8'); return f; };
+  const M3054_TAIL = ';提示:在 with fs(...) 声明中加入覆盖该路径的模式(精确 "f.ext"/目录前缀 "dir/"/显式通配 "dir/**"/直接子项 "dir/*")';
+  const first164 = (r) => String((r && r.stderr) || '').split('\n')[0];
+  const mkFix164 = (rel) => {
+    const base = path.join(dir164, rel);
+    fs.rmSync(base, { recursive: true, force: true });
+    fs.mkdirSync(path.join(base, 'data', 'sub'), { recursive: true });
+    fs.mkdirSync(path.join(base, 'work'), { recursive: true });
+    fs.writeFileSync(path.join(base, 'data', 'a.txt'), 'A', 'utf8');
+    fs.writeFileSync(path.join(base, 'data', 'sub', 'b.txt'), 'B', 'utf8');
+    fs.writeFileSync(path.join(base, 'secret.txt'), 'SECRET-164', 'utf8');
+    return base;
+  };
+  const fixture = mkFix164('fix');
+  try {
+    // ---- v164.1 纯函数矩阵(导入 checker.js 导出单源)----
+    {
+      const { fsNormPath, fsPatternOf, fsPatternMatch } = await import('../src/checker.js');
+      const win = process.platform === 'win32';
+      const normEq = [
+        ['data/../secret.txt', 'secret.txt'],
+        ['data/.\\..\\secret.txt', 'secret.txt'],
+        ['data/./x', 'data/x'],
+        ['data//a', 'data/a'],
+        ['data/sub/../x', 'data/x'],
+        ['../a', '../a'],
+        ['../../a/../b', '../../b'],
+        ['/../../etc', '/etc'],
+        ['///a', '/a'],
+        ['//server/share/../x', '//server/share/x'],
+        ['//server/share/a/', '//server/share/a'],
+        ['C:/foo/../bar', win ? 'c:/bar' : 'C:/bar'],
+        ['C:foo/../bar', win ? 'c:bar' : 'C:bar'],
+        ['C:/', win ? 'c:/' : 'C:/'],
+        ['DATA\\A.TXT', win ? 'data/a.txt' : 'DATA/A.TXT'],
+        ['.', ''],
+        ['/', '/'],
+      ];
+      const normBad = normEq.filter(([inp, exp]) => fsNormPath(inp) !== exp);
+      const nullCases = fsNormPath('a\0b') === null && fsNormPath(null) === null && fsNormPath(42) === null;
+      const pat = fsPatternOf('data/**');
+      const patRoot = fsPatternOf('/**');
+      const patChild = fsPatternOf('data/*');
+      const patChildRoot = fsPatternOf('/*');
+      const patDir = fsPatternOf('data/');
+      const patExact = fsPatternOf('data/a.txt');
+      const patBad = fsPatternOf('./') === null && fsPatternOf('.') === null
+        && fsPatternOf('a/*/b') === null && fsPatternOf('a?') === null
+        && fsPatternOf('a\0b') === null && fsPatternOf(null) === null;
+      const patOk = !!pat && pat.kind === 'dir' && pat.base === 'data'
+        && !!patRoot && patRoot.kind === 'dir' && patRoot.base === '/'
+        && !!patChild && patChild.kind === 'child' && patChild.base === 'data'
+        && !!patChildRoot && patChildRoot.kind === 'child' && patChildRoot.base === '/'
+        && !!patDir && patDir.kind === 'dir' && patDir.base === 'data'
+        && !!patExact && patExact.kind === 'exact' && patExact.base === 'data/a.txt';
+      const hits = [
+        ['data/', 'data', true],
+        ['data/', 'data/./a.txt', true],
+        ['data/', 'data/sub/../a.txt', true],
+        ['data/', 'data/../secret.txt', false],
+        ['data/', 'data/.\\..\\secret.txt', false],
+        ['data/', 'datax/a.txt', false],
+        ['data/**', 'data', true],
+        ['data/**', 'data/sub/b.txt', true],
+        ['data/*', 'data/a.txt', true],
+        ['data/*', 'data', false],
+        ['data/*', 'data/', false],
+        ['data/*', 'data/sub/b.txt', false],
+        ['data/a.txt', 'data/./a.txt', true],
+        ['data/a.txt', 'data/a.txt/x', false],
+        ['/', '/', true],
+        ['/', '/etc', true],
+        ['/', 'etc', false],
+        ['/*', '/etc', true],
+        ['/*', '/etc/passwd', false],
+        ['data/', 'DATA/a.txt', win],
+        ['DATA/', 'data/a.txt', win],
+        ['data/', 'a\0b', false],
+      ];
+      const misses = hits.filter(([p, q, exp]) => fsPatternMatch(p, q) !== exp);
+      check('v164.1:纯函数矩阵 fsNormPath/fsPatternOf/fsPatternMatch——相对/绝对/盘符/UNC/.././重复分隔符/根钳制/目录自匹配/* 自目录拒绝/NUL 与畸形 fail-closed/win32 大小写分支(守卫)全等',
+        normBad.length === 0 && nullCases && patBad && patOk && misses.length === 0,
+        `normBad=${JSON.stringify(normBad)} null=${nullCases} patBad=${patBad} patOk=${patOk} misses=${JSON.stringify(misses)}`);
+    }
+
+    // ---- v164.2 运行时逃逸拒绝(VM/tree):`..` 与混合分隔符 M3054 + 原始消息 + 不泄漏 ----
+    {
+      const fDot = w164('esc_dot.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/") {',
+        '    let r = std.fs.read_file("data/../secret.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const fMix = w164('esc_mix.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/") {',
+        '    let r = std.fs.read_file("data/.\\\\..\\\\secret.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const legs = [];
+      for (const f of [fDot, fMix]) for (const flag of [[], ['--tree']]) legs.push(runMing(['run', f, ...flag], { cwd: fixture }));
+      const wantDot = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "data/../secret.txt",活跃授权集 [fs("data/")]' + M3054_TAIL;
+      const wantMix = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "data/.\\..\\secret.txt",活跃授权集 [fs("data/")]' + M3054_TAIL;
+      const ok = legs.every((r, i) => r.code === 101 && r.stdout === '' && !String(r.stdout).includes('SECRET-164')
+        && !String(r.stderr).includes('SECRET-164')
+        && first164(r).endsWith(i < 2 ? wantDot : wantMix));
+      check('v164.2:运行时逃逸拒绝——fs("data/") 下 read_file("data/../secret.txt") 与混合分隔符 "data/.\\..\\secret.txt" VM/tree 均 M3054 exit 101(stdout 空、无 secret 内容泄漏、消息展示原始请求路径与原始模式)',
+        ok,
+        legs.map((r) => `${r.code}/${JSON.stringify(first164(r).slice(-110))}`).join(' | '));
+    }
+
+    // ---- v164.3 运行时授权内规范化路径 + 目录自匹配(VM/tree 一致)----
+    {
+      const f = w164('inside.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/") {',
+        '    let r1 = std.fs.read_file("data/./a.txt");',
+        '    print(r1.unwrap());',
+        '    let r2 = std.fs.read_file("data/sub/../a.txt");',
+        '    print(r2.unwrap());',
+        '    let r3 = std.fs.read_file("data//a.txt");',
+        '    print(r3.unwrap());',
+        '    print(str(std.fs.is_dir("data")));',
+        '    print(str(std.fs.exists("data/sub/..")));',
+        '    return 0;',
+        '}',
+      ]);
+      const vm = runMing(['run', f], { cwd: fixture });
+      const tr = runMing(['run', f, '--tree'], { cwd: fixture });
+      check('v164.3:运行时授权内规范化与目录自匹配——data/./a.txt、data/sub/../a.txt、data//a.txt 读取成功,is_dir("data")/exists("data/sub/..") 为 true;VM/tree 均 exit 0 且 stdout 逐字节一致',
+        vm.code === 0 && tr.code === 0 && vm.stdout === tr.stdout && vm.stdout === 'A\nA\nA\ntrue\ntrue\n',
+        `vm=${vm.code}/${JSON.stringify(vm.stdout)} tree=${tr.code}/${JSON.stringify(tr.stdout)} vmerr=${JSON.stringify(first164(vm))}`);
+    }
+
+    // ---- v164.4 模式归一 + 前导 `..` 保留(目录模式 data/sub/../、data/./**;相对 ../data/) ----
+    {
+      const f1 = w164('pat_norm.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/sub/../") {',
+        '    print(std.fs.read_file("data/./a.txt").unwrap());',
+        '    print(str(std.fs.is_dir("data")));',
+        '    return 0;',
+        '}',
+      ]);
+      const f2 = w164('pat_norm2.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/./**") {',
+        '    print(std.fs.read_file("data/sub/../a.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const f3 = w164('pat_lead.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("../data/") {',
+        '    print(std.fs.read_file("../data/./a.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const f4 = w164('pat_lead_esc.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("../data/") {',
+        '    let _ = std.fs.read_file("../data/../secret.txt");',
+        '    return 0;',
+        '}',
+      ]);
+      const wcwd = path.join(fixture, 'work');
+      const rs = [[f1, fixture], [f2, fixture], [f3, wcwd]].map(([f, cwd]) => [runMing(['run', f], { cwd }), runMing(['run', f, '--tree'], { cwd })]);
+      const r4vm = runMing(['run', f4], { cwd: wcwd });
+      const r4tr = runMing(['run', f4, '--tree'], { cwd: wcwd });
+      const want4 = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "../data/../secret.txt",活跃授权集 [fs("../data/")]' + M3054_TAIL;
+      check('v164.4:模式归一与前导 .. 保留——fs("data/sub/../") 下 data/./a.txt 与 is_dir("data") 允许(stdout "A\\ntrue");fs("data/./**") 下 data/sub/../a.txt 允许;fs("../data/") 下 ../data/./a.txt 允许而 ../data/../secret.txt 归一为 ../secret.txt → M3054(VM/tree 首行逐字)',
+        rs.every(([a, b]) => a.code === 0 && b.code === 0 && a.stdout === b.stdout)
+        && rs[0][0].stdout === 'A\ntrue\n' && rs[1][0].stdout === 'A\n' && rs[2][0].stdout === 'A\n'
+        && r4vm.code === 101 && r4tr.code === 101 && first164(r4vm).endsWith(want4) && first164(r4tr).endsWith(want4),
+        `rs=${JSON.stringify(rs.map(([a, b]) => [a.code, a.stdout, b.code, b.stdout]))} e4=${JSON.stringify(first164(r4vm))}`);
+    }
+
+    // ---- v164.5 静态 M3055 归一化包含判定(原始模式进消息)----
+    {
+      const mk = (name, lines) => w164(name, lines);
+      const pos = mk('static_pos.ming', [
+        'use std.fs;',
+        'fn a1() -> bool with fs("data/") { return true; }',
+        'fn a2() -> bool with fs("data/./sub/*") { return true; }',
+        'fn a3() -> bool with fs("data/./a.txt") { return true; }',
+        'fn a4() -> bool with fs("data") { return true; }',
+        'fn main() with fs("data/./"), io {',
+        '    print(str(a1()));',
+        '    fn call2() -> bool with fs("data/") { return a2(); }',
+        '    fn call3() -> bool with fs("data/a.txt") { return a3(); }',
+        '    fn call4() -> bool with fs("data/") { return a4(); }',
+        '    print(str(call2()) + str(call3()) + str(call4()));',
+        '}',
+      ]);
+      const rPos = runMing(['check', pos, '--json']);
+      let posDiags = null;
+      try { posDiags = JSON.parse(rPos.stdout).diagnostics ?? []; } catch { /* 具名失败 */ }
+      const neg1 = mk('static_neg1.ming', [
+        'fn c() -> bool with fs("data/../secret/") { return true; }',
+        'fn main() with fs("data/"), io { print(str(c())); }',
+      ]);
+      const neg2 = mk('static_neg2.ming', [
+        'fn c() -> bool with fs("data") { return true; }',
+        'fn main() with fs("data/*"), io { print(str(c())); }',
+      ]);
+      const neg3 = mk('static_neg3.ming', [
+        'fn c() -> bool with fs("data/./b.txt") { return true; }',
+        'fn main() with fs("data/a.txt"), io { print(str(c())); }',
+      ]);
+      const parseM = (r) => { try { return (JSON.parse(r.stdout).diagnostics ?? []).filter((d) => d.code === 'M3055'); } catch { return []; } };
+      const rn1 = runMing(['check', neg1, '--json']);
+      const rn2 = runMing(['check', neg2, '--json']);
+      const rn3 = runMing(['check', neg3, '--json']);
+      const m1 = parseM(rn1), m2 = parseM(rn2), m3 = parseM(rn3);
+      check('v164.5:静态 M3055 归一化包含——data/./ 覆盖 data/、data/ 覆盖 data/./sub/*、精确 data/a.txt 覆盖 data/./a.txt、目录 data/ 覆盖 data(目录自匹配)exit 0;data/ 不覆盖 data/../secret/(旧字面前缀漏洞,消息保原始模式)与精确 data/a.txt 不覆盖 data/./b.txt、data/* 不覆盖 data(目录本身)各 M3055 恰 1',
+        rPos.code === 0 && Array.isArray(posDiags) && posDiags.length === 0
+        && rn1.code === 1 && m1.length === 1 && m1[0].message.includes('"data/../secret/"') && m1[0].message.includes('fs("data/")')
+        && rn2.code === 1 && m2.length === 1 && m2[0].message.includes('"data"')
+        && rn3.code === 1 && m3.length === 1 && m3[0].message.includes('"data/./b.txt"') && m3[0].message.includes('fs("data/a.txt")'),
+        `pos=${rPos.code}/${JSON.stringify((posDiags ?? []).map((d) => d.code + ':' + d.message.slice(0, 80)))} m1=${JSON.stringify(m1.map((d) => d.message.slice(0, 110)))} m2=${JSON.stringify(m2.map((d) => d.message.slice(0, 80)))} m3=${JSON.stringify(m3.map((d) => d.message.slice(0, 80)))}`);
+    }
+
+    // ---- v164.6 win32 大小写分支(平台守卫)----
+    {
+      const win = process.platform === 'win32';
+      const f = w164('case_rt.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/") {',
+        '    print(std.fs.read_file("DATA/a.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const fSt = w164('case_static.ming', [
+        'fn c() -> bool with fs("DATA/") { return true; }',
+        'fn main() with fs("data/"), io { print(str(c())); }',
+      ]);
+      const vm = runMing(['run', f], { cwd: fixture });
+      const tr = runMing(['run', f, '--tree'], { cwd: fixture });
+      const chk = runMing(['check', fSt, '--json']);
+      const wantDeny = ': error M3054[fs-path-denied]: fs 路径未授权: 函数 main 请求 "DATA/a.txt",活跃授权集 [fs("data/")]' + M3054_TAIL;
+      const ok = win
+        ? vm.code === 0 && tr.code === 0 && vm.stdout === 'A\n' && tr.stdout === 'A\n' && chk.code === 0
+        : vm.code === 101 && tr.code === 101 && first164(vm).endsWith(wantDeny) && first164(tr).endsWith(wantDeny)
+          && chk.code === 1 && (() => { try { return (JSON.parse(chk.stdout).diagnostics ?? []).some((d) => d.code === 'M3055'); } catch { return false; } })();
+      check('v164.6:win32 大小写(平台守卫)——win32:fs("data/") 允许 DATA/a.txt 且静态 data/ 覆盖 DATA/;POSIX:保持大小写敏感(DATA/a.txt → M3054,静态 DATA/ → M3055)',
+        ok,
+        `platform=${process.platform} vm=${vm.code}/${JSON.stringify(vm.stdout)} tree=${tr.code} chk=${chk.code}/${JSON.stringify((chk.stdout || '').slice(0, 120))}`);
+    }
+
+    // ---- v164.7 裸 fs 零变化锚 + 非参数化 C 产物不含新 helper ----
+    {
+      const fBare = w164('bare_fs.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs {',
+        '    print(std.fs.read_file("data/../secret.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const vm = runMing(['run', fBare], { cwd: fixture });
+      const tr = runMing(['run', fBare, '--tree'], { cwd: fixture });
+      const emit = runMing(['cc', fBare, '--emit-c', '--out', path.join(dir164, 'out_bare')]);
+      const cP = path.join(dir164, 'out_bare', 'bare_fs.c');
+      const csrc = fs.existsSync(cP) ? fs.readFileSync(cP, 'utf8') : '';
+      check('v164.7:裸 fs 零变化锚——with io, fs 读 data/../secret.txt 仍 exit 0 输出 SECRET-164(VM/tree 逐字节);非参数化 C --emit-c exit 0 且产物不含 ming_fs_norm/ming_fs_authorize/fs_auth_(裸 fs 零检查零表,输出形态零变化)',
+        vm.code === 0 && tr.code === 0 && vm.stdout === 'SECRET-164\n' && tr.stdout === vm.stdout
+        && emit.code === 0 && csrc.length > 0 && !csrc.includes('ming_fs_norm') && !csrc.includes('ming_fs_authorize') && !csrc.includes('fs_auth_'),
+        `vm=${vm.code}/${JSON.stringify(vm.stdout)} tree=${tr.code}/${JSON.stringify(tr.stdout)} emit=${emit.code} marks=${[csrc.includes('ming_fs_norm'), csrc.includes('ming_fs_authorize'), csrc.includes('fs_auth_')].join('/')}`);
+    }
+
+    // gcc 探测(graceful skip;与 §123 det4 同惯例)
+    const det164 = (() => {
+      const cands = [];
+      if (process.env.MING_CC) cands.push(process.env.MING_CC);
+      cands.push('gcc', 'clang', 'cc');
+      for (const pp of ['C:/w64devkit/bin/gcc.exe', 'C:/mingw64/bin/gcc.exe']) if (fs.existsSync(pp)) cands.push(pp);
+      for (const c of cands) { try { const rr = spawnSync(c, ['--version'], { encoding: 'utf8', timeout: 15000 }); if (rr.status === 0) return c; } catch { /* 次优 */ } }
+      return null;
+    })();
+    const ccRun164 = (f, base, outSub, cwdFix) => {
+      const outDir = path.join(dir164, outSub);
+      const emit = runMing(['cc', f, '--emit-c', '--out', outDir]);
+      const csrc = fs.existsSync(path.join(outDir, base + '.c')) ? fs.readFileSync(path.join(outDir, base + '.c'), 'utf8') : '';
+      if (!det164 || emit.code !== 0 || !csrc) return { emit, csrc, run: null };
+      const exe = path.join(outDir, base + (process.platform === 'win32' ? '.exe' : ''));
+      const rc = spawnSync(det164, [path.join(outDir, base + '.c'), '-o', exe, '-lm', ...(process.platform === 'win32' ? ['-lws2_32'] : [])], { encoding: 'utf8', timeout: 60000 });
+      if (rc.status !== 0) return { emit, csrc, run: { code: 'gcc-fail', stdout: '', stderr: (rc.stderr || '').split('\n')[0] } };
+      const re = spawnSync(exe, [], { encoding: 'utf8', timeout: 30000, cwd: cwdFix });
+      return { emit, csrc, run: { code: re.status, stdout: re.stdout ?? '', stderr: re.stderr ?? '' } };
+    };
+
+    // ---- v164.8 C 腿逃逸拒绝(gcc 门控):首行与 tree 逐字 + 不泄漏 ----
+    {
+      const f = w164('c_esc.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/") {',
+        '    let r = std.fs.read_file("data/../secret.txt");',
+        '    print(r.unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const t = runMing(['run', f, '--tree'], { cwd: fixture });
+      const cr = ccRun164(f, 'c_esc', 'out_c_esc', fixture);
+      const ok = t.code === 101 && cr.emit.code === 0 && cr.csrc.includes('ming_fs_norm')
+        && (cr.run === null || (cr.run.code === 101 && cr.run.stdout === '' && !String(cr.run.stdout).includes('SECRET-164')
+          && !String(cr.run.stderr).includes('SECRET-164')
+          && first164(cr.run) === first164(t)));
+      check('v164.8:C 腿逃逸拒绝——fs("data/") 下 read_file("data/../secret.txt") C 产物含 ming_fs_norm 并 exit 101、stdout 空、无 secret 泄漏、stderr 首行与 tree 逐字相等;无 gcc 优雅跳过',
+        ok, `emit=${cr.emit.code} marks=${cr.csrc.includes('ming_fs_norm')} tree=${t.code}/${JSON.stringify(first164(t))} run=${JSON.stringify(cr.run)}`);
+    }
+
+    // ---- v164.9 C 腿归一正例 + 目录自匹配 + `/*` 边界(gcc 门控)----
+    {
+      const fPos = w164('c_pos.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/sub/../") {',
+        '    print(std.fs.read_file("data/./a.txt").unwrap());',
+        '    print(std.fs.read_file("data/sub/../a.txt").unwrap());',
+        '    print(str(std.fs.is_dir("data")));',
+        '    print(str(std.fs.exists("data/sub/..")));',
+        '    return 0;',
+        '}',
+      ]);
+      const fChildOk = w164('c_child_pos.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/*") {',
+        '    print(std.fs.read_file("data/./a.txt").unwrap());',
+        '    print(std.fs.read_file("data/sub/../a.txt").unwrap());',
+        '    return 0;',
+        '}',
+      ]);
+      const fChildSelf = w164('c_child_self.ming', [
+        'use std.fs;',
+        'fn main() -> i64 with io, fs("data/*") {',
+        '    print(std.fs.read_file("data/sub/../a.txt").unwrap());',
+        '    print(str(std.fs.is_dir("data")));',
+        '    return 0;',
+        '}',
+      ]);
+      const tPos = runMing(['run', fPos, '--tree'], { cwd: fixture });
+      const cP = ccRun164(fPos, 'c_pos', 'out_c_pos', fixture);
+      const tOk = runMing(['run', fChildOk, '--tree'], { cwd: fixture });
+      const cOk = ccRun164(fChildOk, 'c_child_pos', 'out_c_child_pos', fixture);
+      const tSelf = runMing(['run', fChildSelf, '--tree'], { cwd: fixture });
+      const cSelf = ccRun164(fChildSelf, 'c_child_self', 'out_c_child_self', fixture);
+      const selfLeg = (t, c) => t.code === 101 && (c.run === null || (c.run.code === 101 && c.run.stdout === t.stdout && first164(c.run) === first164(t)));
+      check('v164.9:C 腿归一正例——fs("data/sub/../") 下 data/./a.txt、data/sub/../a.txt、is_dir("data")、exists("data/sub/..") 与 tree stdout 逐字节一致("A\\nA\\ntrue\\ntrue");fs("data/*") 下 data/./a.txt 与 data/sub/../a.txt 允许(直接子项),is_dir("data") 仍 M3054 首行与 tree 逐字相等;无 gcc 优雅跳过',
+        tPos.code === 0 && cP.emit.code === 0 && (cP.run === null || (cP.run.code === 0 && cP.run.stdout === tPos.stdout))
+        && tPos.stdout === 'A\nA\ntrue\ntrue\n'
+        && tOk.code === 0 && cOk.emit.code === 0 && (cOk.run === null || (cOk.run.code === 0 && cOk.run.stdout === tOk.stdout))
+        && tOk.stdout === 'A\nA\n'
+        && selfLeg(tSelf, cSelf),
+        `pos=${JSON.stringify(cP.run)} tpos=${tPos.code}/${JSON.stringify(tPos.stdout)} ok=${JSON.stringify(cOk.run)} tself=${tSelf.code}/${JSON.stringify(first164(tSelf).slice(-90))} self=${JSON.stringify(cSelf.run)}`);
+    }
+
+    // ---- v164.10 AOT 产物:参数化 fs + `../` build → dist M3054;effectParams 原始字节不变 ----
+    {
+      const proj = path.join(dir164, 'proj_aot');
+      fs.mkdirSync(proj, { recursive: true });
+      fs.writeFileSync(path.join(proj, 'ming.toml'), '[project]\nname = "proj_aot"\nversion = "0.1.0"\nentry = "main.ming"\n', 'utf8');
+      fs.writeFileSync(path.join(proj, 'main.ming'), [
+        'use std.fs;',
+        'fn main() with io, fs("data/") {',
+        '    let _ = std.fs.read_file("data/../secret.txt");',
+        '}',
+      ].join('\n') + '\n', 'utf8');
+      const b = runMing(['build'], { cwd: proj });
+      const dist = spawnSync(process.execPath, [path.join(proj, 'dist', 'ming-app.mjs')], { cwd: proj, encoding: 'utf8', timeout: 60000 });
+      let ep = null;
+      try { ep = JSON.parse(fs.readFileSync(path.join(proj, 'dist', 'app.bytecode.json'), 'utf8')).functions.find((x) => x.name === 'main').sig.effectParams; } catch { /* 具名失败 */ }
+      const artFirst = String(dist.stderr || '').split('\n')[0];
+      const msgBody = 'fs 路径未授权: 函数 main 请求 "data/../secret.txt",活跃授权集 [fs("data/")]' + M3054_TAIL;
+      check('v164.10:AOT 产物——参数化 fs("data/") + data/../secret.txt build → dist run exit 101 且首行 M3054: 消息体逐字(请求原始路径);产物 main.sig.effectParams 保持原始模式 ["data/"] 字节不变',
+        b.code === 0 && dist.status === 101 && artFirst === 'M3054: ' + msgBody
+        && JSON.stringify(ep) === JSON.stringify({ fs: ['data/'] }),
+        `build=${b.code} dist=${dist.status} first=${JSON.stringify(artFirst.slice(0, 130))} ep=${JSON.stringify(ep)} berr=${JSON.stringify((b.stderr || '').slice(0, 100))}`);
+    }
+  } finally {
+    try { fs.rmSync(dir164, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
+  }
+}

@@ -6,7 +6,7 @@
 //   * panic 携带 Ming 调用栈(Ming 层文件:行:列)
 
 import { err, diagJson, cacheSourceLines, Diagnostic, MingError } from './diag.js';
-import { Checker, PRIM_TYPES, INT_TYPES, typeStr, resolveT, unify, mkOpt, mkRes, T_UNIT, T_STR, T_BOOL } from './checker.js';
+import { Checker, PRIM_TYPES, INT_TYPES, typeStr, resolveT, unify, mkOpt, mkRes, T_UNIT, T_STR, T_BOOL, fsNormPath, fsPatternOf } from './checker.js';
 // P2-1b-2:授权实参位表单源派生自 stdmeta.STD_SURFACE.auth(interp→stdmeta→checker 有向无环)。
 import { STD_SURFACE } from './stdmeta.js';
 // ADR-011 P0/P1(#82):自由变量分析单一事实来源(与 compiler compileLambda 捕获计划
@@ -1622,21 +1622,19 @@ export function collectLocalAuthTable(check) {
   return table;
 }
 
-// ADR-021 §2 三形态匹配(确定性,逐字符前缀比较;无 glob 引擎;不做 `..`/符号链接
-// 解析——与 sanitize_path 的既有分工:字面路径匹配,`..` 逃逸由 sanitize_path 处理):
-// 1) 精确文件:p === path;
-// 2) 目录前缀:p = "dir/"(含显式通配尾 "dir/**" 归一)→ path 以 "dir/" 为前缀;
-// 3) 直接子项:p = "dir/*" → 以 "dir/" 为前缀且余部不含 "/"。
-// 其余形态解析层具名拒绝;运行时对未知形态 fail-closed(不匹配)。
+// ADR-021 §2 三形态匹配(确定性;无 glob 引擎)。P2-3a:归一/模式解析单源 = checker.js
+// (fsNormPath/fsPatternOf;目录自匹配/win32 ASCII 大小写/NUL 畸形 fail-closed),本函数
+// 按归一键做三形态比较(零函数计数变化;消息仍展示原始请求路径与声明模式)。
 function fsPatternMatch(p, path) {
-  if (p === path) return true;
-  if (p.endsWith('/**')) return path.startsWith(p.slice(0, -2));
-  if (p.endsWith('/*')) {
-    const dir = p.slice(0, -1);
-    return path.startsWith(dir) && !path.slice(dir.length).includes('/');
-  }
-  if (p.endsWith('/')) return path.startsWith(p);
-  return false;
+  const pat = fsPatternOf(p);
+  if (pat === null) return false;
+  const key = fsNormPath(path);
+  if (key === null) return false;
+  if (pat.kind === 'exact') return key === pat.base;
+  const pfx = pat.base.endsWith('/') ? pat.base : pat.base + '/';
+  if (pat.kind === 'dir') return key === pat.base || key.startsWith(pfx);
+  if (!key.startsWith(pfx) || key.length <= pfx.length) return false;
+  return !key.slice(pfx.length).includes('/');
 }
 
 // fs 内建的路径实参位(未知 fs 函数默认首参 fail-closed;write 家族第 2 参是内容,不检)。
