@@ -162,7 +162,7 @@ const numOkElem = (t) => (t?.k === 'int' && t.bits === 64) || (t?.k === 'float' 
 // 资格不动点用它把"内建调用"与"未解析 Ming 调用"分开:支持的内建(str)放行并由发射器真实
 // 编译;其余内建不在不动点静默移除函数(否则 eligible=0 → strict 报 none exit 0),留到
 // emit 期由 compileCallNum 具名 Unsupported(strict 可见 exit 2)。
-const BUILTIN_CALL_NAMES = new Set(['print', 'eprint', 'print_raw', 'str', 'debug', 'assert', 'assert_eq', 'panic', 'eval']);
+export const BUILTIN_CALL_NAMES = new Set(['print', 'eprint', 'print_raw', 'str', 'debug', 'assert', 'assert_eq', 'panic', 'eval']);
 
 function functype(params, results) {
   return [0x60, ...vec(params.map(p => [p])), ...vec(results.map(r => [r]))];
@@ -1420,8 +1420,10 @@ export class WasmCompiler {
           this.compileNum(s.iter.hi, ctx, 'i64');
           this.localSet(ctx, hiSlot);
           this.pushScope(ctx);
-          const iSlot = this.declareLocal(ctx, '__ri');
-          ctx.slotTypes[iSlot] = 'i64';
+          // P4-3a 审查修复:内部计数器用匿名 tempSlot(不进名字作用域)——此前 declareLocal('__ri')
+          // 会把用户外层局部/形参 __ri 遮蔽,循环体内读 __ri 静默错值;tempSlot 与 lo/hi 同机制,
+          // 槽位唯一、嵌套安全、不与任何用户标识符冲突。
+          const iSlot = this.tempSlot(ctx, 'i64');
           const isWild = s.pat.nt === 'PWild';
           const xSlot = isWild ? -1 : this.declareLocal(ctx, s.pat.name);
           if (!isWild) ctx.slotTypes[xSlot] = 'i64';

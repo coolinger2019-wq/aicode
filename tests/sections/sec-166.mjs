@@ -678,8 +678,15 @@ secBegin('166');
   const vecILenStrict166 = runMing(['run', fVecILen166, '--strict-wasm', '--json']);
   const vecILenJ166 = parseJ166(vecILenStrict166.stdout);
   const vecILenRuns166 = runs3_166(fVecILen166);
-  check('v166.14:不支持内建调用由资格分析留到 emit 期具名 fail-closed(strict-wasm exit 2 fallback,不再静默移除→none):dbg 调 debug → "wasm 编译回落(dbg):调用 debug";str(u64) → "str 转换参数类型 u64(待解锁)";Vec[str].push(仍不在本切片) → "wasm 编译回落(addone):非直接调用";Vec[i64].len 未被顺带放宽 → "非直接调用";以上三引擎 tree/--no-wasm/默认照常执行输出一致(1/5/1/2)',
-    same3_166(dbgBuiltinRuns166, '1\n')
+  // 审查 MINOR:wasm.js BUILTIN_CALL_NAMES 是 checker BUILTIN_FNS 的自包含副本(保持零依赖叶子),
+  // 键集一致性守卫防未来新增内建只改 checker 而漂移(停滞函数静默 none 或误走未解析回落)。
+  const { BUILTIN_CALL_NAMES: WASM_BUILTIN_CALL_NAMES166 } = await import('../src/wasm.js');
+  const { BUILTIN_FNS: CHECKER_BUILTIN_FNS166 } = await import('../src/checker.js');
+  const builtinGuard166 = WASM_BUILTIN_CALL_NAMES166 instanceof Set
+    && [...WASM_BUILTIN_CALL_NAMES166].sort().join(',') === Object.keys(CHECKER_BUILTIN_FNS166).sort().join(',');
+  check('v166.14:不支持内建调用由资格分析留到 emit 期具名 fail-closed(strict-wasm exit 2 fallback,不再静默移除→none):dbg 调 debug → "wasm 编译回落(dbg):调用 debug";str(u64) → "str 转换参数类型 u64(待解锁)";Vec[str].push(仍不在本切片) → "wasm 编译回落(addone):非直接调用";Vec[i64].len 未被顺带放宽 → "非直接调用";以上三引擎 tree/--no-wasm/默认照常执行输出一致(1/5/1/2);另守卫 wasm.js BUILTIN_CALL_NAMES 键集 == checker BUILTIN_FNS 键集(防内建表漂移)',
+    builtinGuard166
+      && same3_166(dbgBuiltinRuns166, '1\n')
       && dbgBuiltinStrict166.code === 2 && !!dbgBuiltinJ166 && dbgBuiltinJ166.wasm_status === 'fallback'
       && dbgBuiltinJ166.error.includes('wasm 编译回落(dbg):调用 debug')
       && same3_166(u64StrRuns166, '5\n')
@@ -691,7 +698,7 @@ secBegin('166');
       && same3_166(vecILenRuns166, '2\n')
       && vecILenStrict166.code === 2 && !!vecILenJ166 && vecILenJ166.wasm_status === 'fallback'
       && vecILenJ166.error.includes('wasm 编译回落(viplen):非直接调用'),
-    JSON.stringify({ dbg: [dbgBuiltinStrict166.code, dbgBuiltinJ166 && dbgBuiltinJ166.error, dbgBuiltinRuns166[0].stdout], u64str: [u64StrStrict166.code, u64StrJ166 && u64StrJ166.error, u64StrRuns166[0].stdout], push: [pushWasmStrict166.code, pushWasmJ166 && pushWasmJ166.error, pushWasmRuns166[0].stdout], vecilen: [vecILenStrict166.code, vecILenJ166 && vecILenJ166.error, vecILenRuns166[0].stdout] }));
+    JSON.stringify({ dbg: [dbgBuiltinStrict166.code, dbgBuiltinJ166 && dbgBuiltinJ166.error, dbgBuiltinRuns166[0].stdout], u64str: [u64StrStrict166.code, u64StrJ166 && u64StrJ166.error, u64StrRuns166[0].stdout], push: [pushWasmStrict166.code, pushWasmJ166 && pushWasmJ166.error, pushWasmRuns166[0].stdout], vecilen: [vecILenStrict166.code, vecILenJ166 && vecILenJ166.error, vecILenRuns166[0].stdout], builtinGuard: [builtinGuard166, [...WASM_BUILTIN_CALL_NAMES166], Object.keys(CHECKER_BUILTIN_FNS166)] }));
 
   // ---- v166.15:区间 for(lo..hi)降级为 i64 计数循环,strict wasm 真实执行 ----
   const fRange166 = w166('range166.ming', [
@@ -734,13 +741,33 @@ secBegin('166');
     '    for _ in 0..n { c += 1; }',
     '    return c;',
     '}',
+    'fn rshadowri() -> i64 {',
+    '    let __ri: i64 = 100;',
+    '    let mut s: i64 = 0;',
+    '    for i in 0..3 { s += __ri; }',
+    '    return s;',
+    '}',
+    'fn rparamri(__ri: i64) -> i64 {',
+    '    let mut s: i64 = 0;',
+    '    for i in 0..3 { s += __ri; }',
+    '    return s;',
+    '}',
+    'fn rnestedri() -> i64 {',
+    '    let __ri: i64 = 1;',
+    '    let mut s: i64 = 0;',
+    '    for i in 0..2 {',
+    '        for j in 0..3 { s += __ri; }',
+    '    }',
+    '    return s;',
+    '}',
     'fn main() with io {',
     '    print(str(rsum(0, 5)) + ":" + str(rsum(5, 5)) + ":" + str(rsum(5, 2)) + ":" + str(rsum(-3, 3)));',
     '    print(str(rsum(-9223372036854775808, -9223372036854775808)) + ":" + str(rsum(-9223372036854775808, -9223372036854775807)) + ":" + str(rsum(9223372036854775806, 9223372036854775807)));',
     '    print(str(rbreak(10)) + ":" + str(rnest(5)) + ":" + str(rshadow()) + ":" + str(rhionce(4)) + ":" + str(rwild(3)));',
+    '    print(str(rshadowri()) + ":" + str(rparamri(7)) + ":" + str(rnestedri()));',
     '}',
   ]);
-  const wantRange166 = '10:0:0:-3\n0:-9223372036854775808:9223372036854775806\n2:66:106:6:3\n';
+  const wantRange166 = '10:0:0:-3\n0:-9223372036854775808:9223372036854775806\n2:66:106:6:3\n300:21:6\n';
   const rangeRuns166 = runs3_166(fRange166);
   const rangeStrict166 = runMing(['run', fRange166, '--strict-wasm', '--json']);
   const rangeJ166 = parseJ166(rangeStrict166.stdout);
@@ -755,14 +782,14 @@ secBegin('166');
     && rangeStepJ166[i].exit_code === 101 && rangeStepJ166[i].diagnostics?.[0]?.code === 'M4001'
     && rangeStepJ166[i].diagnostics?.[0]?.message.includes('执行步数超过上限 50')
     && (i !== 2 || rangeStepJ166[i].wasm_status === 'ok'));
-  check('v166.15:区间 for 降级为 i64 计数循环——纯函数 for i in lo..hi(起止求值一次/start>end 零迭代/负区间/i64.min 边界/大值/循环体改写 hi 来源变量);嵌套区间 for + if 内 break/continue 深度;循环变量遮蔽外层不写穿;wildcard `_`;全部 --strict-wasm wasm_status ok 且 [wasm] fn rsum/rbreak/rnest/rshadow/rhionce/rwild OK 无 REJECT,输出 10:0:0:-3 / 0:-9223372036854775808:9223372036854775806 / 2:66:106:6:3 与 tree/--no-wasm/默认一致;--max-steps 50 下区间循环三引擎均 exit 101 M4001(默认腿 wasm_status ok,证明循环头 tick 生效)',
+  check('v166.15:区间 for 降级为 i64 计数循环——纯函数 for i in lo..hi(起止求值一次/start>end 零迭代/负区间/i64.min 边界/大值/循环体改写 hi 来源变量);嵌套区间 for + if 内 break/continue 深度;循环变量遮蔽外层不写穿;wildcard `_`;审查回归:外层局部/形参名为 `__ri` 不被内部计数器遮蔽(rshadowri=300、rparamri(7)=21、嵌套 rnestedri=6);全部 --strict-wasm wasm_status ok 且 [wasm] fn rsum/rbreak/rnest/rshadow/rhionce/rwild/rshadowri/rparamri/rnestedri OK 无 REJECT,输出 10:0:0:-3 / 0:-9223372036854775808:9223372036854775806 / 2:66:106:6:3 / 300:21:6 与 tree/--no-wasm/默认一致;--max-steps 50 下区间循环三引擎均 exit 101 M4001(默认腿 wasm_status ok,证明循环头 tick 生效)',
     same3_166(rangeRuns166, wantRange166)
       && rangeStrict166.code === 0 && !!rangeJ166 && rangeJ166.ok === true
       && rangeJ166.wasm_status === 'ok' && rangeJ166.stdout === wantRange166 && rangeJ166.stderr === ''
       && rangeDbg166.code === 0 && rangeDbg166.stdout === wantRange166
-      && wasmDbgOk166(rangeDbg166, ['rsum', 'rbreak', 'rnest', 'rshadow', 'rhionce', 'rwild'])
+      && wasmDbgOk166(rangeDbg166, ['rsum', 'rbreak', 'rnest', 'rshadow', 'rhionce', 'rwild', 'rshadowri', 'rparamri', 'rnestedri'])
       && rangeStepOk166,
-    JSON.stringify({ runs: fmt3_166(rangeRuns166), strict: rangeStrict166.code, j: rangeJ166 && [rangeJ166.wasm_status, rangeJ166.stdout === wantRange166], dbg: [rangeDbg166.code, wasmDbgOk166(rangeDbg166, ['rsum', 'rbreak', 'rnest', 'rshadow', 'rhionce', 'rwild']), rangeDbg166.stderr.slice(0, 240)], steps: rangeStepRuns166.map((r, i) => [r.code, rangeStepJ166[i] && rangeStepJ166[i].wasm_status, rangeStepJ166[i]?.diagnostics?.[0]?.code]) }));
+    JSON.stringify({ runs: fmt3_166(rangeRuns166), strict: rangeStrict166.code, j: rangeJ166 && [rangeJ166.wasm_status, rangeJ166.stdout === wantRange166], dbg: [rangeDbg166.code, wasmDbgOk166(rangeDbg166, ['rsum', 'rbreak', 'rnest', 'rshadow', 'rhionce', 'rwild', 'rshadowri', 'rparamri', 'rnestedri']), rangeDbg166.stderr.slice(0, 280)], steps: rangeStepRuns166.map((r, i) => [r.code, rangeStepJ166[i] && rangeStepJ166[i].wasm_status, rangeStepJ166[i]?.diagnostics?.[0]?.code]) }));
 
   // ---- v166.16:空 Vec[str] 标注 + .len()/.is_empty()(既有导入,无新增导入) ----
   const fVecStrEmpty166 = w166('vecstr_empty166.ming', [
