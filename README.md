@@ -200,7 +200,8 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 - **[docs/diagnostics.md](docs/diagnostics.md)** — 稳定诊断码表（M1xxx–M4xxx / W3xxx）
 - **[docs/plan.md](docs/plan.md)** — 实施计划与当前候选/Backlog/已知缺陷跟踪
 - **[docs/improvement-plan.md](docs/improvement-plan.md)** — v1.27.1 改进计划（P0 正确性/文档/治理 · P1–P3 路线）
-- **[docs/adr-037-loop-invariants.md](docs/adr-037-loop-invariants.md)** — 显式循环 invariant 注解与外部 SMT/Why3 旁路设计 ADR（P3-E 提案，仅设计，未批准/未实现；冻结协议零变更）
+- **[docs/adr-037-loop-invariants.md](docs/adr-037-loop-invariants.md)** — 显式循环 invariant 注解与外部 SMT/Why3 旁路设计 ADR（P3-E；**M0 已裁决 2026-12-28：方向批准、语法暂缓 sidecar-first、实现未开始**；零代码/冻结协议零变更）
+- **[docs/adr-038-fs-symlink-policy.md](docs/adr-038-fs-symlink-policy.md)** — fs 符号链接与 Windows 路径边界裁决（**ADR-038，2026-12-28 已裁决：保持词法授权 + 文档化残余；P2-3a2a lstat parity 待做；实现未开始**）
 - **[docs/capabilities.md](docs/capabilities.md)** — 能力矩阵（55 行口径 ≈85%）
 - **[docs/threat-model.md](docs/threat-model.md)** — 威胁模型：承诺/不承诺、可信基、已知洞、AI 生成代码威胁（并非形式化证明）
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — 契约覆盖率指标（只统计声明，不等于证明）

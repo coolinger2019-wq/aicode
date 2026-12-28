@@ -7,7 +7,7 @@ secBegin('159');
 //           fixed-no-test/test-ref-missing/documented-limit-no-doc/open-no-ruling + 正例 ok
 //   v159.3 真实台账每个 fixed 条目的 §N 引用都能在 tests/run.mjs 找到 secBegin('N')（通用校验，不硬编码具体节号）
 //   v159.4 CLI 正例 exit 0（known-defects: 前缀 + ✓）；MING_KNOWN_DEFECTS_ROOT 指向损坏根 → exit 1 + code [id]: message
-//   v159.5 JSON 可解析/updated YYYY-MM-DD/engines 非空数组/初始 15 项状态与文档引用
+//   v159.5 JSON 可解析/updated YYYY-MM-DD/engines 非空数组/当前 18 项（初始 15 + ADR 裁决新增 3）状态与文档引用
 // ============================================================================
 {
   const D159 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v159-'));
@@ -107,6 +107,8 @@ secBegin('159');
     '75': 'open', '78': 'fixed', '58': 'fixed', '93': 'fixed', '94': 'fixed',
     '48-bmp': 'documented-limit', '48-bump-heap': 'documented-limit', 'host-port-width': 'open',
     'm4022-texts': 'wontfix', 'hostports-default': 'wontfix',
+    'loop-invariant-unimplemented': 'deferred', 'fs-symlink-lexical-gap': 'documented-limit',
+    'fs-rm-rf-symlink-lstat': 'deferred',
   };
   const statusOk159 = Object.keys(expStatus159).every((id) => byId159[id] && byId159[id].status === expStatus159[id]);
   const r2Ok159 = !!byId159.R2 && Array.isArray(byId159.R2.docs)
@@ -117,9 +119,21 @@ secBegin('159');
   const p78Ok159 = !!byId159['78'] && byId159['78'].status === 'fixed'
     && Array.isArray(byId159['78'].tests) && byId159['78'].tests.includes('§104')
     && Array.isArray(byId159['78'].docs) && byId159['78'].docs.includes('docs/plan.md') && byId159['78'].docs.includes('GUIDE.md');
-  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；初始 15 项唯一 id 且状态/文档引用符合当前登记（R2 fixed/§158/ADR-036；#77 fixed/§160/GUIDE.md（v1.27.2 修复）；#78 fixed/§104）',
-    dateOk159 && enginesOk159 && items159.length === 15 && uniqIds159.size === ids159.length && statusOk159 && r2Ok159 && p77Ok159 && p78Ok159,
-    JSON.stringify({ updated: rawLedger159.updated, dateOk: dateOk159, items: items159.length, unique: uniqIds159.size, enginesOk: enginesOk159, statusOk: statusOk159, r2Ok: r2Ok159, p77Ok: p77Ok159, p78Ok: p78Ok159 }));
+  const adr037Ok159 = !!byId159['loop-invariant-unimplemented'] && Array.isArray(byId159['loop-invariant-unimplemented'].docs)
+    && byId159['loop-invariant-unimplemented'].docs.includes('docs/adr-037-loop-invariants.md')
+    && byId159['loop-invariant-unimplemented'].docs.includes('docs/proof-protocol.md')
+    && byId159['loop-invariant-unimplemented'].docs.includes('docs/threat-model.md');
+  const adr038Ok159 = !!byId159['fs-symlink-lexical-gap'] && Array.isArray(byId159['fs-symlink-lexical-gap'].docs)
+    && byId159['fs-symlink-lexical-gap'].docs.includes('docs/adr-038-fs-symlink-policy.md')
+    && byId159['fs-symlink-lexical-gap'].docs.includes('docs/threat-model.md')
+    && byId159['fs-symlink-lexical-gap'].docs.includes('GUIDE.md')
+    && !!byId159['fs-rm-rf-symlink-lstat'] && Array.isArray(byId159['fs-rm-rf-symlink-lstat'].docs)
+    && byId159['fs-rm-rf-symlink-lstat'].docs.includes('docs/adr-038-fs-symlink-policy.md')
+    && byId159['fs-rm-rf-symlink-lstat'].docs.includes('docs/threat-model.md')
+    && byId159['fs-rm-rf-symlink-lstat'].docs.includes('GUIDE.md');
+  check('v159.5:docs/known-defects.json 可 JSON.parse；updated 为 YYYY-MM-DD；每个 item 的 engines 为非空字符串数组；当前 18 项 = 初始 15 + ADR 裁决新增 3（唯一 id 且状态/文档引用符合当前登记：R2 fixed/§158/ADR-036；#77 fixed/§160/GUIDE.md；#78 fixed/§104；ADR-037 / ADR-038 新增 3 项含 adr-037 / adr-038 / threat-model 文档引用）',
+    dateOk159 && enginesOk159 && items159.length === 18 && uniqIds159.size === ids159.length && statusOk159 && r2Ok159 && p77Ok159 && p78Ok159 && adr037Ok159 && adr038Ok159,
+    JSON.stringify({ updated: rawLedger159.updated, dateOk: dateOk159, items: items159.length, unique: uniqIds159.size, enginesOk: enginesOk159, statusOk: statusOk159, r2Ok: r2Ok159, p77Ok: p77Ok159, p78Ok: p78Ok159, adr037Ok: adr037Ok159, adr038Ok: adr038Ok159 }));
 
   try { fs.rmSync(D159, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }

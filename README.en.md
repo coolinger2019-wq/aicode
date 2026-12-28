@@ -200,6 +200,8 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 - **[docs/diagnostics.md](docs/diagnostics.md)** — stable diagnostic code table (M1xxx–M4xxx / W3xxx)
 - **[docs/plan.md](docs/plan.md)** — implementation plan and current candidates / backlog
 - **[docs/improvement-plan.md](docs/improvement-plan.md)** — v1.27.1 improvement plan (P0 correctness/docs/governance · P1–P3 roadmap)
+- **[docs/adr-037-loop-invariants.md](docs/adr-037-loop-invariants.md)** — explicit loop invariant annotations + optional external SMT/Why3 bypass ADR (P3-E; **M0 ruled 2026-12-28: direction approved, syntax deferred sidecar-first, implementation not started**; zero code / frozen protocol unchanged)
+- **[docs/adr-038-fs-symlink-policy.md](docs/adr-038-fs-symlink-policy.md)** — fs symlink and Windows path-boundary ruling (ADR-038, ruled 2026-12-28: **lexical authorization kept + documented residual; P2-3a2a lstat parity pending; implementation not started**)
 - **[docs/capabilities.md](docs/capabilities.md)** — capability matrix (55 rows, ≈85%)
 - **[docs/threat-model.md](docs/threat-model.md)** — threat model: claims/non-claims, trusted base, known holes, AI-code threats (**not a formal proof**)
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — contract coverage metric (declaration coverage, not proof)

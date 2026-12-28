@@ -107,6 +107,8 @@ Ming 已经 **1.0 正式发布**(2026-11-23),语义和工具会继续变,但"说
 - 想看例子 → [examples/](examples/)
 - 想知道"做到哪了、还差什么" → [docs/plan.md](docs/plan.md)、[docs/capabilities.md](docs/capabilities.md)
 - 想知道 Ming 到底"敢保证什么、不保证什么" → [docs/threat-model.md](docs/threat-model.md)
+- 想看循环 invariant 注解和外部 SMT/Why3 旁路的设计与维护者裁决 → [docs/adr-037-loop-invariants.md](docs/adr-037-loop-invariants.md)（M0 已裁决：方向批准、语法暂缓 sidecar-first、实现未开始；零代码）
+- 想看文件授权为什么只做词法匹配、符号链接怎么处理 → [docs/adr-038-fs-symlink-policy.md](docs/adr-038-fs-symlink-policy.md)（2026-12-28 已裁决：保持词法授权+文档化残余；P2-3a2a lstat parity 待做；实现未开始）
 - 想看"怎么支持大语言模型研究"的设计稿 → [docs/llm-research.md](docs/llm-research.md)（设计稿/提案，未实现：不把 Ming 做成训练框架；主张做评测/沙箱/可验证奖励）
 - 想看"LLM 评测/奖励协议"（实验性 v1） → [docs/eval-protocol.md](docs/eval-protocol.md)：`scripts/eval.mjs` 沙箱/奖励入口 + manifest + 对比、`scripts/llm-cassette.mjs` 录制/回放、`tests/eval-corpus/` 语料（不是操作系统级沙箱，不内置模型适配器/分词器）
 - 让 AI 助手按 Ming 工作流干活 → [skills/ming/SKILL.md](skills/ming/SKILL.md)

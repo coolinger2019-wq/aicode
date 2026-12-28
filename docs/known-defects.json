@@ -1,6 +1,6 @@
 {
   "schema": "ming-known-defects/1",
-  "updated": "2026-12-27",
+  "updated": "2026-12-28",
   "items": [
     {
       "id": "R2",
@@ -166,6 +166,39 @@
       "docs": ["plan.md"],
       "tests": [],
       "ruling": "plan.md §22.9 #3：值相同、无分歧，合并只是整洁不带来安全，维持不修（wontfix）"
+    },
+    {
+      "id": "loop-invariant-unimplemented",
+      "title": "显式循环 invariant 注解/验证未实现（仅 ADR-037 M0 裁决）",
+      "severity": "P3",
+      "status": "deferred",
+      "engines": ["tree", "vm", "wasm", "cc"],
+      "observable": "while/loop 不产生循环 invariant 义务，无 proven/unproven/violated 报告；struct invariant 仅字段运行时契约；M4003 不因证明消除",
+      "docs": ["docs/adr-037-loop-invariants.md", "docs/proof-protocol.md", "docs/threat-model.md"],
+      "tests": [],
+      "ruling": "2026-12-28 M0 裁决：方向有条件批准（显式注解/sidecar-first/base-preservation-exit/独立协议 ming-loop-invariant-protocol/1/外部仅 external-unverified/静态不改运行时）；实现未开始，M1 仅带宽且不挤占 P0/安全批时开，可整项 Defer；见 ADR-037 §6"
+    },
+    {
+      "id": "fs-symlink-lexical-gap",
+      "title": "fs 授权仅词法规范化（符号链接/junction/reparse/8.3/UNC/Unicode 大小写残余）",
+      "severity": "P2",
+      "status": "documented-limit",
+      "engines": ["tree", "vm", "cc"],
+      "observable": "授权层只做词法规范化，不解析 symlink/junction/reparse/8.3 短名/长名/UNC/Unicode 大小写；授权前缀内指向外部的链接仍可逃逸（TOCTOU 接受）；MCP --root 除外",
+      "docs": ["docs/threat-model.md", "docs/adr-038-fs-symlink-policy.md", "GUIDE.md"],
+      "tests": [],
+      "ruling": "2026-12-28 ADR-038 裁决：保持词法匹配+文档化残余；不改 realpath/非 OS 沙箱；本阶段不做授权层 Windows reparse/8.3/UNC/Unicode 完备性，未来须可测性说明+独立 ADR；不做授权层全局 symlink 拒绝"
+    },
+    {
+      "id": "fs-rm-rf-symlink-lstat",
+      "title": "C remove_dir_recursive 跟随目录 symlink 删除/rename 目标 symlink 同族（lstat parity）",
+      "severity": "P1",
+      "status": "deferred",
+      "engines": ["tree", "vm", "cc"],
+      "observable": "C ming_fs_rm_rf 用 stat+opendir 跟随目录 symlink 删到授权前缀外且返回 Err（tree/VM Node lstat 只摘链接且 Ok）；rename Windows 已存在目标文件 symlink 同族",
+      "docs": ["docs/adr-038-fs-symlink-policy.md", "docs/threat-model.md", "GUIDE.md"],
+      "tests": [],
+      "ruling": "2026-12-28 ADR-038 裁决：按 P2-3a2a lstat 语义批修（POSIX lstat/Windows REPARSE_POINT 只摘链接；操作层非授权层）；完整批前 C 对检测到的目录 symlink 先 fail-closed 具名 Err（不跟随删除）；Linux/macOS CI 建 symlink，Windows 无权限 skip+文档；安全修复/parity 变更文档化+§4.2 零校准审计"
     }
   ]
 }
