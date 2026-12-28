@@ -1,0 +1,314 @@
+{
+  "schema": "ming-eval-report/1",
+  "tool": {
+    "name": "ming",
+    "version": "1.27.2"
+  },
+  "tasks": [
+    {
+      "task_id": "contracts_clamp",
+      "category": "contracts",
+      "round": 1,
+      "candidate_sha256": "b1fd5c025edf3c128107957ef3beff63f1ab1bc4c4630c771dc808453700af47",
+      "status": "ok",
+      "effect_violation": false,
+      "check": {
+        "exit_code": 0,
+        "errors": 0,
+        "warnings": 0,
+        "error_codes": []
+      },
+      "verdict": {
+        "schema": "ming-verdict/1",
+        "sha256": "72f0c0e7fba954640c7430cbab38df6f9bd49cfa779cd81b72b1913a3fb13ce0",
+        "exit_code": 0,
+        "summary": {
+          "files": 1,
+          "diagnostics": 0,
+          "errors": 0,
+          "warnings": 0
+        },
+        "proof_summary": {
+          "total": 0,
+          "proven": 0,
+          "violated": 0,
+          "unproven": 0,
+          "unknown": 0,
+          "functions": 0,
+          "collected": true
+        }
+      },
+      "test": {
+        "exit_code": 0,
+        "passed": 1,
+        "failed": 0
+      },
+      "run": {
+        "exit_code": 0,
+        "panic": null
+      },
+      "token_usage": null,
+      "reward": {
+        "task_success": true,
+        "compile_ok": true,
+        "proven_ratio": "0/0"
+      }
+    },
+    {
+      "task_id": "logic_add_pair",
+      "category": "logic",
+      "round": 1,
+      "candidate_sha256": "3dea79da0706643a210f52ec068ab47c11d76b225bec44acad2c6cf96729871b",
+      "status": "ok",
+      "effect_violation": false,
+      "check": {
+        "exit_code": 0,
+        "errors": 0,
+        "warnings": 0,
+        "error_codes": []
+      },
+      "verdict": {
+        "schema": "ming-verdict/1",
+        "sha256": "3ba47682ac0c3d09b5e7dbda034526f8553a1f7d5e05aba9ceb5b0d232d70434",
+        "exit_code": 0,
+        "summary": {
+          "files": 1,
+          "diagnostics": 0,
+          "errors": 0,
+          "warnings": 0
+        },
+        "proof_summary": {
+          "total": 0,
+          "proven": 0,
+          "violated": 0,
+          "unproven": 0,
+          "unknown": 0,
+          "functions": 0,
+          "collected": true
+        }
+      },
+      "test": {
+        "exit_code": 0,
+        "passed": 2,
+        "failed": 0
+      },
+      "run": {
+        "exit_code": 0,
+        "panic": null
+      },
+      "token_usage": null,
+      "reward": {
+        "task_success": true,
+        "compile_ok": true,
+        "proven_ratio": "0/0"
+      }
+    },
+    {
+      "task_id": "proof_vec_sum",
+      "category": "proof",
+      "round": 1,
+      "candidate_sha256": "d0751868e5696f55fb3105fff35a936f797a3b84d8dffacb921194f928c5e921",
+      "status": "ok",
+      "effect_violation": false,
+      "check": {
+        "exit_code": 0,
+        "errors": 0,
+        "warnings": 0,
+        "error_codes": []
+      },
+      "verdict": {
+        "schema": "ming-verdict/1",
+        "sha256": "73a80bc7f063cd7ef8da3b30a5fa6eb98188da00d0326a248004a920f3cdf3aa",
+        "exit_code": 0,
+        "summary": {
+          "files": 1,
+          "diagnostics": 0,
+          "errors": 0,
+          "warnings": 0
+        },
+        "proof_summary": {
+          "total": 1,
+          "proven": 1,
+          "violated": 0,
+          "unproven": 0,
+          "unknown": 0,
+          "functions": 1,
+          "collected": true
+        }
+      },
+      "test": {
+        "exit_code": 0,
+        "passed": 1,
+        "failed": 0
+      },
+      "run": {
+        "exit_code": 0,
+        "panic": null
+      },
+      "token_usage": null,
+      "reward": {
+        "task_success": true,
+        "compile_ok": true,
+        "proven_ratio": "1/1"
+      }
+    },
+    {
+      "task_id": "repair_test_fix",
+      "category": "repair",
+      "round": 1,
+      "candidate_sha256": "a04459c37a833e5a7c280ec59076c08b248d79d320fa3cac1fc95b3f9db40093",
+      "status": "ok",
+      "effect_violation": false,
+      "check": {
+        "exit_code": 0,
+        "errors": 0,
+        "warnings": 0,
+        "error_codes": []
+      },
+      "verdict": {
+        "schema": "ming-verdict/1",
+        "sha256": "8a28a501736d6defd0728466142707634eadcb5e81ee9ce400c866450cd271eb",
+        "exit_code": 0,
+        "summary": {
+          "files": 1,
+          "diagnostics": 0,
+          "errors": 0,
+          "warnings": 0
+        },
+        "proof_summary": {
+          "total": 0,
+          "proven": 0,
+          "violated": 0,
+          "unproven": 0,
+          "unknown": 0,
+          "functions": 0,
+          "collected": true
+        }
+      },
+      "test": {
+        "exit_code": 0,
+        "passed": 2,
+        "failed": 0
+      },
+      "run": {
+        "exit_code": 0,
+        "panic": null
+      },
+      "token_usage": null,
+      "reward": {
+        "task_success": true,
+        "compile_ok": true,
+        "proven_ratio": "0/0"
+      }
+    },
+    {
+      "task_id": "text_join_words",
+      "category": "text",
+      "round": 1,
+      "candidate_sha256": "451c46970f3c285751628583d87c280c09136ff73c62cd3504ea33381760544e",
+      "status": "ok",
+      "effect_violation": false,
+      "check": {
+        "exit_code": 0,
+        "errors": 0,
+        "warnings": 0,
+        "error_codes": []
+      },
+      "verdict": {
+        "schema": "ming-verdict/1",
+        "sha256": "ca1e4e0d09c58dd670017978d52c29c198a5ac480984f5eae7d6f31af4f08e17",
+        "exit_code": 0,
+        "summary": {
+          "files": 1,
+          "diagnostics": 0,
+          "errors": 0,
+          "warnings": 0
+        },
+        "proof_summary": {
+          "total": 0,
+          "proven": 0,
+          "violated": 0,
+          "unproven": 0,
+          "unknown": 0,
+          "functions": 0,
+          "collected": true
+        }
+      },
+      "test": {
+        "exit_code": 0,
+        "passed": 2,
+        "failed": 0
+      },
+      "run": {
+        "exit_code": 0,
+        "panic": null
+      },
+      "token_usage": null,
+      "reward": {
+        "task_success": true,
+        "compile_ok": true,
+        "proven_ratio": "0/0"
+      }
+    },
+    {
+      "task_id": "types_enum_shape",
+      "category": "types",
+      "round": 1,
+      "candidate_sha256": "efe0d9b74f4067bbc6cce6c9900c1671f3bea52baed20cd0a8c769bc93d04089",
+      "status": "ok",
+      "effect_violation": false,
+      "check": {
+        "exit_code": 0,
+        "errors": 0,
+        "warnings": 0,
+        "error_codes": []
+      },
+      "verdict": {
+        "schema": "ming-verdict/1",
+        "sha256": "d342ae702127fb752a000abda62f628ee5981cb543149f927a2657521f5205fc",
+        "exit_code": 0,
+        "summary": {
+          "files": 1,
+          "diagnostics": 0,
+          "errors": 0,
+          "warnings": 0
+        },
+        "proof_summary": {
+          "total": 0,
+          "proven": 0,
+          "violated": 0,
+          "unproven": 0,
+          "unknown": 0,
+          "functions": 0,
+          "collected": true
+        }
+      },
+      "test": {
+        "exit_code": 0,
+        "passed": 2,
+        "failed": 0
+      },
+      "run": {
+        "exit_code": 0,
+        "panic": null
+      },
+      "token_usage": null,
+      "reward": {
+        "task_success": true,
+        "compile_ok": true,
+        "proven_ratio": "0/0"
+      }
+    }
+  ],
+  "summary": {
+    "total": 6,
+    "compile_ok": 6,
+    "test_pass": 6,
+    "effect_violations": 0,
+    "missing_candidates": 0,
+    "skipped_budget": 0,
+    "task_success": 6,
+    "budget_exhausted": false
+  },
+  "exit_code": 0
+}

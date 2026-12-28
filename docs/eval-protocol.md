@@ -1,6 +1,7 @@
 # 评测/奖励协议（实验性 v1）——`ming-eval-task/1` · `ming-eval-report/1` · `ming-eval-manifest/1` · `ming-llm-cassette/1`
 
 > **状态**：**实验性协议 v1（已实现最小切片 M1–M3）**——`scripts/eval.mjs`（评测/沙箱奖励入口 + 对比）与 `scripts/llm-cassette.mjs`（外部 LLM 调用录制/回放）为独立零依赖脚本；不改语言语义、诊断码、既有命令、测试计数口径之外的代码。设计稿见 [`docs/llm-research.md`](llm-research.md)（架构裁决 Q1–Q7 见其 §9）。
+> **参考报告与外部运行**：仓库提交的确定性参考报告见 [`docs/eval-reference.md`](eval-reference.md) / `docs/eval-reference-report.json`（`scripts/eval-reference.mjs` 对 6 个参考任务自检，**不是外部模型评测**）；真实外部 agent/模型运行 playbook 见 §11。
 > **不是 OS 沙箱**：harness 只做「子进程隔离 + 资源配额（`--max-steps/--max-alloc/--max-ms`）+ 效果门禁（`ming effects --json`）」；不提供网络命名空间、只读挂载、seccomp 或用户切换。运行不可信候选须由调用方另加容器/低权限用户加固。
 > **不调外部 LLM**：harness 只消费已落盘的候选文件与外部提供的 usage JSON；仓库内不内置 LLM 适配器、不联网、不存密钥；**不内置 tokenizer/词表**（`source` 必须如实标注 `provider|adapter|estimate`）。
 > **不把检查/证明夸大为证明**：`check`/`verdict`/`proof_summary` 只是既有工件的记录；`proven` 仅表示已采集的 QF_LIA Vec 索引边界义务，不消除运行时 M4003，不证明终止性/一般功能正确性/资源上界（见 [`docs/verdict.md`](verdict.md)、[`docs/proof-protocol.md`](proof-protocol.md) §7/§10）。
@@ -17,6 +18,7 @@
 | 对比报告 | `ming-eval-compare/1` | `scripts/eval.mjs --compare` | 多份报告聚合 T1 预注册指标（`wall_ms` 记为未报告） |
 | 录制/回放 | `ming-llm-cassette/1` | `scripts/llm-cassette.mjs` 的 `createHost()`；CLI `check` | 经既有 `host fn`/`--host` 接缝录制/回放外部 LLM 调用（JSONL） |
 | 录制校验 | `ming-llm-cassette-check/1` | `node scripts/llm-cassette.mjs check <file.jsonl> [--json]` | 逐行 schema/哈希/序号校验 |
+| 参考报告（快照） | `ming-eval-report/1` | `scripts/eval-reference.mjs --out docs/eval-reference-report.json` | 6 个参考任务的确定性自检快照；非外部模型评测（[docs/eval-reference.md](eval-reference.md)） |
 
 **CLI（`scripts/eval.mjs`，cwd = 仓库根，由脚本位置推导）**：
 
@@ -369,6 +371,9 @@ async fn main() -> i64 with io, async, host {
 # 单任务评测（报告到 stdout，JSON）
 node scripts/eval.mjs --task tests/eval-corpus/tasks/logic_add_pair --json
 
+# 参考报告确定性自检与快照重生（6 个参考任务；两次运行逐字节一致；不调外部 LLM）
+node scripts/eval-reference.mjs --out docs/eval-reference-report.json
+
 # 套件 + manifest + 对比（dist 不存在时先建目录；--out 父目录须已存在）
 mkdir -p dist
 node scripts/eval.mjs --suite tests/eval-corpus/tasks --out dist/eval-ref.json --manifest-dir dist/eval-manifest --model-id reference --model-revision repo --json
@@ -389,3 +394,101 @@ node scripts/llm-cassette.mjs check cassette.jsonl --json
 - `wall_ms` 只在 manifest（观测值），不进报告/对比。
 - cassette 无签名/哈希链、manifest 不绑定 cassette 哈希（Q7 留待后续）；`M4024` 限制下挂起调用不能在 HOF 回调内。
 - 不改 `ming run/check/test/effects` 的既有输出（harness 只调用它们）。
+- 仓库**未执行**真实外部模型/agent 评测，也未发生 R-21 第三方采用；`docs/eval-reference-report.json` 只是参考语料自检（参考候选、无外部 LLM）。真实外部运行由维护者/外部运行者按 §11 在仓库外完成，不得伪造结果。
+
+---
+
+## 11. 外部 agent 运行 playbook（真实模型评测）
+
+> **先读声明（诚实边界）**：本节是给**维护者/外部运行者**在仓库外执行真实外部模型/agent 评测的操作手册。仓库内**没有**执行过任何真实外部模型/agent 评测；`docs/eval-reference-report.json` 由 `scripts/eval-reference.mjs` 对 `tests/eval-corpus/tasks` 的**原创参考候选**（`provenance:"reference"`，非模型生成）生成，是 harness 确定性自检，**不是**外部模型报告，**不得**改名为外部模型结果发布。R-21 第三方采用/案例同样需要外部仓库真实引用，不能伪造。
+>
+> harness 自身**不调外部 LLM、不联网、不存密钥、不内置 tokenizer/词表、不是 OS 沙箱**（§10）。外部 agent 的模型调用、候选生成、API 密钥管理全部在仓库外由运行者负责；运行不可信候选时应另加容器/低权限用户等加固。
+
+### 11.1 准备外部运行者环境
+
+1. 全新环境取得仓库（clone 或解压 release zip；Node ≥ 18，零第三方运行时依赖），在仓库根执行命令。
+2. 离线自检 harness 与参考语料（可选但推荐，确认环境一致）：
+   ```bash
+   node scripts/eval-reference.mjs --json > /dev/null && echo "harness ok"
+   ```
+   或直接跑独立测试 `node tests/eval_reference_test.mjs`。
+3. 创建外部工作目录（`.ming-cache/` 已 gitignore；也可放仓库外，报告不含路径）：
+   ```bash
+   mkdir -p .ming-cache/eval/<agent>-candidates
+   ```
+4. **密钥只放环境变量**：外部 agent/适配器用的 API key、token 只放在运行者 shell/CI secret/env（例如 `PROVIDER_API_KEY`），**绝不**写进 `task.json`/候选目录/usage 文件/cassette/报告/manifest/仓库文件；`scripts/eval.mjs` 不读取任何凭据或 API key 环境变量。不要把 `.env`、凭据或真实响应中的敏感内容提交到仓库。
+
+### 11.2 由外部 agent 生成候选与 usage
+
+1. **任务输入**：按 `tests/eval-corpus/tasks/*/task.json` 读取 6 个任务（按 `task_id` 字节序：`contracts_clamp`、`logic_add_pair`、`proof_vec_sum`、`repair_test_fix`、`text_join_words`、`types_enum_shape`）。每个任务的用户输入是 `task.json` 的 `prompt` 全文；任务清单的 `expect`/`policy`/`limits`/`stages` 是 harness 判据，**不要**当作提示泄漏给被测 agent（除非实验设计明确如此并记录）。外部 agent 对每个 `task_id` 独立生成候选文件：
+   ```
+   <cand-dir>/<task_id>.ming      # 6 个文件；缺失 → 该任务记 missing_candidate
+   ```
+   harness 不会自动调用模型、不自动修复、不自动多轮；修复轮次由外部运行者自行循环，每轮用不同候选目录与 `--round N` 分别生成报告（`--round` 只入 manifest/对比，不改变单次 `task_success` 判据）。也可直接复用既有 6 个参考候选做自检（那就是参考报告，不是模型结果）。
+2. **usage 文件（可选，推荐）**：若外部 agent/API 返回 token 用量，按 §6.1 写成 usage JSON（字段严格白名单，键为 `task_id`；`source` 必须如实为 `provider|adapter|estimate`；`tokenizer` 必填且用真实名称/估算口径，例如 `"heuristic-utf8-bytes/4"`）：
+   ```json
+   {
+     "default": { "input": 0, "output": 0, "tokenizer": "PROVIDER_TOKENIZER_NAME", "source": "provider" },
+     "tasks": {
+       "logic_add_pair": { "input": 123, "output": 45, "tokenizer": "PROVIDER_TOKENIZER_NAME", "source": "provider" }
+     }
+   }
+   ```
+   没有 usage 时省略 `--usage-file`，报告 `token_usage` 为 `null`。仓库不内置 tokenizer/词表，`estimate` 不得伪装为精确值。
+3. **cassette（可选，仅经 Ming 宿主端口调用时）**：若外部适配器通过 Ming `host fn` + `--host` 的 `llm_call` 端口调用模型，可用 `scripts/llm-cassette.mjs` `createHost()` 录制/回放（§7）：
+   - record 模式宿主模块内 `createHost({ mode:'record', cassette:'<path>.jsonl', modelId, modelRevision, compute })`（`compute` 由外部适配器实现，调用模型 API）；replay 模式 `mode:'replay'` 同 prompt/参数返回同响应，缺失 `cassette_miss`（不静默编造）。
+   - cassette 每行只有 `prompt_sha256`/响应文本/usage，**不写 prompt 原文、不写凭据/header/环境变量**；校验：
+     ```bash
+     node scripts/llm-cassette.mjs check .ming-cache/eval/<agent>-cassette.jsonl --json
+     ```
+   - 边界：cassette 只回放录制，不验证 LLM 输出正确性；无签名/哈希链，manifest 不绑定 cassette 哈希（§7/§10）。不要把含敏感响应的 cassette 提交到仓库。
+
+### 11.3 运行 harness（报告 + manifest + 预算门禁）
+
+```bash
+# 在仓库根；--out 父目录（.ming-cache/eval）须已存在
+AGENT=my-agent
+MODEL_ID=my-model-id
+MODEL_REV=my-model-revision-or-agent-commit
+mkdir -p .ming-cache/eval
+node scripts/eval.mjs --suite tests/eval-corpus/tasks \
+  --candidates .ming-cache/eval/$AGENT-candidates \
+  --out .ming-cache/eval/$AGENT-report.json \
+  --manifest-dir .ming-cache/eval/manifest-$AGENT \
+  --model-id "$MODEL_ID" --model-revision "$MODEL_REV" \
+  --round 1 \
+  --usage-file .ming-cache/eval/$AGENT-usage.json \
+  --json
+# 可选：追加 --max-tokens <正整数> 启用 harness 层累计 token 预算门禁（超过后剩余任务 skipped_budget）；
+# 无 usage 文件时删去 --usage-file 行（报告 token_usage 为 null）。
+```
+
+- `--candidates <dir>`：候选取 `<dir>/<task_id>.ming`，缺失记 `missing_candidate`（不视为 harness 失败；报告退出码仍 0）。未给 `--candidates` 时用任务自带 `candidate.ming`（即参考候选）。
+- `--model-id`/`--model-revision`：只入 manifest（`model.{id,revision}`），不入报告；填真实模型/agent 标识与版本/提交，缺省 `"unspecified"` 应避免用于正式外部报告。
+- `--out`：原子写 `ming-eval-report/1` 报告（内容与 `--json` stdout 逐字节相同）；父目录须存在，失败 exit 1 不写半成品。
+- `--manifest-dir`：每个已评估任务写 `<dir>/<task_id>.json`（`ming-eval-manifest/1`，§5：真实 `prompt_sha256`/候选 sha256/`ming_version`/`node_version`/资源旗标/输入路径与 sha/`verdict`/`token_usage`/`wall_ms`）。**manifest 含 `wall_ms`（观测值，跨机不可比），不是确定性报告的一部分**；仓外输入路径见 §2.1，对外分享前自行确认路径无敏感信息；manifest 不存凭据。
+- `--usage-file`：可选；见 §6.1 严格 schema。
+- `--max-tokens N`：可选正整数 harness 预算门禁（§6.2）：累计 `token_usage.total > N` 后剩余任务记 `skipped_budget`、`summary.budget_exhausted:true`；不是语言内建，不影响 `ming run/test`；`N` 是否计入外部 agent 实际总成本由运行者自行披露。
+- `--round N`：正整数修复轮次标记，入 manifest/对比。
+- 退出码 `0` = 报告已产生（候选失败只体现在任务字段）；`1` = 用法错误/任务清单或 usage 非法/显式候选缺失/effects 扫描失败（fail-closed）/写出失败。**效果门禁**：命中禁止效果 → `effect_violation`，不执行 check/test/run；`effects` 扫描异常 → exit 1。`check` 失败不执行后续阶段（`compile_ok` 仍按 `expect.compile_ok` 判）。
+
+### 11.4 对比与发布可复现报告
+
+```bash
+# 对比参考快照与外部报告（只聚合 T1 预注册指标；不是显著性/排行榜）
+node scripts/eval.mjs --compare docs/eval-reference-report.json .ming-cache/eval/$AGENT-report.json \
+  --out .ming-cache/eval/$AGENT-compare.json --json
+# 校验报告字节哈希（发布时随附）
+node -e "const fs=require('fs'),c=require('crypto');const p=process.argv[1];const b=fs.readFileSync(p);console.log(p,c.createHash('sha256').update(b).digest('hex'))" .ming-cache/eval/$AGENT-report.json
+```
+
+- **报告本身可复现**：同一批候选文件 + 同一 `--usage-file` + 同旗标重跑 `scripts/eval.mjs --suite ... --candidates ... --json`，报告逐字节相同（含 `verdict.sha256`）；`--compare` 输出中的 `report_sha256` 即报告文件字节 sha256，可用于核对。manifest 除 `wall_ms`/外部 usage 外一致；报告不含 `wall_ms`/路径/密钥/候选正文（只有 sha256 与计数）。`--compare` 的 `notes` 是协议固定文案（语料/参考样例非排行榜）；外部发布时须在说明中如实写清模型/agent 标识与修订、运行日期、harness/仓库版本、候选来源与 usage 口径（`source`/`tokenizer`）、`--max-tokens` 设置、命令与报告 sha256，不得把参考报告当外部模型结果。
+- **发布位置由外部决定**：把外部报告 JSON（及其 sha256、manifest、可选 usage/cassette 摘要）放在外部运行者自己的报告仓库/发布物中；**不要**覆盖或改名 `docs/eval-reference-report.json`（它是参考语料自检快照）。若要在仓库内归档某次真实外部运行，应作为独立新增文件并明确标注模型/日期/来源与「外部运行」字样，同时保留参考快照不变。
+- **禁止**：伪造外部模型结果、用参考报告冒充真实模型运行、把 API key/凭据写进任何工件/仓库、把 `estimate` usage 标成 `provider`、把 harness 描述为 OS 沙箱或跨模型排行榜结论。
+- **参考快照维护**：只有版本/参考语料/相关工具行为有意变化时，才由维护者重新生成 `docs/eval-reference-report.json`（`node scripts/eval-reference.mjs --out docs/eval-reference-report.json`）、更新 [`docs/eval-reference.md`](eval-reference.md) 快照数字并跑 `node tests/eval_reference_test.mjs`；外部运行不改变参考快照。
+
+### 11.5 仍未做 / 外部职责
+
+- 仓库**未**运行真实外部模型/agent 评测；**未**发生 R-21 第三方仓库采用/案例；`docs/improvement-plan.md` P3-3 如实保留这些外部项。
+- 无 LLM 适配器/客户端/API 调用、无 tokenizer、无 OS 沙箱、无自动多轮修复/自动验收器、无显著性/跨模型结论；candidate 自带测试的诚实边界见 §8.6（独立验收应依赖 `expect.stdout`/外部验收器/proof_summary 等辅助信号）。
+- 真实运行结果与案例只能在外部真实执行后按 §11.4 如实发布；仓库只提供可复现 harness、参考快照与本节 playbook。

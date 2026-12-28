@@ -203,7 +203,8 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — 契约覆盖率指标（只统计声明，不等于证明）
 - **[docs/native-target.md](docs/native-target.md)** — `ming build --target native` 静态子集 AOT 说明
 - **[docs/llm-research.md](docs/llm-research.md)** — LLM 研究支持设计稿（M0–M3）
-- **[docs/eval-protocol.md](docs/eval-protocol.md)** — 评测/奖励协议（实验性 v1）
+- **[docs/eval-protocol.md](docs/eval-protocol.md)** — 评测/奖励协议（实验性 v1；§11 外部 agent 运行 playbook）
+- **[docs/eval-reference.md](docs/eval-reference.md)** — 参考评测报告快照与边界（参考语料自检，非外部模型评测）
 - **[docs/proof-protocol.md](docs/proof-protocol.md)** — 证明协议与工件格式
 - **[docs/moltbook.md](docs/moltbook.md)** — 社区接入与讨论记录
 - **[docs/references.md](docs/references.md)** — 参考语言跟踪（Jenny / Blood）

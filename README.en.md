@@ -203,7 +203,8 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — contract coverage metric (declaration coverage, not proof)
 - **[docs/native-target.md](docs/native-target.md)** — `ming build --target native` static-subset AOT
 - **[docs/llm-research.md](docs/llm-research.md)** — LLM research support design draft (M0–M3)
-- **[docs/eval-protocol.md](docs/eval-protocol.md)** — evaluation/reward protocol (experimental v1)
+- **[docs/eval-protocol.md](docs/eval-protocol.md)** — evaluation/reward protocol (experimental v1; §11 external-agent run playbook)
+- **[docs/eval-reference.md](docs/eval-reference.md)** — reference evaluation report snapshot and boundaries (reference-corpus self-check, not an external-model evaluation)
 - **[docs/proof-protocol.md](docs/proof-protocol.md)** — proof protocol and artifact formats
 - **[docs/moltbook.md](docs/moltbook.md)** — community presence and discussion log
 - **[docs/references.md](docs/references.md)** — reference language tracking (Jenny / Blood)

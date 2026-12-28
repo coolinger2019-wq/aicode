@@ -34,11 +34,16 @@
 # 套件评测（JSON 报告到 stdout）
 node scripts/eval.mjs --suite tests/eval-corpus/tasks --json
 
+# 参考报告确定性自检（两次运行逐字节一致；快照写到 docs/eval-reference-report.json）
+node scripts/eval-reference.mjs --out docs/eval-reference-report.json
+
 # 单任务评测（示例）
 node scripts/eval.mjs --task tests/eval-corpus/tasks/proof_vec_sum --json
 ```
 
-各任务的独立实测命令（工具链 v1.27.1）：
+参考报告快照/刷新/边界见 [`docs/eval-reference.md`](../../docs/eval-reference.md)，真实外部 agent 运行 playbook 见 [`docs/eval-protocol.md`](../../docs/eval-protocol.md) §11。**参考报告只用本语料的参考候选（非模型生成），不是外部模型评测。**
+
+各任务的独立实测命令（工具链 v1.27.2，当前仓库版本）：
 
 ```bash
 node bin/ming.js effects tests/eval-corpus/tasks/<task_id>/candidate.ming --json
