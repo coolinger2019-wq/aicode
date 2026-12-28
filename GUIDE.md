@@ -1788,6 +1788,13 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### v1.27.3（覆盖率基线刷新，未发布）: 完整插桩 2926/0 实测刷新 v1.27.3 基线；fuzz wasm 严格存活超时按平台抖动跳过
+
+- **完整本地插桩实测**（win32 / Node v24.11.0，`node tests/coverage.mjs --json`，最终 HEAD `c086bd7`：P4-4 + P4-0 + P4-2 + P4-3a 后）**2926 通过 / 0 失败**（约 19.0 分钟，coverage JSON 9339 个，parseFailures 1 为信息性截断跳过）→ `node tests/coverage_gate.mjs <json> --write-baseline` 重写 `tests/coverage.baseline.json`（`version: "1.27.3"`，31 文件 **行 91.7%(28480/31069) / 函数 90.9%(1834/2018)**），同步 `docs/coverage-baseline.md` 全表与口径说明；gate 对实测 PASS。
+- **变化口径**：`webtarget.js` 行 26.7%→**38.1%**（P4-4 裁剪运行时 + wasm 扫描器），函数 24/28→**33/98(33.7%)** 为 60 个字符串化 import handler 搬为模块级函数（Node 侧仅 `.toString()`）的结构性统计变化，非行为退化；`lexer.js` 90.6%→**91.0%**（P4-2 减分配 + `initOpsTables` 惰性初始化避免顶层行不可计覆盖）；`wasm.js` 92.3%→**93.4%**；`diag.js` 32.7%→**35.6%**（惰性行缓存）；`checker.js` 97.9%（5927/6052，移除 1 条已覆盖 `binds` 行的 -0.003pp 结构微差）；`perf.js` 92.5%→**93.7%**；`typestr.js` 83.6%→**84.0%**。
+- **`tests/fuzz.mjs`**：wasm 严格存活调试子进程超时（`status===null`/`ETIMEDOUT`，覆盖率高负载偶发）现与 tree/VM/--no-wasm/cc exe 各腿一致按平台抖动 `skipped++ continue`，不再误判分歧；真实非 0/REJECT/缺 `[wasm] fn … OK`/`[wasm 参数]` 仍判分歧；fuzz seed 40041/44044 ×40 均 0 分歧。
+- **验证**：`docs_check` 30/30、`known_defects` 18 ✓、`coverage_gate_test` 49/49、`git diff --check`；无 `src/` 语义/版本/诊断码/依赖改动。
+
 ### v1.27.3（P4-3a，未发布）: wasm 正确性与资格修复——str 顺序比较导入索引 / 值位 str(x) / 区间 for / 空 Vec[str]（总 2921→2926；§166 11→16；无新 §）
 
 - **修复（`src/wasm.js`）**：① `compileCond` 的 str 顺序比较（`<`/`<=`/`>`/`>=`）此前误用 `strImportIdx`——`str_lt/le/gt/ge` 实际在 `VECMAP_IMPORTS`（`strImportIdx` 解析 `-1` 越界指向 `math_e`，返回 f64），整模块校验失败静默回落 VM；改用 `extraImportIdx('str_...')`，纯函数内 `if a < b` 等经 `--strict-wasm` 真实执行。② `resolveVecAnnTy` 新增 `Vec[str]`→`vstr`：`let xs: Vec[str] = []` 空字面量可用；`compileContainerMethod` 接回 `len` 并新增 `is_empty`（`vec_len` + `i64.eqz`），`compileCallNum`/`compileCond` 仅对 `Vec[str]` 放行（`Vec[i64].len` 等仍具名 `非直接调用`）；复用既有 `vec_new/vec_len` 导入，零新增导入、导入表顺序不变。③ `compileStmtW` 的 `For` 对 `Range` 降级为与 `While` 同构的 i64 计数循环：lo/hi 于外层作用域各求值一次，循环变量落内层作用域（不写穿外层同名），起止空区间/`i64.min` 用 i64 位型回绕安全，循环头 `tick` 保持 `--max-steps` 语义，循环体内 if 的 `break`/`continue` 深度由既有 `enterNestedBlock` 维护，支持 wildcard `_`。④ `compileCallNum` 真实发射值位内建 `str(i64|f64|bool|str)`（复用既有 `str_from_i64/f64/bool` 导入与 `str(str)` 恒等；`u64` 仍具名 `str 转换参数类型 u64(待解锁)`）；`compileCond` 补 `BoolLit` 与 `Vec[str].is_empty()` 条件；`inferNumType` 补对应 `str`/`i64` 推导。
