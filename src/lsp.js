@@ -67,8 +67,10 @@ function itemSignature(it) {
 }
 
 function collectHoverables(file, src) {
-  const { program, comments, diags } = parse(file, src);
-  if (diags.length) return [];
+  const entry = docEntryFor(file, src);
+  if (entry.hoverables !== undefined) return entry.hoverables;
+  const { program, comments, diags } = parseCached(file, src);
+  if (diags.length) { entry.hoverables = []; return entry.hoverables; }
   attachDocs(program.items, comments);
   const out = [];
   for (const it of program.items) {
@@ -79,6 +81,7 @@ function collectHoverables(file, src) {
       for (const f of it.fields) out.push({ span: f.span, sig: `${f.name}: ${sigType(f.type)}`, docs: [] });
     }
   }
+  entry.hoverables = out;
   return out;
 }
 
@@ -91,23 +94,162 @@ function posInSpan(span, line0, col0) {
   return true;
 }
 
+// ---- v1.27.3(A3a):LSP 解析/分析记忆化(只改 lsp.js 内部,协议与输出逐字不变) ----
+// 每文档分析条目按「规范化绝对路径 + 源文精确相等」缓存(等价 URI+版本/文本哈希):
+// 保存 parsed/hoverables/diags/stdHover;didOpen/didChange 换文只替换该 URI 的条目,
+// didClose 删除,shutdown 清空。LRU 上限 32。外部模块解析另有按 (mtimeMs,size) 失效的
+// parseModuleFile 缓存(上限 64);诊断缓存 additionally 记录本次 Checker 读过的模块与
+// 源文 use 目标的 stat 指纹,每次命中复核,模块被外部修改/新建/删除即重算。
+function docEntryFor(file, src) {
+  if (!docEntryFor.cache) docEntryFor.cache = new Map();
+  const cache = docEntryFor.cache;
+  const key = nodePath.normalize(nodePath.resolve(file));
+  const hit = cache.get(key);
+  if (hit && hit.file === file && hit.src === src) {
+    cache.delete(key);
+    cache.set(key, hit);
+    return hit;
+  }
+  const entry = { file, src };
+  cache.set(key, entry);
+  if (cache.size > 32) {
+    const oldest = cache.keys().next().value;
+    cache.delete(oldest);
+  }
+  return entry;
+}
+
+function dropDocCache(file) {
+  if (docEntryFor.cache) docEntryFor.cache.delete(nodePath.normalize(nodePath.resolve(file)));
+}
+
+function parseCached(file, src) {
+  const entry = docEntryFor(file, src);
+  if (entry.parsed || entry.parseError) {
+    if (entry.parseError) throw entry.parseError;
+    return entry.parsed;
+  }
+  try {
+    entry.parsed = parse(file, src);
+  } catch (e) {
+    entry.parseError = e;
+    throw e;
+  }
+  return entry.parsed;
+}
+
+// hover 单解析辅助:用已缓存 AST 判断光标处是否可能命中 explainAt 的 std 调用。
+// 只用于「肯定不是 std」时跳过 explainAt;条件与 explain.js 同口径(callSpan 取 callee
+// 最左 token .. Call.span 末端,排除末端;callee 扁平路径 2 段须为 use std.<mod> 绑定、
+// 3 段须 std.<mod>.<fn>)。保守 superset:命中不确定时返回 true 交给 explainAt。
+function callPathOf(callee) {
+  const segs = [];
+  let cur = callee;
+  for (let i = 0; cur && i < 64; i++) {
+    if (cur.nt === 'Ident') { segs.unshift(cur.name); return segs; }
+    if (cur.nt === 'Field') { segs.unshift(cur.name); cur = cur.base; continue; }
+    return null;
+  }
+  return null;
+}
+
+function leftmostSpanOf(node) {
+  let cur = node;
+  for (let i = 0; cur && i < 256; i++) {
+    switch (cur.nt) {
+      case 'Field': cur = cur.base; continue;
+      case 'Call': cur = cur.callee; continue;
+      case 'Index': cur = cur.base; continue;
+      case 'PostQ': cur = cur.expr; continue;
+      case 'Binary': cur = cur.l; continue;
+      case 'Range': cur = cur.lo; continue;
+      case 'Await': if (cur.expr) { cur = cur.expr; continue; } return cur.span ?? null;
+      default: return cur.span ?? null;
+    }
+  }
+  return node?.span ?? null;
+}
+
+function hasStdCallAt(program, line1, col1) {
+  const stdBinds = new Set();
+  for (const it of program.items) {
+    if (it.nt === 'UseDecl' && it.segs.length === 2 && it.segs[0] === 'std' && STD_MODULES[it.segs[1]]) {
+      stdBinds.add(it.alias ?? it.segs[1]);
+    }
+  }
+  for (const n of walkAst(program)) {
+    if (n.nt !== 'Call' || !n.span) continue;
+    const segs = callPathOf(n.callee);
+    if (!segs) continue;
+    const isStd = (segs.length === 3 && segs[0] === 'std') || (segs.length === 2 && stdBinds.has(segs[0]));
+    if (!isStd) continue;
+    const head = leftmostSpanOf(n.callee);
+    const tail = n.span;
+    const startLine = head ? head.line : tail.line;
+    const startCol = head ? head.col : tail.col;
+    const endLine = tail.endLine ?? tail.line;
+    const endCol = tail.endCol ?? tail.col;
+    if (line1 < startLine || line1 > endLine) continue;
+    if (line1 === startLine && col1 < startCol) continue;
+    if (line1 === endLine && col1 >= endCol) continue;
+    return true;
+  }
+  return false;
+}
+
 function diagnosticsFor(uri, text) {
   const file = uriToFile(uri);
   const normFile = nodePath.normalize(nodePath.resolve(file));
+  const entry = docEntryFor(file, text);
+  if (entry.diags) {
+    let fresh = true;
+    for (const d of entry.diags.deps) {
+      let st = null;
+      try { st = nodeFs.statSync(d.path); } catch { st = null; }
+      if (st === null) {
+        if (d.exists) { fresh = false; break; }
+      } else if (!d.exists || st.mtimeMs !== d.mtimeMs || st.size !== d.size) {
+        fresh = false; break;
+      }
+    }
+    if (fresh) return entry.diags.items;
+  }
+  const deps = new Map();
+  const noteDep = (p) => {
+    const norm = nodePath.normalize(nodePath.resolve(p));
+    if (norm === normFile || deps.has(norm)) return;
+    let st = null;
+    try { st = nodeFs.statSync(norm); } catch { st = null; }
+    deps.set(norm, st === null
+      ? { path: norm, exists: false, mtimeMs: null, size: null }
+      : { path: norm, exists: true, mtimeMs: st.mtimeMs, size: st.size });
+  };
   // 缓冲区内容优先(编辑器未保存状态);其他文件读磁盘。
   // 注意 Checker 会把入口 resolve 成绝对路径(Windows 反斜杠),必须规范化比较。
-  const readFile = (p) => (nodePath.normalize(nodePath.resolve(p)) === normFile ? text : nodeFs.readFileSync(p, 'utf8'));
-  const checker = new Checker(file, readFile);
-  let result;
-  try {
-    result = checker.run();
-  } catch (e) {
-    return (e.diags ?? []).map(d => diagToLsp(d, file));
+  const readFile = (p) => {
+    noteDep(p);
+    if (nodePath.normalize(nodePath.resolve(p)) === normFile) return text;
+    return nodeFs.readFileSync(p, 'utf8');
+  };
+  // 缺失的直接 use 目标不会被 Checker 读盘,需静态记入依赖指纹(文件后来创建/删除可失效)。
+  for (const m of text.matchAll(/\buse\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)/g)) {
+    const segs = m[1].replace(/\s+/g, '').split('.');
+    if (segs[0] === 'std') continue;
+    noteDep(nodePath.resolve(nodePath.dirname(file), segs.join('/') + '.ming'));
   }
-  const normSpanFile = (f) => nodePath.normalize(nodePath.resolve(f ?? file));
-  return result.diags
-    .filter(d => normSpanFile(d.span?.file) === normFile)
-    .map(d => diagToLsp(d, file));
+  const checker = new Checker(file, readFile);
+  let items;
+  try {
+    const result = checker.run();
+    const normSpanFile = (f) => nodePath.normalize(nodePath.resolve(f ?? file));
+    items = result.diags
+      .filter(d => normSpanFile(d.span?.file) === normFile)
+      .map(d => diagToLsp(d, file));
+  } catch (e) {
+    items = (e.diags ?? []).map(d => diagToLsp(d, file));
+  }
+  entry.diags = { items, deps: [...deps.values()] };
+  return items;
 }
 
 function diagToLsp(d, file) {
@@ -251,11 +393,26 @@ function useImportsOf(program, absFile) {
 
 // 读盘解析本地模块(跨文件补全/跳转用);文件不存在或自身有语法错误 → null
 function parseModuleFile(absPath) {
+  if (!parseModuleFile.cache) parseModuleFile.cache = new Map();
+  const cache = parseModuleFile.cache;
+  let st;
+  try { st = nodeFs.statSync(absPath); } catch { return null; }
+  const hit = cache.get(absPath);
+  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+    cache.delete(absPath);
+    cache.set(absPath, hit);
+    return hit.value;
+  }
   try {
     const src = nodeFs.readFileSync(absPath, 'utf8');
     const { program, diags } = parse(absPath, src);
-    if (diags.length) return null;
-    return { src, program, items: itemsOf(program) };
+    const value = diags.length ? null : { src, program, items: itemsOf(program) };
+    cache.set(absPath, { mtimeMs: st.mtimeMs, size: st.size, value });
+    if (cache.size > 64) {
+      const oldest = cache.keys().next().value;
+      cache.delete(oldest);
+    }
+    return value;
   } catch { return null; }
 }
 
@@ -572,7 +729,7 @@ function scanPrefixState(src, line0, col0) {
 // 吞掉光标之后的同行剩余文本(含首个 `;` 或 `)`,其间未打完的文本一并丢弃),按文档级词法
 // 状态补齐未闭合的 `(` 并加语句终止 `;` 后重试;仍失败 → null(宁可少补)。
 function parseForCompletion(file, src, line0, col0) {
-  const first = parse(file, src);
+  const first = parseCached(file, src);
   if (!first.diags.length) return first;
   const base = src.split('\n');
   while (base.length <= line0) base.push('');
@@ -772,7 +929,7 @@ function definitionFor(uri, file, src, line0, col0) {
   const lineText = (src.split('\n')[line0] ?? '').replace(/\r$/, '');
   const w = wordAt(lineText, col0);
   if (!w) return null;
-  const parsed = parse(file, src);
+  const parsed = parseCached(file, src);
   if (parsed.diags.length) return null; // 语法错误 → null(保守;definition 不做占位重试)
   const ctx = makeContext(file, src, parsed.program);
   const before = lineText.slice(0, w.startCol0);
@@ -800,7 +957,7 @@ function definitionFor(uri, file, src, line0, col0) {
 // ---- documentSymbol ----
 
 function documentSymbolsFor(file, src) {
-  const { program, diags } = parse(file, src);
+  const { program, diags } = parseCached(file, src);
   if (diags.length) return null;
   const syms = [];
   const fnChild = (fn) => ({
@@ -1214,6 +1371,8 @@ class LspServer {
       case 'initialized': return;
       case 'shutdown':
         this.shutdown = true;
+        if (docEntryFor.cache) docEntryFor.cache.clear();
+        if (parseModuleFile.cache) parseModuleFile.cache.clear();
         this.reply(id, null);
         return;
       case 'exit':
@@ -1221,6 +1380,7 @@ class LspServer {
         return;
       case 'textDocument/didOpen': {
         const { uri, text } = params.textDocument;
+        dropDocCache(uriToFile(uri));
         this.docs.set(uri, text);
         this.publishDiagnostics(uri);
         return;
@@ -1229,6 +1389,7 @@ class LspServer {
         const { uri } = params.textDocument;
         const last = params.contentChanges[params.contentChanges.length - 1];
         if (last?.text !== undefined) {
+          if (this.docs.get(uri) !== last.text) dropDocCache(uriToFile(uri));
           this.docs.set(uri, last.text);
           this.publishDiagnostics(uri);
         }
@@ -1236,32 +1397,52 @@ class LspServer {
       }
       case 'textDocument/didClose':
         this.docs.delete(params.textDocument.uri);
+        dropDocCache(uriToFile(params.textDocument.uri));
         return;
       case 'textDocument/hover': {
         const { uri } = params.textDocument;
         const text = this.docs.get(uri) ?? '';
         const { line, character } = params.position;
+        const file = uriToFile(uri);
         // v1.26.x(plan §24 Wave 2 B1):std 函数调用 hover —— 与 ming explain 同一定位规则
         // (AST 最内层 Call,0 基 LSP 坐标 → 1 基)。仅 kind==='std' 接管;解析失败/非 std
         // 静默回退到下方既有声明 hover 路径(本地符号 hover 逐字不变)。
+        // v1.27.3(A3a):条目未解析前用源文 `std` 词作保守超集(无 std 词必不可能解析为
+        // std);已有缓存 AST 时用 hasStdCallAt 精确排除非 std 调用位置,避免 explainAt
+        // 无谓重解析;explainAt 结果按位置缓存在同一条目(同文同位置结果确定)。
+        let mayStd = /\bstd\b/.test(text);
         try {
-          const r = explainAt(uriToFile(uri), text, line + 1, character + 1);
-          if (r && r.ok && r.found && r.kind === 'std') {
-            const value = [
-              '```ming',
-              r.signature,
-              '```',
-              '',
-              `effects: ${r.effects.length ? r.effects.join(', ') : '无'}`,
-              `panics: ${r.panics ?? '(无静态元数据)'}`,
-              `cost: ${r.cost ?? '(无静态元数据)'}`,
-            ].join('\n');
-            this.reply(id, { contents: { kind: 'markdown', value } });
-            return;
+          const entry = docEntryFor(file, text);
+          if (entry.parsed) {
+            mayStd = entry.parsed.diags.length === 0 && hasStdCallAt(entry.parsed.program, line + 1, character + 1);
+          }
+          if (mayStd) {
+            const posKey = line + ':' + character;
+            if (!entry.stdHover) entry.stdHover = new Map();
+            let r;
+            if (entry.stdHover.has(posKey)) r = entry.stdHover.get(posKey);
+            else {
+              r = explainAt(file, text, line + 1, character + 1);
+              if (entry.stdHover.size >= 128) entry.stdHover.delete(entry.stdHover.keys().next().value);
+              entry.stdHover.set(posKey, r);
+            }
+            if (r && r.ok && r.found && r.kind === 'std') {
+              const value = [
+                '```ming',
+                r.signature,
+                '```',
+                '',
+                `effects: ${r.effects.length ? r.effects.join(', ') : '无'}`,
+                `panics: ${r.panics ?? '(无静态元数据)'}`,
+                `cost: ${r.cost ?? '(无静态元数据)'}`,
+              ].join('\n');
+              this.reply(id, { contents: { kind: 'markdown', value } });
+              return;
+            }
           }
         } catch { /* 解析失败静默回退 */ }
         try {
-          const items = collectHoverables(uriToFile(uri), text);
+          const items = collectHoverables(file, text);
           const hit = items.find(it => posInSpan(it.span, line, character));
           if (hit) {
             const value = ['```ming', hit.sig, '```', ...(hit.docs.length ? ['', hit.docs.map(d => d.replace(/^\/+/, '').trim()).join('\n')] : [])].join('\n');
