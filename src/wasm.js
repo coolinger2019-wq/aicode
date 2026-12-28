@@ -158,6 +158,11 @@ const U64_MAX = 2n ** 64n - 1n;
 
 const SCALARS = new Set(['int', 'float', 'str']);
 const numOkElem = (t) => (t?.k === 'int' && t.bits === 64) || (t?.k === 'float' && t.bits === 64) || t?.k === 'str';
+// P4-3a:checker BUILTIN_FNS 的裸调用名自包含副本(wasm.js 保持零依赖叶子;webtarget 复用)。
+// 资格不动点用它把"内建调用"与"未解析 Ming 调用"分开:支持的内建(str)放行并由发射器真实
+// 编译;其余内建不在不动点静默移除函数(否则 eligible=0 → strict 报 none exit 0),留到
+// emit 期由 compileCallNum 具名 Unsupported(strict 可见 exit 2)。
+const BUILTIN_CALL_NAMES = new Set(['print', 'eprint', 'print_raw', 'str', 'debug', 'assert', 'assert_eq', 'panic', 'eval']);
 
 function functype(params, results) {
   return [0x60, ...vec(params.map(p => [p])), ...vec(results.map(r => [r]))];
@@ -502,7 +507,13 @@ export class WasmCompiler {
             // 未解析调用,带构造器的函数在不动点被整批降级(C 后端 ffi 函数即此遭遇)
             if (name === 'Some' || name === 'None' || name === 'Ok' || name === 'Err') return;
             const called = this.resolveMingFn(fns[idx], name);
-            if (called === null || !this.eligible.has(called)) throw new Unsupported('call ' + name);
+            if (called === null) {
+              // P4-3a:已知内建裸调用不在此处静默删除函数;支持面交给 emit 期具名判定
+              // (str 已真实发射;调试/断言/求值等内建 emit 期 Unsupported → strict 可见)。
+              if (BUILTIN_CALL_NAMES.has(name)) return;
+              throw new Unsupported('call ' + name);
+            }
+            if (!this.eligible.has(called)) throw new Unsupported('call ' + name);
           });
         } catch (e) {
           if (e instanceof Unsupported) { this.eligible.delete(idx); changed = true; }
@@ -911,6 +922,28 @@ export class WasmCompiler {
     if (callee.base.nt === 'Field' && callee.base.base.nt === 'Ident' && callee.base.base.name === 'std'
       && callee.base.name === 'math' && !this.slotOf(ctx, 'std')) return callee.name;
     return null;
+  }
+
+  // P4-3a:值位内建 str(x) 判定(仅当局部/模块函数均未遮蔽 str 时;口径同 C 后端 resolveEntry)
+  isStrBuiltinCall(callee, ctx) {
+    if (callee?.nt !== 'Ident' || callee.name !== 'str') return false;
+    if (this.slotOf(ctx, 'str') !== null) return false;
+    const mod = this.modulesByFile.get(ctx.modFile);
+    if (mod?.items.get('str')?.kind === 'fn') return false;
+    return true;
+  }
+
+  // P4-3a:bool 表达式判定(compileCond 可编译的条件形;供 str(bool) 实参与 is_empty 条件用)
+  isBoolExpr(e, ctx) {
+    if (!e) return false;
+    switch (e.nt) {
+      case 'BoolLit': return true;
+      case 'Unary': return e.op === '!';
+      case 'Binary': return ['==', '!=', '<', '<=', '>', '>=', '&&', '||'].includes(e.op);
+      case 'Call': return e.callee?.nt === 'Field' && e.callee.name === 'is_empty' && e.args?.length === 0
+        && this.inferNumType(e.callee.base, ctx) === 'vstr';
+      default: return false;
+    }
   }
 
   // 检查型二元运算:a = scratch0, b = scratch1 → 结果写 scratch2(i64;溢出/除零语义逐点等价)
@@ -1369,6 +1402,57 @@ export class WasmCompiler {
         return;
       }
       case 'For': {
+        if (s.iter.nt === 'Range') {
+          // P4-3a:区间 for 降级为与 While 同构的 i64 计数循环——lo/hi 各求值一次(外层作用域),
+          // 起始 >= 结束零迭代(含 I64_MIN 边界:__ri 初值 lo-1 靠 i64.add 位型回绕,首轮 +1 回到 lo)。
+          // 循环变量落入内层作用域(遮蔽外层同名不写穿),tick 置于回边头与 While 同口径;
+          // continue(br 0)回到头部先自增再判界,break(br 1)跳出 block,嵌套 if 由
+          // enterNestedBlock 统一维护深度。
+          if (s.pat.nt !== 'PIdent' && s.pat.nt !== 'PWild') throw new Unsupported('for 区间模式');
+          if (this.inferNumType(s.iter.lo, ctx) !== 'i64' || this.inferNumType(s.iter.hi, ctx) !== 'i64') {
+            throw new Unsupported('for 区间类型');
+          }
+          const b = ctx.bytes;
+          const loSlot = this.tempSlot(ctx, 'i64');
+          const hiSlot = this.tempSlot(ctx, 'i64');
+          this.compileNum(s.iter.lo, ctx, 'i64');
+          this.localSet(ctx, loSlot);
+          this.compileNum(s.iter.hi, ctx, 'i64');
+          this.localSet(ctx, hiSlot);
+          this.pushScope(ctx);
+          const iSlot = this.declareLocal(ctx, '__ri');
+          ctx.slotTypes[iSlot] = 'i64';
+          const isWild = s.pat.nt === 'PWild';
+          const xSlot = isWild ? -1 : this.declareLocal(ctx, s.pat.name);
+          if (!isWild) ctx.slotTypes[xSlot] = 'i64';
+          this.localGet(ctx, loSlot);
+          this.pushI64(ctx, 1n);
+          b.push(0x7d);                    // i64.sub(lo - 1)
+          this.localSet(ctx, iSlot);
+          ctx.loopStack.push({ brk: 1, cont: 0 });
+          b.push(0x02, 0x40);              // block
+          b.push(0x03, 0x40);              // loop
+          this.callImport(ctx, 0, []);     // tick
+          this.localGet(ctx, iSlot);
+          this.pushI64(ctx, 1n);
+          b.push(0x7c);                    // i64.add
+          this.localSet(ctx, iSlot);
+          this.localGet(ctx, iSlot);
+          this.localGet(ctx, hiSlot);
+          b.push(0x59);                    // i64.ge_s:__ri >= hi → 退出(空区间首轮即退)
+          b.push(0x0d); uleb(b, 1);        // br_if 1
+          if (!isWild) {
+            this.localGet(ctx, iSlot);
+            this.localSet(ctx, xSlot);
+          }
+          this.compileBlockW(s.body, ctx, false);
+          b.push(0x0c); uleb(b, 0);        // br 0 → 回 loop
+          b.push(0x0b);                    // end loop
+          b.push(0x0b);                    // end block
+          ctx.loopStack.pop();
+          this.popScope(ctx);
+          return;
+        }
         // 容器迭代降级(v0.20 vec / v0.22 map):len + 下标/键 循环,零拷贝直访
         if (s.iter.nt !== 'Ident') throw new Unsupported('for 迭代目标非局部');
         const hSlot = this.slotOf(ctx, s.iter.name);
@@ -1829,6 +1913,16 @@ export class WasmCompiler {
       case 'Call': {
         const mn1 = this.mathNameOf(e.callee, ctx);
         if (mn1) return MATH_IDX.has(mn1) ? 'f64' : null;
+        // P4-3a:值位内建 str(i64/f64/bool/str) → str;Vec[str].len() → i64
+        if (e.callee?.nt === 'Ident' && this.isStrBuiltinCall(e.callee, ctx)) {
+          if (e.args?.length !== 1) return null;
+          const at1 = this.inferNumType(e.args[0], ctx);
+          if (at1 === 'i64' || at1 === 'f64' || at1 === 'str') return 'str';
+          if (this.isBoolExpr(e.args[0], ctx)) return 'str';
+          return null;
+        }
+        if (e.callee?.nt === 'Field' && e.callee.name === 'len' && e.args?.length === 0
+          && this.inferNumType(e.callee.base, ctx) === 'vstr') return 'i64';
         // v0.65 §4.5.2 slice 3:消费链/Result 构造的类型推导(let 无标注位需要):
         //   X.get(i).unwrap()/expect(msg) → 元素型;m.get(k).unwrap()/expect(msg) → 值型;
         //   r.unwrap()/expect(msg) → res 槽载荷型('ri64'.slice(1) = 'i64');
@@ -2173,6 +2267,36 @@ export class WasmCompiler {
       uleb(ctx.bytes, widx);
       return;
     }
+    // P4-3a:值位内建 str(x) 真实发射(无新导入:复用 str_from_i64/f64/bool 与 str 恒等)
+    if (this.isStrBuiltinCall(callee, ctx)) {
+      if (e.args.length !== 1) throw new Unsupported('str 参数数');
+      const arg = e.args[0];
+      const at = this.inferNumType(arg, ctx);
+      if (at === 'str') { this.compileNum(arg, ctx, 'str'); return; }
+      if (at === 'i64') {
+        this.compileNum(arg, ctx, 'i64');
+        ctx.bytes.push(0x10); uleb(ctx.bytes, this.strFromIdx('i64'));
+        return;
+      }
+      if (at === 'f64') {
+        this.compileNum(arg, ctx, 'f64');
+        ctx.bytes.push(0x10); uleb(ctx.bytes, this.strFromIdx('f64'));
+        return;
+      }
+      if (at === 'u64') throw new Unsupported('str 转换参数类型 u64(待解锁)');
+      if (this.isBoolExpr(arg, ctx)) {
+        this.compileCond(arg, ctx);
+        ctx.bytes.push(0x10); uleb(ctx.bytes, this.strFromIdx('bool'));
+        return;
+      }
+      throw new Unsupported('str 转换参数类型 ' + (at ?? '?'));
+    }
+    // P4-3a:Vec[str].len()(复用既有 vec_len 导入与容器方法辅助;其他容器方法维持原拒绝面)
+    if (callee.nt === 'Field' && callee.name === 'len' && e.args.length === 0
+      && this.inferNumType(callee.base, ctx) === 'vstr') {
+      this.compileContainerMethod(callee, ctx, 'vstr', 'len');
+      return;
+    }
     if (callee.nt !== 'Ident') {
       // v0.87(ADR-009 S2):Slice 视图构造 view() 具名不资格——视图是宿主侧零拷贝引用
       // 表示({t:'slice',base,off,len},共享源数组),wasm 线性内存无对应物(ADR-009 §2.2
@@ -2345,6 +2469,8 @@ export class WasmCompiler {
     const el = t.args[0];
     if (el?.nt === 'TName' && el.name === 'i64' && (!el.args || el.args.length === 0)) return 'vi64';
     if (el?.nt === 'TName' && el.name === 'f64' && (!el.args || el.args.length === 0)) return 'vf64';
+    // P4-3a:Vec[str] 空字面量标注(`let xs: Vec[str] = []`)→ 句柄槽 vstr
+    if (el?.nt === 'TName' && el.name === 'str' && (!el.args || el.args.length === 0)) return 'vstr';
     return null;
   }
 
@@ -2492,6 +2618,14 @@ export class WasmCompiler {
       ctx.bytes.push(0x10); uleb(ctx.bytes, this.extraImportIdx((isVec ? 'vec' : 'map') + '_len'));
       return;
     }
+    if (name === 'is_empty') {
+      // P4-3a:is_empty() → len == 0(i64.eqz → i32 条件值);复用既有 vec_len/map_len 导入
+      if (recvTy === 'vi64ptr' || recvTy === 'vf64ptr') throw new Unsupported('容器方法 is_empty(指针槽)');
+      this.compileNum(callee.base, ctx, recvTy);
+      ctx.bytes.push(0x10); uleb(ctx.bytes, this.extraImportIdx((isVec ? 'vec' : 'map') + '_len'));
+      ctx.bytes.push(0x50); // i64.eqz
+      return;
+    }
     throw new Unsupported('容器方法 ' + (isVec ? 'Vec.' : 'Map.') + name + '(值形式)');
   }
 
@@ -2521,6 +2655,19 @@ export class WasmCompiler {
   compileCond(e, ctx) {
     const b = ctx.bytes;
     switch (e.nt) {
+      case 'BoolLit': {
+        this.pushI32(ctx, e.v ? 1 : 0);
+        return;
+      }
+      case 'Call': {
+        // P4-3a:Vec[str].is_empty() 条件(复用 vec_len + i64.eqz);其余调用维持具名回落
+        if (e.callee?.nt === 'Field' && e.callee.name === 'is_empty' && e.args.length === 0
+          && this.inferNumType(e.callee.base, ctx) === 'vstr') {
+          this.compileContainerMethod(e.callee, ctx, 'vstr', 'is_empty');
+          return;
+        }
+        throw new Unsupported('条件 Call');
+      }
       case 'Binary': {
         if (e.op === '&&') {
           this.compileCond(e.l, ctx);
@@ -2559,7 +2706,9 @@ export class WasmCompiler {
           if (orderOps[e.op]) {
             this.compileNum(e.l, ctx, 'str');
             this.compileNum(e.r, ctx, 'str');
-            b.push(0x10); uleb(b, this.strImportIdx(orderOps[e.op]));
+            // P4-3a 修复:str_lt/le/gt/ge 在 VECMAP_IMPORTS(EXTRA_IDX),不在 STR_IMPORTS;
+            // 此前 strImportIdx 解析 -1 → 越界指到 math_e(f64 返回),整模块校验失败。
+            b.push(0x10); uleb(b, this.extraImportIdx('str_' + orderOps[e.op]));
             return;
           }
           throw new Unsupported('str 条件 ' + e.op);

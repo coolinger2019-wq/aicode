@@ -117,7 +117,7 @@ const used = scanWasmImports(r.wasm); // → { ok, fallback, reason, imports, fu
 
 - 签名：`i64`（`u64` 位型同）、`f64`、`str` 标量形参/返回；`unit` 返回；`Vec[...]`/`Map[...]` 仅**形参**（`Vec/Map` 返回值当前 wasm 发射期拒绝：`tryCompileWasm` 返回 null → `MING_WEB_E_WASM_COMPILE`）。
 - wasm 形状已支持的容器形参：`Vec[i64]` / `Vec[f64]`（线性内存指针）、`Vec[str]` / `Map[str, i64|f64|str]`（`objTable` 句柄）；运行时已按 VM 语义实现封送，测试覆盖 `Vec[i64]`、`Vec[str]`、`Map[str, i64]` 形参（JS 数组/对象或 JSON 字符串输入）。
-- 纯函数体：算术/控制流/递归/循环、字符串常量/拼接/比较/内建 `str` 方法（`str_len/str_from_*` 等经插值发射）、`std.math.*` 直接调用（26 个导入）。
+- 纯函数体：算术/控制流/递归/循环（含区间 `for i in lo..hi`）、字符串常量/拼接/比较（`< <= > >=` 经 `str_lt/le/gt/ge`）、值位 `str(x)`（i64/f64/bool/str，复用 `str_from_i64/f64/bool`）、内建 `str` 方法（`str_len/str_from_*` 等经插值发射）、空 `Vec[str]` 局部标注 + `.len()/.is_empty()`（复用 `vec_new/vec_len`）、`std.math.*` 直接调用（26 个导入；P4-3a 未新增导入、导入表顺序不变）。
 - 示例 `examples/web_fib.ming`：`fib(i64)->i64`、`gcd(i64,i64)->i64`、`addf(f64,f64)->f64`、`greet(str)->str` 均 `wasm:true`；`main with io` 为 `wasm:false`。
 
 **不可导出（在 `program.json` 中 `wasm:false` 或导致整模块回落）**
@@ -125,7 +125,7 @@ const used = scanWasmImports(r.wasm); // → { ok, fallback, reason, imports, fu
 - 带效果：`io` / `fs` / `net` / `ffi` / `unsafe` / `asm` / `async` / `host fn`（`main with io` 不参与）。
 - 闭包 / lambda / 本地函数（`FnStmt`）、泛型、契约 `requires`/`ensures`、窄型 `let`（`i8/u8/i16/u16/i32/u32` 等）。
 - 结构体/元组/Option/Result 等非标量返回或形参（`bool` 不在 wasm `numOk` 面）。
-- **形状分析通过但发射期拒绝的形态**（既有 `wasm.js` 行为，`MING_WASM_DEBUG=1` 可见 `REJECT`）：如数值 `VecLit`（`VecLit 类型 i64`）、`MapLit 类型 i64`、`Vec.len()/Map.len()` 等方法调用（`非直接调用`）、带上下标的元素写等。`tryCompileWasm` 对整个模块返回 `null`，web 目标据此抛 `MING_WEB_E_WASM_COMPILE`（不静默丢函数）。需要这些形态时先扩展 `wasm.js` 资格/发射（牵一发动全身，另立项）。
+- **形状分析通过但发射期拒绝的形态**（既有 `wasm.js` 行为，`MING_WASM_DEBUG=1` 可见 `REJECT`）：如数值 `VecLit`（`VecLit 类型 i64`）、`MapLit 类型 i64`、数值 `Vec.len()/Map.len()` 与除 `Vec[str].len()/is_empty()` 外的容器方法调用（`非直接调用`）、带上下标的元素写等；含不支持内建（如 `debug`）的函数不再在资格不动点被静默移除，而由 emit 期具名回落（`调用 debug`）。`tryCompileWasm` 对整个模块返回 `null`，web 目标据此抛 `MING_WEB_E_WASM_COMPILE`（不静默丢函数）。需要这些形态时先扩展 `wasm.js` 资格/发射（牵一发动全身，另立项）。
 - wasm 后端没有栈展开/span 表随产物导出：panic 仅显示 `M<code>: <消息>`（消息文本与 VM/tree 逐字一致，位置行不显示；未来可将 `compiled.spans` 写入 `program.json`）。
 
 ## 5. 运行时 glue 与 VM 宿主语义对照（`src/vm.js` 为权威参照）

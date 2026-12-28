@@ -19,7 +19,9 @@ secBegin('166');
 //   v166.8 ming build --target native 对 Vec[str] 程序输出/退出码与 tree 一致(有 gcc 编译运行;无 gcc 优雅跳过);
 //   v166.9 bench 形态矩阵负例(拷贝密集#7/HOF#9/闭包#11):tree/--no-wasm/默认逐字一致,cc --emit-c C1 具名拒绝不写盘;
 //   v166.10 bench 形态矩阵正例(Map 更新#8/字符串构造#10):三引擎逐字 + cc 发射/编译运行 + native 构建运行 parity;
-//   v166.11 AOT dist 字节码:Vec[str] 项目 ming build 产出 app.bytecode.json(非回退)且 dist 运行输出与 tree 一致。
+//   v166.11 AOT dist 字节码:Vec[str] 项目 ming build 产出 app.bytecode.json(非回退)且 dist 运行输出与 tree 一致;
+//   v166.12–v166.16(P4-3a)wasm 正确性与资格修复:str 顺序比较导入索引 / 值位 str(x) /
+//          区间 for 降级 / 空 Vec[str]+len/is_empty / 不支持内建具名 fail-closed(§166 11→16)。
 {
   const D166 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-sec166-'));
   const w166 = (name, lines) => {
@@ -296,16 +298,21 @@ secBegin('166');
   ]);
   const helperStrCk166 = runMing(['check', fHelperStrConv166, '--json']);
   const helperStrTree166 = runMing(['run', fHelperStrConv166, '--tree']);
-  const helperStrEm166 = runMing(['cc', fHelperStrConv166, '--emit-c', '--out', path.join(D166, 'out-neg-helper-strconv')]);
-  check('v166.5:C 仍具名 fail-closed:Vec[str].get → C1 具名(get 登记载体泛化批);for-in Vec[str] → 新消息(C 面 = len/is_empty/下标读/push/join;for-in 登记后续批);xs[0]="z" → "下标赋值目标 vs";xs.pop() → C1 具名(其余 mut/get 操作登记后续批);函数签名 Vec[str] 被调方 → "被调方不 eligible: vlen"(check exit 0/tree 输出 1);helper 内值位 str(i) 当前资格阻断 → 具名 C1 "被调方不 eligible: count"(check exit 0/tree 输出 3,不产目录/不静默);以上均 exit 1 且不产 C 源/目录;非 str push xs.push(1) 由 checker M3002 拒绝("push 的元素类型是 str,实际 i64",不进入误发射)',
+  const helperStrCc166 = ccRun166(fHelperStrConv166, 'neg_helper_strconv', 'out-helper-strconv');
+  const helperStrStrict166 = runMing(['run', fHelperStrConv166, '--strict-wasm', '--json']);
+  const helperStrStrictJ166 = parseJ166(helperStrStrict166.stdout);
+  check('v166.5:C 仍具名 fail-closed:Vec[str].get → C1 具名(get 登记载体泛化批);for-in Vec[str] → 新消息(C 面 = len/is_empty/下标读/push/join;for-in 登记后续批);xs[0]="z" → "下标赋值目标 vs";xs.pop() → C1 具名(其余 mut/get 操作登记后续批);函数签名 Vec[str] 被调方 → "被调方不 eligible: vlen"(check exit 0/tree 输出 1);P4-3a 后 helper 内值位 str(i) 不再被资格分析静默排除 → count 进入 C 子集(cc --emit-c exit 0,C 源含 ming_vecs_lit(0, 0)/ming_vecs_push/ming_str_from_i64,有 gcc 编译运行输出 3 与 tree 逐字一致);wasm 侧该 helper 因容器 push 未进入本切片仍具名回落(strict-wasm exit 2 点名 count 非直接调用,不静默);非 str push xs.push(1) 由 checker M3002 拒绝("push 的元素类型是 str,实际 i64",不进入误发射)',
     negRes166.every((x) => x.ckOk && x.em.code === 1 && x.em.stderr.includes(x.msg) && x.em.stdout === '' && !x.exists)
       && sigCk166.code === 0 && sigTree166.code === 0 && sigTree166.stdout === '1\n'
       && sigEm166.code === 1 && sigEm166.stderr.includes('C1 不支持该程序形态:被调方不 eligible: vlen') && !fs.existsSync(path.join(D166, 'out-neg-sig'))
       && helperStrCk166.code === 0 && helperStrTree166.code === 0 && helperStrTree166.stdout === '3\n'
-      && helperStrEm166.code === 1 && helperStrEm166.stderr.includes('C1 不支持该程序形态:被调方不 eligible: count') && helperStrEm166.stdout === ''
-      && !fs.existsSync(path.join(D166, 'out-neg-helper-strconv'))
+      && helperStrCc166.emit.code === 0
+      && helperStrCc166.csrc.includes('ming_vecs_lit(0, 0)') && helperStrCc166.csrc.includes('ming_vecs_push') && helperStrCc166.csrc.includes('ming_str_from_i64')
+      && (!det166 || (helperStrCc166.built?.code === 0 && helperStrCc166.run?.code === 0 && helperStrCc166.run.stdout === '3\n' && helperStrCc166.run.stderr === ''))
+      && helperStrStrict166.code === 2 && !!helperStrStrictJ166 && helperStrStrictJ166.wasm_status === 'fallback'
+      && helperStrStrictJ166.error.includes('wasm 编译回落(count):非直接调用')
       && badPushCk166.code === 1 && badPushCk166.stderr.includes('M3002') && badPushCk166.stderr.includes('push 的元素类型是 str,实际 i64'),
-    JSON.stringify({ neg: negRes166.map((x) => [x.name, x.ckOk, x.em.code, x.em.stderr.slice(0, 100), x.exists]), sig: [sigCk166.code, sigTree166.stdout, sigEm166.code, sigEm166.stderr.slice(0, 100)], helperStr: [helperStrCk166.code, helperStrTree166.stdout, helperStrEm166.code, helperStrEm166.stderr.slice(0, 100)], badPush: [badPushCk166.code, badPushCk166.stderr.slice(0, 120)] }));
+    JSON.stringify({ neg: negRes166.map((x) => [x.name, x.ckOk, x.em.code, x.em.stderr.slice(0, 100), x.exists]), sig: [sigCk166.code, sigTree166.stdout, sigEm166.code, sigEm166.stderr.slice(0, 100)], helperStr: [helperStrCk166.code, helperStrTree166.stdout, helperStrCc166.emit.code, helperStrCc166.built && helperStrCc166.built.code, helperStrCc166.run && helperStrCc166.run.stdout, helperStrStrict166.code, helperStrStrictJ166 && helperStrStrictJ166.error], badPush: [badPushCk166.code, badPushCk166.stderr.slice(0, 120)] }));
 
   // ---- v166.6 负例不放宽 + 按需门(C 源不含 Vec[str]/str(x) 运行时) ----
   const fU8Arith166 = w166('neg_u8.ming', ['fn main() with io {', '    let v: Vec[u8] = [200, 100];', '    print(str(v[0] + v[1]));', '}']);
@@ -548,4 +555,258 @@ secBegin('166');
       && aotBuild166.code === 0 && aotBytecode166 && !aotFallback166
       && aotRun166 && aotRun166.code === 0 && aotRun166.stdout === aotTree166.stdout,
     JSON.stringify({ tree: [aotTree166.code, aotTree166.stdout], build: [aotBuild166.code, aotBuild166.stderr.slice(0, 120)], bytecode: aotBytecode166, fallback: aotFallback166, run: aotRun166 && [aotRun166.code, aotRun166.stdout, aotRun166.stderr.slice(0, 100)] }));
+
+  // ===================== P4-3a(2026-12-28,未发布):wasm 正确性与资格修复 =====================
+  // 覆盖:str 顺序比较导入索引(str_lt/le/gt/ge 在 VECMAP 表)、值位 str(x) 真实发射 +
+  // 内建调用资格分析(支持内建不静默移除/不支持内建 emit 期具名)、区间 for 降级、
+  // 空 Vec[str] 标注 + len/is_empty(复用既有导入;不支持面与导入表不变)。
+  const strictDbg166 = (p, extra = []) => runMing(['run', p, '--strict-wasm', ...extra], { env: { MING_WASM_DEBUG: '1' } });
+  const wasmDbgOk166 = (r, names) => r.code === 0 && names.every((n) => (r.stderr ?? '').includes(`[wasm] fn ${n} OK`)) && !(r.stderr ?? '').includes('REJECT');
+
+  // ---- v166.12:str 顺序比较(< <= > >=)导入索引修复,strict wasm 真实执行 ----
+  const fStrCmp166 = w166('strcmp166.ming', [
+    'fn le(a: str, b: str) -> i64 { if a <= b { return 1; } return 0; }',
+    'fn lt(a: str, b: str) -> i64 { if a < b { return 1; } return 0; }',
+    'fn gt(a: str, b: str) -> i64 { if a > b { return 1; } return 0; }',
+    'fn ge(a: str, b: str) -> i64 { if a >= b { return 1; } return 0; }',
+    'fn cmp(a: str, b: str) -> i64 {',
+    '    let mut r: i64 = 0;',
+    '    if a < b { r += 1; }',
+    '    if a <= b { r += 2; }',
+    '    if a > b { r += 4; }',
+    '    if a >= b { r += 8; }',
+    '    if a == b { r += 16; }',
+    '    if a != b { r += 32; }',
+    '    return r;',
+    '}',
+    'fn main() with io {',
+    '    print(str(cmp("a", "b")) + ":" + str(lt("a", "b")) + ":" + str(le("a", "a")) + ":" + str(gt("b", "a")) + ":" + str(ge("a", "b")));',
+    '    print(str(cmp("b", "a")) + ":" + str(cmp("x", "x")));',
+    '    print(str(cmp("", "a")) + ":" + str(cmp("é", "z")) + ":" + str(cmp("aa", "a")));',
+    '}',
+  ]);
+  const wantStrCmp166 = '35:1:1:1:0\n44:26\n35:44:44\n';
+  const strCmpRuns166 = runs3_166(fStrCmp166);
+  const strCmpStrict166 = runMing(['run', fStrCmp166, '--strict-wasm', '--json']);
+  const strCmpJ166 = parseJ166(strCmpStrict166.stdout);
+  const strCmpDbg166 = strictDbg166(fStrCmp166);
+  check('v166.12:wasm str 顺序比较导入索引修复——纯函数 if a < / <= / > / >= b 与 ==/!= 组合(ASCII/空串/UTF-8/同值/前缀)经 --strict-wasm 真实执行(wasm_status ok,[wasm] fn le/lt/gt/ge/cmp OK 无 REJECT),输出 35:1:1:1:0 / 44:26 / 35:44:44;tree/--no-wasm/默认三引擎逐字一致',
+    same3_166(strCmpRuns166, wantStrCmp166)
+      && strCmpStrict166.code === 0 && !!strCmpJ166 && strCmpJ166.ok === true
+      && strCmpJ166.wasm_status === 'ok' && strCmpJ166.stdout === wantStrCmp166 && strCmpJ166.stderr === ''
+      && strCmpDbg166.code === 0 && strCmpDbg166.stdout === wantStrCmp166
+      && wasmDbgOk166(strCmpDbg166, ['le', 'lt', 'gt', 'ge', 'cmp']),
+    JSON.stringify({ runs: fmt3_166(strCmpRuns166), strict: strCmpStrict166.code, j: strCmpJ166 && [strCmpJ166.wasm_status, strCmpJ166.stdout === wantStrCmp166], dbg: [strCmpDbg166.code, wasmDbgOk166(strCmpDbg166, ['le', 'lt', 'gt', 'ge', 'cmp']), strCmpDbg166.stderr.slice(0, 200)] }));
+
+  // ---- v166.13:值位内建 str(x) 真实发射(i64/f64/bool/str)+ 三引擎一致 ----
+  const fStrConvWasm166 = w166('strconv_wasm166.ming', [
+    'fn ci(n: i64) -> str { return str(n); }',
+    'fn cf(x: f64) -> str { return str(x); }',
+    'fn cb(a: i64, b: i64) -> str { return str(a < b) + ":" + str(a == b) + ":" + str(!(a == b)); }',
+    'fn cs(s: str) -> str { return str(s); }',
+    'fn nest(n: i64) -> i64 {',
+    '    let s: str = str(n);',
+    '    if s == "42" { if str(true) == "true" { return 1; } }',
+    '    if n < 0 { if str(false) == "false" { return 2; } }',
+    '    return 0;',
+    '}',
+    'fn main() with io {',
+    '    print(ci(-9223372036854775808));',
+    '    print(ci(9223372036854775807));',
+    '    print(ci(0));',
+    '    print(cf(1.5) + ":" + str(cf(2.0)) + ":" + str(cf(0.0)));',
+    '    print(cf(f64.nan()) + ":" + cf(f64.infinity()) + ":" + cf(f64.neg_infinity()));',
+    '    print(cf(1.0e21) + ":" + cf(1.5e-7));',
+    '    print(cb(1, 2) + "|" + cb(2, 2) + "|" + cb(3, 2));',
+    '    print(cs("raw") + ":" + str(cs("")));',
+    '    print(str(nest(42)) + ":" + str(nest(7)) + ":" + str(nest(-1)));',
+    '}',
+  ]);
+  const wantStrConvWasm166 = [
+    '-9223372036854775808',
+    '9223372036854775807',
+    '0',
+    '1.5:2.0:0.0',
+    'NaN:Infinity:-Infinity',
+    '1e+21:1.5e-7',
+    'true:false:true|false:true:false|false:false:true',
+    'raw:',
+    '1:0:2',
+  ].join('\n') + '\n';
+  const strConvWasmRuns166 = runs3_166(fStrConvWasm166);
+  const strConvWasmStrict166 = runMing(['run', fStrConvWasm166, '--strict-wasm', '--json']);
+  const strConvWasmJ166 = parseJ166(strConvWasmStrict166.stdout);
+  const strConvWasmDbg166 = strictDbg166(fStrConvWasm166);
+  check('v166.13:值位内建 str(x) 进入 wasm 执行面——纯函数 str(i64 边界/0)、str(f64 含 NaN/±Infinity/0.0/1e21/1.5e-7)、str(bool 比较/!)、str(str 恒等/空串)、嵌套 str(cond) 与 let s = str(n) 条件;--strict-wasm --json wasm_status ok 且 [wasm] fn ci/cf/cb/cs/nest OK 无 REJECT;输出与 tree/--no-wasm/默认逐字一致',
+    same3_166(strConvWasmRuns166, wantStrConvWasm166)
+      && strConvWasmStrict166.code === 0 && !!strConvWasmJ166 && strConvWasmJ166.ok === true
+      && strConvWasmJ166.wasm_status === 'ok' && strConvWasmJ166.stdout === wantStrConvWasm166 && strConvWasmJ166.stderr === ''
+      && strConvWasmDbg166.code === 0 && strConvWasmDbg166.stdout === wantStrConvWasm166
+      && wasmDbgOk166(strConvWasmDbg166, ['ci', 'cf', 'cb', 'cs', 'nest']),
+    JSON.stringify({ runs: fmt3_166(strConvWasmRuns166), strict: strConvWasmStrict166.code, j: strConvWasmJ166 && [strConvWasmJ166.wasm_status, strConvWasmJ166.stdout === wantStrConvWasm166], dbg: [strConvWasmDbg166.code, wasmDbgOk166(strConvWasmDbg166, ['ci', 'cf', 'cb', 'cs', 'nest']), strConvWasmDbg166.stderr.slice(0, 240)] }));
+
+  // ---- v166.14:不支持内建/负例具名 fail-closed(不再静默 none)+ 未扩面锁 ----
+  const fDbgBuiltin166 = w166('neg_builtin_debug166.ming', [
+    'fn dbg(n: i64) -> i64 { let s = debug(n); if s == "1" { return 1; } return 0; }',
+    'fn main() with io { print(str(dbg(1))); }',
+  ]);
+  const dbgBuiltinStrict166 = runMing(['run', fDbgBuiltin166, '--strict-wasm', '--json']);
+  const dbgBuiltinJ166 = parseJ166(dbgBuiltinStrict166.stdout);
+  const dbgBuiltinRuns166 = runs3_166(fDbgBuiltin166);
+  const fU64Str166 = w166('neg_u64str166.ming', [
+    'fn us(n: u64) -> str { return str(n); }',
+    'fn main() with io { print(us(5u64)); }',
+  ]);
+  const u64StrStrict166 = runMing(['run', fU64Str166, '--strict-wasm', '--json']);
+  const u64StrJ166 = parseJ166(u64StrStrict166.stdout);
+  const u64StrRuns166 = runs3_166(fU64Str166);
+  const fPushWasm166 = w166('neg_push_wasm166.ming', [
+    'fn addone(n: i64) -> i64 {',
+    '    let mut xs: Vec[str] = [];',
+    '    xs.push("a");',
+    '    return xs.len();',
+    '}',
+    'fn main() with io { print(str(addone(0))); }',
+  ]);
+  const pushWasmStrict166 = runMing(['run', fPushWasm166, '--strict-wasm', '--json']);
+  const pushWasmJ166 = parseJ166(pushWasmStrict166.stdout);
+  const pushWasmRuns166 = runs3_166(fPushWasm166);
+  const fVecILen166 = w166('neg_vecilen166.ming', [
+    'fn viplen(n: i64) -> i64 { let xs: Vec[i64] = [1, 2]; return xs.len(); }',
+    'fn main() with io { print(str(viplen(0))); }',
+  ]);
+  const vecILenStrict166 = runMing(['run', fVecILen166, '--strict-wasm', '--json']);
+  const vecILenJ166 = parseJ166(vecILenStrict166.stdout);
+  const vecILenRuns166 = runs3_166(fVecILen166);
+  check('v166.14:不支持内建调用由资格分析留到 emit 期具名 fail-closed(strict-wasm exit 2 fallback,不再静默移除→none):dbg 调 debug → "wasm 编译回落(dbg):调用 debug";str(u64) → "str 转换参数类型 u64(待解锁)";Vec[str].push(仍不在本切片) → "wasm 编译回落(addone):非直接调用";Vec[i64].len 未被顺带放宽 → "非直接调用";以上三引擎 tree/--no-wasm/默认照常执行输出一致(1/5/1/2)',
+    same3_166(dbgBuiltinRuns166, '1\n')
+      && dbgBuiltinStrict166.code === 2 && !!dbgBuiltinJ166 && dbgBuiltinJ166.wasm_status === 'fallback'
+      && dbgBuiltinJ166.error.includes('wasm 编译回落(dbg):调用 debug')
+      && same3_166(u64StrRuns166, '5\n')
+      && u64StrStrict166.code === 2 && !!u64StrJ166 && u64StrJ166.wasm_status === 'fallback'
+      && u64StrJ166.error.includes('str 转换参数类型 u64')
+      && same3_166(pushWasmRuns166, '1\n')
+      && pushWasmStrict166.code === 2 && !!pushWasmJ166 && pushWasmJ166.wasm_status === 'fallback'
+      && pushWasmJ166.error.includes('wasm 编译回落(addone):非直接调用')
+      && same3_166(vecILenRuns166, '2\n')
+      && vecILenStrict166.code === 2 && !!vecILenJ166 && vecILenJ166.wasm_status === 'fallback'
+      && vecILenJ166.error.includes('wasm 编译回落(viplen):非直接调用'),
+    JSON.stringify({ dbg: [dbgBuiltinStrict166.code, dbgBuiltinJ166 && dbgBuiltinJ166.error, dbgBuiltinRuns166[0].stdout], u64str: [u64StrStrict166.code, u64StrJ166 && u64StrJ166.error, u64StrRuns166[0].stdout], push: [pushWasmStrict166.code, pushWasmJ166 && pushWasmJ166.error, pushWasmRuns166[0].stdout], vecilen: [vecILenStrict166.code, vecILenJ166 && vecILenJ166.error, vecILenRuns166[0].stdout] }));
+
+  // ---- v166.15:区间 for(lo..hi)降级为 i64 计数循环,strict wasm 真实执行 ----
+  const fRange166 = w166('range166.ming', [
+    'fn rsum(lo: i64, hi: i64) -> i64 { let mut s: i64 = 0; for i in lo..hi { s += i; } return s; }',
+    'fn rbreak(n: i64) -> i64 {',
+    '    let mut s: i64 = 0;',
+    '    for i in 0..n {',
+    '        if i == 3 { break; }',
+    '        if i == 1 { continue; }',
+    '        s += i;',
+    '    }',
+    '    return s;',
+    '}',
+    'fn rnest(n: i64) -> i64 {',
+    '    let mut s: i64 = 0;',
+    '    for i in 0..n {',
+    '        for j in 0..n {',
+    '            if j == 1 { continue; }',
+    '            if j == 3 { break; }',
+    '            s += i * 10 + j;',
+    '        }',
+    '        if i == 2 { break; }',
+    '    }',
+    '    return s;',
+    '}',
+    'fn rshadow() -> i64 {',
+    '    let i: i64 = 100;',
+    '    let mut s: i64 = 0;',
+    '    for i in 0..4 { s += i; }',
+    '    return s + i;',
+    '}',
+    'fn rhionce(n0: i64) -> i64 {',
+    '    let mut n: i64 = n0;',
+    '    let mut s: i64 = 0;',
+    '    for i in 0..n { n = 0; s += i; }',
+    '    return s;',
+    '}',
+    'fn rwild(n: i64) -> i64 {',
+    '    let mut c: i64 = 0;',
+    '    for _ in 0..n { c += 1; }',
+    '    return c;',
+    '}',
+    'fn main() with io {',
+    '    print(str(rsum(0, 5)) + ":" + str(rsum(5, 5)) + ":" + str(rsum(5, 2)) + ":" + str(rsum(-3, 3)));',
+    '    print(str(rsum(-9223372036854775808, -9223372036854775808)) + ":" + str(rsum(-9223372036854775808, -9223372036854775807)) + ":" + str(rsum(9223372036854775806, 9223372036854775807)));',
+    '    print(str(rbreak(10)) + ":" + str(rnest(5)) + ":" + str(rshadow()) + ":" + str(rhionce(4)) + ":" + str(rwild(3)));',
+    '}',
+  ]);
+  const wantRange166 = '10:0:0:-3\n0:-9223372036854775808:9223372036854775806\n2:66:106:6:3\n';
+  const rangeRuns166 = runs3_166(fRange166);
+  const rangeStrict166 = runMing(['run', fRange166, '--strict-wasm', '--json']);
+  const rangeJ166 = parseJ166(rangeStrict166.stdout);
+  const rangeDbg166 = strictDbg166(fRange166);
+  const fRangeStep166 = w166('range_steps166.ming', [
+    'fn spin(n: i64) -> i64 { let mut s: i64 = 0; for i in 0..n { s += i; } return s; }',
+    'fn main() with io { print(str(spin(100000))); }',
+  ]);
+  const rangeStepRuns166 = [['--tree'], ['--no-wasm'], []].map((fl) => runMing(['run', fRangeStep166, ...fl, '--max-steps', '50', '--json']));
+  const rangeStepJ166 = rangeStepRuns166.map((r) => parseJ166(r.stdout));
+  const rangeStepOk166 = rangeStepRuns166.every((r, i) => r.code === 101 && !!rangeStepJ166[i]
+    && rangeStepJ166[i].exit_code === 101 && rangeStepJ166[i].diagnostics?.[0]?.code === 'M4001'
+    && rangeStepJ166[i].diagnostics?.[0]?.message.includes('执行步数超过上限 50')
+    && (i !== 2 || rangeStepJ166[i].wasm_status === 'ok'));
+  check('v166.15:区间 for 降级为 i64 计数循环——纯函数 for i in lo..hi(起止求值一次/start>end 零迭代/负区间/i64.min 边界/大值/循环体改写 hi 来源变量);嵌套区间 for + if 内 break/continue 深度;循环变量遮蔽外层不写穿;wildcard `_`;全部 --strict-wasm wasm_status ok 且 [wasm] fn rsum/rbreak/rnest/rshadow/rhionce/rwild OK 无 REJECT,输出 10:0:0:-3 / 0:-9223372036854775808:9223372036854775806 / 2:66:106:6:3 与 tree/--no-wasm/默认一致;--max-steps 50 下区间循环三引擎均 exit 101 M4001(默认腿 wasm_status ok,证明循环头 tick 生效)',
+    same3_166(rangeRuns166, wantRange166)
+      && rangeStrict166.code === 0 && !!rangeJ166 && rangeJ166.ok === true
+      && rangeJ166.wasm_status === 'ok' && rangeJ166.stdout === wantRange166 && rangeJ166.stderr === ''
+      && rangeDbg166.code === 0 && rangeDbg166.stdout === wantRange166
+      && wasmDbgOk166(rangeDbg166, ['rsum', 'rbreak', 'rnest', 'rshadow', 'rhionce', 'rwild'])
+      && rangeStepOk166,
+    JSON.stringify({ runs: fmt3_166(rangeRuns166), strict: rangeStrict166.code, j: rangeJ166 && [rangeJ166.wasm_status, rangeJ166.stdout === wantRange166], dbg: [rangeDbg166.code, wasmDbgOk166(rangeDbg166, ['rsum', 'rbreak', 'rnest', 'rshadow', 'rhionce', 'rwild']), rangeDbg166.stderr.slice(0, 240)], steps: rangeStepRuns166.map((r, i) => [r.code, rangeStepJ166[i] && rangeStepJ166[i].wasm_status, rangeStepJ166[i]?.diagnostics?.[0]?.code]) }));
+
+  // ---- v166.16:空 Vec[str] 标注 + .len()/.is_empty()(既有导入,无新增导入) ----
+  const fVecStrEmpty166 = w166('vecstr_empty166.ming', [
+    'fn ops(n: i64) -> i64 {',
+    '    let xs: Vec[str] = [];',
+    '    if !xs.is_empty() { return -1; }',
+    '    if xs.len() != 0 { return -2; }',
+    '    if n == 0 { return xs.len(); }',
+    '    let ys: Vec[str] = ["a", "bb", "ccc"];',
+    '    if ys.is_empty() { return -3; }',
+    '    let m: i64 = ys.len();',
+    '    if m == 3 { if !ys.is_empty() { return m + xs.len(); } }',
+    '    return -4;',
+    '}',
+    'fn emptylen() -> i64 { let zs: Vec[str] = []; return zs.len() + 1; }',
+    'fn litlen() -> i64 { return ["x", "y", "z"].len(); }',
+    'fn main() with io {',
+    '    print(str(ops(0)) + ":" + str(ops(1)) + ":" + str(emptylen()) + ":" + str(litlen()));',
+    '}',
+  ]);
+  const wantVecStrEmpty166 = '0:3:1:3\n';
+  const vecStrEmptyRuns166 = runs3_166(fVecStrEmpty166);
+  const vecStrEmptyStrict166 = runMing(['run', fVecStrEmpty166, '--strict-wasm', '--json']);
+  const vecStrEmptyJ166 = parseJ166(vecStrEmptyStrict166.stdout);
+  const vecStrEmptyDbg166 = strictDbg166(fVecStrEmpty166);
+  const fVecStrMem166 = w166('vecstr_mem166.ming', [
+    'fn emptymem() -> i64 { let xs: Vec[str] = []; return xs.len(); }',
+    'fn main() with io { print(str(emptymem())); }',
+  ]);
+  const vecStrMemRuns166 = [
+    runMing(['run', fVecStrMem166, '--max-alloc', '0', '--tree']),
+    runMing(['run', fVecStrMem166, '--max-alloc', '0', '--no-wasm']),
+    runMing(['run', fVecStrMem166, '--max-alloc', '0', '--strict-wasm', '--json']),
+  ];
+  const vecStrMemJ166 = parseJ166(vecStrMemRuns166[2].stdout);
+  check('v166.16:Vec[str] 空字面量标注(let xs: Vec[str] = [])与 .len()/.is_empty() 进入 wasm(复用 vec_new/vec_len 导入,无新增导入;非空字面量/下标读既有面保持);纯函数 ops/emptylen/litlen(含临时字面量接收者)strict-wasm wasm_status ok 且 [wasm] fn OK 无 REJECT,输出 0:3:1:3 与 tree/--no-wasm/默认一致;--max-alloc 0 下空 Vec[str] 构造不记账,三引擎 exit 0 输出 0(默认腿 strict json wasm_status ok)',
+    same3_166(vecStrEmptyRuns166, wantVecStrEmpty166)
+      && vecStrEmptyStrict166.code === 0 && !!vecStrEmptyJ166 && vecStrEmptyJ166.ok === true
+      && vecStrEmptyJ166.wasm_status === 'ok' && vecStrEmptyJ166.stdout === wantVecStrEmpty166 && vecStrEmptyJ166.stderr === ''
+      && vecStrEmptyDbg166.code === 0 && vecStrEmptyDbg166.stdout === wantVecStrEmpty166
+      && wasmDbgOk166(vecStrEmptyDbg166, ['ops', 'emptylen', 'litlen'])
+      && vecStrMemRuns166[0].code === 0 && vecStrMemRuns166[0].stdout === '0\n' && vecStrMemRuns166[0].stderr === ''
+      && vecStrMemRuns166[1].code === 0 && vecStrMemRuns166[1].stdout === '0\n' && vecStrMemRuns166[1].stderr === ''
+      && vecStrMemRuns166[2].code === 0 && !!vecStrMemJ166 && vecStrMemJ166.ok === true
+      && vecStrMemJ166.wasm_status === 'ok' && vecStrMemJ166.stdout === '0\n' && vecStrMemJ166.stderr === '',
+    JSON.stringify({ runs: fmt3_166(vecStrEmptyRuns166), strict: vecStrEmptyStrict166.code, j: vecStrEmptyJ166 && [vecStrEmptyJ166.wasm_status, vecStrEmptyJ166.stdout === wantVecStrEmpty166], dbg: [vecStrEmptyDbg166.code, wasmDbgOk166(vecStrEmptyDbg166, ['ops', 'emptylen', 'litlen']), vecStrEmptyDbg166.stderr.slice(0, 220)], mem: vecStrMemRuns166.map((r) => [r.code, r.stdout, r.stderr.slice(0, 80)]) }));
 }

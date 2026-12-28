@@ -223,11 +223,11 @@ C1–C6 已交付面），传入 `{ unsafe: true, asm: true }`（与 `ming cc` �
   按需发射（非 Vec[str] 程序 C 产物逐字节不变）；值位标量转换 `str(i64|u64|f64|bool|str)`
   在 C-eligible 的 main 级形态可用（`str(str)` 为恒等透传、不发射助手；仅 `i64/u64/f64/bool`
   有 `ming_str_from_*` 助手，且按需发射，格式化与 `print(str(x))`/interp 逐字同口径）。
-  **已知边界（fail-closed）**：C-eligible helper 函数内若出现值位内建 `str(...)`，当前资格分析
-  （`walkCalls` 把内建 `str` 当作未解析调用）会把该 helper 判为不 eligible，调用方收到具名
-  `C1 不支持该程序形态:被调方不 eligible: <fn>`（不静默错译；helper 内不含值位 `str(...)` 的
-  局部 `Vec[str]` 字面量/push/join 可用；`str(...)` helper 形态为 follow-up 候选）；
-  `Vec[str].get` / 下标赋值 / `for-in` / 其他 mut 方法 / 函数签名（形参/返回）仍具名拒绝；
+  **helper 内 `str(...)`（P4-3a 已解除旧边界）**：C-eligible helper 函数内出现值位内建 `str(...)`
+  由共享资格分析识别为内建调用（`BUILTIN_CALL_NAMES`），不再被当作未解析调用而被判不 eligible；
+  `let mut xs: Vec[str] = []; … xs.push("k" + str(i))` 一类 helper 现可发射 `ming_vecs_*` +
+  `ming_str_from_i64` 并按需编译运行（`Vec[str].get` / 下标赋值 / `for-in` / 其他 mut 方法 /
+  函数签名（形参/返回）仍具名拒绝）；
   **NUL 边界**：`join` 按 UTF-8 字节完整拼接（`byte_len`/`char_len` 正确），但 C 端 `print` 对
   所有 `str` 沿用 `printf("%.*s")`——嵌入 NUL 之后的字节打印截止（既有 C 字符串打印边界，
   非 Vec[str] 特有；tree/VM 会完整输出 NUL 后内容）。
