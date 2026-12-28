@@ -1,0 +1,172 @@
+# Ming 性能/体积/内存计划：Phase A（小原生 exe + 常驻引擎）与 Phase B（原生 `mingrt` 运行时）
+
+> **状态**：计划草案 v1（2026-12-29；待维护者确认后拆任务执行）；本轮只写计划，不改语义/版本/协议。
+> **前置现状**：v1.27.3 已发布（`origin/main` = `9c5e256` 之后继续推进）；P4-4 Web 运行时 tree-shake（`ming-web.js` ~27–28KB / `index.html` ~37–39KB）、P4-0 16 项 perf 基线、P4-2 首个内存切片已完成；P4-3a wasm 正确性/资格修复 + `__ri` 修复 + lexer 惰性表 + fuzz harness 修复待随覆盖率基线一并推送。
+> **相关文档**：`docs/perf` 指标见 `tests/perf.baseline.json` / `GUIDE.md` perf 行；`docs/cross-compile.md`；`docs/native-target.md`；`docs/support-matrix.md`；`docs/adr-038-fs-symlink-policy.md`（ADR 风格先例）。
+
+---
+
+## 0. 目标与判定标准
+
+Ming 不在峰值速度/单文件体积上正面 PK C/Rust/Node；目标是在 **AI 编程闭环**（生成→检查→修复→运行→验证）上做到最好，同时把部署/分发成本降到可接受：
+
+1. **反馈延迟**：常驻引擎/增量缓存，消除每次工具调用的 Node 启动税（当前 MCP `ming_check` warm ~148ms → 目标 2–5ms；50k check 冷 470ms → warm ~230–340ms、缓存命中 ~10ms）。
+2. **可预测内存**：`check 50k` 冷峰值 RSS 248MB 双峰问题逐阶段降低（先分配/GC 压力，再流式 lexer 等）；warm MCP 稳态有上限。
+3. **小体积原生执行**：在不引入第三方运行时、不牺牲四引擎语义一致的前提下，让更多程序能以几十 KB–几 MB 的原生产物运行（C 静态子集 exe 当前 hello 仅 87.2KB）；Web 产物 ~27–28KB 持续守卫；SEA 保留为可选单文件分发（~90MB 主要是 Node 本体，不主动优化体积）。
+4. **可审计**：所有收益都进入 `perf`/`perf_trend`/`support-matrix`/`bench` 等可复跑基线；无收益或高 parity 风险时明确停在 Phase A。
+
+---
+
+# Phase A：近期低风险（复用现有资产）
+
+> 原则：不改语言语义/诊断码/冻结协议；每个切片 `实现者 → 独立 reviewer → 修复 → 全量 2910/当前数 → 推送 CI 绿`；C/wasm 改动必须带严格 wasm 探针/差分 fuzz/support-matrix/native parity。
+> **建议顺序**：A3a(LSP memoization，最小) → A3b(MCP 常驻静态 worker，AI 收益最大) → A1a(C `Vec[str]` 完整形态) → A1b(C 字符串方法 + bench #4) → A2(Web/AOT 体积守卫收尾) → A1c(后续按收益评估)。
+
+## A1. C 静态子集扩面（小原生 exe 覆盖更多 bench/工具形态）
+
+复用 `src/cbackend.js`、`tests/support_matrix/run.mjs`、§166 差分矩阵、`ming build --target native`；每批按形态切，保持「非 C 产物/非相关 C 产物逐字节不变（按需 helper 发射）」。
+
+### A1a · C `Vec[str]` 完整形态（P2-2b batch 2）
+- **范围**：`get(i)`/`Option[str]` 载体与 `unwrap`/`unwrap_or`、`for s in xs`、`xs[i] = s`（M4003 写风味首行对齐）、`pop`、`Vec[str]` 形参/返回值与 mut 实参深拷贝；共享分析器 `isNumericSig`/`mingTyNum` 单源扩展；`str(x)` helper 已解锁（P4-3a）。
+- **约束**：越界/panic 首行与 tree/VM 逐字一致；`Vec[u8]` 等标注负例不放宽；非 Vec[str] 程序 C 输出零漂移（`usesVecStr` 门控）；不支持形态仍 C1 具名拒绝；更新 §166 负例（已有 C1 拒绝断言按需改正例并注明理由）；支持矩阵对应行更新；native parity。
+- **验收**：§166 新/改断言通过；tree/VM/default/cc 输出一致；bench #? 相关形态；fuzz 0 分歧；docs/GUIDE/capabilities/native-target/support-matrix 同步；全量套件绿；CI 绿。
+- **风险/回滚**：C 输出快照扩散 → 严格按需 helper + 非相关形态逐字节锚；Option[str] 载体泛化复杂 → 先只放行 `get` 所需形态，其余仍具名拒绝。
+
+### A1b · C 字符串方法与 bench #4 词频通路
+- **范围**：`str.split/to_upper/to_lower/chars/parse_i64/parse_f64`（及 `for x in <call expr>` 经临时局部）；`inferTy` 与 emit 白名单同步；`Map.keys/values/items` 视 bench #4 需要一并评估；on-demand C runtime helper。
+- **约束**：Unicode/UTF-8/UTF-16 口径与 tree/VM 逐字节一致（`split`/`to_upper`/`to_lower` 需先核对引擎语义并锁定测试）；无关程序 C 产物零变化；AOT golden 锚；无第三方 Unicode 库（纯 C 自实现/已有运行时代码）。
+- **验收**：bench #4 word-count cc 腿可跑且输出=tree/VM；新增 §166/支撑矩阵行；fuzz wide 族 0 分歧；native `--target native` parity；性能基准不倒退（信息性）。
+- **风险**：Unicode 大小写复杂度（若引擎语义仅 ASCII 或特定表，按现有实现镜像并锁定）；拆 `for-in call` 表达式求值一次语义；不满足则 fail-closed 拒绝。
+
+### A1c · 后续候选（不做或单独 ADR）
+- C 静态子集的 Map 完整形态、struct 局部/invariant、闭包/HOF、match guard/tuple/Json：按 bench 需求与实现成本逐个评估；闭包/HOF 可能为多日/ADR 级（先不做，避免拖垮 Phase A）。
+
+## A2. Web / AOT 体积守卫收尾
+- 保持 `ming-web.js ≤ 30000B`、`index.html ≤ 40000B` 守卫（已由 playground_test 96 项锁）；A2 可选补：
+  - `web_test` 补 tree-shake 的 fallback（table/call_indirect）与 unknown-import 分支直接测试（Stage 4 reviewer Minor）；
+  - scanner valtype 对 `0x63/0x64` 显式拒绝/回退（Minor）；
+  - docs `split(marker).join` 与实现 `split + concat` 措辞统一；
+  - `perf` 的 `web_fib_kb`/`web_math_kb`/`aot_total_kb`/`aot_bytecode_kb` 纳入 `perf_trend --warn-only` 观察，稳定后可考虑提升为确定性门禁（先观察若干版本）。
+- **不做**：仅为了体积删减语义/错误信息/诊断；Web runtime 全表保留 `fullRuntime:true` 回退。
+
+## A3. Stage 1 反馈延迟（AI 体验收益最大）
+
+### A3a · LSP 解析/查询 memoization（低风险，先做）
+- **范围**：LSP 每 URI 分析缓存按文档文本/版本 key；`hover` 当前解析两次 → 单次 parse + 复用 AST；`parseModuleFile` 按 `(path,mtimeMs,size)`/内容哈希缓存（设上限）；`didChange`/`didClose` 清缓存；外部模块变化失效；不改变诊断/查询输出协议。
+- **测试**：`tests/lsp_flow.mjs` 扩展（缓存命中后结果与冷态逐字节一致；didChange 后失效；外部模块修改失效；大文件 hover 时间/调用次数断言可用计数器或行为）；`tests/sections` LSP 相关节保持通过。
+- **验收**：lsp_flow 6→N/0；全量套件；无协议变更；`docs/`（GUIDE/LSP 说明）。
+
+### A3b · MCP 常驻静态工具 worker（收益最大，核心切片）
+- **架构（按 scout 设计，可进一步简化）**：
+  - 新增 `bin/ming-worker.js`（零依赖）：从 `bin/ming.js` 导入可调用入口（将 `main()` 包装为 `export async function runCli(argv, hooks)`，保留 `__isCliEntry` 入口守卫）；stdin/stdout 新行 JSON 私有协议 `{id, argv}` → `{id, exitCode, stdout, stderr}`；仅允许 `check|api|explain|effects`（allowlist，其他拒绝）；每请求前 `clearSourceCache()`（防 `diag.js` 全局行缓存复用旧源码）；借用原 `process.stdout/stderr.write` 捕获输出并原样返回；不得调用 `process.exit`。
+  - `bin/ming-mcp.js`：加惰性 `WorkerClient`；spawn worker 时 `cwd = OPT_ROOT ?? CWD`、`env = CHILD_ENV`（与现 CLI 子进程完全一致：`--root` 围栏、MING_* 剥离）；请求串行队列；响应顺序不变；stdout 仍只输出 MCP JSON-RPC（worker 私有管道隔离）；`notifications/cancelled` 仍忽略（保持 v1 同步语义文档化）。
+  - 路由：非 `strictWasm` 的 `ming_check` 与 `ming_api`/`ming_explain`/`ming_effects` 走 worker；`ming_run`/`ming_test`/`ming_doctor` 及 `strictWasm` 继续现有 `spawnSync`（安全/语义隔离）；超时由 MCP 侧计时并杀 worker 树（沿用/复用 P4-0 的树杀逻辑与 `[ming-mcp] 子进程超时(N ms)` 契约），下次请求自动重启；worker 崩溃/启动失败回退 `spawnSync` 一次，保持输出字节一致。
+  - 安全边界：worker 仍是非特权子进程（无新沙箱声明）；`--root` 围栏在 MCP 层先校验，worker cwd=root；`--no-exec` 仍拒绝 run/test（worker 不包含）；env 剥离清单扩展（P4-0 的 12 项）；不新增诊断码/不改 CLI 输出格式。
+- **测试**（`tests/mcp_test.mjs` + 可新增独立 `tests/mcp_worker_test.mjs` 并接入 CI docs-and-matrix）：
+  - worker 与直接 CLI 对 check（json/文本/错误/denyWarnings/缺失文件）、api、explain、effects 的 stdout/stderr/exit 逐字节一致；
+  - 同会话内改文件后再 check（错误→修正）返回新诊断/摘录（`clearSourceCache` 生效）；
+  - 缓存命中/失效（`MING_CHECK_CACHE_LOG=1`）在 worker 内正常；
+  - `--root` 相对/绝对/逃逸拒绝与 cwd=root 的 use/manifest 解析；`--no-exec` 静态工具仍可用、run/test 拒绝且无副作用；
+  - `--timeout 1` 首次 check 超时返回结构化错误且 ping 仍活、下次请求重启；worker 非预期退出回退/重启；env 污染（12 个 MING_*）剥离；批量/顺序；EOF 正常 exit 0；stdout 无污染；
+  - 旧 `tests/mcp_test.mjs` 103 项全部保持；新增计数同步 AGENTS/README/docs。
+- **性能验收**：`tests/perf.baseline.json` 的 `mcp_warm_ms` 从 ~148ms 显著下降（目标热态单次 2–5ms 级别；50k check 冷 ~230–340ms、缓存命中 ~10ms；用 `ming perf --quick` 实测记录，不设跨机硬门禁，先 `perf_trend` 观察）；子进程数量/内存稳态记录（避免常驻泄漏）。
+- **回滚**：worker 路径可用常量/环境降级到原 `spawnSync`；单独文件+handler 分支隔离，REVERT 无数据格式变化。
+
+### A3c · 暂缓（不本阶段做）
+- 目录/项目级 check 缓存（需全量文件扫描/增删检测/stub deps，失效风险中高，先看 A3b 后真实命中率）；
+- warm `run`/`test` worker（用户代码效果/全局状态/异步/超时隔离风险高，保持子进程每次执行）；
+- 自研 JIT/VM 10x 微优化（已证 JS VM 上限 ~1.26x，不做）。
+
+## A4. Phase A 工程流程与验收（每个切片通用）
+1. 实现者 subagent 出提交（不 push/tag）→ 独立 reviewer（只读、复跑验收）→ 修复轮 → 全量套件 + 受影响独立测试/差分/fuzz/docs_check/known_defects/coverage_gate（新增 `src/*.js` 需全量覆盖刷新基线）。
+2. 计数/文档同步纪律：AGENTS ≤160 行、quickref ≤400 行、README 三语/run.mjs 注释/docs_check 30/30；历史版本记录不改。
+3. 性能基线：`perf` 16 指标沿用；若改动 perf 相关路径，重跑 `perf --quick/json` 记录前后值；不收紧噪声门禁。
+4. 每个切片推送后监控真实 CI 至绿（Windows/macOS runner 容量取消按 infra 重试并记录）。
+5. **Phase A 退出条件**：A3a/A3b 落地且 mcp_warm 实测下降；A1a/A1b 至少一个完整形态通过（`Vec[str]` 完整或 `str.split` 解锁 bench #4）；A2 体积守卫稳定；无语义/诊断码/冻结协议变更；全量套件与 CI 绿。
+
+---
+
+# Phase B：原生 `mingrt` 执行运行时 v1（独立 ADR 项目）
+
+> 定位：**部署/执行路径**，不是替代 Node 编译器/检查器，也不替代 tree/VM/wasm/C 四引擎合同。先决定、后最小实现、再扩集；M1 不达标就停/Defer，退回 Phase A。
+> 触发条件：Phase A 让开发闭环足够好后，若维护者/第三方采用需要「无 Node 依赖、单文件小体积、可预测低内存」的部署形态，即启动 Phase B；否则可长期停在 Phase A。
+
+## B0. ADR（建议 `docs/adr-039-native-runtime.md`，需独立评审）
+决定至少包含：
+1. **范围**：`mingrt` 为独立 C 可执行/库（C + libc，零第三方库；不放 QuickJS/Wasmtime/Rust 工具链）；编译器/检查器仍 Node CLI；原生运行时只执行版本化工件；默认不启用（opt-in）。
+2. **v1 子集（fail-closed）**：纯函数 + `main with io` 的 stdout/print；数值 i64/u64/f64/bool、字符串基础、`Vec[i64]`/`Vec[str]` 基础、基本控制流/函数调用（具体清单在 ADR 冻结）；明确排除到后续阶段：async/host/net/serve/fs/exec/ffi/unsafe/asm/eval/sync/闭包/HOF/Json/struct/enum/Option/Result/契约（或按 M2 决定扩展顺序）；子集外必须在**构建工件时**和**运行时加载时**双向具名拒绝，绝不静默猜语义/回退 JS 引擎。
+3. **工件格式**：独立版本化 schema（如 `ming-native-artifact/1` 或扩展现有 AOT artifact additive 字段并保留旧 `ming build` 字节不变）；`ming build --target native-runtime`（或独立 `--native-artifact`）产出；加载器校验 magic/version/checksum/feature flags；未知版本/特性拒绝。不破坏现有 AOT wire/`ming build` 默认产物。
+4. **parity 合同**：支持子集内 stdout/stderr/exit code/panic 首行与 M 码与 tree/VM（及 wasm/cc 可达面）逐字一致；i64 检查溢出、除零、OOB、Map 插入序/求值序、值语义深拷贝、UTF-16/字符串口径（按现有实现，不引入新 Unicode 语义）；`--max-steps`/`--max-alloc`/`--mem-report` 若纳入须先定义精确同口径（否则 ADR 明示 v1 不支持并拒绝相应工件 flag）；不消除任何运行时检查。
+5. **安全/受信基座**：C 运行时非 OS 沙箱；效果门禁在构建期静态检查，运行时仅执行支持效果；无 host fn/网络/文件系统直至独立扩展；诊断/退出行为计入 `docs/threat-model.md` 更新；零第三方依赖/供应链。
+6. **构建/跨平台**：复用 gcc/clang/mingw 与 `src/crosstarget.js` 7 triples 工具链探测；`mingrt` 源码随仓库/Release 可选资产；不可用时优雅跳过（不伪绿）；Windows/POSIX 行为、路径/换行/stdio 二进制模式对齐。
+7. **版本/稳定性**：artifact format 版本化；运行时不兼容即明确报错；`mingrt --version`/capabilities 查询；旧 artifact/新运行时兼容矩阵；性能指标进入 `perf` 趋势。
+8. **验收与停止条件**：M1 若 parity 成本高/覆盖面过窄 → 停在 Phase A 并记录；不启动全原生工具链重写，除非第三方采用明确要求单二进制无 Node 且愿承担维护。
+9. **非目标**：不自动推断/不新增语法/不改诊断码/不改冻结证明协议；不替换 Node 开发体验；不做在线服务/OS 沙箱。
+
+## B0.1 可选外部编译器 **FTLC** 实验轨（2026-12-29 维护者提议：尝试引用 FTLC 开源 C/C++ 编译器）
+
+**FTLC 是什么**：Rysana 的 MIT（含 runtime exception）开源 C23/C++23 编译器 `rysana-os/ftlc`，自带 runtime/library、单遍多核直出机器码，宣称比 GCC 快约 40×；当前 0.5.0（2026-12-28，首个版本 0.4.22 为 2026-12-25，极新）。平台：x86-64 Linux 稳定；arm64 Linux / macOS Apple silicon / x86-64 Windows **实验**；WASI 需从源码构建。自身差异（`docs/differences.md`）：自带 C/C++ 库导致部分数学函数末位舍入、`rand()`/哈希/容器顺序/`std::sort` 等与 GCC/Clang 不同；无预编译 `.o/.a/.so` 链接；`-lm`/`-lpthread` 无操作；x86-64 默认 Haswell（需 `-march=x86-64` 以便老 CPU）；`-f` 列表固定、无 coverage、仅支持 `-fsanitize=undefined`；Windows x64 自述 experimental。**社区/独立测试反馈正确性仍有坑（不宜作为唯一可信编译器）**；许可证允许编译产物归用户，但 FTLC 名称/logo 为商标。
+
+**定位建议（实验，不破坏现有零依赖/可复现纪律）**：
+- **不 vendor FTLC 源码/二进制进仓库、不自动下载、不进运行时依赖**；由维护者/实验者手动安装或在本地临时目录放置（记录版本+`checksums.txt` SHA-256，如 0.5.0 x64-windows `0e2406e4…`），作为**可选外部构建工具**，与现有 `gcc/clang` 同层（`MING_CC` 预探测链）；`gcc/clang` 仍是 canonical 参考编译器与 CI 必测，FTLC 失败/不支持则明确回退/拒绝，不静默。
+- **用途 1（先做）**：用 FTLC 编译我们自己的 C 产物评估收益与风险：`ming cc --emit-c` 生成代码、`ming build --target native`、以及 Phase B `runtime/mingrt` 的 C 运行时代码。对比 GCC/Clang 与 FTLC：编译耗时、exe 体积、启动/RSS、输出/exit/panic 首行/诊断逐字节一致；重点核对 f64 输出/数学、`printf`/`snprintf` 百分比/格式化、`str`/UTF-8、内存/未定义行为、flag 兼容（`-O2/-o/-march=x86-64`，Windows `-lws2_32` 等是否需适配）。
+- **用途 2（Phase B 新运行时）**：以 FTLC 的 C23/C++23 + 自带 runtime/静态 exe 能力为**实验编译目标**，写出新的 `runtime/mingrt`（C23 或 C++23，零第三方源码依赖，不使用其 std 容器语义影响 Ming 输出；见 B1），目标静态单文件/极小启动；同时始终保留 gcc/clang 构建路径与 parity 测试，产物必须双编译器验证一致后才可发布/宣传。
+- **不采用**：直接把 FTLC 的 C/C++ 标准库语义当作 Ming 语言运行时语义（其数学末位、哈希/顺序、locale/宽字符、rand 等与 Ming parity 合同冲突风险）；不把 FTLC 作为 CI 唯一编译器；不将 FTLC 二进制纳入 `package.json`/Release 默认资产（如需可选分发另行 ADR+校验和）。
+- **可行性 spike（M0，先于 M1 正式实现）**：① 本地临时安装 FTLC 0.5.0（x64-windows/Linux，校验 SHA-256）；② 编译最小 C hello 与 `ming cc --emit-c` 代表夹具（math/fs/net/mem/panic），对比 gcc 输出与产物；③ 记录支持的 flag/平台/失败模式；④ 写一个最小 `runtime/mingrt/hello.c`（C23）用双编译器编译对比启动/体积/RSS；⑤ 输出 spike 报告 + ADR-039 草案。spike 期间不改现有 `src/`/CI 必测；通过后再决定 FTLC 在 Phase B 中的角色（首选实验编译器 / 仅可选后端 / 放弃）。
+
+## B0.2 失败/停止条件（含 FTLC 实验）
+- M1 parity 成本高、仅覆盖极少数程序或 FTLC 在双编译器对比中无法通过（输出/panic/数学/平台稳定性不达标）→ 停止 Phase B / FTLC 实验，记录报告并退回 Phase A；不启动全原生工具链重写。
+- FTLC 若仅适合作为可选外部构建工具（不进默认/CI 必测），则保留为维护者实验后端；不 vendor、不自动下载、不冒充已验证。
+
+## B1. M1 最小可行原型（C 字节码解释器 + 工件加载器）
+- **交付**：`runtime/`（不加入 `src/*.js` 覆盖口径）下 C 运行时（单文件或少量文件）+ 构建脚本；`ming build` 新 target 生成最小工件；`mingrt` 读取并执行 hello/fib/循环/字符串基础/Vec 基础。
+- **硬指标**（目标，基于本机/CI 实测后标定）：启动 ≤5–10ms、RSS ≤10MB、二进制 ≤1MB；输出/退出码/panic 首行与 tree/VM/wasm/C 一致；不支持子集具名拒绝（构建期 + 加载期）；C 无第三方库；Windows/POSIX 可编（ubuntu/macos c-backend CI 跑，Windows 按 gcc 可用跳过）。
+- **trips**：先写最小差分 corpus（hello/fib/loop/str/Vec）+ 复用 fuzz 子集随机程序；不通过就 fail-closed 删减支持面。
+- **产出**：ADR 落盘 + 原型报告 + CI 测试门（不阻塞现有套件；可独立测试脚本 + docs-and-matrix/c-backend 步骤）。
+
+## B2. M2 扩展到实用子集
+按顺序并逐个过差分/parity：`Vec` 完整、`Map`、`struct`/`enum`/`Option`/`Result`、契约运行时检查、资源/步数限制与分配计费口径、字符串/UTF-16 细节；每加形态先写正/负/panic/边界差分测试与 fuzz；不满足 parity 的形态保持 fail-closed，不半支持。
+
+## B3. M3 打包/发布/度量
+- 按平台构建 `mingrt`（复用 `ming cc --target` 的 7 triple/MING_CROSS_CC 工具链策略），Release workflow 可选资产（不替代 zip 源码/SEA；需维护者决定）；`perf` 增加 `native_runtime_exe_kb`/`native_runtime_startup_ms`/`native_runtime_rss_mb` 趋势指标；支持矩阵/文档诚实标注支持子集与限制；不自动 npm 发布。
+
+## B4. 风险与回退
+| 风险 | 缓解 |
+|---|---|
+| 语义 parity 漂移（i64/BigInt、UTF-16、Map 插入序、求值序、深拷贝、panic 文本） | 先冻结最小子集；每条正/负/panic 差分测试；随机 fuzz 对比 tree/VM/wasm/C；不支持 fail-closed |
+| 内存管理（GC/深拷贝/计费） | 先 arena/引用计数或受控 GC 设计；`--max-alloc` 若纳入须同口径；先拒绝不支持特性 |
+| C 跨平台/工具链 | 复用 `crosstarget` 7 triple 与 gcc/clang/mingw；CI ubuntu/macos 实跑，Windows 可跳过+文档；不下载工具链 |
+| 维护两套执行器成本 | C 运行时只做部署执行子集；不碰 Node 编译器/检查器；每形态有矩阵/测试成本预算；M1 不达标即停 |
+| 体积/性能未达标 | 用 `perf` 指标反向验证；不宣传未测数字；不替换默认 CLI |
+| 安全承诺被误读 | threat-model 明确非沙箱/受信基座/支持效果集，不新增承诺面 |
+
+---
+
+## 优先级与当前行动
+
+1. **先收尾当前在途**：Stage3a + lexer 惰性表 + fuzz harness 修复；完成本地完整插桩覆盖率（2926 全量）→ `--write-baseline`（v1.27.3）→ 同步 `docs/coverage-baseline.md` → 推送并真实 CI 绿。之后按本计划启动 Phase A。
+2. **Phase A 启动顺序（建议）**：
+   - **A3a** LSP memoization（小、低风险，1 个提交可验收）；
+   - **A3b** MCP 常驻静态 worker（高收益，拆 1–2 个提交：worker 协议/入口重构 → MCP 路由/超时/回退/测试）；
+   - **A1a** C `Vec[str]` 完整形态；
+   - **A1b** C 字符串方法/bench #4；
+   - **A2** Web/AOT 守卫 Minor 收尾；
+   - A1c/项目级缓存等按收益再评估。
+3. **Phase B / FTLC 实验（维护者 2026-12-29 明确“做新的，做强的”）**：Phase B 作为独立实验轨立即启动 M0：先做 FTLC 0.5.0 可行性 spike（临时目录内校验安装、编译 Ming C 产物与最小 `runtime/mingrt/hello.c` 双编译器对比、尺寸/启动/RSS/输出/flag 兼容记录）+ ADR-039 草案；通过后进入 M1 新 C/C++ 运行时原型（FTLC 为实验首选编译目标、gcc/clang 为 canonical 双验证，绝不牺牲 parity/一致性）；Phase A 持续按优先级并行/顺序推进，Phase B 不阻塞 Phase A。
+
+---
+
+## 附：可执行验收命令（每切片通用）
+```bash
+node tests/run.mjs --parallel
+node tests/fuzz.mjs --seed 44044 --count 40
+node tests/fuzz.mjs --seed 777 --count 40          # 视风险抽测
+node tests/docs_check.mjs                          # 30/30
+node tests/known_defects.mjs                       # 18 items ✓
+node tests/coverage_gate_test.mjs                  # 49/49
+node tests/web_test.mjs / node tests/playground_test.mjs  # Web/A1 相关时
+node tests/mcp_test.mjs / node tests/lsp_flow.mjs        # A3 相关时
+node bin/ming.js perf --quick --json               # 观测 mcp_warm_ms/产物尺寸
+node scripts/perf_trend.mjs --self-test
+git diff --check
+```
