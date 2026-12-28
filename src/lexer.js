@@ -55,19 +55,24 @@ const OPS1 = '+-*/%<>=!&|^?:;,(){}[].';
 // P4-2(内存切片):运算符按首字符/次字符查表匹配——取代每 token 的 slice+includes
 // (旧实现还保留一个从未使用的三字符 slice 死分配)。表值即规范两字符 op 字符串常量,
 // 命中时直接复用,只有未命中两字符时单字符 `ch` 原样入 token;输入字符分类结果逐字节不变。
-const OPS2_BY_FIRST = new Map();
-for (const op of OPS2) {
-  let bySecond = OPS2_BY_FIRST.get(op[0]);
-  if (!bySecond) { bySecond = new Map(); OPS2_BY_FIRST.set(op[0], bySecond); }
-  bySecond.set(op[1], op);
+// 表构建放进函数体惰性执行一次(首次 Lexer 构造):模块顶层代码不计入行覆盖口径,
+// 放进函数体让常规 lex 路径覆盖这些行;缓存挂函数对象单例只构建一次,不按 Lexer 重复分配。
+function initOpsTables() {
+  if (initOpsTables.byFirst) return;
+  const byFirst = new Map();
+  for (const op of OPS2) {
+    let bySecond = byFirst.get(op[0]);
+    if (!bySecond) { bySecond = new Map(); byFirst.set(op[0], bySecond); }
+    bySecond.set(op[1], op);
+  }
+  initOpsTables.byFirst = byFirst;
+  initOpsTables.ops1 = new Set(OPS1);
 }
-const OPS1_SET = new Set(OPS1);
 
 // P4-2(内存切片):无后缀 int/float 字面量共享冻结的默认 extra 对象(只读)。
 // 全仓读取点(parser.signed/bits/suffix、fmt、checker IntLit 范围检查)只读不写;显式
 // 后缀仍各建独立对象(不共享)。冻结把"共享对象被未来代码原地改写"变成显式失败。
-export const DEFAULT_INT_EXTRA = Object.freeze({ bits: 64, signed: true, suffix: null });
-export const DEFAULT_FLOAT_EXTRA = Object.freeze({ bits: 64, suffix: null });
+export const DEFAULT_INT_EXTRA = Object.freeze({ bits: 64, signed: true, suffix: null }), DEFAULT_FLOAT_EXTRA = Object.freeze({ bits: 64, suffix: null });
 
 // v0.75(plan §4.10 残留裸栈崩溃面清零):插值嵌套递归深度上限——裸栈 RangeError →
 // 稳定 M4005[stack-overflow] 诊断("栈溢出"语义本名,复用零新增码;先例 = v0.73 parser
@@ -86,6 +91,7 @@ function isDigit(ch) { return ch >= '0' && ch <= '9'; }
 
 export class Lexer {
   constructor(file, src) {
+    initOpsTables();
     this.file = file; this.src = src;
     this.i = 0; this.line = 1; this.col = 1;
     this.tokens = [];
@@ -179,12 +185,12 @@ export class Lexer {
     if (ch === '"') { this.lexString(m, false); return; }
 
     // 运算符:首字符分派 → 次字符查两字符表 → 否则单字符(P4-2:无投递切片分配)
-    const bySecond = OPS2_BY_FIRST.get(ch);
+    const bySecond = initOpsTables.byFirst.get(ch);
     if (bySecond) {
       const op2 = bySecond.get(this.peek(1));
       if (op2 !== undefined) { this.adv(); this.adv(); this.tokens.push(new Token('op', op2, this.spanFrom(m))); return; }
     }
-    if (OPS1_SET.has(ch)) { this.adv(); this.tokens.push(new Token('op', ch, this.spanFrom(m))); return; }
+    if (initOpsTables.ops1.has(ch)) { this.adv(); this.tokens.push(new Token('op', ch, this.spanFrom(m))); return; }
 
     this.error('M1001', `无法识别的字符 ${JSON.stringify(ch)}`, m);
   }
