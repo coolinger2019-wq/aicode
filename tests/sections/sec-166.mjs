@@ -113,18 +113,21 @@ secBegin('166');
     '3',
   ].join('\n') + '\n';
   const basicRuns166 = runs3_166(fBasic166);
-  const basicStrict166 = runMing(['run', fBasic166, '--strict-wasm']);
+  const basicStrict166 = runMing(['run', fBasic166, '--strict-wasm', '--json']);
+  const basicStrictJ166 = parseJ166(basicStrict166.stdout);
   const basicCc166 = ccRun166(fBasic166, 'basic166', 'out-basic');
   const basicCsrcOk166 = basicCc166.emit.code === 0
     && basicCc166.csrc.includes('ming_vecs_lit(0, 0)') && /ming_vecs_lit\(__a\d+, 3\)/.test(basicCc166.csrc)
     && basicCc166.csrc.includes('ming_vecs_push') && basicCc166.csrc.includes('ming_vecs_join')
     && basicCc166.csrc.includes('ming_vecs_copy') && basicCc166.csrc.includes('ming_vecs_get(v_xs')
     && !basicCc166.csrc.includes('ming_vec_get(v_xs') && !basicCc166.csrc.includes('ming_fs_list_dir') && !basicCc166.csrc.includes('ming_res_vs');
-  check('v166.1:Vec[str] 局部构造/字面量/push/join 进入 C 子集——空/非空字面量、push 循环、len/is_empty/下标读、join(空向量/单元素/空分隔符/多字符/UTF-8 元素与分隔符/emoji/重复序/转义/NUL 分隔符 byte_len=3) tree/--no-wasm/默认/--strict-wasm 逐字一致;cc --emit-c exit 0 且按需发射 ming_vecs_lit/push/join/copy/get(无 ming_vec_get/ming_fs_list_dir/ming_res_vs);有 gcc 时编译运行 stdout 与 tree 逐字节相同;无 gcc 优雅跳过',
-    same3_166(basicRuns166, wantBasic166) && basicStrict166.code === 0 && basicStrict166.stdout === wantBasic166
+  check('v166.1:Vec[str] 局部构造/字面量/push/join 进入 C 子集——空/非空字面量、push 循环、len/is_empty/下标读、join(空向量/单元素/空分隔符/多字符/UTF-8 元素与分隔符/emoji/重复序/转义/NUL 分隔符 byte_len=3) tree/--no-wasm/默认逐字一致;--strict-wasm --json 显式断言 wasm_status:"none" exit 0 且 stdout 一致(main/io 形态不资格 wasm,非回落错误);cc --emit-c exit 0 且按需发射 ming_vecs_lit/push/join/copy/get(无 ming_vec_get/ming_fs_list_dir/ming_res_vs);有 gcc 时编译运行 stdout 与 tree 逐字节相同;无 gcc 优雅跳过',
+    same3_166(basicRuns166, wantBasic166)
+      && basicStrict166.code === 0 && !!basicStrictJ166 && basicStrictJ166.ok === true
+      && basicStrictJ166.wasm_status === 'none' && basicStrictJ166.stdout === wantBasic166 && basicStrictJ166.stderr === ''
       && basicCc166.emit.code === 0 && basicCsrcOk166
       && (!det166 || (basicCc166.built?.code === 0 && basicCc166.run?.code === 0 && basicCc166.run.stdout === wantBasic166 && basicCc166.run.stderr === '')),
-    JSON.stringify({ runs: fmt3_166(basicRuns166), strict: [basicStrict166.code, basicStrict166.stderr.slice(0, 80)], emit: [basicCc166.emit.code, basicCc166.emit.stderr.slice(0, 120)], csrcOk: basicCsrcOk166, built: basicCc166.built && basicCc166.built.code, run: basicCc166.run && { code: basicCc166.run.code, out: basicCc166.run.stdout.slice(0, 120), err: basicCc166.run.stderr.slice(0, 120) } }));
+    JSON.stringify({ runs: fmt3_166(basicRuns166), strict: [basicStrict166.code, basicStrictJ166 && { ok: basicStrictJ166.ok, ws: basicStrictJ166.wasm_status, out: basicStrictJ166.stdout === wantBasic166, err: basicStrictJ166.stderr }], emit: [basicCc166.emit.code, basicCc166.emit.stderr.slice(0, 120)], csrcOk: basicCsrcOk166, built: basicCc166.built && basicCc166.built.code, run: basicCc166.run && { code: basicCc166.run.code, out: basicCc166.run.stdout.slice(0, 120), err: basicCc166.run.stderr.slice(0, 120) } }));
 
   // ---- v166.2 值语义/深拷贝/自引用 push ----
   const fValue166 = w166('value166.ming', [
@@ -145,12 +148,21 @@ secBegin('166');
     '    d.push("s");',
     '    e.push("r");',
     '    print(d.join("") + "/" + e.join(""));',
+    '    let mut g: Vec[str] = ["seed"];',
+    '    let mut h = g;',
+    '    let mut i: i64 = 0;',
+    '    while i < 100 {',
+    '        h.push("v" + str(i));',
+    '        i += 1;',
+    '    }',
+    '    print(str(g.len()) + ":" + g.join(","));',
+    '    print(str(h.len()) + ":" + h[0] + ":" + h[1] + ":" + h[50] + ":" + h[64] + ":" + h[99]);',
     '}',
   ]);
-  const wantValue166 = '1:x|2:xy\n2:xy|3:xyz\nself-self-self\nqs/qr\n';
+  const wantValue166 = '1:x|2:xy\n2:xy|3:xyz\nself-self-self\nqs/qr\n1:seed\n101:seed:v0:v49:v63:v98\n';
   const valueRuns166 = runs3_166(fValue166);
   const valueCc166 = ccRun166(fValue166, 'value166', 'out-value');
-  check('v166.2:值语义/深拷贝/自引用:let/赋值绑定 Vec[str] 深拷贝(副本 push 不写穿原变量,赋值后独立);c.push(c[0]) 自引用实参先物化再 push;C 源含 ming_vecs_copy/ming_vecs_push;三引擎与 cc 运行输出逐字一致(无 gcc 优雅跳过)',
+  check('v166.2:值语义/深拷贝/自引用/扩容:let/赋值绑定 Vec[str] 深拷贝(副本 push 不写穿原变量,赋值后独立);c.push(c[0]) 自引用实参先物化再 push;拷贝后连续 push 100 次越过 cap 4 多次倍增(g 保持 1:seed、h 101 项且索引 0/1/50/64/99 正确);C 源含 ming_vecs_copy/ming_vecs_push;三引擎与 cc 运行输出逐字一致(无 gcc 优雅跳过)',
     same3_166(valueRuns166, wantValue166) && valueCc166.emit.code === 0
       && valueCc166.csrc.includes('ming_vecs_copy') && valueCc166.csrc.includes('ming_vecs_push')
       && (!det166 || (valueCc166.built?.code === 0 && valueCc166.run?.code === 0 && valueCc166.run.stdout === wantValue166)),
@@ -158,6 +170,13 @@ secBegin('166');
 
   // ---- v166.3 类型化临时变量差分 + 无标注推导 + 值位 str(x) ----
   const fTyped166 = w166('typed166.ming', [
+    'fn helperLocalVecStr166() -> i64 {',
+    '    let mut xs: Vec[str] = ["h"];',
+    '    xs.push("i");',
+    '    let j = xs.join("-");',
+    '    if j == "h-i" { return xs.len(); }',
+    '    return 0;',
+    '}',
     'fn main() with io {',
     '    let mut xs: Vec[str] = [];',
     '    xs.push("a");',
@@ -181,6 +200,15 @@ secBegin('166');
     '    let fb: f64 = 2.0;',
     '    let fz: f64 = -0.0;',
     '    print(str(fa) + "/" + str(fb) + "/" + str(fz));',
+    '    let fnan: f64 = f64.nan();',
+    '    let finf: f64 = f64.infinity();',
+    '    let fninf: f64 = f64.neg_infinity();',
+    '    let fzero: f64 = 0.0;',
+    '    let fneg: f64 = -0.0;',
+    '    let fbig: f64 = 1.0e21;',
+    '    let fsmall: f64 = 1.5e-7;',
+    '    print("edge:" + str(fnan) + "|" + str(finf) + "|" + str(fninf) + "|" + str(fzero) + "|" + str(fneg) + "|" + str(fbig) + "|" + str(fsmall));',
+    '    print("helper:" + str(helperLocalVecStr166()));',
     '}',
   ]);
   const wantTyped166 = [
@@ -191,6 +219,8 @@ secBegin('166');
     '18446744073709551615',
     'true:false:raw',
     '1.5/2.0/0.0',
+    'edge:NaN|Infinity|-Infinity|0.0|0.0|1e+21|1.5e-7',
+    'helper:2',
   ].join('\n') + '\n';
   const typedRuns166 = runs3_166(fTyped166);
   const typedCc166 = ccRun166(fTyped166, 'typed166', 'out-typed');
@@ -199,7 +229,7 @@ secBegin('166');
     && !/ming_vec_lit\(__a/.test(typedCc166.csrc) && !typedCc166.csrc.includes('ming_vec_lit(0, 0)')
     && typedCc166.csrc.includes('ming_vecs_join') && typedCc166.csrc.includes('ming_vecs_lit')
     && ['ming_str_from_i64', 'ming_str_from_u64', 'ming_str_from_bool', 'ming_str_from_f64'].every((h) => typedCc166.csrc.includes(h));
-  check('v166.3:类型化临时变量差分/推导/值位 str(x):let n: i64/let s: str/let v: Vec[str]/let j: str = join 与无标注 let e=is_empty、let k=join、let v=["m","n"]、let mut w=["m","n"] 均正确;值位 str(i64/u64/bool/str/f64) 按 tree/VM 口径(2.0/-0.0 等)输出;C 源用 ming_vecs_get 不用 ming_vec_get、不误用 ming_vec_lit(Vec[str] 不落 i64 载体)且四类 str 转换助手均按需发射;三引擎与 cc 运行逐字一致',
+  check('v166.3:类型化临时变量差分/推导/值位 str(x)/helper 局部 Vec[str]:let n: i64/let s: str/let v: Vec[str]/let j: str = join 与无标注 let e=is_empty、let k=join、let v=["m","n"]、let mut w=["m","n"] 均正确;值位 str(i64/u64/bool/str/f64) 按 tree/VM 口径,含 f64 边界 NaN/±Infinity/±0.0/1e21/1.5e-7 逐字一致(edge:NaN|Infinity|-Infinity|0.0|0.0|1e+21|1.5e-7);C-eligible helper 函数内局部 Vec[str](字面量/push/join/==) 可用并输出 helper:2;C 源用 ming_vecs_get 不用 ming_vec_get、不误用 ming_vec_lit(Vec[str] 不落 i64 载体)且四类 str 转换助手均按需发射;三引擎与 cc 运行逐字一致',
     same3_166(typedRuns166, wantTyped166) && typedCsrcOk166
       && (!det166 || (typedCc166.built?.code === 0 && typedCc166.run?.code === 0 && typedCc166.run.stdout === wantTyped166)),
     JSON.stringify({ runs: fmt3_166(typedRuns166), emit: [typedCc166.emit.code, typedCc166.emit.stderr.slice(0, 140)], csrcOk: typedCsrcOk166, run: typedCc166.run && { code: typedCc166.run.code, out: typedCc166.run.stdout } }));
@@ -250,12 +280,32 @@ secBegin('166');
     '}',
   ]);
   const badPushCk166 = runMing(['check', fBadPush166]);
-  check('v166.5:C 仍具名 fail-closed:Vec[str].get → C1 具名(get 登记载体泛化批);for-in Vec[str] → 新消息(C 面 = len/is_empty/下标读/push/join;for-in 登记后续批);xs[0]="z" → "下标赋值目标 vs";xs.pop() → C1 具名(其余 mut/get 操作登记后续批);函数签名 Vec[str] 被调方 → "被调方不 eligible: vlen"(check exit 0/tree 输出 1);以上均 exit 1 且不产 C 源/目录;非 str push xs.push(1) 由 checker M3002 拒绝("push 的元素类型是 str,实际 i64",不进入误发射)',
+  const fHelperStrConv166 = w166('neg_helper_strconv.ming', [
+    'fn count(n: i64) -> i64 {',
+    '    let mut xs: Vec[str] = [];',
+    '    let mut i: i64 = 0;',
+    '    while i < n {',
+    '        xs.push("k" + str(i));',
+    '        i += 1;',
+    '    }',
+    '    return xs.len();',
+    '}',
+    'fn main() with io {',
+    '    print(str(count(3)));',
+    '}',
+  ]);
+  const helperStrCk166 = runMing(['check', fHelperStrConv166, '--json']);
+  const helperStrTree166 = runMing(['run', fHelperStrConv166, '--tree']);
+  const helperStrEm166 = runMing(['cc', fHelperStrConv166, '--emit-c', '--out', path.join(D166, 'out-neg-helper-strconv')]);
+  check('v166.5:C 仍具名 fail-closed:Vec[str].get → C1 具名(get 登记载体泛化批);for-in Vec[str] → 新消息(C 面 = len/is_empty/下标读/push/join;for-in 登记后续批);xs[0]="z" → "下标赋值目标 vs";xs.pop() → C1 具名(其余 mut/get 操作登记后续批);函数签名 Vec[str] 被调方 → "被调方不 eligible: vlen"(check exit 0/tree 输出 1);helper 内值位 str(i) 当前资格阻断 → 具名 C1 "被调方不 eligible: count"(check exit 0/tree 输出 3,不产目录/不静默);以上均 exit 1 且不产 C 源/目录;非 str push xs.push(1) 由 checker M3002 拒绝("push 的元素类型是 str,实际 i64",不进入误发射)',
     negRes166.every((x) => x.ckOk && x.em.code === 1 && x.em.stderr.includes(x.msg) && x.em.stdout === '' && !x.exists)
       && sigCk166.code === 0 && sigTree166.code === 0 && sigTree166.stdout === '1\n'
       && sigEm166.code === 1 && sigEm166.stderr.includes('C1 不支持该程序形态:被调方不 eligible: vlen') && !fs.existsSync(path.join(D166, 'out-neg-sig'))
+      && helperStrCk166.code === 0 && helperStrTree166.code === 0 && helperStrTree166.stdout === '3\n'
+      && helperStrEm166.code === 1 && helperStrEm166.stderr.includes('C1 不支持该程序形态:被调方不 eligible: count') && helperStrEm166.stdout === ''
+      && !fs.existsSync(path.join(D166, 'out-neg-helper-strconv'))
       && badPushCk166.code === 1 && badPushCk166.stderr.includes('M3002') && badPushCk166.stderr.includes('push 的元素类型是 str,实际 i64'),
-    JSON.stringify({ neg: negRes166.map((x) => [x.name, x.ckOk, x.em.code, x.em.stderr.slice(0, 100), x.exists]), sig: [sigCk166.code, sigTree166.stdout, sigEm166.code, sigEm166.stderr.slice(0, 100)], badPush: [badPushCk166.code, badPushCk166.stderr.slice(0, 120)] }));
+    JSON.stringify({ neg: negRes166.map((x) => [x.name, x.ckOk, x.em.code, x.em.stderr.slice(0, 100), x.exists]), sig: [sigCk166.code, sigTree166.stdout, sigEm166.code, sigEm166.stderr.slice(0, 100)], helperStr: [helperStrCk166.code, helperStrTree166.stdout, helperStrEm166.code, helperStrEm166.stderr.slice(0, 100)], badPush: [badPushCk166.code, badPushCk166.stderr.slice(0, 120)] }));
 
   // ---- v166.6 负例不放宽 + 按需门(C 源不含 Vec[str]/str(x) 运行时) ----
   const fU8Arith166 = w166('neg_u8.ming', ['fn main() with io {', '    let v: Vec[u8] = [200, 100];', '    print(str(v[0] + v[1]));', '}']);
