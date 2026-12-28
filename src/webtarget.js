@@ -1333,7 +1333,7 @@ function buildImportSetupSource(usedNames) {
 }
 
 function buildRuntimeSource(usedNames) {
-  // split(marker) + 字符串拼接(parts[0] + 装配片段 + parts[1]),非 join 替换,避免 `$` 替换隐患。
+  // split(marker) + 字符串拼接(parts[0] + 装配片段 + parts[1]);直接拼接,不复用 String.replace 字符串替换(避免 $ 模式特殊语义)。
   const parts = WEB_RUNTIME_SOURCE.split(RUNTIME_IMPORT_MARKER);
   if (parts.length !== 2) {
     throw new WebTargetError('web 目标: 运行时模板导入标记缺失或重复', 'MING_WEB_E_IMPORT');
