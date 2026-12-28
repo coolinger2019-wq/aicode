@@ -254,6 +254,9 @@ class CEmit {
     this.usesVecStrSet = false; // P4-A1a:Vec[str] 下标赋值已发射(ming_vecs_set 写 flavor M4003)
     this.usesOptStr = false;   // P4-A1a:Option[str] 载体(ming_opts typedef/助手 + Vec[str].get_opt/pop)按需发射
     this.usesStrConv = false;  // P2-2b:值位 str(x) 标量转字符串已发射(ming_str_from_i64/u64/f64/bool 运行时同锁)
+    this.usesStrSplit = false; // P4-A1b:str.split(非空字面量分隔符)→ ming_str_split 运行时同锁
+    this.usesStrChars = false; // P4-A1b:str.chars → ming_str_chars_vec 运行时同锁
+    this.usesParseI64 = false; // P4-A1b:str.parse_i64 → ming_str_parse_i64 运行时同锁
     this.usesFsMut = false;    // make_dir/remove_*/copy_file/rename 已发射(mkdir_p/rm_rf + 六 ming_fs_*)
     this.usesResS = false;    // rstr 载体(Result[str,*])已出现(ming_res_s 运行时按需)
     this.usesResBU = false;   // rbool unwrap_err 已出现(专用助手,M4006 Ok 载荷按 bool 口径;审查 B1)
@@ -365,7 +368,17 @@ class CEmit {
           if (bt === 'str') {
             if (m === 'char_len' || m === 'byte_len') return 'i64';
             if (m === 'contains' || m === 'is_empty' || m === 'starts_with' || m === 'ends_with') return 'bool';
-            if (['replace', 'pad_left', 'pad_right', 'slice_chars', 'trim', 'trim_start', 'trim_end'].includes(m)) return 'str';
+            if (['replace', 'pad_left', 'pad_right', 'slice_chars', 'trim', 'trim_start', 'trim_end', 'to_upper', 'to_lower'].includes(m)) return 'str';
+            if (m === 'chars' || m === 'split') return 'vs'; // P4-A1b
+            if (m === 'parse_i64') return 'ri64'; // P4-A1b
+            if (m === 'parse_f64') return 'rf64'; // P4-A1b:具名 C1 拒绝占位
+            return null;
+          }
+          if (bt === 'rf64') {
+            // P4-A1b:Result[f64,str] 未实现(仅用于 parse_f64 具名拒绝前的类型推断)
+            if (m === 'is_ok' || m === 'is_err') return 'bool';
+            if (m === 'unwrap' || m === 'unwrap_or') return 'f64';
+            if (m === 'unwrap_err') return 'str';
             return null;
           }
           if (bt === 'vi64') {
@@ -1112,6 +1125,23 @@ class CEmit {
     // 方法调用:str / Vec[i64] 的 C2 方法面(纯方法允许任意 base 表达式;变异方法须局部)
     if (e.callee.nt === 'Field') {
       const m = e.callee.name;
+      // P4-A1b:to_upper/to_lower 仅 ASCII 字符串字面量(JS 为 Unicode 全量大小写映射;
+      // C 面未内置 Unicode 表,非字面量/非 ASCII 具名 fail-closed,不静默错译)
+      if ((m === 'to_upper' || m === 'to_lower') && e.args.length === 0) {
+        const b = e.callee.base;
+        const lit = b.nt === 'StrLit' && b.parts.length === 1 && 'lit' in b.parts[0] ? b.parts[0].lit : null;
+        if (lit !== null) {
+          if (/[^\x00-\x7F]/.test(lit)) {
+            throw new Unsupported('str.' + m + '(C 面仅支持全 ASCII 字符串字面量接收者;Unicode 全量大小写映射未内置,登记后续批)');
+          }
+          const mapped = m === 'to_upper' ? lit.toUpperCase() : lit.toLowerCase();
+          const name = this.strLitName(mapped);
+          return { call: `ming_str_lit(${name}, ${Buffer.byteLength(mapped, 'utf8')})`, retTy: 'str' };
+        }
+        if (this.inferTy(b, ctx) === 'str') {
+          throw new Unsupported('str.' + m + '(C 面仅支持全 ASCII 字符串字面量接收者;Unicode 全量大小写映射未内置,登记后续批)');
+        }
+      }
       let baseText = null;
       let bt = null;
       let baseIsIdent = false;
@@ -1121,7 +1151,7 @@ class CEmit {
         baseIsIdent = true;
       } else {
         bt = this.inferTy(e.callee.base, ctx);
-        if (bt === 'str' || bt === 'vi64' || bt === 'mi64' || bt === 'oi64' || bt === 'os' || bt === 'ri64' || bt === 'pu8' || bt === 'pcu8' || bt === 'rstr' || bt === 'rbool' || bt === 'vu8' || bt === 'vs' || bt === 'rvec' || bt === 'rvecs' || bt === 'hs' || bt === 'rhs') {
+        if (bt === 'str' || bt === 'vi64' || bt === 'mi64' || bt === 'oi64' || bt === 'os' || bt === 'ri64' || bt === 'pu8' || bt === 'pcu8' || bt === 'rstr' || bt === 'rbool' || bt === 'vu8' || bt === 'vs' || bt === 'rvec' || bt === 'rvecs' || bt === 'hs' || bt === 'rhs' || bt === 'rf64') {
           // 非 Ident base:求值一次入临时(方法体可能引用 baseText 两次,如 unwrap_or)。
           // v1.12.0 联调批(ADR-023):补 rstr/rbool——一点式方法链 `fs.read_file(..).unwrap()`
           // 的 base 是 Call,白名单缺 Result 载体时 baseText 留 null → 发射 ming_res_s_unwrap(null,..)
@@ -1148,6 +1178,9 @@ class CEmit {
         }
         if (m === 'is_null' && e.args.length === 0) return { call: `(${baseText} == NULL)`, retTy: 'bool' };
         throw new Unsupported('Ptr.' + m + '(C5 面:load/store/offset/is_null)');
+      }
+      if (bt === 'rf64') {
+        throw new Unsupported('str.parse_f64(C 面未实现;C 面 Result[f64,str] 载体与 JS Number 全语法登记后续批)');
       }
       if (bt === 'str') {
         if (m === 'char_len' && e.args.length === 0) return { call: `ming_str_chars(${baseText})`, retTy: 'i64' };
@@ -1187,7 +1220,33 @@ class CEmit {
           const x = this.emitArgTmp(e.args[0], 'str', ctx);
           return { call: `ming_str_ends(${baseText}, ${x})`, retTy: 'bool' };
         }
-        throw new Unsupported('str.' + m + '(C4:to_upper/to_lower/chars/split/parse_* 等)');
+        if (m === 'chars' && e.args.length === 0) {
+          // P4-A1b:UTF-8 码点切分(与 interp [...s] 对齐;返回 Vec[str])
+          this.usesVecStr = true;
+          this.usesStrChars = true;
+          return { call: `ming_str_chars_vec(${baseText})`, retTy: 'vs' };
+        }
+        if (m === 'split' && e.args.length === 1) {
+          // P4-A1b:仅非空字符串字面量分隔符(JS UTF-16 split 语义;空分隔符/动态分隔符 fail-closed)
+          const a0 = e.args[0];
+          const sepLit = a0.nt === 'StrLit' && a0.parts.length === 1 && 'lit' in a0.parts[0] ? a0.parts[0].lit : null;
+          if (sepLit === null || sepLit.length === 0) {
+            throw new Unsupported('str.split(C 面仅支持非空字符串字面量分隔符;空分隔符/动态分隔符登记后续批,避免 JS UTF-16/UTF-8 口径分歧)');
+          }
+          this.usesVecStr = true;
+          this.usesStrSplit = true;
+          const sp = this.emitArgTmp(e.args[0], 'str', ctx);
+          return { call: `ming_str_split(${baseText}, ${sp})`, retTy: 'vs' };
+        }
+        if (m === 'parse_i64' && e.args.length === 0) {
+          // P4-A1b:JS trim + /^[+-]?\d+$/ + BigInt i64 范围 → Result[i64,str](ri64)
+          this.usesParseI64 = true;
+          return { call: `ming_str_parse_i64(${baseText})`, retTy: 'ri64' };
+        }
+        if (m === 'parse_f64' && e.args.length === 0) {
+          throw new Unsupported('str.parse_f64(C 面未实现;C 面 Result[f64,str] 载体与 JS Number 全语法登记后续批)');
+        }
+        throw new Unsupported('str.' + m + '(C 面未支持;chars/split(非空字面量)/parse_i64/to_upper/to_lower(ASCII 字面量)已入,bytes/get/repeat/parse_f64/is_* 等登记后续批)');
       }
       if (bt === 'vi64') {
         const gvSP = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
@@ -1987,9 +2046,23 @@ class CEmit {
       case 'For': {
         // C1:区间 for;C2:Vec[i64] for-in;C3:Map[str,i64] for-in(PTuple(k,v),插入序)
         // v0.53:str for-in 按 UTF-8 码点迭代(对齐 tree/vm 的 [...s];此前按容器拒绝)
-        if (s.iter.nt !== 'Range' && s.iter.nt !== 'Ident') throw new Unsupported('for 迭代 ' + s.iter.nt);
-        if (s.iter.nt === 'Ident') {
-          const bt = ctx.typeOf(s.iter.name);
+        // P4-A1b:for x in <call expr> 经临时局部求值一次(可迭代类型与 Ident 同口径);
+        // 其余表达式形态维持具名拒绝。
+        if (s.iter.nt !== 'Range' && s.iter.nt !== 'Ident' && s.iter.nt !== 'Call') throw new Unsupported('for 迭代 ' + s.iter.nt);
+        if (s.iter.nt === 'Ident' || s.iter.nt === 'Call') {
+          let bt;
+          let base;
+          let iterName = null;
+          if (s.iter.nt === 'Ident') {
+            bt = ctx.typeOf(s.iter.name);
+            base = ctx.nameOf(s.iter.name);
+            iterName = s.iter.name;
+          } else {
+            bt = this.inferTy(s.iter, ctx);
+            if (!bt) throw new Unsupported('for 迭代 Call');
+            const itTxt = this.emitExpr(s.iter, bt, ctx);
+            base = this.newTmp(ctx, bt, itTxt);
+          }
           // v1.13(ADR-024)+P2-2b:载体批 for-in 具名拒绝(Vec[u8] C 面 MVP 只读消费;
           // Vec[str] P4-A1a 已解锁活迭代——首次迭代器语义见下)
           if (bt === 'vu8') {
@@ -2000,11 +2073,10 @@ class CEmit {
             // 每轮活读(循环体内 push/pop/下标写可见);循环变量每轮新绑定(值语义 header 拷贝);
             // 直接重赋值迭代变量会换对象身份(迭代器仍看旧对象)→ 静态具名 fail-closed。
             if (s.pat.nt !== 'PIdent') throw new Unsupported('for-in Vec[str] 模式(C 面仅 PIdent)');
-            if (this.forBodyRebindsIterVar(s.body, s.iter.name)) {
+            if (iterName !== null && this.forBodyRebindsIterVar(s.body, iterName)) {
               throw new Unsupported('for-in Vec[str] 循环体内重赋值迭代变量(C 面迭代器对象身份跟踪未实现,登记后续批)');
             }
             this.usesVecStr = true;
-            const base = ctx.nameOf(s.iter.name);
             ctx.open('{');
             ctx.pushScope();
             const ivar = `__ivs${++this.tmpSeq}`;
@@ -2019,7 +2091,6 @@ class CEmit {
           }
           if (bt === 'str') {
             if (s.pat.nt !== 'PIdent') throw new Unsupported('str for-in 模式');
-            const base = ctx.nameOf(s.iter.name);
             // 快照:迭代开始时的字符串值(tree/vm 的迭代器同样持有旧值);循环体可重绑 s
             const snap = this.newTmp(ctx, 'str', base);
             const lenT = this.newTmp(ctx, 'i64', `${snap}.n`);
@@ -2045,7 +2116,6 @@ class CEmit {
           }
           if (bt === 'vi64') {
             if (s.pat.nt !== 'PIdent') throw new Unsupported('for 模式');
-            const base = ctx.nameOf(s.iter.name);
             const lenT = this.newTmp(ctx, 'i64');
             ctx.line(`${lenT} = ${base}.n;`);
             ctx.open('{');
@@ -2063,7 +2133,6 @@ class CEmit {
           }
           if (bt === 'mi64') {
             if (s.pat.nt !== 'PTuple' || s.pat.pats.length !== 2) throw new Unsupported('map for-in 模式(须 (k, v))');
-            const base = ctx.nameOf(s.iter.name);
             const lenT = this.newTmp(ctx, 'i64');
             ctx.line(`${lenT} = ${base}.n;`);
             ctx.open('{');
@@ -3952,6 +4021,110 @@ class CEmit {
       '}',
       '',
     ] : [];
+    // P4-A1b:str 扩展方法运行时(按需发射;非相关程序 C 产物逐字节不变)
+    const strExtRuntime = [
+      ...(this.usesStrSplit ? [
+        '/* P4-A1b:str.split(仅非空字面量分隔符)——按 UTF-8 字节精确匹配(JS split 非空分隔符语义) */',
+        'static ming_vecs ming_str_split(ming_str a, ming_str sep) {',
+        '    ming_vecs out = ming_vecs_lit(0, 0);',
+        '    if (sep.n <= 0) return out;',
+        '    long long start = 0, i = 0;',
+        '    while (i + sep.n <= a.n) {',
+        '        long long j = 0;',
+        '        while (j < sep.n && a.p[i + j] == sep.p[j]) j++;',
+        '        if (j == sep.n) {',
+        '            ming_str piece; piece.p = a.p + start; piece.n = i - start;',
+        '            ming_vecs_push(&out, piece);',
+        '            i += sep.n; start = i;',
+        '        } else i++;',
+        '    }',
+        '    ming_str tail; tail.p = a.p + start; tail.n = a.n - start;',
+        '    ming_vecs_push(&out, tail);',
+        '    return out;',
+        '}',
+        '',
+      ] : []),
+      ...(this.usesStrChars ? [
+        '/* P4-A1b:str.chars()——UTF-8 码点切分(与 interp [...s] 对齐) */',
+        'static ming_vecs ming_str_chars_vec(ming_str s) {',
+        '    ming_vecs out = ming_vecs_lit(0, 0);',
+        '    long long i = 0;',
+        '    while (i < s.n) {',
+        '        unsigned char b = s.p[i];',
+        '        long long cl = (b < 0x80) ? 1 : ((b & 0xE0) == 0xC0) ? 2 : ((b & 0xF0) == 0xE0) ? 3 : 4;',
+        '        if (i + cl > s.n) cl = s.n - i;',
+        '        ming_str c; c.p = s.p + i; c.n = cl;',
+        '        ming_vecs_push(&out, c);',
+        '        i += cl;',
+        '    }',
+        '    return out;',
+        '}',
+        '',
+      ] : []),
+      ...(this.usesParseI64 ? [
+        '/* P4-A1b:str.parse_i64()——JS trim + /^[+-]?\d+$/ + BigInt i64 范围(Result[i64,str] ming_res) */',
+        'static ming_str ming_str_parse_msg(const char* pre, long long plen, ming_str t, const char* suf, long long slen) {',
+        '    unsigned char* d = (unsigned char*)ming_alloc((size_t)(plen + t.n + slen));',
+        '    long long w = 0;',
+        '    if (plen) { memcpy(d + w, pre, (size_t)plen); w += plen; }',
+        '    if (t.n) { memcpy(d + w, t.p, (size_t)t.n); w += t.n; }',
+        '    if (slen) memcpy(d + w, suf, (size_t)slen);',
+        '    ming_str s; s.p = d; s.n = plen + t.n + slen; return s;',
+        '}',
+        '',
+        'static long long ming_str_parse_ws(const unsigned char* p, long long n, long long i) {',
+        '    long long w = ming_is_js_ws(p, n, i);',
+        '    if (w) return w;',
+        '    if (p[i] == 0xe3 && i + 2 < n && p[i + 1] == 0x80 && p[i + 2] == 0x80) return 3; /* U+3000 */',
+        '    return 0;',
+        '}',
+        '',
+        'static ming_str ming_str_parse_trim(ming_str a) {',
+        '    long long s = 0, e = a.n;',
+        '    while (s < e) { long long w = ming_str_parse_ws(a.p, a.n, s); if (!w) break; s += w; }',
+        '    while (e > s) { long long w = 0;',
+        '        for (long long b = e - 1; b >= s && b >= e - 4; b--) {',
+        '            long long r = ming_str_parse_ws(a.p, a.n, b);',
+        '            if (r && b + r == e) { w = r; break; }',
+        '        }',
+        '        if (!w) break; e -= w;',
+        '    }',
+        '    ming_str r; r.p = a.p + s; r.n = e - s; return r;',
+        '}',
+        '',
+        'static ming_res ming_str_parse_i64(ming_str a) {',
+        '    ming_str t = ming_str_parse_trim(a);',
+        '    long long i = 0;',
+        '    int neg = 0;',
+        '    if (i < t.n && (t.p[i] == 43 || t.p[i] == 45)) { neg = t.p[i] == 45; i++; }',
+        '    long long d0 = i;',
+        '    int bad = 1;',
+        '    if (i < t.n) { bad = 0; for (long long j = i; j < t.n; j++) { if (t.p[j] < 48 || t.p[j] > 57) { bad = 1; break; } } }',
+        '    if (bad) {',
+        '        static const char pre[] = "不是有效的整数: \\"";',
+        '        static const char suf[] = "\\"";',
+        '        return ming_res_err(ming_str_parse_msg(pre, (long long)(sizeof pre - 1), t, suf, (long long)(sizeof suf - 1)));',
+        '    }',
+        '    unsigned long long lim = neg ? 9223372036854775808ULL : 9223372036854775807ULL;',
+        '    unsigned long long v = 0;',
+        '    int over = 0;',
+        '    for (long long j = d0; j < t.n; j++) {',
+        '        unsigned long long d = (unsigned long long)(t.p[j] - 48);',
+        '        if (v > (lim - d) / 10ULL) { over = 1; break; }',
+        '        v = v * 10ULL + d;',
+        '    }',
+        '    if (over) {',
+        '        static const char pre[] = "超出 i64 范围: ";',
+        '        return ming_res_err(ming_str_parse_msg(pre, (long long)(sizeof pre - 1), t, "", 0));',
+        '    }',
+        '    long long out;',
+        '    if (neg) out = (v == 9223372036854775808ULL) ? (-9223372036854775807LL - 1LL) : -(long long)v;',
+        '    else out = (long long)v;',
+        '    return ming_res_ok(out);',
+        '}',
+        '',
+      ] : []),
+    ];
     const parts = [
       '/* 由 ming cc 生成(Ming C 后端 C2)— 请勿手改 */',
       '#include <stdio.h>',
@@ -4406,6 +4579,7 @@ class CEmit {
       '    return a.n >= b.n && (b.n == 0 || memcmp(a.p + a.n - b.n, b.p, (size_t)b.n) == 0);',
       '}',
       '',
+      ...strExtRuntime,
       'static void ming_panic(const char *text) {',
       '    fputs(text, stderr);',
       '    exit(101);',

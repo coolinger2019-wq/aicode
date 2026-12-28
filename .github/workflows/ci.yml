@@ -21,7 +21,7 @@ name: CI
 #   node tests/playground_test.mjs(P3-A 静态 playground 生成器独立测试 88 项;离线/确定性/Node 运行时) +
 #   node tests/eval_reference_test.mjs(P3-C 参考评测报告独立测试 47 项;离线/确定性/跨路径/无外部 LLM) +
 #   node tests/vscode_ext_test.mjs(P3-D VS Code 扩展脚手架离线测试 57 项;分帧+真实 ming lsp+mock host;非真实 VS Code 宿主) +
-#   node tests/support_matrix/run.mjs(25 形态 × 5 列
+#   node tests/support_matrix/run.mjs(26 形态 × 5 列
 #   支持矩阵逐格实测比对;ubuntu 自带 gcc,cc 腿参与;无编译器环境 cc 列自动跳过不失败)。
 
 on:
@@ -198,7 +198,7 @@ jobs:
         run: node tests/eval_reference_test.mjs
       - name: VS Code 扩展脚手架离线测试(P3-D;分帧+真实 ming lsp+mock host;离线/无真实 VS Code 宿主)
         run: node tests/vscode_ext_test.mjs
-      - name: 支持矩阵逐格实测(25 形态 × 5 列;cc 缺席自动跳列)
+      - name: 支持矩阵逐格实测(26 形态 × 5 列;cc 缺席自动跳列)
         run: node tests/support_matrix/run.mjs
 
   # P1-A(P1-3):渐进式类型检查进 CI。tsc/@types/node 仅为开发工具,固定版本装入

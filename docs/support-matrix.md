@@ -47,6 +47,7 @@
 | 23 | host fn 声明位(未调用) | ✅ | ✅ | ✅ | ⛔ C1 | ↩️ ✅ |
 | 24 | Map.add/remove(Set-on-Map) | ✅ | ✅ | ✅ | ⛔ C1 | ✅ |
 | 25 | Vec[str] 构造/push/join | ✅ | ✅ | ✅ | ✅ | ✅ |
+| 26 | C str 方法 + for-in 调用表达式(bench #4 词频通路) | ✅ | ✅ | ✅ | ✅ | ✅ |
 
 ## 逐形态说明
 
@@ -75,8 +76,9 @@
 - **23 host fn 声明位(未调用)** —— host fn 声明(ADR-030):仅声明不调用时 tree/VM 无需 --host 即可运行;wasm 默认回落 VM(strict 声明位 exit 2);cc 发射期 C1;AOT 因 host 签名自带 async 效果具名回退源码模式
 - **24 Map.add/remove(Set-on-Map)** —— v1.27.3 P2-4a Set-on-Map 便利 mut 方法:tree/VM 执行;wasm 默认形状不资格回落 VM;cc 在 Map[str,bool] 标注处 C1 具名拒绝(调用前);AOT 真字节码可用
 - **25 Vec[str] 构造/push/join** —— P2-2b 局部 Vec[str] 进入 C 静态子集(空/非空字面量、push、join),P4-A1a 补齐 get/pop(Option[str] 载体)/for-in/下标赋值/函数签名/mut 深拷贝(仍余 contains/reverse 等其余方法、for-in 循环体重赋值迭代变量 C1 具名拒绝):tree/VM(默认 wasm 形状不资格回落 VM)执行;cc --emit-c 发射 ming_vecs_*/ming_opts(需 gcc 编译运行,缺失自动跳列);AOT 真字节码可用
+- **26 C str 方法 + for-in 调用表达式(bench #4 词频通路)** —— P4-A1b:str.split(非空字面量)/chars/parse_i64/to_upper/to_lower(ASCII 字面量)+ for-in <call expr> 进入 C 静态子集;tree/VM/cc/AOT 全通过(空白分隔符/Unicode 码点/Result[i64,str] 载体重用)
 
 ## 覆盖统计
 
-共 25 形态 × 5 列 = 125 格:✅ 正常 74 · ⛔ 具名拒绝 26 · ☠️ panic 25 · ↩️ AOT 回退源码 8 · – 跳过 0。
+共 26 形态 × 5 列 = 130 格:✅ 正常 79 · ⛔ 具名拒绝 26 · ☠️ panic 25 · ↩️ AOT 回退源码 8 · – 跳过 0。
 

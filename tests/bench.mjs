@@ -30,8 +30,9 @@
 // O0.2(plan §4.16,2026-11-20):优化观测扩面——新增第 7–11 项(拷贝密集/Map 更新/
 // HOF 链/字符串构造/闭包调用),为后续优化 pass 提供"优化前"耗时锚点;全部确定性
 // 程序,3 次取最小。P2-2b 起 Vec[str] 局部构造/push/join 进入 C 子集:#8 Map 更新与
-// #10 字符串构造 cc 可资格(三腿 cc/vm/tree);#7 拷贝密集(struct)/#9 HOF(闭包回调)/
-// #11 闭包调用仍不达 C1/C2 资格(原因见各项注释),维持两腿口径。
+// #10 字符串构造 cc 可资格(三腿 cc/vm/tree);P4-A1b 起 #4 词频(split + for-in 调用
+// + Map)也 cc 可资格;#7 拷贝密集(struct)/#9 HOF(闭包回调)/#11 闭包调用仍不达
+// C1/C2 资格(原因见各项注释),维持两腿口径。
 // 与 tests/opt_gate.mjs(MING_STATS=1 统计面)互为对照。
 
 import { spawnSync } from 'node:child_process';
@@ -416,7 +417,7 @@ fn main() with io {
 }
 `, '3333366666');
 
-// 4) 字符串与 Map:词频
+// 4) 字符串与 Map:词频(cc 资格:P4-A1b split + for-in 调用 + Map[str,i64] 均在 C 子集)
 bench('词频统计 2 万词', `
 fn count_words(text: str) -> Map[str, i64] {
     let mut counts: Map[str, i64] = [:];
@@ -436,7 +437,7 @@ fn main() with io {
     let c = count_words(text);
     print(str(c.get("fox").unwrap_or(0)));
 }
-`, '2000');
+`, '2000', true);
 
 // 5) 契约 invariant 成本(v0.59-P3;Starfish 回应):mut-self 退出重查的每次开销
 benchInvariant('契约 invariant 循环');

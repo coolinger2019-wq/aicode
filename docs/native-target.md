@@ -239,6 +239,7 @@ C1–C6 已交付面），传入 `{ unsafe: true, asm: true }`（与 `ming cc` �
   所有 `str` 沿用 `printf("%.*s")`——嵌入 NUL 之后的字节打印截止（既有 C 字符串打印边界，
   非 Vec[str] 特有；tree/VM 会完整输出 NUL 后内容）。
 
+- **C 字符串方法与 for-in 调用表达式（P4-A1b）**：`str.split(sep)`（仅非空字符串字面量分隔符；`ming_str_split` 按 UTF-8 字节精确匹配 JS 非空分隔符语义：空串→`[""]`、首尾/连续分隔符保留空段、重叠消耗、多字节/emoji/NUL 分隔符）、`str.chars()`（`ming_str_chars_vec` 按 UTF-8 码点，对齐 `[...s]`）、`str.parse_i64()`（复用 `ming_res`/`ri64`；JS trim 含 U+3000 完整空白集 + `^[+-]?\d+$` + BigInt i64 范围 + 逐字错误文案；`is_ok/is_err/unwrap/unwrap_err/unwrap_or` 可用；M4006 首行 parity）、`str.to_upper()`/`to_lower()`（仅全 ASCII 字符串字面量编译期折叠；非 ASCII/非字面量具名 C1，Unicode 全量映射未内置）、`for x in <call expr>`（可迭代类型 `Vec[str]`/`str`/`Vec[i64]`/`Map[str,i64]` 求值一次入临时局部后复用既有迭代降级）；`usesStrSplit`/`usesStrChars`/`usesParseI64` 按需发射（非相关程序 C 产物逐字节不变）；bench #4 词频（`text.split(" ")` + Map.set/get + Option[i64].unwrap_or）cc/native 腿解锁；`str.bytes/get/repeat/is_*`、`parse_f64`（`Result[f64,str]` 载体与 JS `Number` 全语法未实现）、`Map.keys/values/items` 仍具名 C1 拒绝。
 明确仍**不支持**（示例，非完整列表；统一走具名 `C1` 拒绝，不静默回退）：
 
 - `struct` / `enum` / 闭包 / HOF 回调 / 本地函数（`fn` 块级条目）/ 泛型 / trait / `impl` 等

@@ -7,7 +7,7 @@
 // - 每个形态一个探针 .ming 程序(程序化写入临时目录,零仓库内语料依赖);
 // - 每形态 × 五列引擎实际执行:tree(--tree)/ VM-only(--no-wasm)/ VM+wasm(默认)/
 //   cc(ming cc,需 gcc/clang,缺失时整列跳过)/ AOT dist(ming build 后 node dist/ming-app.mjs);
-// - **期望值钉死在本文件 EXP 表**(2026-11-20 实测钉死,基线 v0.90.0;行 22–25 为 2026-12-28 实测新增——25 = P2-2b Vec[str] 后);harness 逐格比对:
+// - **期望值钉死在本文件 EXP 表**(2026-11-20 实测钉死,基线 v0.90.0;行 22–26 为 2026-12-28/29 实测新增——25 = P2-2b Vec[str]、26 = P4-A1b C str 方法 + for-in 调用表达式);harness 逐格比对:
 //   期望 ≠ 实际 → exit 1。这就是"矩阵与实现一致"的机器保证——实现侧任何行为变化
 //   (诊断码、消息、退出码、回退模式)都会让矩阵变红,必须显式重测并同步 EXP 表与文档;
 // - `--write` 重新生成 docs/support-matrix.md(表格由 harness 生成,人只读);
@@ -558,6 +558,32 @@ fn main() with io {
       vm: ok('1:b:x-y\n'),
       cc: ok('1:b:x-y\n'),
       aot: aotOk('bytecode', '1:b:x-y\n'),
+    },
+  },
+  {
+    id: '26', form: 'C str 方法 + for-in 调用表达式(bench #4 词频通路)',
+    note: 'P4-A1b:str.split(非空字面量)/chars/parse_i64/to_upper/to_lower(ASCII 字面量)+ for-in <call expr> 进入 C 静态子集;tree/VM/cc/AOT 全通过(空白分隔符/Unicode 码点/Result[i64,str] 载体重用)',
+    src: `fn count_words(text: str) -> Map[str, i64] {
+    let mut counts: Map[str, i64] = [:];
+    for word in text.split(" ") {
+        if word == "" { continue; }
+        counts.set(word, counts.get(word).unwrap_or(0) + 1);
+    }
+    counts
+}
+fn main() with io {
+    let c = count_words("a b a");
+    let cs = "hé😀".chars();
+    let n = " 42 ".parse_i64().unwrap();
+    print(str(c.get("a").unwrap_or(0)) + ":" + str(cs.len()) + ":" + str(n) + ":" + "aB".to_lower());
+}
+`,
+    exp: {
+      tree: ok('2:3:42:ab\n'),
+      vmOnly: ok('2:3:42:ab\n'),
+      vm: ok('2:3:42:ab\n'),
+      cc: ok('2:3:42:ab\n'),
+      aot: aotOk('bytecode', '2:3:42:ab\n'),
     },
   },
 ];

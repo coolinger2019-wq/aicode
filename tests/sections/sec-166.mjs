@@ -1128,4 +1128,260 @@ secBegin('166');
         && !natFullCsrc166.includes('ming_fs_list_dir')
         && natFullRun166 && natFullRun166.code === 0 && natFullRun166.stdout === natFullTree166.stdout && natFullRun166.stderr === '')),
     JSON.stringify({ det: !!det166, tree: natFullTree166.stdout, build: [natFullBuild166.code, natFullBuild166.stdout.slice(0, 100), natFullBuild166.stderr.slice(0, 120)], run: natFullRun166 && { code: natFullRun166.code, out: natFullRun166.stdout, err: natFullRun166.stderr.slice(0, 80) } }));
+
+  // ===================== P4-A1b(2026-12-29,未发布):C 静态子集 str 方法 + for-in 调用表达式(bench #4 词频通路) =====================
+  // ---- v166.23:split(非空字面量)/chars/to_upper/to_lower(ASCII 字面量)+ 按需发射门 ----
+  const fStrM166 = w166('strm166.ming', [
+    'fn main() with io {',
+    '    print("a,,b,".split(",").join("|"));',
+    '    let e: Vec[str] = "".split(",");',
+    '    print(str(e.len()) + ":[" + e.join("|") + "]");',
+    '    print("aaa".split("aa").join("/"));',
+    '    print("héllo 世界 😀 x".split(" ").join("/"));',
+    '    print("a··b·".split("·").join("|"));',
+    '    print("x😀y😀".split("😀").join("|"));',
+    '    let nuls = "a\\0b\\0".split("\\0");',
+    '    print(str(nuls.len()) + ":" + str(nuls[0].byte_len()) + ":" + str(nuls[1].byte_len()) + ":" + str(nuls[2].byte_len()));',
+    '    let cs = "héllo 世界 😀".chars();',
+    '    print(str(cs.len()) + ":" + cs.join("|"));',
+    '    let ec = "".chars();',
+    '    print(str(ec.len()));',
+    '    print("aBc-123".to_upper() + ":" + "aBc-123".to_lower());',
+    '    print("MiXeD\\tEnd".to_lower() + ":" + "MiXeD\\tEnd".to_upper());',
+    '    let mut ans = "";',
+    '    for c in "hé😀".chars() { ans += c + "."; }',
+    '    print(ans);',
+    '    let mut ws = "";',
+    '    for w in "p  q".split(" ") { ws += "[" + w + "]"; }',
+    '    print(ws);',
+    '}',
+  ]);
+  const wantStrM166 = [
+    'a||b|',
+    '1:[]',
+    '/a',
+    'héllo/世界/😀/x',
+    'a||b|',
+    'x|y|',
+    '3:1:1:0',
+    '10:h|é|l|l|o| |世|界| |😀',
+    '0',
+    'ABC-123:abc-123',
+    'mixed\tend:MIXED\tEND',
+    'h.é.😀.',
+    '[p][][q]',
+  ].join('\n') + '\n';
+  const strMRuns166 = runs3_166(fStrM166);
+  const strMCc166 = ccRun166(fStrM166, 'strm166', 'out-strm');
+  const fGateStr166 = w166('gate_str166.ming', ['fn main() with io {', '    print("plain");', '}']);
+  const gateStrCc166 = ccRun166(fGateStr166, 'gate_str166', 'out-gate-str');
+  const strMCsrcOk166 = strMCc166.emit.code === 0
+    && ['ming_str_split', 'ming_str_chars_vec', 'ming_vecs_push'].every((h) => strMCc166.csrc.includes(h))
+    && !strMCc166.csrc.includes('ming_str_parse_i64')
+    && gateStrCc166.emit.code === 0
+    && ['ming_str_split', 'ming_str_chars_vec', 'ming_str_parse_i64', 'ming_str_parse_msg'].every((h) => !gateStrCc166.csrc.includes(h));
+  check('v166.23:str.split(非空字符串字面量)/chars/to_upper/to_lower(全 ASCII 字面量)进入 C 子集——split 空字符串返 [""]/首尾与连续分隔符保留空段/重叠消耗/多字符 UTF-8 与 emoji 分隔符/NUL 字节分隔符(byte_len 逐段正确);chars 按 UTF-8 码点切分(空串零元素/中文/emoji 单元素);to_upper/to_lower ASCII 字面量逐字一致;for-in 调用表达式遍历 split/chars;cc --emit-c 按需发射 ming_str_split/ming_str_chars_vec 且不发射 parse 助手,无关程序 C 源不含新助手(有 gcc 编译运行 stdout 与 tree/--no-wasm/默认逐字一致;无 gcc 跳过)',
+    same3_166(strMRuns166, wantStrM166) && strMCsrcOk166
+      && (!det166 || (strMCc166.built?.code === 0 && strMCc166.run?.code === 0 && strMCc166.run.stdout === wantStrM166 && strMCc166.run.stderr === '')),
+    JSON.stringify({ runs: fmt3_166(strMRuns166), emit: [strMCc166.emit.code, strMCc166.emit.stderr.slice(0, 140)], csrcOk: strMCsrcOk166, run: strMCc166.run && { code: strMCc166.run.code, out: strMCc166.run.stdout.slice(0, 160), err: strMCc166.run.stderr.slice(0, 120) } }));
+
+  // ---- v166.24:parse_i64(Result[i64,str] 载体/trim/BigInt 范围/错误文案逐字) ----
+  const fParse166 = w166('parse166.ming', [
+    'fn main() with io {',
+    '    let r1 = "42".parse_i64();',
+    '    print(str(r1.is_ok()) + ":" + str(r1.unwrap()));',
+    '    let r2 = "  -17  ".parse_i64();',
+    '    print(str(r2.is_ok()) + ":" + str(r2.unwrap()));',
+    '    print(str("+0007".parse_i64().unwrap()));',
+    '    print(str("-9223372036854775808".parse_i64().unwrap()));',
+    '    print(str("9223372036854775807".parse_i64().unwrap()));',
+    '    print(str("+9223372036854775807".parse_i64().unwrap()));',
+    '    print(str("-0".parse_i64().unwrap()));',
+    '    let big = "9223372036854775808".parse_i64();',
+    '    print(str(big.is_ok()) + ":" + big.unwrap_err());',
+    '    let small = "-9223372036854775809".parse_i64();',
+    '    print(str(small.is_ok()) + ":" + small.unwrap_err());',
+    '    let bad = "abc".parse_i64();',
+    '    print(str(bad.is_ok()) + ":" + bad.unwrap_err());',
+    '    print("".parse_i64().unwrap_err());',
+    '    print("+".parse_i64().unwrap_err());',
+    '    print("1 2".parse_i64().unwrap_err());',
+    '    print("  abc  ".parse_i64().unwrap_err());',
+    '    print(str("12".parse_i64().unwrap_or(0)) + ":" + str("x".parse_i64().unwrap_or(-1)));',
+    '    print(str(" \\t\\n\\u{3000}\\u{00A0} 123 \\u{2028}".parse_i64().unwrap()));',
+    '    print(str("00000000000000000000000000000000000042".parse_i64().unwrap()));',
+    '    let e = bad;',
+    '    print(str(e.is_err()) + ":" + str(r1.is_err()));',
+    '}',
+  ]);
+  const wantParse166 = [
+    'true:42',
+    'true:-17',
+    '7',
+    '-9223372036854775808',
+    '9223372036854775807',
+    '9223372036854775807',
+    '0',
+    'false:超出 i64 范围: 9223372036854775808',
+    'false:超出 i64 范围: -9223372036854775809',
+    'false:不是有效的整数: "abc"',
+    '不是有效的整数: ""',
+    '不是有效的整数: "+"',
+    '不是有效的整数: "1 2"',
+    '不是有效的整数: "abc"',
+    '12:-1',
+    '123',
+    '42',
+    'true:false',
+  ].join('\n') + '\n';
+  const parseRuns166 = runs3_166(fParse166);
+  const parseCc166 = ccRun166(fParse166, 'parse166', 'out-parse');
+  const parseCsrcOk166 = parseCc166.emit.code === 0
+    && ['ming_str_parse_i64', 'ming_str_parse_msg', 'ming_str_parse_trim'].every((h) => parseCc166.csrc.includes(h))
+    && !parseCc166.csrc.includes('ming_str_split') && !parseCc166.csrc.includes('ming_str_chars_vec');
+  check('v166.24:str.parse_i64 进入 C 子集——JS trim(含 U+3000/U+00A0/U+2028)+可选符号+全 ASCII 数字+BigInt i64 边界(允许 min、拒绝 2^63/-2^63-1 且错误文案含 trim 后原文)+非法/t 空/单符号/内空白逐字错误;Result[i64,str] 复用 ming_res 载体,is_ok/is_err/unwrap/unwrap_err/unwrap_or 全可用;树/--no-wasm/默认逐字一致;cc --emit-c 按需发射 parse 助手且不含 split/chars 助手,有 gcc 运行输出逐字一致(无 gcc 跳过)',
+    same3_166(parseRuns166, wantParse166) && parseCsrcOk166
+      && (!det166 || (parseCc166.built?.code === 0 && parseCc166.run?.code === 0 && parseCc166.run.stdout === wantParse166 && parseCc166.run.stderr === '')),
+    JSON.stringify({ runs: fmt3_166(parseRuns166), emit: [parseCc166.emit.code, parseCc166.emit.stderr.slice(0, 140)], csrcOk: parseCsrcOk166, run: parseCc166.run && { code: parseCc166.run.code, out: parseCc166.run.stdout.slice(0, 200), err: parseCc166.run.stderr.slice(0, 120) } }));
+
+  // ---- v166.25:for-in 调用表达式(临时局部求值一次;Vec[str]/str/Vec[i64]/Map[str,i64] 调用源) ----
+  const fForCall166 = w166('forcall166.ming', [
+    'fn words(s: str) -> Vec[str] { return s.split(" "); }',
+    'fn chars_of(s: str) -> Vec[str] { return s.chars(); }',
+    'fn text_of(s: str) -> str { return s.trim(); }',
+    'fn nums() -> Vec[i64] { return [1, 2, 3]; }',
+    'fn mkmap() -> Map[str, i64] {',
+    '    let mut m: Map[str, i64] = [:];',
+    '    m.set("a", 1);',
+    '    m.set("b", 2);',
+    '    return m;',
+    '}',
+    'fn main() with io {',
+    '    let mut out = "";',
+    '    for w in words("p q r") { out += w; }',
+    '    print(out);',
+    '    let mut cs = "";',
+    '    for c in chars_of("aé😀") { cs += c + "|"; }',
+    '    print(cs);',
+    '    let mut ts = "";',
+    '    for c in text_of("  hi  ") { ts += c; }',
+    '    print(ts);',
+    '    let mut n = 0;',
+    '    for x in nums() { n += x; }',
+    '    print(str(n));',
+    '    let mut kv = "";',
+    '    for (k, v) in mkmap() { kv += k + "=" + str(v) + ";"; }',
+    '    print(kv);',
+    '    let mut t = "a b c";',
+    '    let mut res = "";',
+    '    for w in t.split(" ") {',
+    '        res += w;',
+    '        t = "zz";',
+    '    }',
+    '    print(res + ":" + t);',
+    '    let mut n2 = 0;',
+    '    for c in "abc".to_upper() { n2 += 1; }',
+    '    print(str(n2));',
+    '}',
+  ]);
+  const wantForCall166 = 'pqr\na|é|😀|\nhi\n6\na=1;b=2;\nabc:zz\n3\n';
+  const forCallRuns166 = runs3_166(fForCall166);
+  const forCallCc166 = ccRun166(fForCall166, 'forcall166', 'out-forcall');
+  const forCallCsrcOk166 = forCallCc166.emit.code === 0
+    && forCallCc166.csrc.includes('ming_str_split') && forCallCc166.csrc.includes('ming_str_chars_vec')
+    && /ming_vecs __t\d+ = ming_str_split/.test(forCallCc166.csrc)
+    && !forCallCc166.csrc.includes('for 迭代 Call');
+  check('v166.25:for-in <call expr> 经临时局部求值一次进入 C 子集——函数调用返回 Vec[str]/str/Vec[i64]/Map[str,i64] 均可迭代,split/chars/to_upper 内联调用接收者;循环体改写来源变量 t 不影响已求值 iterable(abc:zz);Map for-in 元组模式仍按插入序;cc --emit-c 退出 0 且 split 结果物化到临时局部,有 gcc 编译运行 stdout 与 tree/--no-wasm/默认逐字一致(无 gcc 跳过)',
+    same3_166(forCallRuns166, wantForCall166) && forCallCsrcOk166
+      && (!det166 || (forCallCc166.built?.code === 0 && forCallCc166.run?.code === 0 && forCallCc166.run.stdout === wantForCall166 && forCallCc166.run.stderr === '')),
+    JSON.stringify({ runs: fmt3_166(forCallRuns166), emit: [forCallCc166.emit.code, forCallCc166.emit.stderr.slice(0, 140)], csrcOk: forCallCsrcOk166, run: forCallCc166.run && { code: forCallCc166.run.code, out: forCallCc166.run.stdout, err: forCallCc166.run.stderr.slice(0, 120) } }));
+
+  // ---- v166.26:parse_i64 panic 首行 parity(Err unwrap / Ok unwrap_err) ----
+  const parsePanicCases166 = [
+    ['p_unwrap_err', ['fn main() with io {', '    print(str("x".parse_i64().unwrap()));', '}'], 'M4006[unwrap-failed]: 对 Err(不是有效的整数: "x") 调用 unwrap()'],
+    ['p_unwrap_err_ok', ['fn main() with io {', '    print("12".parse_i64().unwrap_err());', '}'], 'M4006[unwrap-failed]: 对 Ok(12) 调用 unwrap_err()'],
+  ];
+  const parsePanicRes166 = parsePanicCases166.map(([name, lines, msg]) => {
+    const f = w166(name + '.ming', lines);
+    const runs = runs3_166(f);
+    const cc = ccRun166(f, name, 'out-' + name);
+    const treeFirst = first166(runs[0]);
+    const ok = runs.every((r) => r.code === 101 && first166(r) === treeFirst && treeFirst.includes(msg))
+      && cc.emit.code === 0
+      && (!det166 || (cc.built?.code === 0 && cc.run?.code === 101 && first166(cc.run) === treeFirst));
+    return { name, runs, cc, treeFirst, ok };
+  });
+  check('v166.26:parse_i64 Result panic 首行 parity——Err unwrap M4006 对 Err(不是有效的整数: "x") 调用 unwrap()、Ok unwrap_err M4006 对 Ok(12) 调用 unwrap_err();tree/--no-wasm/默认 exit 101 且首行逐字相等(含 file:line:col);cc --emit-c exit 0,有 gcc 编译运行 exit 101 且首行 == tree 首行(无 gcc 跳过)',
+    parsePanicRes166.every((x) => x.ok),
+    JSON.stringify(parsePanicRes166.map((x) => [x.name, x.treeFirst, x.runs.map((r) => [r.code, first166(r) === x.treeFirst]), x.cc.emit.code, x.cc.run && [x.cc.run.code, first166(x.cc.run) === x.treeFirst]])));
+
+  // ---- v166.27:bench #4 词频通路(split + for-in 调用 + Map + Option[i64])cc/native parity ----
+  const fB4_166 = w166('bench4_166.ming', [
+    'fn count_words(text: str) -> Map[str, i64] {',
+    '    let mut counts: Map[str, i64] = [:];',
+    '    for word in text.split(" ") {',
+    '        if word == "" { continue; }',
+    '        counts.set(word, counts.get(word).unwrap_or(0) + 1);',
+    '    }',
+    '    counts',
+    '}',
+    'fn main() with io {',
+    '    let mut text = "";',
+    '    let mut i = 0;',
+    '    while i < 2000 {',
+    '        text += "the quick brown fox jumps over the lazy dog ";',
+    '        i += 1;',
+    '    }',
+    '    let c = count_words(text);',
+    '    print(str(c.get("fox").unwrap_or(0)));',
+    '}',
+  ]);
+  const b4Runs166 = runs3_166(fB4_166);
+  const b4Cc166 = ccRun166(fB4_166, 'bench4_166', 'out-b4');
+  const b4CsrcOk166 = b4Cc166.emit.code === 0
+    && ['ming_str_split', 'ming_map_set', 'ming_map_get', 'ming_map_copy'].every((h) => b4Cc166.csrc.includes(h))
+    && !b4Cc166.csrc.includes('ming_fs_list_dir') && !b4Cc166.csrc.includes('ming_str_parse_i64');
+  const b4NatOut166 = path.join(D166, 'b4nat-out');
+  const b4NatBuild166 = det166 ? runMing(['build', '--target', 'native', fB4_166, '--out', b4NatOut166]) : null;
+  const b4NatC166 = path.join(b4NatOut166, 'bench4_166.c');
+  const b4NatExe166 = path.join(b4NatOut166, 'bench4_166' + exeSuf166);
+  const b4NatCsrc166 = fs.existsSync(b4NatC166) ? fs.readFileSync(b4NatC166, 'utf8') : '';
+  let b4NatRun166 = null;
+  if (det166 && fs.existsSync(b4NatExe166)) {
+    const rr = spawnSync(b4NatExe166, [], { encoding: 'utf8', timeout: 60000 });
+    b4NatRun166 = { code: rr.status, stdout: rr.stdout ?? '', stderr: rr.stderr ?? '' };
+  }
+  check('v166.27:bench #4 词频路径(bench 形态 count_words:split(" ")+for-in 调用+Map.set/get+Option[i64].unwrap_or)进入 C 子集——tree/--no-wasm/默认输出 2000 逐字一致;cc --emit-c exit 0 且发射 ming_str_split/Map 运行时且无 fs/parse 助手,有 gcc 编译运行 stdout 逐字一致;ming build --target native 构建 exit 0 stderr 空、生成 .c/.exe、exe 输出与 tree 逐字一致(无 gcc 优雅跳过)',
+    same3_166(b4Runs166, '2000\n') && b4CsrcOk166
+      && (!det166 || (b4Cc166.built?.code === 0 && b4Cc166.run?.code === 0 && b4Cc166.run.stdout === '2000\n' && b4Cc166.run.stderr === ''
+        && b4NatBuild166.code === 0 && b4NatBuild166.stderr === '' && b4NatBuild166.stdout.includes('native 目标构建通过')
+        && fs.existsSync(b4NatC166) && fs.existsSync(b4NatExe166) && b4NatCsrc166.includes('ming_str_split')
+        && b4NatRun166 && b4NatRun166.code === 0 && b4NatRun166.stdout === '2000\n' && b4NatRun166.stderr === '')),
+    JSON.stringify({ runs: fmt3_166(b4Runs166), emit: [b4Cc166.emit.code, b4Cc166.emit.stderr.slice(0, 140)], csrcOk: b4CsrcOk166, run: b4Cc166.run && { code: b4Cc166.run.code, out: b4Cc166.run.stdout, err: b4Cc166.run.stderr.slice(0, 120) }, nat: det166 ? { build: [b4NatBuild166.code, b4NatBuild166.stdout.slice(0, 100), b4NatBuild166.stderr.slice(0, 120)], run: b4NatRun166 && { code: b4NatRun166.code, out: b4NatRun166.stdout, err: b4NatRun166.stderr.slice(0, 80) } } : null }));
+
+  // ---- v166.28:P4-A1b 仍具名 fail-closed(split 空/动态分隔符、to_upper/to_lower 非 ASCII/非字面量、parse_f64) ----
+  const splitMsg166 = 'C1 不支持该程序形态:str.split(C 面仅支持非空字符串字面量分隔符;空分隔符/动态分隔符登记后续批,避免 JS UTF-16/UTF-8 口径分歧)';
+  const upperMsg166 = 'C1 不支持该程序形态:str.to_upper(C 面仅支持全 ASCII 字符串字面量接收者;Unicode 全量大小写映射未内置,登记后续批)';
+  const lowerMsg166 = 'C1 不支持该程序形态:str.to_lower(C 面仅支持全 ASCII 字符串字面量接收者;Unicode 全量大小写映射未内置,登记后续批)';
+  const pf64Msg166 = 'C1 不支持该程序形态:str.parse_f64(C 面未实现;C 面 Result[f64,str] 载体与 JS Number 全语法登记后续批)';
+  const negA1b166 = [
+    ['split_empty', ['let s = "a";', 'let p = s.split("");', 'print(str(p.len()));'], splitMsg166],
+    ['split_dyn', ['let s = "a,b";', 'let d = ",";', 'let p = s.split(d);', 'print(p[0]);'], splitMsg166],
+    ['upper_var', ['let s = "abc";', 'print(s.to_upper());'], upperMsg166],
+    ['upper_uni', ['print("é".to_upper());'], upperMsg166],
+    ['lower_var', ['let s = "AB";', 'print(s.to_lower());'], lowerMsg166],
+    ['lower_uni', ['print("É".to_lower());'], lowerMsg166],
+    ['parse_f64', ['let r = "1.5".parse_f64();', 'print(str(r.is_ok()));'], pf64Msg166],
+    ['parse_f64_outer', ['let b = "1.5".parse_f64().is_ok();', 'print(str(b));'], pf64Msg166],
+    ['str_bytes_still', ['let b = "ab".bytes();', 'print(str(b.len()));'], 'C1 不支持该程序形态:'],
+  ];
+  const negA1bRes166 = negA1b166.map(([name, lines, msg]) => {
+    const f = w166('nega1b_' + name + '.ming', ['fn main() with io {', ...lines.map((l) => '    ' + l), '}']);
+    const ck = runMing(['check', f, '--json']);
+    const em = runMing(['cc', f, '--emit-c', '--out', path.join(D166, 'out-nega1b-' + name)]);
+    return { name, msg, ck, em, exists: fs.existsSync(path.join(D166, 'out-nega1b-' + name)) };
+  });
+  check('v166.28:P4-A1b 边界仍具名 fail-closed(不静默错译/不写盘):split 空字面量分隔符与动态分隔符 → 具名 C1(JS UTF-16/UTF-8 口径);to_upper/to_lower 非字面量接收者与非 ASCII 字面量 → 具名 C1(Unicode 全量映射未内置);parse_f64(直接绑定与链式 .is_ok())→ 具名 C1(Result[f64,str]/JS Number 全语法未实现);既有未入方法 str.bytes 仍 C1 拒绝;以上 checker exit 0、cc --emit-c exit 1、stderr 含期望消息、stdout 空、不产生输出目录',
+    negA1bRes166.every((x) => x.ck.code === 0 && x.em.code === 1 && x.em.stdout === '' && x.em.stderr.includes(x.msg) && !x.exists),
+    JSON.stringify(negA1bRes166.map((x) => [x.name, x.ck.code, x.em.code, x.em.stdout, x.em.stderr.slice(0, 140), x.exists])));
 }

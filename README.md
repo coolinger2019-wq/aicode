@@ -23,10 +23,10 @@
 
 - **P1 · CI 与测试基建** — CI 矩阵扩为 Node 18/20/22/24（Node 18 仅冒烟级兼容信号）+ `typecheck` job（固定 TypeScript 5.9.3，仅开发工具、运行时零依赖）+ nightly 随机种子 job + `coverage` job（windows-latest + Node 24 全量插桩 + 逐文件行/函数棘轮，31 文件 **91.5% 行 / 93.3% 函数**）+ `perf-trend` job；测试套件按 `tests/sections/manifest.json` 拆为 165 节/8 组并行（检查数/编号不变）；新增 §161 性质测试（fmt 幂等 / 诊断保留 / 解析往返 / 运行确定性）。
 - **P2 · 元数据单源与安全边界** — `src/stdmeta.js` `STD_SURFACE` 单源视图 + `src/typestr.js` 叶子解环（§162 守卫，`ming api` 输出逐字节不变）；fs 授权路径词法规范化（`\`≡`/`、`.`/`..` 折叠、目录自匹配、win32 ASCII 大小写、前导 `..` 不向上逃逸、C 显式长度防 NUL 截断；§164 三腿对齐）；C net 授权门 parity（userinfo fail-closed / host+scheme 大小写不敏感）；exec allow 精确 argv 模板；非参数化效果「无界设计」明文 + M2008 锁定；MCP 加固旗标 `--timeout`/`--root`/`--no-exec`（`--root` 仅工具参数路径围栏，**非 OS 沙箱**；`tests/mcp_test.mjs` 103 项）。
-- **P2 · 标准库与多引擎扩面** — `Map[K,bool].add(k)`/`remove(k)` 便利 mut 方法（§165）；wasm `std.math` 补全 `min`/`max`/`pi`/`e`（22→26 imports，`--strict-wasm` 无回落）；C 静态子集新增局部 `Vec[str]`（标注/字面量/push/join + 值位 `str(x)`，§166；P4-A1a 未发布补齐 get/pop、`Option[str]`、for-in、下标赋值、函数签名与 mut 深拷贝，§166 16→22；contains/reverse 等其余方法与循环体重赋值迭代变量仍 C1 具名拒绝）；支持矩阵扩至 **25 形态 × 5 列 = 125 格**。
+- **P2 · 标准库与多引擎扩面** — `Map[K,bool].add(k)`/`remove(k)` 便利 mut 方法（§165）；wasm `std.math` 补全 `min`/`max`/`pi`/`e`（22→26 imports，`--strict-wasm` 无回落）；C 静态子集新增局部 `Vec[str]`（标注/字面量/push/join + 值位 `str(x)`，§166；P4-A1a 未发布补齐 get/pop、`Option[str]`、for-in、下标赋值、函数签名与 mut 深拷贝，§166 16→22；P4-A1b 未发布补齐 `str.split/chars/parse_i64/to_upper/to_lower`(ASCII 字面量)与 `for-in` 调用表达式，bench #4 词频 cc/native 通路，§166 22→28；contains/reverse 等其余方法、循环体重赋值迭代变量、parse_f64 等仍 C1 具名拒绝）；支持矩阵扩至 **26 形态 × 5 列 = 130 格**。
 - **P3 · 产品化与裁决** — 静态 playground 生成器（`--target web` 预编译 4 个策划示例，自包含离线；`tests/playground_test.mjs` 96 项，含 P4-4 产物体积基线）；参考评测报告可复现 + 外部 agent 运行 playbook（`docs/eval-reference-report.json`；**仅参考语料自检，非外部模型评测**）；发布包完整性/`SHA256SUMS`/npm 未发布状态/跨编译与 SEA 分发限制文档；VS Code 扩展脚手架（离线协议桥 + mock 宿主；**真实宿主未验证、未打包/未上架 Marketplace**）；ADR-037 M0 裁决（方向批准、语法暂缓 sidecar-first、**M1 未开始**）+ ADR-038 符号链接策略裁决（保持词法授权 + 文档化残余；**P2-3a2a lstat parity 待做**）；已知缺陷台账 15→**18** 项。
 - **真实 CI 修复** — 退出前 `__flushAndExit` 排空异步管道 stdout/stderr（macOS 截断）；§154 realpath 规范化；覆盖率基线按完整插桩实测刷新；§124 v124.9 浏览器冒烟放宽重试/超时并放大覆盖率失败 tail 诊断。
-- **诚实边界** — 外部 LLM/agent 评测、R-21 第三方采用、npm 实际发布、Marketplace 上架、托管 playground 与真实 VS Code 宿主验收均未执行/待外部推进；零新增诊断码、零第三方运行时依赖；回归测试 **2932 项**（§1–§166，165 节，§163 保留；P4-A1a 未发布 §166 16→22）。
+- **诚实边界** — 外部 LLM/agent 评测、R-21 第三方采用、npm 实际发布、Marketplace 上架、托管 playground 与真实 VS Code 宿主验收均未执行/待外部推进；零新增诊断码、零第三方运行时依赖；回归测试 **2938 项**（§1–§166，165 节，§163 保留；P4-A1a/P4-A1b 未发布 §166 16→28）。
 
 [查看完整版本更新 →](#version-updates)
 
@@ -240,7 +240,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 | 项 | 值 |
 |----|----|
 | 当前版本 | **v1.27.3**(2026-12-28) |
-| 回归测试 | **2932 项全绿**(§1–§166;165 节,§163 保留;每次全量运行) |
+| 回归测试 | **2938 项全绿**(§1–§166;165 节,§163 保留;每次全量运行) |
 | 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
 | 覆盖率 | **91.5% 行 / 93.3% 函数**(31 文件当前基线;commit 6701334 全量实测 27947/30536 行、1807/1937 函数,该 commit 的 `src/` 已含本版 P1–P3 改动;发布准备提交 d77a24c 未改 `src/`,数字对 v1.27.3 HEAD 有效) |
 | 自举工具 | **20 个**(Ming 自写;`ming tools` 统一入口) |
@@ -248,7 +248,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 | 运行要求 | Node.js ≥ 18,零第三方依赖;C 后端需 gcc/clang |
 | 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
 
-下一步：P4-A1a C 静态子集 `Vec[str]` 完整形态已落地（2026-12-29，未发布：get/pop + `Option[str]`/for-in/下标赋值/函数签名/mut 深拷贝，§166 16→22；套件 2932 项/§1–§166）；P4-0 基线扩展、P4-2 首个内存切片与 P4-3a wasm 正确性/资格修复已落地（2026-12-28：`ming perf` 16 指标/§145 33 check + lexer 减分配/lazy 源码行缓存/resolveT 去空 Map/§161 +3 回归 + wasm str 比较导入索引/`str(x)`/区间 for/空 `Vec[str]`+len/is_empty/C helper `str(...)` 资格修复/§166 +5，未发布；套件 2926 项/§1–§166）；v1.27.3 已发布（2026-12-28：P1–P3 批次——CI/测试基建、安全与元数据加固、C/wasm 扩面、静态 playground/参考评测/发布包/VS Code 脚手架、ADR-037 M0 与 ADR-038 裁决、真实 CI 修复；2910 项/§1–§166）。v1.27.2 已发布（2026-12-27：P0 批次——R2 Map 整数键类型保真 / #77 模块 const 分配计费对齐 / 已知缺陷机器可读台账 / 文档与治理门禁；2840 项/§1–§160）。v1.27.1 已发布（2026-12-19 累积：N-1 安全修复 / 验证基建 / 热点下沉），其后同版本追加 LLM 研究支持 M1–M3（`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`，§155–§157）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、C 资格面扩展（Vec[str] 余项/闭包/struct）、native 构建缓存/交叉编译、改进计划余项 P2-3a2a lstat parity / ADR-037 M1（[docs/improvement-plan.md](docs/improvement-plan.md)）；外部推进项：外部 LLM/agent 评测、R-21 第三方采用、npm 发布、Marketplace 上架、托管 playground、真实 VS Code 宿主验收。按 [docs/plan.md](docs/plan.md) §31–§33 与 [plan.md](plan.md) §33–§34 推进。
+下一步：P4-A1b C 静态子集 str 方法 + for-in 调用表达式已落地（2026-12-29，未发布：split 非空字面量/chars/parse_i64/to_upper/to_lower ASCII 字面量 + for-in `<call expr>`，bench #4 词频 cc/native 通路，§166 22→28；套件 2938 项/§1–§166）；P4-A1a C 静态子集 `Vec[str]` 完整形态已落地（2026-12-29，未发布：get/pop + `Option[str]`/for-in/下标赋值/函数签名/mut 深拷贝，§166 16→22；套件 2932 项/§1–§166）；P4-0 基线扩展、P4-2 首个内存切片与 P4-3a wasm 正确性/资格修复已落地（2026-12-28：`ming perf` 16 指标/§145 33 check + lexer 减分配/lazy 源码行缓存/resolveT 去空 Map/§161 +3 回归 + wasm str 比较导入索引/`str(x)`/区间 for/空 `Vec[str]`+len/is_empty/C helper `str(...)` 资格修复/§166 +5，未发布；套件 2926 项/§1–§166）；v1.27.3 已发布（2026-12-28：P1–P3 批次——CI/测试基建、安全与元数据加固、C/wasm 扩面、静态 playground/参考评测/发布包/VS Code 脚手架、ADR-037 M0 与 ADR-038 裁决、真实 CI 修复；2910 项/§1–§166）。v1.27.2 已发布（2026-12-27：P0 批次——R2 Map 整数键类型保真 / #77 模块 const 分配计费对齐 / 已知缺陷机器可读台账 / 文档与治理门禁；2840 项/§1–§160）。v1.27.1 已发布（2026-12-19 累积：N-1 安全修复 / 验证基建 / 热点下沉），其后同版本追加 LLM 研究支持 M1–M3（`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`，§155–§157）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、C 资格面扩展（Vec[str] 余项/闭包/struct）、native 构建缓存/交叉编译、改进计划余项 P2-3a2a lstat parity / ADR-037 M1（[docs/improvement-plan.md](docs/improvement-plan.md)）；外部推进项：外部 LLM/agent 评测、R-21 第三方采用、npm 发布、Marketplace 上架、托管 playground、真实 VS Code 宿主验收。按 [docs/plan.md](docs/plan.md) §31–§33 与 [plan.md](plan.md) §33–§34 推进。
 
 ---
 
