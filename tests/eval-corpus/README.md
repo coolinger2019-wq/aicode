@@ -43,7 +43,7 @@ node scripts/eval.mjs --task tests/eval-corpus/tasks/proof_vec_sum --json
 
 参考报告快照/刷新/边界见 [`docs/eval-reference.md`](../../docs/eval-reference.md)，真实外部 agent 运行 playbook 见 [`docs/eval-protocol.md`](../../docs/eval-protocol.md) §11。**参考报告只用本语料的参考候选（非模型生成），不是外部模型评测。**
 
-各任务的独立实测命令（工具链 v1.27.2，当前仓库版本）：
+各任务的独立实测命令（工具链 v1.27.3，当前仓库版本）：
 
 ```bash
 node bin/ming.js effects tests/eval-corpus/tasks/<task_id>/candidate.ming --json

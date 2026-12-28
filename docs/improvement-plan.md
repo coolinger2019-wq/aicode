@@ -63,7 +63,9 @@
 
 执行顺序建议：P0-1 → P0-2 → P0-3 → P0-4 → P0-5/P0-6/P0-7 并行 → P0-8。
 
-> **状态（2026-12-27）**：P0-1..P0-8 全部完成，随 **v1.27.2**（2026-12-27）发布（回归 2840 项/§1–§160；`docs_check` 30/30）；下方 P0 任务复选框已全部勾选。P1–P3 维持路线待办。
+> **状态（2026-12-27）**：P0-1..P0-8 全部完成，随 **v1.27.2**（2026-12-27）发布（回归 2840 项/§1–§160；`docs_check` 30/30）；下方 P0 任务复选框已全部勾选。P1–P3 已随 v1.27.3 发布（见下方发布状态；余项见诚实边界）。
+>
+> **v1.27.3 发布状态（2026-12-28）**：P1–P3 已完成切片随 **v1.27.3** 发布（回归 **2910 项/§1–§166**，165 节/§163 保留；`docs_check` 30/30；`known_defects` 18 项：open=2 fixed=6 documented-limit=6 deferred=2 wontfix=2；`coverage_gate_test` 49/49；`eval_reference_test` 47/47；支持矩阵 25 形态×5 列=125 格；覆盖率沿用 v1.27.2 源码实测基线 31 文件 91.5% 行 / 93.3% 函数，v1.27.3 未改 `src/*.js`；零新增诊断码、零第三方依赖）。**已交付**：P1（CI 矩阵 Node 18/20/22/24、typecheck/coverage/perf-trend/nightly 随机种子 job、测试分节 165/8 组、§161 性质测试）；P2（`STD_SURFACE`/`stdFunctionInfo` 单源 + `typestr.js` 解环 §162、fs 授权路径词法规范化 §164、C net 授权门 parity、exec allow 精确 argv 模板、非参数化效果无界明文 + M2008、MCP `--timeout`/`--root`/`--no-exec`（103 项）、`Map[K,bool].add/remove` §165、wasm `std.math` `min/max/pi/e`（22→26）、C 局部 `Vec[str]` §166、支持矩阵 25×5=125）；P3（静态 playground 生成器/88 项、参考评测报告与外部 agent playbook/47 项（非外部模型评测）、发布包完整性与 `SHA256SUMS`/npm 未发布状态/跨编译文档、VS Code 脚手架/61 项（mock 宿主非真实宿主）、ADR-037 M0 sidecar-first + ADR-038 符号链接裁决）；真实 CI 修复（macOS 管道冲刷 `__flushAndExit`、§154 realpath、覆盖率基线刷新、§124 v124.9 重试/超时与 coverage tail）。**未完成/外部推进（诚实边界，不改写下文任务历史状态）**：ADR-037 M1（sidecar 循环不变量）未开始；P2-3a2a lstat parity 未实现（C `ming_fs_rm_rf` 目录 symlink / `rename` 目标 symlink 仍为 `fs-rm-rf-symlink-lstat` P1 deferred）；外部 LLM/agent 评测与 R-21 第三方采用未执行；npm 实际发布、Marketplace 上架、各平台预编译产物、托管 playground 部署与真实 VS Code Extension Host 验收仍待外部/维护者推进。
 
 ### 0.3 P1–P3（路线级；进入前再写任务级计划）
 

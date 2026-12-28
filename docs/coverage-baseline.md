@@ -1,4 +1,4 @@
-# 覆盖率基线(v0.57 首测;v0.60 全表;v0.65 全表;v0.72 全表;v0.84 全表;v1.27.2 当前全量基线)
+# 覆盖率基线(v0.57 首测;v0.60 全表;v0.65 全表;v0.72 全表;v0.84 全表;v1.27.2 源码实测基线;v1.27.3 沿用)
 
 > 工具:`tests/coverage.mjs`(v0.57 起,零依赖,信息性;plan §4.3.8「覆盖率观测」)。v1.27.2 起 `tests/coverage_gate.mjs` 以本文件顶部当前基线为棘轮(`tests/coverage.baseline.json` 同源)逐文件比较行/函数覆盖率,低于基线/缺文件/新增未登记 `src/*.js`/平台或 Node 主版本不匹配(`ENV_MISMATCH`)即 exit 1。
 > 首个基线:2026-11-13 实测,HEAD `d438aff`(v0.56.0;相对 `583080f` 仅新增 `tests/usage_audit.mjs`,src/bin 无差异),Node v24.11.0,win32-x64。
@@ -7,9 +7,10 @@
 > v0.72 全表(历史快照):2026-11-15,HEAD `ba34b19`(v0.72.0),插桩全量 1132 项全绿;完整逐文件表与 vm.js 短板分析见下节。
 > **v0.96 全表(历史快照)**:2026-11-20,HEAD `827ba38`(v0.96.0),纯净主树插桩全量 **1586 项全绿**(23.2 分钟),合计 **95.1% 行 / 90.9% 函数**(16 文件,新增 opt.js——行 99.3% 函数 100%,§104–§106 优化专项充分覆盖);vm.js 行 98.9%/函数 76.6%,compiler.js 94.8%/94.5%。与 v0.84 快照比:95.0%/90.3% → 95.1%/90.9%(+0.1pp/+0.6pp;分母 +191 行/+59 函数,主要来自 O1 优化管线与测试增长)。
 > v0.84 全表(历史):2026-11-18,HEAD `3f98e8c`(v0.83.0 + 台账提交;`src/` 与 `1e2ed30` 逐字同),纯净副本插桩全量 **1398 项全绿**(14.7 分钟),合计 **95.0% 行 / 90.3% 函数**;vm.js 短板分析(v0.84 版)见下节。
-> 状态：当前全量基线（v1.27.2，2026-12-28）—— 见下节「v1.27.2 全表（2026-12-28；当前）」；`tests/coverage.baseline.json` 同源（schema `ming-coverage-baseline/1`，含 `platform: "win32"` / `node: "v24.11.0"` 环境身份）。CI `coverage` job 在 **windows-latest + Node 24** 运行以匹配基线的 win32/Node 主版本；平台或 Node 主版本不一致时 gate 直接 `ENV_MISMATCH` exit 1（不设覆盖率容差）。旧 v0.96/v0.84/v0.72 等全表为历史快照（当时 15–16 文件口径，与当前 31 文件不可直接横比）。
+> 状态：当前全量基线（v1.27.3，2026-12-28）—— 见下节「v1.27.2 源码实测全表（2026-12-28；v1.27.3 沿用，当前）」；`tests/coverage.baseline.json` 同源（schema `ming-coverage-baseline/1`，含 `platform: "win32"` / `node: "v24.11.0"` 环境身份）。CI `coverage` job 在 **windows-latest + Node 24** 运行以匹配基线的 win32/Node 主版本；平台或 Node 主版本不一致时 gate 直接 `ENV_MISMATCH` exit 1（不设覆盖率容差）。旧 v0.96/v0.84/v0.72 等全表为历史快照（当时 15–16 文件口径，与当前 31 文件不可直接横比）。
+> **v1.27.3 沿用说明（2026-12-28）**：当前基线数字来自 v1.27.2 源码（HEAD `6701334` 时段）全新完整插桩实测（31 文件 91.5% 行 27947/30536 / 93.3% 函数 1807/1937）；v1.27.3 发布批次未修改任何 `src/*.js`（31 文件），因此不重新运行覆盖率、不伪造新数字，直接沿用该实测基线；`tests/coverage.baseline.json` 顶层 `version: "1.27.2"` 作为实测标记保留（gate 以文件内容为准），下文表数字保持不变，历史快照未动。
 
-## v1.27.2 全表（2026-12-28；当前）
+## v1.27.2 源码实测全表（2026-12-28；v1.27.3 沿用，当前）
 
 > 命令：`node tests/coverage.mjs --json`（默认 `--parallel` 分节分组插桩：8 组，**并发上限 4 组**（默认 `min(4, 可用 CPU 数)`，向 `tests/run.mjs` 显式传 `--parallel --jobs <N>`；`--jobs 1..4`/`COVERAGE_JOBS` 可调但不可超过 4），子进程继承 `NODE_V8_COVERAGE`，阶段 2 `aggregateCoverage` 按行并集/函数首次 range startOffset 最大计数合并，口径与串行相同，见 `tests/coverage.mjs` 头注；本次为真实 CI #254/#255 coverage job 失败（`[LINE_DROP] webtarget.js`：P2-2a 在字符串化的 web 运行时内把一行拆成两行，V8 不直接执行该字符串 → 行分母 +1 而覆盖计数不变；未合并行规避分母）后以全新完整插桩实测刷新，4 并发，串行/并发口径一致）。
 > 插桩全量 **2910 项全绿**（0 失败），退出码 **0**，未超时（`runTimedOut=false`）；插桩用时 **857372 ms（约 14.3 分钟；win32 本机实测，CI windows-latest 可能更慢，内层 `RUN_TIMEOUT_MS=40m` / job timeout 50m）**；coverage JSON **9254 个**，解析失败 **0**（见下「parseFailures 说明」；`entrySkips=0`）。

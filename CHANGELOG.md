@@ -5,7 +5,20 @@
 
 ## [Unreleased]
 
-- 尚无未发布条目（下一批 P1–P3 见 [docs/improvement-plan.md](docs/improvement-plan.md)）。
+- 尚无未发布条目（后续计划见 [docs/improvement-plan.md](docs/improvement-plan.md)）。
+
+## [v1.27.3] - 2026-12-28
+
+**P1–P3 批次 + 真实 CI 修复**（零新增诊断码，零第三方运行时依赖）：
+
+- **P1 · CI 与测试基建**：CI 矩阵扩为 Node 18/20/22/24（Node 18 仅冒烟级兼容信号，已 EOL）；新增 `typecheck` job（固定 TypeScript 5.9.3，仅开发工具）、nightly 随机种子 job、`coverage` job（windows-latest + Node 24 插桩全量 + `tests/coverage_gate.mjs` 逐文件行/函数棘轮，不设容差）、`perf-trend` job（相对阈值 20% WARN + artifact）；`tests/run.mjs` 按 `tests/sections/manifest.json` 拆为 165 节/8 组 LPT 均衡（行为/编号/检查数不变）；新增 §161 性质测试（fmt 幂等/诊断保留/解析往返/运行确定性）；覆盖率基线按完整插桩实测刷新为 31 文件 91.5% 行 (27947/30536) / 93.3% 函数 (1807/1937)。
+- **P2 · 元数据单源与安全边界**：`src/stdmeta.js` `STD_SURFACE`/`stdFunctionInfo` 单源视图 + `src/typestr.js` 叶子解环（§162 表面一致性守卫；`ming api` 输出逐字节不变）；fs 授权路径词法规范化（`\`≡`/`、`.`/`..` 折叠、目录自匹配、win32 ASCII 大小写、前导 `..` 不向上逃逸、C 显式长度防 NUL 截断；§164 interp/checker/C 三腿对齐；符号链接/junction/8.3 仍登记，ADR-038）；C net 授权门 parity（userinfo fail-closed / host+scheme 大小写不敏感）；exec allow 精确 argv 模板（兼容旧 legacy 基名）；非参数化效果「无界设计」明文 + M2008 锁定；MCP 加固旗标 `--timeout`/`--root`/`--no-exec`（`--root` 仅工具参数路径围栏非 OS 沙箱；`tests/mcp_test.mjs` 103 项）。
+- **P2 · 标准库与多引擎扩面**：`Map[K,bool].add(k)`/`remove(k)` 便利 mut 方法（§165）；wasm `std.math` 补全 `min`/`max`/`pi`/`e`（22→26 imports，`--strict-wasm` 无回落）；C 后端 C 面发射表由 `STD_SURFACE.c` 派生（输出/C1 不变）；C 静态子集新增局部 `Vec[str]`（标注/空与非空字面量/push/join + 值位 `str(x)`，§166；get/for-in/下标赋值/其他 mut/函数签名仍具名 C1 拒绝）；支持矩阵扩至 25 形态 × 5 列 = 125 格。
+- **P3 · 产品化与裁决**：P3-A 静态 playground 生成器（`scripts/build-playground.mjs`，`--target web` 预编译 4 个策划示例，自包含离线；`tests/playground_test.mjs` 88 项）；P3-C 参考评测报告可复现（`scripts/eval-reference.mjs` + `docs/eval-reference-report.json`，6 个参考任务确定性自检，**非外部模型评测**；`tests/eval_reference_test.mjs` 47 项）+ `docs/eval-protocol.md` §11 外部 agent 运行 playbook；P3-B 发布包完整性/`SHA256SUMS`/npm 未发布状态/跨编译与 SEA 分发限制文档；P3-D 极简零依赖 VS Code 扩展脚手架（离线协议桥 + mock 宿主，`tests/vscode_ext_test.mjs` 61 项；**真实宿主未验证、未打包 `.vsix`、未上架 Marketplace**）；P3-E ADR-037 M0 裁决（方向批准、语法暂缓 sidecar-first、**M1 未开始**）+ ADR-038 符号链接策略裁决（保持词法授权 + 文档化残余；**P2-3a2a lstat parity 待做**）；`docs/known-defects.json` 15→18 项（open=2 fixed=6 documented-limit=6 deferred=2 wontfix=2）。
+- **真实 CI 修复**：`bin/ming.js` 退出前 `__flushAndExit` 排空异步管道 stdout/stderr（macOS 管道截断）；§154 `fs.realpathSync` 规范化（macOS `/var`→`/private/var`）；覆盖率基线刷新；§124 v124.9 浏览器冒烟放宽重试/超时（`--retries 3 --timeout 30000 --nav-timeout 45000`）与 `coverage.mjs` 失败 tail 诊断放大。
+- **发布同步**：`package.json` / `bin/ming.js` VERSION / `GUIDE.md` 头部 → 1.27.3；README 三版当前版本/更新摘要/版本历史/覆盖行（2910 项，§1–§166）；`AGENTS.md` §1/§3/§10（160 行）；`docs/plan.md` §33 发布记录；`docs/threat-model.md` 范围与 §7 修订行；`docs/improvement-plan.md` 发布状态；`docs/coverage-baseline.md` 状态行（沿用 v1.27.2 源码实测基线，不伪造新覆盖率数字）；`docs/support-matrix.md` 重生成（v1.27.3）；`docs/eval-reference-report.json` 重生（tool.version 1.27.3）与 `docs/eval-reference.md`；`docs/mcp.md` 版本示例 1.27.3；`tests/perf.baseline.json` `ming` 元数据 1.27.3；`tests/eval-corpus/README.md` 工具链版本；`docs/known-defects.json` `updated` 2026-12-28。
+- **验证（本发布准备阶段）**：`node bin/ming.js version` = `Ming v1.27.3`；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 18 items ✓；`node tests/coverage_gate_test.mjs` 49/49；`node tests/eval_reference_test.mjs` 47/47；支持矩阵 25×5=125 格 `pass:true/failCount:0` 且 `--write` 幂等；`node --check` 触碰 JS 通过；`git diff --check` 干净；`AGENTS.md` 160 行 / `docs/quickref.md` 400 行。全量回归 `tests/run.mjs --parallel` **2910 项**/§1..§166 由控制器在发布门禁中重跑；本发布准备提交不改 `src/` 语义、不新增测试/诊断码、不 tag/push。
+- **诚实边界（未实现/外部推进）**：ADR-037 M1 未开始；P2-3a2a lstat parity 未实现（仍为 known-defects `fs-rm-rf-symlink-lstat` P1 deferred）；外部 LLM/agent 评测、R-21 第三方采用、npm 实际发布、Marketplace 上架、托管 playground 部署与真实 VS Code Extension Host 验收均未执行/待外部推进。
 
 ## [v1.27.2] - 2026-12-27
 
