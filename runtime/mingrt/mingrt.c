@@ -462,7 +462,7 @@ static void load_artifact(const char *path, Artifact *art) {
     art->fns = fns;
     art->fn_count = fn_count;
 
-    /* --- code section: fixed 16-byte records --- */
+    /* --- code section: fixed 20-byte records --- */
     if (code_len % ART_REC_SIZE != 0u) artifact_error("code section length is not a multiple of 20");
     uint32_t code_count = code_len / ART_REC_SIZE;
     if (code_count == 0u) artifact_error("code section is empty");
@@ -495,9 +495,14 @@ static void load_artifact(const char *path, Artifact *art) {
     }
     if (expect != code_count) artifact_error("code section has bytes outside any function");
 
-    /* validate instruction operands per owning function */
+    /* validate instruction operands per owning function; every function must
+     * end with RETURN so execution can never fall off the end of a function
+     * into another function or past the code section. */
     for (uint32_t fi = 0; fi < fn_count; fi++) {
         const FnRec *f = &fns[fi];
+        if (code[f->end - 1u].op != OP_RETURN) {
+            artifact_error_u("function does not end with RETURN at function ", fi, "");
+        }
         for (uint32_t pc = f->entry; pc < f->end; pc++) {
             validate_instr_operand(&code[pc], fi, art, pc);
         }
@@ -516,6 +521,17 @@ static void load_artifact(const char *path, Artifact *art) {
     if (main_hits == 0u) artifact_error("artifact has no main function");
     if (main_hits > 1u) artifact_error("artifact has duplicate main functions");
     if (fns[main_idx].arity != 0u) artifact_error("main function must have arity 0");
+    /* reject duplicate function names (compiler enforces uniqueness; keeps
+     * artifact function table unambiguous) */
+    for (uint32_t i = 0; i < fn_count; i++) {
+        const StrRef *a = &strs[fns[i].name_idx];
+        for (uint32_t j = i + 1u; j < fn_count; j++) {
+            const StrRef *b = &strs[fns[j].name_idx];
+            if (a->n == b->n && (a->n == 0u || memcmp(a->p, b->p, a->n) == 0)) {
+                artifact_error_u("duplicate function name at function ", j, "");
+            }
+        }
+    }
     art->main_idx = main_idx;
 }
 
@@ -899,8 +915,15 @@ static int run(const Artifact *art) {
 
     for (;;) {
         Frame *fr = &frames[depth - 1u];
+        if (fr->fn >= art->fn_count) panic_at("M4001", "panic", 0, 0, "帧函数越界(工件非法)");
         const FnRec *fn = &art->fns[fr->fn];
         uint32_t pc = fr->pc;
+        /* Defense in depth: loader requires every function to end in RETURN
+         * and validates jump/call targets, but never fetch outside the
+         * owning function's [entry, end) or past the code section. */
+        if (pc < fn->entry || pc >= fn->end || pc >= art->code_count) {
+            panic_at("M4001", "panic", 0, 0, "指令指针越界(工件非法)");
+        }
         const Instr *ins = &art->code[pc];
         uint32_t line = ins->line;
         uint32_t col = ins->col;
@@ -914,6 +937,8 @@ static int run(const Artifact *art) {
                 stack_push(&st, v_bool(ins->operand != 0));
                 break;
             case OP_PUSH_STR: {
+                if (ins->operand < 0 || (uint64_t)ins->operand >= (uint64_t)art->str_count)
+                    panic_type(line, col, "字符串索引越界(工件非法)");
                 const StrRef *sr = &art->strs[(uint32_t)ins->operand];
                 stack_push(&st, v_str(sr->p, sr->n));
                 break;
@@ -1038,16 +1063,25 @@ static int run(const Artifact *art) {
                 stack_push(&st, v_bool(res));
                 break;
             }
-            case OP_JMP:
+            case OP_JMP: {
+                if (ins->operand < (int64_t)fn->entry || ins->operand >= (int64_t)fn->end)
+                    panic_type(line, col, "跳转目标越界(工件非法)");
                 fr->pc = (uint32_t)ins->operand;
                 break;
+            }
             case OP_JMP_IF_FALSE: {
                 Value c = stack_pop(&st, line, col);
                 if (c.tag != TAG_BOOL) panic_type(line, col, "条件不是 bool(运行时)");
-                if (!c.u.b) fr->pc = (uint32_t)ins->operand;
+                if (!c.u.b) {
+                    if (ins->operand < (int64_t)fn->entry || ins->operand >= (int64_t)fn->end)
+                        panic_type(line, col, "跳转目标越界(工件非法)");
+                    fr->pc = (uint32_t)ins->operand;
+                }
                 break;
             }
             case OP_CALL: {
+                if (ins->operand < 0 || (uint64_t)ins->operand >= (uint64_t)art->fn_count)
+                    panic_type(line, col, "调用目标越界(工件非法)");
                 uint32_t callee = (uint32_t)ins->operand;
                 const FnRec *cf = &art->fns[callee];
                 if (depth >= MAX_CALL_DEPTH) {

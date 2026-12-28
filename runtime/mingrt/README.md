@@ -48,13 +48,17 @@ MING_FTLC=/path/to/ftlc node tests/native_runtime_test.mjs   # enables FTLC leg
 
 - Top-level `fn` declarations only; unique `fn main` (no parameters; returns unit or `i64`).
 - Effects: none or `io`. Any other effect (`fs`, `net`, `exec`, `async`, `host`, ...) → compile error.
-- Types: `i64`, `bool`, `str`, `unit` (implicit). No floats, narrow ints, `Vec`, `Map`,
-  struct/enum/trait/impl, `Option`/`Result`, `Json`, `Untrusted`, generics, etc.
+- Types: `i64`, `bool`, `str`, `unit` (implicit only; explicit `unit` annotations are
+  rejected). No floats, narrow ints, `Vec`, `Map`, struct/enum/trait/impl,
+  `Option`/`Result`, `Json`, `Untrusted`, generics, etc.
 - Literals: i64 integer literals in range (including `-9223372036854775808` as
   `-` + literal), `true`/`false`, string literals and interpolation `\{expr}`.
 - Statements: `let` (identifier or `_`, optional i64/bool/str annotation, block scoping
   and shadowing), `=` / `+= -= *= /= %=` on local variables, expression statements,
-  `return`, `while`, `for i in lo..hi` (endpoints evaluated once; `break`/`continue`),
+  `return`, `while`, `for i in lo..hi` (lo/hi evaluated once each, left-to-right, in
+  the **enclosing scope** before the loop variable is bound — so a loop variable
+  shadowing an outer variable does not capture the endpoints; empty ranges run zero
+  times; `break`/`continue`; loop variable immutable and not leaked after the loop),
   nested blocks.
 - Expressions: identifiers, literals, direct calls to user functions (recursion supported)
   and builtins, `if/else if/else` (statement or expression), block expressions, unary
@@ -70,10 +74,17 @@ MING_FTLC=/path/to/ftlc node tests/native_runtime_test.mjs   # enables FTLC leg
 Rejected with `mingrt-unsupported: <reason> (at <file>:<line>:<col>)` (exit 1, no artifact):
 closures/lambdas/HOF, struct/enum/trait/impl/methods, host/extern fns, async/await,
 fs/net/exec/etc. effects, Vec/Map/tuples/literals/indexing, match, Option/Result/`?`,
-contracts (`requires`/`ensures`), `test` blocks, `use`, `const`, generics, `pub`,
-`as` casts, floats, narrow int literals, bitwise/shift operators, `assert`/`panic()`/
-`debug()`/`eprint()`, non-range `for`, non-ident assignment targets, etc.
+contracts (`requires`/`ensures`), `test` blocks, `use`, `const`, generics, `pub fn`
+(rejected explicitly), `as` casts, floats, narrow int literals, bitwise/shift
+operators, `assert`/`panic()`/`debug()`/`eprint()` builtins, non-range `for`,
+non-ident assignment targets, explicit `unit` type annotations, etc.
 Checker errors (syntax/type/name/effects) are printed as normal Ming `Mxxxx` diagnostics.
+
+**Failed compile never leaves a stale/partial target**: the artifact is written to a
+temp file in the output directory and renamed into place only after a fully successful
+compile+encode; any failure (checker error, unsupported construct, internal error,
+write error) removes an existing `-o` target (unless `-o` equals the input path, in which
+case the input is preserved). Successful compiles replace an existing target.
 
 ## M1 limitations (honest)
 
@@ -139,10 +150,15 @@ Little-endian binary; header 52 bytes:
 - Strings: `u32 count`, then `count` × `[u32 len][bytes]`.
 - Functions: `u32 count`, then `count` × 24 bytes: `name_idx u32, arity u32, nlocals u32,
   entry_pc u32, end_pc u32, reserved=0 u32`. Ranges partition the code section in order;
-  exactly one `main` with arity 0.
+  function names must be unique; exactly one `main` with arity 0; **every function's last
+  instruction must be `RETURN`** (rejects fall-off-the-end artifacts).
 - Code: 20 bytes per instruction: `op u8, reserved u8=0, reserved u16=0, line u32, col u32,
   operand i64`. Loader validates opcode whitelist and operand bounds (string index, bool,
-  local slot, jump target inside owning function, call target, zero operand where unused).
+  local slot, jump target inside owning function, call target, zero operand where unused),
+  padding must be zero; the interpreter additionally bounds-checks the frame function,
+  `entry <= pc < end` (and `< code_count`), string indices, jump targets and call targets
+  as defense in depth (malformed artifacts fail with `M4001[panic]`/artifact error, never
+  an out-of-bounds read or crash).
 
 Opcode numbers: `PUSH_I64=1 PUSH_BOOL=2 PUSH_STR=3 PUSH_UNIT=4 POP=5 GET_LOCAL=10
 SET_LOCAL=11 ADD=20 SUB=21 MUL=22 DIV=23 MOD=24 NEG=25 NOT=26 EQ=27 NE=28 LT=29 LE=30

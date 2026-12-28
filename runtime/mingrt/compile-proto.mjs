@@ -130,6 +130,7 @@ class ProtoCompiler {
     if (decl.name === 'print' || decl.name === 'str') {
       this.unsupported(`redefining builtin "${decl.name}" is not supported in M1`, decl);
     }
+    if (decl.pub === true) this.unsupported('pub functions are not supported in M1', decl);
     if (decl.async === true) this.unsupported('async fn is not supported in M1', decl);
     if (decl.local === true) this.unsupported('local fn is not supported in M1', decl);
     if ((decl.tparams && decl.tparams.length) || (decl.bounds && decl.bounds.length)) {
@@ -316,13 +317,20 @@ class ProtoCompiler {
         if (!st.pat || (st.pat.nt !== 'PIdent' && st.pat.nt !== 'PWild')) {
           this.unsupported(`for-loop pattern ${st.pat?.nt ?? '?'} is not supported in M1 (identifier or _ only)`, st);
         }
+        // Evaluate lo/hi in the ENCLOSING scope, left-to-right, once each,
+        // before binding the loop variable (matches src/interp.js: eval iter
+        // in env, then bind loop var per iteration). This matters when the
+        // loop variable shadows an outer variable used in lo/hi.
+        this.compileExpr(st.iter.lo);
+        const loSlot = this.allocHidden(st.iter.lo);
+        this.emit(OP.SET_LOCAL, st.iter.lo, loSlot);
+        this.compileExpr(st.iter.hi);
+        const hiSlot = this.allocHidden(st.iter.hi);
+        this.emit(OP.SET_LOCAL, st.iter.hi, hiSlot);
         this.pushScope();
         const varSlot = (st.pat.nt === 'PIdent') ? this.declare(st.pat.name, st.pat) : this.allocHidden(st.pat);
-        this.compileExpr(st.iter.lo);
-        this.emit(OP.SET_LOCAL, st.iter.lo, varSlot);
-        const hiSlot = this.allocHidden(st.iter.hi);
-        this.compileExpr(st.iter.hi);
-        this.emit(OP.SET_LOCAL, st.iter.hi, hiSlot);
+        this.emit(OP.GET_LOCAL, st.iter, loSlot);
+        this.emit(OP.SET_LOCAL, st.iter, varSlot);
         const start = this.code.length;
         this.emit(OP.GET_LOCAL, st.iter, varSlot);
         this.emit(OP.GET_LOCAL, st.iter, hiSlot);
@@ -573,6 +581,33 @@ function usage() {
   process.stderr.write('usage: node runtime/mingrt/compile-proto.mjs <input.ming> [-o <output.mingc>]\n');
 }
 
+// On any compile failure the target must not be left stale/partial (a failed
+// compile deletes a pre-existing output file, unless output === input).
+function removeStaleOutput(outputPath, inputPath) {
+  try {
+    if (path.resolve(outputPath) !== path.resolve(inputPath)) {
+      fs.rmSync(outputPath, { force: true });
+    }
+  } catch {
+    /* best-effort cleanup; never mask the compile error */
+  }
+}
+
+// Write only after the artifact has been fully built: temp file + rename.
+function writeArtifactAtomic(outputPath, bytes) {
+  const absOut = path.resolve(outputPath);
+  const dir = path.dirname(absOut);
+  fs.mkdirSync(dir, { recursive: true });
+  const tmp = path.join(dir, `.${path.basename(absOut)}.tmp-${process.pid}`);
+  try {
+    fs.writeFileSync(tmp, bytes);
+    fs.renameSync(tmp, absOut);
+  } catch (e) {
+    try { fs.rmSync(tmp, { force: true }); } catch { /* ignore */ }
+    throw e;
+  }
+}
+
 function main(argv) {
   let input = null;
   let output = null;
@@ -606,9 +641,10 @@ function main(argv) {
   } catch (e) {
     if (e && Array.isArray(e.diags)) {
       for (const d of e.diags) process.stderr.write(formatDiag(d, false) + '\n');
-      return 1;
+    } else {
+      process.stderr.write(`compile-proto: ${e?.message ?? String(e)}\n`);
     }
-    process.stderr.write(`compile-proto: ${e?.message ?? String(e)}\n`);
+    removeStaleOutput(output, input);
     return 1;
   }
   const errors = result.diags.filter((d) => d.severity === 'error');
@@ -619,15 +655,16 @@ function main(argv) {
       (a.span?.line ?? 0) - (b.span?.line ?? 0) ||
       (a.span?.col ?? 0) - (b.span?.col ?? 0));
     for (const d of sorted) process.stderr.write(formatDiag(d, false) + '\n');
+    removeStaleOutput(output, input);
     return 1;
   }
   try {
     const compiler = new ProtoCompiler(result.entry.program, input);
     const { bytes } = compiler.compile();
-    fs.mkdirSync(path.dirname(path.resolve(output)), { recursive: true });
-    fs.writeFileSync(output, bytes);
+    writeArtifactAtomic(output, bytes);
     return 0;
   } catch (e) {
+    removeStaleOutput(output, input);
     if (e instanceof Unsupported) {
       process.stderr.write(e.message + '\n');
       return 1;

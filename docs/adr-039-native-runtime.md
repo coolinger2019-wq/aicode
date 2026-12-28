@@ -51,7 +51,7 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 - **效果**：无效果或 `with io`（允许多个 fn 声明 `io`）；其他任何效果名（`fs`/`net`/`exec`/`proc`/`env`/`rand`/`crypto`/`ffi`/`unsafe`/`eval`/`asm`/`sync`/`async`/`host`）编译期具名拒绝。
 - **类型**：`i64`、`bool`、`str`，以及 unit（无返回值/语句值）。无泛型/参数化类型/结构体/枚举/Vec/Map/浮点/窄整数/`Json`/`Untrusted`/`Future`/`Option`/`Result`/`Ptr`。
 - **字面量**：默认 i64 整数字面量（须在 `[-2^63, 2^63-1]`；`-9223372036854775808` 作为一元负号+字面量特判编译为 i64::MIN；其他宽度后缀如 `1u8` 拒绝；超出 i64 的正字面量拒绝）；`true`/`false`；字符串字面量与插值 `"a \{expr} b"`（按 `displayStr` 转换：int 十进制、bool `true/false`、str 原样、unit `()`）。
-- **语句**：`let`（仅 `PIdent` 或 `_`，可带 `i64`/`bool`/`str` 类型标注，允许块级遮蔽）、赋值 `=` 与复合赋值 `+= -= *= /= %=`（目标仅局部变量；符合 Ming 口径：复合赋值 panic 位置取目标标识符 span）、表达式语句、`return`、`while`、`for i in lo..hi`（端点在循环外各求值一次；支持 `break`/`continue`；循环变量不可变）、嵌套块（`{ ... }` 为块表达式）。
+- **语句**：`let`（仅 `PIdent` 或 `_`，可带 `i64`/`bool`/`str` 类型标注，允许块级遮蔽）、赋值 `=` 与复合赋值 `+= -= *= /= %=`（目标仅局部变量；符合 Ming 口径：复合赋值 panic 位置取目标标识符 span）、表达式语句、`return`、`while`、`for i in lo..hi`（**lo/hi 在循环外层作用域从左到右各求值一次后再绑定循环变量**——循环变量遮蔽外层同名变量时端点仍解析外层绑定，空区间零次迭代，循环结束后循环变量不泄漏；支持 `break`/`continue`；循环变量不可变）、嵌套块（`{ ... }` 为块表达式）。
 - **表达式**：标识符、字面量、字符串插值、对用户函数/内建的直接调用、`if ... { } else if ... { } else { }`（语句或表达式；块尾表达式为值，无尾为 unit）、块表达式、一元 `-`/`!`、二元 `+ - * / % == != < <= > >= && ||`（`&&`/`||` 短路）。
   - `+` 对 `i64+i64` 为检查溢出加；对 `str+str` 为拼接（其他组合由 checker 拒绝）。
   - `==`/`!=`：`i64`/`bool`/`str`；`< <= > >=`：`i64` 数值比较、`str` 按 **UTF-16 码元**字典序（与 JS/Ming 字符串比较一致，含辅助平面代理对）。
@@ -66,7 +66,8 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 
 编译期失败形态（`compile-proto.mjs`）：
 - 语法/类型/名字/效果等既有 checker 错误：原样打印既有 `Mxxxx` 诊断（含源码摘录）并 exit 1，不生成工件；checker 仍是单一语义事实来源。
-- 子集外节点/类型/效果：`mingrt-unsupported: <具体原因> (at <file>:<line>:<col>)` 到 stderr，exit 1，不生成工件；消息含节点名/特性名与源位置。
+- 子集外节点/类型/效果：`mingrt-unsupported: <具体原因> (at <file>:<line>:<col>)` 到 stderr，exit 1，不生成工件；消息含节点名/特性名与源位置。已审计文档拒绝面与实现一致（含 `pub fn` 显式具名拒绝、`with` 仅 `io`、显式 `unit` 类型标注不支持——unit 仅隐式用于无返回/语句值）。
+- **失败不留下陈旧/半成品目标**：`compile-proto.mjs` 仅在完整编译+编码成功后经同目录临时文件 + `rename` 原子写入；任何失败（checker 错误、`mingrt-unsupported`、内部错误、写失败）会删除 `-o` 已有目标（若 `-o` 与输入同路径则保留输入不删）；成功编译覆盖已有目标。
 
 ---
 
@@ -96,8 +97,8 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 ### 3.2 段格式
 
 - **字符串表**（`str_len >= 4`）：`u32 count`（上限 1,000,000），随后 `count` 项 `[u32 len][len 字节 UTF-8]`；须恰好消费整个段。函数名与字符串字面量都驻留于此（编译期按确定性插入序去重：函数名按源码顺序先入，随后按编译遍历遇到的字面量顺序）。
-- **函数表**（`fn_len = 4 + 24 × fn_count`）：`u32 count`（1..1024），随后每项 24 字节：`u32 name_idx`（< 字符串数）、`u32 arity`（≤64）、`u32 nlocals`（≤256 且 ≥ arity）、`u32 entry_pc`、`u32 end_pc`（`entry < end ≤ 指令数`）、`u32 reserved`（必须 0）。函数代码区间按表序**不重叠且恰好铺满 `[0, 指令数)`**；必须恰有一个名为 `main` 的函数且 `arity == 0`。
-- **代码段**（每条指令 20 字节）：`u8 opcode`、`u8 reserved=0`、`u16 reserved=0`、`u32 line`、`u32 col`（源码 1 基行列，指令级 span）、`i64 operand`（小端补码两字节串，未使用操作数的指令必须为 0）。加载器逐指令校验操作码白名单与操作数范围（`PUSH_STR < 字符串数`、`PUSH_BOOL ∈ {0,1}`、`GET/SET_LOCAL < 所属函数 nlocals`、`JMP/JMP_IF_FALSE` 目标落在所属函数 `[entry,end)`、`CALL < 函数数`；其他指令 operand 必须 0）。
+- **函数表**（`fn_len = 4 + 24 × fn_count`）：`u32 count`（1..1024），随后每项 24 字节：`u32 name_idx`（< 字符串数）、`u32 arity`（≤64）、`u32 nlocals`（≤256 且 ≥ arity）、`u32 entry_pc`、`u32 end_pc`（`entry < end ≤ 指令数`）、`u32 reserved`（必须 0）。函数代码区间按表序**不重叠且恰好铺满 `[0, 指令数)`**；必须恰有一个名为 `main` 的函数且 `arity == 0`；函数名必须唯一（重复主名/普通名均拒绝）。**每个函数的最后一条指令必须是 `RETURN`**（`code[end-1].op == OP_RETURN`），否则加载失败——禁止执行从函数尾部落入下一函数或越出代码段。
+- **代码段**（每条指令 20 字节）：`u8 opcode`、`u8 reserved=0`、`u16 reserved=0`、`u32 line`、`u32 col`（源码 1 基行列，指令级 span）、`i64 operand`（小端补码两字节串，未使用操作数的指令必须为 0）。加载器逐指令校验操作码白名单与操作数范围（`PUSH_STR < 字符串数`、`PUSH_BOOL ∈ {0,1}`、`GET/SET_LOCAL < 所属函数 nlocals`、`JMP/JMP_IF_FALSE` 目标落在所属函数 `[entry,end)`、`CALL < 函数数`；其他指令 operand 必须 0）；任何一项不符 → `mingrt: artifact error: ...` exit 1。
 
 ### 3.3 操作码表（`OP_*`，u8；其余值 → `unknown opcode`）
 
@@ -118,7 +119,7 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 | 51 / 52 | `PRINT` / `STR` | 内建 `print`/`str`（弹出实参，压 unit/str） |
 | 53 | `RETURN` | 弹出返回值并返回（main 返回即进程退出码） |
 
-解释器帧：每帧局部槽数组（上限 256）+ 共享操作数栈（动态增长，上限 65536 值）+ 调用栈（深度 ≤250，超限 M4005）。字符串不可变；运行时新建字符串（`str()`/拼接/插值）从 arena 分配，进程退出统一释放。
+解释器帧：每帧局部槽数组（上限 256）+ 共享操作数栈（动态增长，上限 65536 值）+ 调用栈（深度 ≤250，超限 M4005）。字符串不可变；运行时新建字符串（`str()`/拼接/插值）从 arena 分配，进程退出统一释放。**运行时纵深防御**：取指前复核当前帧号、`fn->entry ≤ pc < fn->end` 且 `pc < code_count`；`PUSH_STR` 复核字符串索引、`JMP/JMP_IF_FALSE` 复核目标范围、`CALL` 复核函数索引与实参栈下界；违反时走 `M4001[panic]` 首行 exit 101（不读越界内存/不崩溃）。正常编译器产物不会触发这些防御分支（加载器已拒绝非法工件）。
 
 ---
 
@@ -142,7 +143,7 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
    - 无 GC/无配额/无 `--max-steps`/`--max-alloc`/`--mem-report`：循环内大量字符串拼接会单调增长 arena 直到进程退出；不承诺内存上界。
    - 无源码摘录/调用栈/`--json`/`-e`/REPL/多模块/`use`；单文件输入；工件内嵌单一显示路径。
    - 字符串字面量/`str()` 的 UTF-8 字节均来自合法源；字符串长度/索引 API 不在子集，故不存在 UTF-16 `.len()` 口径面。
-   - **既有引擎分歧观察（不改 `src/`）**：递归深度边界在现有引擎间本就不一致——实测 `f(249)` 在 `--tree` 报 M4005 而 `--no-wasm` 成功；`f(250)`/`f(251)`/`f(1000)` 在 `--tree` 与 `--no-wasm` 报 M4005 但默认（VM+wasm）成功返回（exit 0）。`mingrt` 采用与 tree 相同的「含 main 帧、>250」口径；M4005 差分测试只与 `--tree`/`--no-wasm` 比较，未比较 default。该分歧属既有引擎行为，本任务未修、未改测试。
+   - **既有引擎分歧观察（不改 `src/`；登记为 known-defect candidate）**：递归深度边界在现有引擎间本就不一致——实测 `f(249)` 在 `--tree` 报 M4005 而 `--no-wasm` 成功；`f(250)`/`f(251)`/`f(1000)` 在 `--tree` 与 `--no-wasm` 报 M4005 但默认（VM+wasm）成功返回（exit 0）。`mingrt` 采用与 tree 相同的「含 main 帧、>250」口径；M4005 差分测试只与 `--tree`/`--no-wasm` 比较，未比较 default。该分歧属既有引擎行为，**登记为 known-defect candidate**；本任务未修、未改 `src/`、未改 `docs/known-defects.json`（留待独立缺陷/裁决流程）。
 
 ---
 
@@ -152,7 +153,7 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 - **构建期零依赖**：`build.mjs`/`compile-proto.mjs` 仅用 Node 内置模块；无自动下载；FTLC 仅从 `MING_FTLC` 或 PATH 探测，缺失时明确 `skipped`（gcc 腿照常）。
 - **受信基座**：`mingrt` 进程以用户权限运行，无能力声明、无沙箱承诺；加载器对工件做结构性 fail-closed 校验，但**不**防恶意工件耗尽 CPU（无限循环）/内存（无配额；arena/字符串可增长）。启用/分发前须把此边界写入 `docs/threat-model.md`。
 - **gcc 为 canonical**：`-std=c23 -O2 -Wall -Wextra -Werror` 严格干净编译；clang 同参（本机未安装 clang，未实测，仅探测跳过）；FTLC 见 §6。
-- **产物**：本地实测（win32 x64 / gcc 16.2.0）：gcc `70,290 B`；FTLC 0.5.0 `74,752 B`。无构建缓存；`out/` gitignored。
+- **产物**：本地实测（win32 x64 / gcc 16.2.0）：gcc `70,802 B`；FTLC 0.5.0 `75,264 B`。无构建缓存；`out/` gitignored。
 
 ---
 
@@ -170,9 +171,9 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 - `ming cc --emit-c examples/hello.ming` 生成的 C：FTLC 产物 `46,592 B` 且输出正确（有 unused variable 警告）vs gcc `89,288 B`。说明 FTLC 能编译真实 Ming C 发射形态，体积显著更小；但不改变 gcc 仍是 canonical 的判断。
 
 **M1 原型实测（`tests/native_runtime_test.mjs`，本机 win32 x64）**
-- `runtime/mingrt/mingrt.c` 双编译：gcc `70,290 B`（`-std=c23 -O2 -Wall -Wextra -Werror` 零警告，一次编译约 0.63–0.81 s）；FTLC `74,752 B`（`-march=x86-64 -o ...`，约 70–109 ms）。FTLC 构建更快但本原型产物略大。
-- 双编译产物对同一 15 个正常夹具 + 9 个 panic 夹具（及损坏工件/CLI 错误路径）stdout/退出码/首行 panic **逐字节一致**；有 FTLC 时总检查 **208 通过 / 0 失败 / 0 跳过**；无 FTLC 时 **170 通过 / 0 失败 / 1 跳过**（FTLC 腿显式跳过并打印原因）。
-- 粗测启动（`process.hrtime` 包裹 spawn，含进程创建，噪声大、仅信息性）：gcc `--version` 中位 7.6–16.6 ms（多次运行受机器负载波动），hello 运行 8.4–16.2 ms；FTLC `--version` 9.4 ms、hello 10.0 ms；`node bin/ming.js run hello --tree` 约 131–156 ms（含 Node 启动）。**未测 RSS**（Windows PowerShell 5.1 `Start-Process` 不返回峰值工作集，本报告不编造数字）。
+- `runtime/mingrt/mingrt.c` 双编译（评审修复后）：gcc `70,802 B`（`-std=c23 -O2 -Wall -Wextra -Werror` 零警告，一次编译约 0.78–0.99 s）；FTLC `75,264 B`（`-march=x86-64 -o ...`，约 100–108 ms）。FTLC 构建更快但本原型产物略大。
+- 双编译产物对同一 **18 个正常夹具 + 9 个 panic 夹具**（含 range-for 端点遮蔽/求值顺序、stale 目标清理、21 类损坏/畸形工件、18 个 fail-closed 编译负例、CLI 错误路径）stdout/退出码/首行 panic **逐字节一致**；有 FTLC 时总检查 **260 通过 / 0 失败 / 0 跳过**；无 FTLC 时 **206 通过 / 0 失败 / 1 跳过**（FTLC 腿显式跳过并打印原因）。
+- 粗测启动（`process.hrtime` 包裹 spawn，含进程创建，噪声大、仅信息性）：gcc `--version` 约 7.6–18.6 ms（多次运行受机器负载波动），hello 运行约 8.4–19.4 ms；FTLC `--version`/hello 约 9.4–20.4 ms；`node bin/ming.js run hello --tree` 约 131–170 ms（含 Node 启动）。**未测 RSS**（Windows PowerShell 5.1 `Start-Process` 不返回峰值工作集，本报告不编造数字）。
 - 风险：FTLC 极新（0.4.22 于 2026-12-25 才首个版本）、社区独立反馈仍有正确性坑、Windows x64 自述 experimental、无预编译库链接。故 FTLC 只能作为**实验性可选构建编译器**：不进 CI 必测、不进默认发布资产、不 vendor/不自动下载；任何对外发布须同时给 gcc/clang 与 FTLC 双编译一致的证据，以 gcc/clang 为准。
 - **决定**：保留 FTLC 为可选实验后端（`--compiler ftlc|all` + `MING_FTLC`），gcc/clang 为 canonical；M1 验收通过（本机范围），是否继续 Phase B M2/M3 由维护者根据下列停止条件裁决。
 
@@ -182,7 +183,7 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 
 | 阶段 | 目标 | 验收/停止 |
 |---|---|---|
-| **M1（本次，已完成原型）** | 子集工件编译器 + C 运行时 + 双编译验证 + 独立测试 | 本机 208/0（含 FTLC）/170/0+1 skip（无 FTLC）；子集外具名拒绝；损坏工件 exit 1 不崩；首行 panic parity。**已完成，仅实验轨**。 |
+| **M1（本次，已完成原型；含评审修复）** | 子集工件编译器 + C 运行时 + 双编译验证 + 独立测试 | 本机 **260/0**（含 FTLC）/**206/0+1 skip**（无 FTLC）；18 正常 + 9 panic 夹具 parity；18 子集外具名拒绝；21 类损坏/畸形工件 exit 1 不崩且无 stdout；stale 目标清理/原子覆盖；range-for 端点外层作用域；首行 panic parity。**已完成，仅实验轨**。 |
 | **M2（未开始，需独立批准）** | 按顺序扩集并每形态先写正/负/panic/边界差分 + fuzz：`Vec[i64]`/`Vec[str]`（值语义深拷贝、越界 M4003）、`Map`（插入序）、`struct`/`enum`/`Option`/`Result`、字符串方法（UTF-16 长度/切片口径）、契约运行时检查（M4015）、`--max-steps`/`--max-alloc`/arena/GC 与分配计费口径、`print` 更多形态/内建 panic/assert 等 | 每形态三引擎（tree/VM/wasm 可达面）逐字节 stdout/exit/panic 首行一致；随机子集 fuzz 0 分歧；不支持形态持续 fail-closed；CI Linux/macOS/Windows 三平台 gcc 必测 + 可选 FTLC 矩阵。任一形态 parity 成本高或破坏简洁性 → 停在 M1 并记录。 |
 | **M3（未开始，需独立批准）** | 打包/发布/度量：跨平台构建（复用 `crosstarget` 7 triple 策略）、Release 可选资产（不替代 zip/SEA）、`perf` 指标（`native_runtime_exe_kb`/`native_runtime_startup_ms` 等）、支持矩阵/威胁模型/文档诚实标注 | 不自动 npm 发布；无新承诺前不宣传性能；资产带 sha256；gcc/clang canonical；FTLC 不进入默认资产。 |
 
@@ -197,7 +198,7 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 3. **panic 完整文本**：是否以及如何做到 stderr 全文（源码摘录/调用栈）与 tree/VM 逐字一致？M1 仅首行。
 4. **CLI/构建集成**：是否/何时把 `compile-proto` 提升为 `ming build --target native-runtime` 或独立 `ming-native` 命令？本任务明确不改 `bin/ming.js`，保持实验轨独立脚本。
 5. **字符串口径**：M2 加入字符串方法前需冻结 UTF-16 长度/索引/切片与 UTF-8 存储之间的一致性方案（或拒绝相关形态）。
-6. **既有引擎分歧**：递归深度上限在 tree/no-wasm/default 间不一致（§4.7），是否先作为独立缺陷登记/修复，再扩大 `mingrt` M4005 测试面？
+6. **既有引擎分歧**：递归深度上限在 tree/no-wasm/default 间不一致（§4.7，已登记为 known-defect candidate）；是否/何时进入 `docs/known-defects.json` 独立缺陷流程并修复，再扩大 `mingrt` M4005 测试面？
 7. **FTLC 定位**：是否长期保留为可选构建后端、是否纳入 CI 可选 job、是否需要独立分发/校验和策略（当前：仅本地实验，不 vendor/不下载/不进 CI）。
 8. **威胁模型/支持矩阵**：把 `mingrt` 作为非沙箱、无默认能力、无配额的原生执行单元写入 `docs/threat-model.md` 与支持矩阵的时机（启用前必须）；是否需要在 README/版本发布中露出。
 9. **确定性编译与源路径**：工件嵌入输入路径以满足 panic 首行 parity；是否在 M2 提供 `--display-path` 覆盖或相对路径规范化？
@@ -207,5 +208,6 @@ Ming 已有四执行引擎/后端（tree、VM+wasm、C 静态子集 `ming cc`/`b
 ## 9. 本次落盘范围与诚实边界
 
 - **新增**：`docs/adr-039-native-runtime.md`、`runtime/mingrt/{mingrt.c,compile-proto.mjs,build.mjs,README.md,.gitignore}`、`tests/native_runtime_test.mjs`；同步 `docs/plan-perf-native.md`（FTLC spike 结果 + Phase B M1 状态）、`docs/plan.md`（实验轨登记）、`GUIDE.md` 修订记录未发布条目、`CHANGELOG.md [Unreleased]`、`AGENTS.md` §3 行内（保持 160 行）；报告 `.superpowers/sdd/improvement-plan/p4-b-m1-runtime-report.md`。
+- **评审修复（二轮，同一实验轨）**：Critical 1 range-for 端点改为外层作用域先求值（lo 左→hi 右，各一次，再绑定循环变量）+ 3 个新夹具（双向遮蔽/求值顺序与空区间）；Critical 2 加载器要求每个函数末指令为 `RETURN`、校验函数名唯一/重复 main/缺 main/main arity/局部槽/跳转/字符串索引/保留字段/填充/尾随字节等，解释器取指前复核 `pc`/帧函数边界并在 `PUSH_STR`/`JMP*`/`CALL` 复核索引（纵深防御，越界走 `M4001[panic]` exit 101 不崩）+ 21 类畸形工件 × gcc/FTLC 双编译测试；Important 3 `pub fn` 具名拒绝 + 负例；Minor stale 目标：失败编译删除陈旧目标（`-o` 与输入同路径除外）、仅成功后临时文件+rename 原子写入 + 测试；文档/测试计数同步（**260 / 206+1 skip**）。
 - **未改**：`src/`、`bin/`、既有 `tests/run.mjs` 与 2926 套件/`tests/sections`、`package.json`/版本号、`tests/perf.baseline.json`、`tests/coverage.baseline.json`、`docs/known-defects.json`、语言语法/诊断码/运行时行为/四引擎、CI 工作流；未 push/tag。
-- **诚实边界**：本 ADR 是**实验原型**记录，不是默认功能、不是新承诺面、不是完整 Ming 支持；仅支持 §2.2 冻结子集；未承诺性能/RSS 数字（仅信息性粗测）；未测 clang 与 Linux/macOS；FTLC 仅本地 Windows x64 0.5.0 实验验证；未测恶意工件防护；未测 fuzz。任何超出 §4 的 parity 宣称都不被本原型支持。
+- **诚实边界**：本 ADR 是**实验原型**记录，不是默认功能、不是新承诺面、不是完整 Ming 支持；仅支持 §2.2 冻结子集；未承诺性能/RSS 数字（仅信息性粗测）；未测 clang 与 Linux/macOS；FTLC 仅本地 Windows x64 0.5.0 实验验证；未测恶意工件资源耗尽防护（无限循环/无界内存；结构畸形工件已 fail-closed 测试）；未测 fuzz。任何超出 §4 的 parity 宣称都不被本原型支持。

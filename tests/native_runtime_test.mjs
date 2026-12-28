@@ -82,6 +82,31 @@ function fixChecksum(buf) {
   return buf;
 }
 
+// Minimal artifact parser for malformed-artifact test construction.
+function parseArtifact(buf) {
+  const strOff = buf.readUInt32LE(28), strLen = buf.readUInt32LE(32);
+  const fnOff = buf.readUInt32LE(36), fnLen = buf.readUInt32LE(40);
+  const codeOff = buf.readUInt32LE(44), codeLen = buf.readUInt32LE(48);
+  const strCount = buf.readUInt32LE(strOff);
+  const strings = [];
+  let p = strOff + 4;
+  for (let i = 0; i < strCount; i++) {
+    const len = buf.readUInt32LE(p); p += 4;
+    strings.push(buf.subarray(p, p + len).toString('utf8')); p += len;
+  }
+  const fnCount = buf.readUInt32LE(fnOff);
+  const fns = [];
+  for (let i = 0; i < fnCount; i++) {
+    const o = fnOff + 4 + i * 24;
+    fns.push({
+      off: o,
+      nameIdx: buf.readUInt32LE(o), arity: buf.readUInt32LE(o + 4), nlocals: buf.readUInt32LE(o + 8),
+      entry: buf.readUInt32LE(o + 12), end: buf.readUInt32LE(o + 16), reserved: buf.readUInt32LE(o + 20),
+    });
+  }
+  return { strOff, strLen, fnOff, fnLen, codeOff, codeLen, strCount, strings, fnCount, fns, codeCount: codeLen / 20 };
+}
+
 function median(xs) {
   const s = xs.slice().sort((a, b) => a - b);
   return s[Math.floor(s.length / 2)];
@@ -156,6 +181,51 @@ fn main() with io {
         seen += x;
     }
     print(seen);
+}
+`],
+  // Review fix Critical 1: loop variable shadowing an outer variable used in
+  // the range endpoints — endpoints must resolve/bind in the enclosing scope.
+  ['for_range_shadow_hi', `fn main() with io {
+    let i = 2;
+    let mut s = 0;
+    for i in 0..i {
+        s += 1;
+    }
+    print(s);
+    print(i);
+}
+`],
+  ['for_range_shadow_lo', `fn main() with io {
+    let i = 1;
+    let mut s = 0;
+    for i in i..4 {
+        s += i;
+    }
+    print(s);
+    print(i);
+}
+`],
+  // Review fix Critical 1: lo/hi evaluated once each, left-to-right, before
+  // the loop; empty range when lo >= hi; no leakage of loop var after loop.
+  ['for_range_eval_order_once', `fn lo(a: i64) -> i64 with io {
+    print("lo");
+    a
+}
+fn hi(a: i64) -> i64 with io {
+    print("hi");
+    a
+}
+fn main() with io {
+    let mut s = 0;
+    for i in lo(1)..hi(4) {
+        s += i;
+        print(i);
+    }
+    print(s);
+    for k in 5..2 {
+        print("never");
+    }
+    print("done");
 }
 `],
   ['str_builtins', `fn main() with io {
@@ -459,6 +529,13 @@ fn main() with io {
     print(1);
 }
 `, 'only i64/bool/str'],
+  ['pub_fn', `pub fn f(x: i64) -> i64 {
+    x
+}
+fn main() with io {
+    print(f(1));
+}
+`, 'pub functions are not supported'],
 ];
 
 function main() {
@@ -634,61 +711,144 @@ function main() {
         `exit ${r.status} err=${JSON.stringify((r.stderr || '').slice(0, 200))}`);
     }
 
-    // ---------------- corrupt / malformed artifacts ----------------
-    startSection('artifact loader fail-closed (corrupt/truncated/unknown)');
+    // ---------------- stale target cleanup on failed compile ----------------
+    startSection('stale target cleanup + atomic success overwrite');
     {
-      const base = compiledNormal.get('hello_world');
-      const good = fs.readFileSync(base.art);
+      const stale = path.join(artDir, 'stale_target.mingc');
+      const goodFile = path.join(fixDir, 'stale_good.ming');
+      fs.writeFileSync(goodFile, NORMAL[0][1]);
+      let r = spawnNode([COMPILE, goodFile, '-o', stale]);
+      check('seed target compiled', r.status === 0 && fs.existsSync(stale), `exit ${r.status}`);
+      const badFile = path.join(fixDir, 'stale_bad.ming');
+      fs.writeFileSync(badFile, 'fn main() with io {\n    let x = "a" + 1;\n    print(x);\n}\n');
+      r = spawnNode([COMPILE, badFile, '-o', stale]);
+      check('failed checker compile removes pre-existing target', r.status === 1 && !fs.existsSync(stale), `status ${r.status} exists=${fs.existsSync(stale)}`);
+      r = spawnNode([COMPILE, goodFile, '-o', stale]);
+      check('recompile restores target', r.status === 0 && fs.existsSync(stale), `exit ${r.status}`);
+      const lambdaFile = path.join(fixDir, 'stale_lambda.ming');
+      fs.writeFileSync(lambdaFile, 'fn main() with io {\n    let f = (x: i64) => x;\n    print(f(1));\n}\n');
+      r = spawnNode([COMPILE, lambdaFile, '-o', stale]);
+      check('failed unsupported compile removes pre-existing target', r.status === 1 && !fs.existsSync(stale), `status ${r.status} exists=${fs.existsSync(stale)}`);
+      fs.writeFileSync(stale, 'not an artifact');
+      r = spawnNode([COMPILE, goodFile, '-o', stale]);
+      check('successful compile atomically overwrites existing target',
+        r.status === 0 && fs.existsSync(stale) && fs.readFileSync(stale).subarray(0, 4).toString('ascii') === 'MNGA',
+        `exit ${r.status}`);
+      const sameFile = path.join(fixDir, 'same_in_out.ming');
+      const sameSrc = 'fn main() with io {\n    let x = "a" + 1;\n    print(x);\n}\n';
+      fs.writeFileSync(sameFile, sameSrc);
+      r = spawnNode([COMPILE, sameFile, '-o', sameFile]);
+      check('failed compile with output == input keeps input intact',
+        r.status === 1 && fs.existsSync(sameFile) && fs.readFileSync(sameFile, 'utf8') === sameSrc,
+        `status ${r.status}`);
+      const leftovers = fs.readdirSync(artDir).filter((f) => /\.tmp-\d+$/.test(f));
+      check('no temp files left behind in output directory', leftovers.length === 0, leftovers.join(','));
+    }
+
+    // ---------------- corrupt / malformed artifacts ----------------
+    startSection('artifact loader fail-closed (corrupt/truncated/unknown/malformed)');
+    {
+      const good = fs.readFileSync(compiledNormal.get('hello_world').art);
+      const goodFor = fs.readFileSync(compiledNormal.get('for_range_edges').art);
+      const goodLike = fs.readFileSync(compiledNormal.get('hello_like_example').art);
+      const multi = fs.readFileSync(compiledNormal.get('helper_mutparam').art);
       const badDir = path.join(tmpRoot, 'bad');
       fs.mkdirSync(badDir, { recursive: true });
       const cases = [];
-      const mk = (nm, buf) => {
+      const mk = (nm, buf, expect) => {
         const p = path.join(badDir, nm + '.mingc');
         fs.writeFileSync(p, buf);
-        cases.push([nm, p]);
+        cases.push([nm, p, expect]);
       };
-      mk('truncated', good.subarray(0, good.length - 7));
-      const b1 = Buffer.from(good); b1[0] = 0x58; mk('bad_magic', b1);
-      const b2 = Buffer.from(good); b2.writeUInt16LE(2, 4); mk('bad_version', b2);
-      const b3 = Buffer.from(good); b3.writeUInt32LE(1, 8); mk('bad_flags', b3);
-      const b4 = Buffer.from(good); b4[b4.length - 1] ^= 0xff; mk('bad_checksum', b4);
-      const b5 = Buffer.from(good);
-      const codeOff = b5.readUInt32LE(44);
-      b5[codeOff] = 250;
-      fixChecksum(b5);
-      mk('unknown_opcode', b5);
-      const b6 = Buffer.from(good);
-      // first PUSH_STR (op 3) operand -> 999999; recompute checksum
-      const codeLen = b6.readUInt32LE(48);
-      let patched = false;
-      for (let i = 0; i < codeLen / 20; i++) {
-        const off = codeOff + i * 20;
-        if (b6[off] === 3) { b6.writeBigInt64LE(999999n, off + 12); patched = true; break; }
-      }
-      fixChecksum(b6);
-      mk('bad_operand_string_index', b6);
-      const b7 = Buffer.from(good);
-      b7.writeUInt32LE(good.readUInt32LE(20) + 1, 20); // src_off != 52
-      fixChecksum(b7);
-      mk('bad_section_offset', b7);
+      const mut = (buf, fn) => { const b = Buffer.from(buf); fn(b); fixChecksum(b); return b; };
 
-      const expectMsg = {
-        truncated: 'artifact error',
-        bad_magic: 'bad magic',
-        bad_version: 'unsupported artifact version 2.0',
-        bad_flags: 'unsupported artifact flags',
-        bad_checksum: 'checksum mismatch',
-        unknown_opcode: 'unknown opcode',
-        bad_operand_string_index: 'string index out of range',
-        bad_section_offset: 'source section does not start after header',
-      };
-      for (const [nm, p] of cases) {
+      // header / structural failures
+      mk('truncated', good.subarray(0, good.length - 7), 'artifact error');
+      mk('bad_magic', (() => { const b = Buffer.from(good); b[0] = 0x58; return b; })(), 'bad magic');
+      mk('bad_version', (() => { const b = Buffer.from(good); b.writeUInt16LE(2, 4); return b; })(), 'unsupported artifact version 2.0');
+      mk('bad_flags', (() => { const b = Buffer.from(good); b.writeUInt32LE(1, 8); return b; })(), 'unsupported artifact flags');
+      mk('bad_checksum', (() => { const b = Buffer.from(good); b[b.length - 1] ^= 0xff; return b; })(), 'checksum mismatch');
+      mk('bad_section_offset', mut(good, (b) => b.writeUInt32LE(b.readUInt32LE(20) + 1, 20)), 'source section does not start after header');
+      const trailing = Buffer.concat([Buffer.from(good), Buffer.from([0])]);
+      trailing.writeUInt32LE(trailing.length, 16);
+      fixChecksum(trailing);
+      mk('trailing_byte', trailing, 'section lengths do not sum to file size');
+      const aH = parseArtifact(good);
+      const aF = parseArtifact(goodFor);
+      const aL = parseArtifact(goodLike);
+      const aM = parseArtifact(multi);
+
+      // code-level failures
+      mk('unknown_opcode', mut(good, (b) => { b[aH.codeOff] = 250; }), 'unknown opcode');
+      mk('bad_operand_string_index', mut(good, (b) => {
+        for (let i = 0; i < aH.codeCount; i++) {
+          const off = aH.codeOff + i * 20;
+          if (b[off] === 3) { b.writeBigInt64LE(999999n, off + 12); return; }
+        }
+        throw new Error('no PUSH_STR in fixture');
+      }), 'string index out of range');
+      mk('bad_padding', mut(good, (b) => { b[aH.codeOff + (aH.codeCount - 1) * 20 + 1] = 1; }), 'non-zero padding at instruction');
+      // Critical 2: function must end with RETURN (single function; last insn POP)
+      mk('missing_return_last', mut(good, (b) => {
+        const off = aH.codeOff + (aH.codeCount - 1) * 20;
+        if (b[off] !== 53) throw new Error('fixture does not end with RETURN');
+        b[off] = 5; // POP
+        b[off + 1] = 0; b.writeUInt16LE(0, off + 2);
+        b.writeBigInt64LE(0n, off + 12);
+      }), 'function does not end with RETURN at function 0');
+      // Critical 2: non-last function falling into next function (last insn POP)
+      mk('missing_return_nonlast', mut(multi, (b) => {
+        const off = aM.codeOff + (aM.fns[0].end - 1) * 20;
+        if (b[off] !== 53) throw new Error('fixture fn0 does not end with RETURN');
+        b[off] = 5; // POP
+        b[off + 1] = 0; b.writeUInt16LE(0, off + 2);
+        b.writeBigInt64LE(0n, off + 12);
+      }), 'function does not end with RETURN at function 0');
+      mk('bad_jump_target', mut(goodFor, (b) => {
+        for (let i = 0; i < aF.codeCount; i++) {
+          const off = aF.codeOff + i * 20;
+          if (b[off] === 40 || b[off] === 41) { b.writeBigInt64LE(1000000n, off + 12); return; }
+        }
+        throw new Error('no jump in fixture');
+      }), 'jump target out of function');
+      mk('bad_local_slot', mut(goodLike, (b) => {
+        for (let i = 0; i < aL.codeCount; i++) {
+          const off = aL.codeOff + i * 20;
+          if (b[off] === 10 || b[off] === 11) { b.writeBigInt64LE(999n, off + 12); return; }
+        }
+        throw new Error('no local access in fixture');
+      }), 'local slot out of range');
+
+      // function table / main failures
+      mk('bad_fn_reserved', mut(multi, (b) => { b.writeUInt32LE(1, aM.fns[0].off + 20); }), 'non-zero reserved field');
+      mk('bad_fn_range', mut(multi, (b) => { b.writeUInt32LE(1, aM.fns[0].off + 12); }), 'function code ranges are not contiguous at function 0');
+      mk('bad_fn_nlocals', mut(multi, (b) => { b.writeUInt32LE(257, aM.fns[0].off + 8); }), 'function locals too large at function 0');
+      const mainIdx = aM.fns.findIndex((f) => aM.strings[f.nameIdx] === 'main');
+      if (mainIdx < 0) throw new Error('multi fixture has no main');
+      mk('bad_main_arity', mut(multi, (b) => {
+        if (aM.fns[mainIdx].nlocals < 1) throw new Error('main needs a local slot for arity test');
+        b.writeUInt32LE(1, aM.fns[mainIdx].off + 4);
+      }), 'main function must have arity 0');
+      const freeStrIdx = aM.strings.findIndex((s, i) =>
+        i !== aM.fns[mainIdx].nameIdx && !aM.fns.some((f, fi) => fi !== mainIdx && aM.strings[f.nameIdx] === s));
+      if (freeStrIdx < 0) throw new Error('no free string for missing-main rename');
+      mk('missing_main', mut(multi, (b) => { b.writeUInt32LE(freeStrIdx, aM.fns[mainIdx].off); }), 'artifact has no main function');
+      mk('duplicate_main', mut(multi, (b) => {
+        const other = aM.fns.findIndex((f, i) => i !== mainIdx);
+        b.writeUInt32LE(aM.fns[mainIdx].nameIdx, aM.fns[other].off);
+      }), 'artifact has duplicate main functions');
+      const nonMain = aM.fns.map((f, i) => ({ f, i })).filter((x) => x.i !== mainIdx);
+      mk('duplicate_fn_name', mut(multi, (b) => {
+        b.writeUInt32LE(aM.strings[aM.fns[nonMain[0].i].nameIdx] === aM.strings[aM.fns[nonMain[1].i].nameIdx] ? 0 : aM.fns[nonMain[0].i].nameIdx, aM.fns[nonMain[1].i].off);
+      }), `duplicate function name at function ${nonMain[1].i}`);
+
+      for (const [nm, p, expect] of cases) {
         for (const [tag, exe] of [['gcc', gccExe], ...(ftlcExe ? [['ftlc', ftlcExe]] : [])]) {
           const r = spawnExe(exe, [p]);
           const err = r.stderr || '';
-          check(`${nm} (${tag}): exit 1 + named artifact error + no signal`,
-            r.status === 1 && r.signal === null && err.startsWith('mingrt: artifact error:') && err.includes(expectMsg[nm]),
-            `status=${r.status} signal=${r.signal} err=${JSON.stringify(err.slice(0, 160))}`);
+          check(`${nm} (${tag}): exit 1 + named artifact error + no stdout/crash`,
+            r.status === 1 && r.signal === null && (r.stdout ?? '') === '' && err.startsWith('mingrt: artifact error:') && err.includes(expect),
+            `status=${r.status} signal=${r.signal} stdout=${JSON.stringify((r.stdout || '').slice(0, 60))} err=${JSON.stringify(err.slice(0, 160))}`);
         }
       }
     }
