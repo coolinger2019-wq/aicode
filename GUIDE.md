@@ -1792,7 +1792,7 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 - **真实 CI #258 attempt 1 一次性抖动**：`coverage (windows, node 24)` 插桩负载下 `§124 v124.9 browser_auto_cdp` 冒烟超时（2909/1；attempt 2 与本地均绿）。`tests/sections/sec-124.mjs` 仅将驱动旗标由 `--retries 1 --timeout 15000 --nav-timeout 20000` 放宽为 `--retries 3 --timeout 30000 --nav-timeout 45000`，`spawnT` 超时 `180000`→`240000` 覆盖重试；断言（exit 0/ok/stepCount 3/alpha+beta）与检查数不变，真实失败仍失败。
 - **`tests/coverage.mjs`**：失败 tail 诊断截断放大——`stderr 末尾` slice `400`→`2000`、`stdout 末尾` slice `800`→`4000`（完整 `✗` 明细可见）；行为/JSON schema/exit 不变。未改 `src/`/`bin/`/工作流/`package.json`/版本/覆盖率基线/`tests/run.mjs`；未改断言语义，套件仍 **2910 项**/§1..§166。
-- **验证**：`node --check tests/sections/sec-124.mjs tests/coverage.mjs`、`coverage_gate_test` 49/49、`docs_check` 30/30、`known_defects` 18 ✓、`git diff --check` 干净、`AGENTS.md` 160 行/`docs/quickref.md` 400 行；**未运行 13 分钟全量套件**（由控制器随后跑 `node tests/run.mjs --parallel`）；未 push。
+- **验证**：`node --check tests/sections/sec-124.mjs`、`node --check tests/coverage.mjs`、`coverage_gate_test` 49/49、`docs_check` 30/30、`known_defects` 18 ✓、`git diff --check` 干净、`AGENTS.md` 160 行/`docs/quickref.md` 400 行；**未运行 13 分钟全量套件**（由控制器随后跑 `node tests/run.mjs --parallel`）；未 push。
 
 ### 未发布（M0 裁决落盘）: ADR-037 M0（sidecar-first）+ ADR-038 符号链接策略（保持词法授权；P2-3a2a lstat parity 待做；总 2910 不变）
 
