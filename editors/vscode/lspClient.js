@@ -14,6 +14,7 @@ const { spawn } = require('node:child_process');
 const { EventEmitter } = require('node:events');
 
 const HEADER_SEP = Buffer.from('\r\n\r\n', 'ascii');
+const DEFAULT_MAX_MESSAGE_BYTES = 16 * 1024 * 1024; // 16 MiB：防异常对端声明超大 Content-Length 导致无界等待/缓存
 
 // 编码一条 JSON-RPC 消息：Content-Length 为 UTF-8 字节数（非字符数）。
 function encodeMessage(obj) {
@@ -29,6 +30,8 @@ class MessageParser {
     this.invalidFrames = 0;
     this.maxHeaderBytes = Number.isInteger(options.maxHeaderBytes) && options.maxHeaderBytes > 0
       ? options.maxHeaderBytes : 65536;
+    this.maxMessageBytes = Number.isInteger(options.maxMessageBytes) && options.maxMessageBytes > 0
+      ? options.maxMessageBytes : DEFAULT_MAX_MESSAGE_BYTES;
   }
 
   get pendingBytes() {
@@ -63,7 +66,8 @@ class MessageParser {
         const m = /^content-length\s*:\s*(\d+)\s*$/i.exec(line);
         if (m) { len = Number(m[1]); break; }
       }
-      if (!Number.isSafeInteger(len) || len < 0) {
+      if (!Number.isSafeInteger(len) || len < 0 || len > this.maxMessageBytes) {
+        // 非法/超大 Content-Length：丢弃该头部块并计坏帧，不等待/缓存声称的超大体。
         this.invalidFrames += 1;
         this.buffer = this.buffer.slice(sep + HEADER_SEP.length);
         continue;
@@ -408,7 +412,9 @@ function resolveServerCommand(options = {}) {
   const lower = raw.toLowerCase();
   if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) {
     const nodePath = typeof options.nodePath === 'string' && options.nodePath ? options.nodePath : process.execPath;
-    return { command: nodePath, args: [raw, 'lsp'] };
+    // 真实 VS Code Extension Host 中 process.execPath 是 Electron 可执行文件：显式设置
+    // ELECTRON_RUN_AS_NODE=1 让其以 Node 模式运行 .js（普通 Node 可执行会忽略该变量）。
+    return { command: nodePath, args: [raw, 'lsp'], env: { ELECTRON_RUN_AS_NODE: '1' } };
   }
   return { command: raw, args: ['lsp'] };
 }

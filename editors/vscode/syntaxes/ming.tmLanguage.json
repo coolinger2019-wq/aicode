@@ -96,14 +96,15 @@
           }
         },
         {
-          "match": "\\bimpl(\\s+)([A-Za-z_][A-Za-z0-9_]*)(\\s+)(for)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "\\b(impl)(\\s+)([A-Za-z_][A-Za-z0-9_]*)(\\s+)(for)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
           "captures": {
-            "1": { "name": "meta.whitespace.ming" },
-            "2": { "name": "entity.other.inherited-class.ming" },
-            "3": { "name": "meta.whitespace.ming" },
-            "4": { "name": "keyword.other.impl.ming" },
-            "5": { "name": "meta.whitespace.ming" },
-            "6": { "name": "entity.name.type.ming" }
+            "1": { "name": "keyword.other.impl.ming" },
+            "2": { "name": "meta.whitespace.ming" },
+            "3": { "name": "entity.other.inherited-class.ming" },
+            "4": { "name": "meta.whitespace.ming" },
+            "5": { "name": "keyword.control.for.ming" },
+            "6": { "name": "meta.whitespace.ming" },
+            "7": { "name": "entity.name.type.ming" }
           }
         }
       ]

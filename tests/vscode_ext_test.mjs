@@ -24,6 +24,21 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const EXT_DIR = path.join(ROOT, 'editors', 'vscode');
 const MING = path.join(ROOT, 'bin', 'ming.js');
 const { encodeMessage, MessageParser, LspClient, LspResponseError, resolveServerCommand } = require(path.join(EXT_DIR, 'lspClient.js'));
+const kindMap = require(path.join(EXT_DIR, 'kindMap.js'));
+
+// VS Code 真实枚举数值（0 基；与 LSP 1 基不同）。测试用同一份表定义 mock 宿主枚举与 kindMap 单元期望。
+const VSCODE_COMPLETION_KINDS = Object.freeze({
+  Text: 0, Method: 1, Function: 2, Constructor: 3, Field: 4, Variable: 5, Class: 6, Interface: 7,
+  Module: 8, Property: 9, Unit: 10, Value: 11, Enum: 12, Keyword: 13, Snippet: 14, Color: 15,
+  File: 16, Reference: 17, Folder: 18, EnumMember: 19, Constant: 20, Struct: 21, Event: 22,
+  Operator: 23, TypeParameter: 24,
+});
+const VSCODE_SYMBOL_KINDS = Object.freeze({
+  File: 0, Module: 1, Namespace: 2, Package: 3, Class: 4, Method: 5, Property: 6, Field: 7,
+  Constructor: 8, Enum: 9, Interface: 10, Function: 11, Variable: 12, Constant: 13, String: 14,
+  Number: 15, Boolean: 16, Array: 17, Object: 18, Key: 19, Null: 20, EnumMember: 21, Struct: 22,
+  Event: 23, Operator: 24, TypeParameter: 25,
+});
 
 const TMP = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-vscode-ext-'));
 const liveClients = new Set();
@@ -89,8 +104,9 @@ function makeGrammarRegexWalker() {
   const extPath = path.join(EXT_DIR, 'extension.js');
   const clientPath = path.join(EXT_DIR, 'lspClient.js');
 
-  check('A1 清单文件集合存在（package.json/extension.js/lspClient.js/syntaxes/ming.tmLanguage.json/language-configuration.json）',
-    [pkgPath, extPath, clientPath, grammarPath, langCfgPath].every((p) => fs.existsSync(p) && fs.statSync(p).isFile()));
+  const kindMapPath = path.join(EXT_DIR, 'kindMap.js');
+  check('A1 清单文件集合存在（package.json/extension.js/lspClient.js/kindMap.js/syntaxes/ming.tmLanguage.json/language-configuration.json）',
+    [pkgPath, extPath, clientPath, kindMapPath, grammarPath, langCfgPath].every((p) => fs.existsSync(p) && fs.statSync(p).isFile()));
 
   let pkg = null;
   try { pkg = JSON.parse(fs.readFileSync(pkgPath, 'utf8')); } catch { pkg = null; }
@@ -98,9 +114,9 @@ function makeGrammarRegexWalker() {
   const grammars = pkg && pkg.contributes && Array.isArray(pkg.contributes.grammars) ? pkg.contributes.grammars : [];
   const mingPathProp = pkg && pkg.contributes && pkg.contributes.configuration
     && pkg.contributes.configuration.properties && pkg.contributes.configuration.properties['ming.path'];
-  check('A2 package.json 有效且为 VS Code 扩展清单（name/publisher/version/engines.vscode/main/activationEvents onLanguage:ming）',
+  check('A2 package.json 有效且为 VS Code 扩展清单（name/publisher/version/engines.vscode ^1.82.0（内置 Node ≥18）/main/activationEvents onLanguage:ming）',
     !!pkg && pkg.name === 'ming-language' && typeof pkg.publisher === 'string' && pkg.publisher.length > 0
-    && /^0\.0\.\d+-preview$/.test(pkg.version) && typeof pkg.engines?.vscode === 'string'
+    && /^0\.0\.\d+-preview$/.test(pkg.version) && pkg.engines?.vscode === '^1.82.0'
     && pkg.main === './extension.js' && Array.isArray(pkg.activationEvents) && pkg.activationEvents.includes('onLanguage:ming'));
 
   check('A3 contributes.languages: id=ming / extensions 含 .ming / configuration 路径存在；grammars 指向存在的语法文件且 scopeName=source.ming',
@@ -171,9 +187,11 @@ function makeGrammarRegexWalker() {
   const fnDecl = declPatterns[0] ? new RegExp(declPatterns[0].match).exec('fn add(a: i64) -> i64') : null;
   const structDecl = declPatterns[1] ? new RegExp(declPatterns[1].match).exec('struct Point { x: i64 }') : null;
   const implDecl = declPatterns[2] ? new RegExp(declPatterns[2].match).exec('impl Geo for Point {') : null;
-  check('A10 声明规则捕获：fn add → function 名 add；struct Point → 类型名 Point；impl Geo for Point → trait/type 捕获',
+  check('A10 声明规则捕获：fn add → function 名 add；struct Point → 类型名 Point；impl Geo for Point → impl/for 关键字与 trait/type 捕获',
     !!fnDecl && fnDecl[3] === 'add' && !!structDecl && structDecl[3] === 'Point'
-    && !!implDecl && implDecl[2] === 'Geo' && implDecl[6] === 'Point'
+    && !!implDecl && implDecl[1] === 'impl' && implDecl[3] === 'Geo' && implDecl[5] === 'for' && implDecl[7] === 'Point'
+    && declPatterns[2].captures['1'].name === 'keyword.other.impl.ming'
+    && declPatterns[2].captures['5'].name === 'keyword.control.for.ming'
     && fnDecl && fnDecl[1] === 'fn' && structDecl && structDecl[1] === 'struct');
 
   const strRule = repo.strings?.patterns?.[0];
@@ -191,8 +209,10 @@ function makeGrammarRegexWalker() {
 
   const chkClient = spawnNodeCheck(clientPath);
   const chkExt = spawnNodeCheck(extPath);
-  check('A12 node --check editors/vscode/lspClient.js 与 editors/vscode/extension.js 通过',
-    chkClient.status === 0 && chkExt.status === 0, `${chkClient.stderr || ''} ${chkExt.stderr || ''}`.trim());
+  const chkKind = spawnNodeCheck(kindMapPath);
+  check('A12 逐个 node --check lspClient.js / extension.js / kindMap.js 通过（每文件单独调用）',
+    chkClient.status === 0 && chkExt.status === 0 && chkKind.status === 0,
+    `${chkClient.stderr || ''} ${chkExt.stderr || ''} ${chkKind.stderr || ''}`.trim());
 
   const extSource = fs.readFileSync(extPath, 'utf8');
   const clientReq = spawnSync(process.execPath, ['-e', `const m=require(${JSON.stringify(clientPath)});process.stdout.write(Object.keys(m).sort().join(','))`],
@@ -208,12 +228,39 @@ function makeGrammarRegexWalker() {
 
   const extCodeOnly = extSource.replace(/\/\*[\s\S]*?\*\//g, '').replace(/\/\/[^\n]*/g, '');
   const requires = [...extCodeOnly.matchAll(/require\((['"])([^'"]+)\1\)/g)].map((m) => m[2]).sort();
-  check('A15 extension.js 依赖审计：仅 vscode / node:path / ./lspClient.js；注册四 provider 与 didOpen/didChange/didSave/didClose',
-    JSON.stringify(requires) === JSON.stringify(['./lspClient.js', 'node:path', 'vscode'])
+  check('A15 extension.js 依赖审计：仅 vscode / node:path / ./lspClient.js / ./kindMap.js；注册四 provider 与 didOpen/didChange/didSave/didClose',
+    JSON.stringify(requires) === JSON.stringify(['./kindMap.js', './lspClient.js', 'node:path', 'vscode'])
     && ['registerHoverProvider', 'registerCompletionItemProvider', 'registerDefinitionProvider', 'registerDocumentSymbolProvider',
       'onDidOpenTextDocument', 'onDidChangeTextDocument', 'onDidSaveTextDocument', 'onDidCloseTextDocument']
       .every((name) => extSource.includes(name))
+    && extCodeOnly.includes('mapCompletionKind(raw.kind, vscode.CompletionItemKind)')
+    && extCodeOnly.includes('mapSymbolKind(sym.kind, vscode.SymbolKind)')
     && /module\.exports\s*=\s*\{\s*activate\s*,\s*deactivate\s*\}/.test(extSource));
+
+  // kindMap 单元断言：显式 LSP(1 基) → VS Code(0 基) 映射，覆盖 0 基枚举表与未知回落。
+  const tableNamesOk = Object.keys(kindMap.COMPLETION_KIND_NAMES).length === 25
+    && Object.keys(kindMap.SYMBOL_KIND_NAMES).length === 26
+    && Object.values(kindMap.COMPLETION_KIND_NAMES).every((n) => typeof VSCODE_COMPLETION_KINDS[n] === 'number')
+    && Object.values(kindMap.SYMBOL_KIND_NAMES).every((n) => typeof VSCODE_SYMBOL_KINDS[n] === 'number');
+  const compMapCases = [
+    ['Method', 2, 1], ['Function', 3, 2], ['Field', 5, 4], ['Variable', 6, 5], ['Module', 9, 8],
+    ['Keyword', 14, 13], ['EnumMember', 20, 19], ['Struct', 22, 21], ['TypeParameter', 25, 24], ['Text', 1, 0],
+  ];
+  const compMapOk = compMapCases.every(([, lsp, vs]) => kindMap.mapCompletionKind(lsp, VSCODE_COMPLETION_KINDS) === vs);
+  check('A16 mapCompletionKind 单元映射：LSP 2→VS Code Method(1) / 5→Field(4) / 14→Keyword(13) / 22→Struct(21) / 25→TypeParameter(24) 等；未知/缺失→undefined',
+    tableNamesOk && compMapOk
+    && [0, 26, 99, -1, 2.5, '2', null, undefined, NaN].every((bad) => kindMap.mapCompletionKind(bad, VSCODE_COMPLETION_KINDS) === undefined)
+    && kindMap.mapCompletionKind(2, undefined) === undefined
+    && kindMap.mapCompletionKind(2, {}) === undefined);
+
+  const symMapCases = [
+    ['Class', 5, 4], ['Method', 6, 5], ['Field', 8, 7], ['Enum', 10, 9], ['Interface', 11, 10],
+    ['Function', 12, 11], ['Constant', 14, 13], ['EnumMember', 22, 21], ['Struct', 23, 22], ['TypeParameter', 26, 25],
+  ];
+  const symMapOk = symMapCases.every(([, lsp, vs]) => kindMap.mapSymbolKind(lsp, VSCODE_SYMBOL_KINDS) === vs);
+  check('A17 mapSymbolKind 单元映射：LSP 12→VS Code Function(11) / 23→Struct(22) / 8→Field(7) / 6→Method(5) / 11→Interface(10) / 26→TypeParameter(25)；未知/缺失→Object(18)',
+    symMapOk && [0, 27, 99, 1.5, '12', null, undefined, NaN].every((bad) => kindMap.mapSymbolKind(bad, VSCODE_SYMBOL_KINDS) === 18)
+    && kindMap.mapSymbolKind(99, undefined) === 18 && kindMap.mapSymbolKind(12, {}) === 18);
 }
 
 // ===================== B. lspClient 帧协议单元 =====================
@@ -305,6 +352,21 @@ function makeGrammarRegexWalker() {
   const p6 = new MessageParser();
   const strGot = p6.push(encodeMessage(m3).toString('utf8'));
   check('B9 push 接受 string chunk（按 UTF-8 编码后解析）', strGot.length === 1 && strGot[0].id === 11 && strGot[0].result === null);
+
+  const smallMsg = { jsonrpc: '2.0', id: 12, result: { ok: true } };
+  const p7 = new MessageParser({ maxMessageBytes: 128 });
+  const oversized = Buffer.from('Content-Length: 1000000\r\n\r\n', 'ascii');
+  const notSafeInt = Buffer.from('Content-Length: 999999999999999999999999\r\n\r\n', 'ascii');
+  const got7 = p7.push(Buffer.concat([oversized, notSafeInt, encodeMessage(smallMsg)]));
+  const p8 = new MessageParser();
+  const hugeDefault = Buffer.from('Content-Length: 999999999\r\n\r\n', 'ascii');
+  const got8 = p8.push(Buffer.concat([hugeDefault, encodeMessage(m1)]));
+  const p9 = new MessageParser({ maxMessageBytes: 4096 });
+  const got9 = p9.push(encodeMessage(m2));
+  check('B10 超大 Content-Length 防护：超 maxMessageBytes(自定义 1MB/默认 16MiB)或非安全整数 → invalidFrames++、不等待超大体，后续有效帧照常解析；限内消息正常',
+    got7.length === 1 && got7[0].id === 12 && p7.invalidFrames === 2 && p7.pendingBytes === 0
+    && got8.length === 1 && JSON.stringify(got8[0]) === JSON.stringify(m1) && p8.invalidFrames === 1 && p8.pendingBytes === 0
+    && got9.length === 1 && JSON.stringify(got9[0]) === JSON.stringify(m2) && p9.invalidFrames === 0);
 }
 
 // ===================== C. 真实 `ming lsp` 子进程 =====================
@@ -345,12 +407,14 @@ async function main() {
     const exe = resolveServerCommand({ mingPath: 'C:/Program Files/Ming/ming.exe' });
     const js = resolveServerCommand({ mingPath: MING });
     const jsNode = resolveServerCommand({ mingPath: MING, nodePath: '/custom/node' });
-    check('C1 resolveServerCommand：默认 ming → {command:ming, args:["lsp"]}；空白回落默认；.exe 原样；.js → node <path> lsp（可覆盖 nodePath）',
-      def.command === 'ming' && JSON.stringify(def.args) === JSON.stringify(['lsp'])
-      && def2.command === 'ming' && JSON.stringify(def2.args) === JSON.stringify(['lsp'])
-      && exe.command === 'C:/Program Files/Ming/ming.exe' && JSON.stringify(exe.args) === JSON.stringify(['lsp'])
+    check('C1 resolveServerCommand：默认 ming → {command:ming, args:["lsp"]}；空白回落默认；.exe 原样；.js → node <path> lsp（可覆盖 nodePath）且 env 含 ELECTRON_RUN_AS_NODE=1（仅 .js 路径）',
+      def.command === 'ming' && JSON.stringify(def.args) === JSON.stringify(['lsp']) && def.env === undefined
+      && def2.command === 'ming' && JSON.stringify(def2.args) === JSON.stringify(['lsp']) && def2.env === undefined
+      && exe.command === 'C:/Program Files/Ming/ming.exe' && JSON.stringify(exe.args) === JSON.stringify(['lsp']) && exe.env === undefined
       && js.command === process.execPath && JSON.stringify(js.args) === JSON.stringify([MING, 'lsp'])
-      && jsNode.command === '/custom/node' && JSON.stringify(jsNode.args) === JSON.stringify([MING, 'lsp']));
+      && js.env && js.env.ELECTRON_RUN_AS_NODE === '1' && Object.keys(js.env).length === 1
+      && jsNode.command === '/custom/node' && JSON.stringify(jsNode.args) === JSON.stringify([MING, 'lsp'])
+      && jsNode.env && jsNode.env.ELECTRON_RUN_AS_NODE === '1');
   }
 
   // ---- C 主会话：真实 ming lsp 子进程 ----
@@ -359,7 +423,13 @@ async function main() {
   const stderrChunks = [];
   const clientErrors = [];
   const resolved = resolveServerCommand({ mingPath: MING });
-  const client = track(new LspClient({ command: resolved.command, args: resolved.args, cwd: TMP }));
+  // 与 extension.js 相同的 env 合并：普通 Node 忽略 ELECTRON_RUN_AS_NODE，Electron 宿主据此以 Node 运行 .js。
+  const client = track(new LspClient({
+    command: resolved.command,
+    args: resolved.args,
+    cwd: TMP,
+    env: { ...process.env, ...(resolved.env || {}) },
+  }));
   client.on('diagnostics', (params) => { diagEvents.push(params); });
   client.on('stderr', (text) => { stderrChunks.push(text); });
   client.on('clientError', (err) => { clientErrors.push(err); });
@@ -599,6 +669,9 @@ async function runMockHostTest() {
     }
   }
   const DiagnosticSeverity = { Error: 0, Warning: 1, Information: 2, Hint: 3 };
+  // mock 宿主使用真实 VS Code 的 0 基枚举数值（与 LSP 1 基不同），用于验证 kind 映射。
+  const CompletionItemKind = { ...VSCODE_COMPLETION_KINDS };
+  const SymbolKind = { ...VSCODE_SYMBOL_KINDS };
 
   const collection = {
     name: '',
@@ -638,7 +711,7 @@ async function runMockHostTest() {
 
   const fakeVscode = {
     Position, Range, Uri, MarkdownString, Hover, CompletionItem, CompletionList, Location, Diagnostic, DocumentSymbol,
-    DiagnosticSeverity,
+    DiagnosticSeverity, CompletionItemKind, SymbolKind,
     workspace: {
       workspaceFolders: [],
       textDocuments: [],
@@ -784,10 +857,12 @@ async function runMockHostTest() {
     hostOpen(compDoc);
     await waitFor(() => diagEvents.some((e) => e.key === COMP_URI), 5000);
     const comp = await providers.completion.provider.provideCompletionItems(compDoc, new Position(5, 6));
-    check('D6 mock host completion provider → CompletionList(isIncomplete=false) items x(kind5)/y(kind5)/len2(kind2)，首项 detail="x: i64"',
+    check('D6 mock host completion provider → CompletionList(isIncomplete=false)：LSP 5/5/2 映射为 VS Code Field(4)/Field(4)/Method(1)，item 为 CompletionItem，首项 detail="x: i64"',
       !!comp && comp instanceof CompletionList && comp.isIncomplete === false
       && JSON.stringify(comp.items.map((i) => i.label)) === JSON.stringify(['x', 'y', 'len2'])
-      && JSON.stringify(comp.items.map((i) => i.kind)) === JSON.stringify([5, 5, 2])
+      && comp.items.every((i) => i instanceof CompletionItem)
+      && JSON.stringify(comp.items.map((i) => i.kind)) === JSON.stringify([4, 4, 1])
+      && comp.items[2].kind === CompletionItemKind.Method && comp.items[1].kind === CompletionItemKind.Field
       && comp.items[0].detail === 'x: i64', JSON.stringify(comp && comp.items && comp.items.map((i) => [i.label, i.kind, i.detail])));
 
     // definition provider
@@ -801,12 +876,18 @@ async function runMockHostTest() {
     const syms = await providers.symbols.provider.provideDocumentSymbols(richDoc);
     const sAdd = Array.isArray(syms) ? syms.find((s) => s.name === 'add') : null;
     const sPoint = Array.isArray(syms) ? syms.find((s) => s.name === 'Point') : null;
-    check('D8 mock host documentSymbol provider → DocumentSymbol 数组：add(kind12, selection 1:3..6)，Point(kind23, children x/y kind8)',
-      Array.isArray(syms) && syms.length >= 4 && !!sAdd && sAdd instanceof DocumentSymbol && sAdd.kind === 12
+    const sImpl = Array.isArray(syms) ? syms.find((s) => s.name === 'impl Geo for Point') : null;
+    const sLen2 = sImpl && Array.isArray(sImpl.children) ? sImpl.children.find((c) => c.name === 'len2') : null;
+    check('D8 mock host documentSymbol provider → DocumentSymbol 数组：LSP 12/23/8/5/6 映射为 VS Code add Function(11, selection 1:3..6)、Point Struct(22, children Field(7))、impl Class(4)→len2 Method(5)',
+      Array.isArray(syms) && syms.length >= 4 && !!sAdd && sAdd instanceof DocumentSymbol && sAdd.kind === 11
+      && sAdd.kind === SymbolKind.Function
       && sAdd.selectionRange.start.line === 1 && sAdd.selectionRange.start.character === 3
-      && !!sPoint && sPoint.kind === 23 && Array.isArray(sPoint.children)
+      && !!sPoint && sPoint.kind === 22 && sPoint.kind === SymbolKind.Struct && Array.isArray(sPoint.children)
       && JSON.stringify(sPoint.children.map((c) => c.name)) === JSON.stringify(['x', 'y'])
-      && JSON.stringify(sPoint.children.map((c) => c.kind)) === JSON.stringify([8, 8]),
+      && JSON.stringify(sPoint.children.map((c) => c.kind)) === JSON.stringify([7, 7])
+      && sPoint.children.every((c) => c instanceof DocumentSymbol && c.kind === SymbolKind.Field)
+      && !!sImpl && sImpl.kind === 4 && sImpl.kind === SymbolKind.Class
+      && !!sLen2 && sLen2.kind === 5 && sLen2.kind === SymbolKind.Method,
       JSON.stringify(syms && syms.map((s) => [s.name, s.kind])));
 
     // didSave 后 provider 仍工作
@@ -836,16 +917,48 @@ async function runMockHostTest() {
       !!restarted && !!hoverAfterRestart && hoverAfterRestart instanceof Hover,
       `started=${outputLines.filter((l) => l.includes('[server] started')).length} lines=${outputLines.slice(-5).join(' | ')}`);
 
+    // 连续两次配置变更（同一 tick）：重启串行化，不并发遗留子进程
+    const startedBefore2 = outputLines.filter((l) => l.includes('[server] started')).length;
+    const exitedBefore2 = outputLines.filter((l) => l.includes('[server] exited')).length;
+    listeners.config({ affectsConfiguration: (section) => section === 'ming.path' });
+    listeners.config({ affectsConfiguration: (section) => section === 'ming.path' });
+    const doubleRestarted = await waitFor(() => {
+      const started = outputLines.filter((l) => l.includes('[server] started')).length;
+      const exited = outputLines.filter((l) => l.includes('[server] exited')).length;
+      return started >= startedBefore2 + 2 && exited >= exitedBefore2 + 2 ? { started, exited } : null;
+    }, 10000);
+    const serverSeq = outputLines
+      .filter((l) => l.includes('[server] started') || l.includes('[server] exited'))
+      .map((l) => (l.includes('[server] started') ? 'S' : 'E'));
+    const alternating = serverSeq.length >= 5 && serverSeq.every((v, i) => i === 0 || v !== serverSeq[i - 1]);
+    let hoverAfterDoubleRestart = null;
+    if (doubleRestarted) {
+      for (let i = 0; i < 100 && !hoverAfterDoubleRestart; i += 1) {
+        hoverAfterDoubleRestart = await providers.hover.provider.provideHover(richDoc, new Position(1, 4));
+        if (!hoverAfterDoubleRestart) await sleep(10);
+      }
+    }
+    const liveServers = outputLines.filter((l) => l.includes('[server] started')).length
+      - outputLines.filter((l) => l.includes('[server] exited')).length;
+    check('D12 mock host 连续两次配置变更 → 串行重启（started/exited 严格交替、仅 1 个存活子进程、无启动错误），最终 hover 仍有效',
+      !!doubleRestarted && alternating && serverSeq[serverSeq.length - 1] === 'S' && liveServers === 1
+      && !!hoverAfterDoubleRestart && hoverAfterDoubleRestart instanceof Hover
+      && outputLines.every((l) => !l.startsWith('[startup]')) && events.warnings.length === 0,
+      `seq=${serverSeq.join('')} live=${liveServers} lines=${outputLines.slice(-6).join(' | ')}`);
+
     // deactivate：释放资源、停 client、provider 返回 null
     await ext.deactivate();
     const hoverAfterDeactivate = await providers.hover.provider.provideHover(richDoc, new Position(1, 4));
-    check('D12 mock host deactivate → provider/output/diagnosticCollection/listener 均已释放，client 停止后 provider 返回 null，无错误/警告',
+    const liveAfterDeactivate = outputLines.filter((l) => l.includes('[server] started')).length
+      - outputLines.filter((l) => l.includes('[server] exited')).length;
+    check('D13 mock host deactivate → provider/output/diagnosticCollection/listener 均已释放，client 停止（无存活子进程）后 provider 返回 null，无错误/警告',
       collection.disposed === true && channel.disposed === true
       && ['hover', 'completion', 'definition', 'symbols'].every((k) => providers[k].disposed === true)
       && listeners.openDisposed === true && listeners.changeDisposed === true && listeners.saveDisposed === true
       && listeners.closeDisposed === true && listeners.configDisposed === true
-      && hoverAfterDeactivate === null && events.warnings.length === 0 && events.errors.length === 0,
-      `warnings=${events.warnings.join('; ')} lines=${outputLines.slice(-3).join(' | ')}`);
+      && hoverAfterDeactivate === null && liveAfterDeactivate === 0
+      && events.warnings.length === 0 && events.errors.length === 0,
+      `warnings=${events.warnings.join('; ')} live=${liveAfterDeactivate} lines=${outputLines.slice(-3).join(' | ')}`);
   } catch (err) {
     check('D* mock host 流程未抛异常', false, err && err.stack ? err.stack : String(err));
     try { await ext.deactivate(); } catch { /* ignore */ }

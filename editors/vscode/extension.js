@@ -9,6 +9,7 @@
 const path = require('node:path');
 const vscode = require('vscode');
 const { LspClient, resolveServerCommand } = require('./lspClient.js');
+const { mapCompletionKind, mapSymbolKind } = require('./kindMap.js');
 
 let client = null;
 let diagnostics = null;
@@ -126,7 +127,19 @@ function sendDidClose(document) {
   }
 }
 
-async function startClient() {
+// 串行化启动/停止/重启：连续配置变更事件不会并发 stop/start 或遗留陈旧子进程。
+let lifecycleQueue = Promise.resolve();
+function enqueueLifecycle(task) {
+  const run = lifecycleQueue.then(task, task);
+  lifecycleQueue = run.then(() => undefined, () => undefined);
+  return run;
+}
+
+function startClient() {
+  return enqueueLifecycle(() => doStartClient());
+}
+
+async function doStartClient() {
   await stopClient();
   const mingPath = getConfiguredMingPath();
   const resolved = resolveServerCommand({ mingPath });
@@ -135,7 +148,9 @@ async function startClient() {
   const folderUri = folder && folder.uri && typeof folder.uri.toString === 'function' ? folder.uri.toString() : null;
   const cwd = folder && folder.uri && typeof folder.uri.fsPath === 'string' && folder.uri.fsPath
     ? folder.uri.fsPath : undefined;
-  const c = new LspClient({ command: resolved.command, args: resolved.args, cwd });
+  // resolved.env 携带 ELECTRON_RUN_AS_NODE=1（.js 路径）：在真实 VS Code 宿主里让 Electron 以 Node 运行脚本。
+  const childEnv = resolved.env ? { ...process.env, ...resolved.env } : process.env;
+  const c = new LspClient({ command: resolved.command, args: resolved.args, cwd, env: childEnv });
   client = c;
 
   c.on('diagnostics', (params) => publishDiagnostics(c, params));
@@ -221,7 +236,7 @@ function registerProviders(context) {
           if (!result) return null;
           const rawItems = Array.isArray(result) ? result : (Array.isArray(result.items) ? result.items : []);
           const items = rawItems.map((raw) => {
-            const item = new vscode.CompletionItem(raw.label, typeof raw.kind === 'number' ? raw.kind : undefined);
+            const item = new vscode.CompletionItem(raw.label, mapCompletionKind(raw.kind, vscode.CompletionItemKind));
             if (raw.detail !== undefined) item.detail = raw.detail;
             if (typeof raw.documentation === 'string') item.documentation = raw.documentation;
             else if (raw.documentation && typeof raw.documentation.value === 'string') {
@@ -264,7 +279,7 @@ function registerProviders(context) {
           const toSymbol = (sym) => {
             const range = toRange(sym.range);
             const selectionRange = toRange(sym.selectionRange || sym.range);
-            const symbol = new vscode.DocumentSymbol(sym.name, sym.detail || '', sym.kind, range, selectionRange);
+            const symbol = new vscode.DocumentSymbol(sym.name, sym.detail || '', mapSymbolKind(sym.kind, vscode.SymbolKind), range, selectionRange);
             if (Array.isArray(sym.children)) symbol.children = sym.children.map(toSymbol);
             return symbol;
           };
@@ -323,7 +338,8 @@ async function deactivate() {
   for (const disposable of ownedDisposables.splice(0).reverse()) {
     try { if (disposable && typeof disposable.dispose === 'function') disposable.dispose(); } catch { /* ignore */ }
   }
-  await stopClient();
+  // 等待排队中的重启完成后再停止，确保不遗留任何子进程。
+  await enqueueLifecycle(() => stopClient());
   if (diagnostics) {
     try { if (typeof diagnostics.clear === 'function') diagnostics.clear(); } catch { /* ignore */ }
     try { diagnostics.dispose(); } catch { /* ignore */ }

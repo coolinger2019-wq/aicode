@@ -7,7 +7,7 @@
   "private": true,
   "license": "SEE LICENSE IN ../../LICENSE",
   "engines": {
-    "vscode": "^1.80.0"
+    "vscode": "^1.82.0"
   },
   "categories": [
     "Programming Languages"
@@ -43,7 +43,7 @@
         "ming.path": {
           "type": "string",
           "default": "ming",
-          "description": "Path to the Ming launcher/server executable (spawned as `<ming.path> lsp`). If the path ends with .js/.mjs/.cjs (for example `<repo>/bin/ming.js`), it is launched with the current Node executable (`node <path> lsp`)."
+          "description": "Path to the Ming launcher/server executable (spawned as `<ming.path> lsp`). If the path ends with .js/.mjs/.cjs (for example `<repo>/bin/ming.js`), it is launched with the current Node/Electron executable (`node <path> lsp`, with ELECTRON_RUN_AS_NODE=1 so the VS Code Extension Host's Electron binary acts as Node)."
         }
       }
     }

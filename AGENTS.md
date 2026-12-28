@@ -31,7 +31,7 @@ src/                 lexer → parser → checker → compiler → interp/vm/was
                      proofsmt（S-1 SMT-LIB 导出）· bridge（S-4 契约桥：extract/loadStubs/M3052）
 tests/run.mjs        回归套件（2910 项，含各版本分节 §1..§166（165 节，§163 保留）；每次运行全量，无分节过滤）
 tests/mcp_test.mjs   MCP 服务器独立测试（`bin/ming-mcp.js`，103 项；`node tests/mcp_test.mjs`）
-tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 105 项；`node tests/web_test.mjs`）· `tests/playground_test.mjs` 静态 playground 生成器（88 项；`node tests/playground_test.mjs`）· `tests/eval_reference_test.mjs` 参考评测报告（47 项；`node tests/eval_reference_test.mjs`）· `tests/vscode_ext_test.mjs` VS Code 扩展脚手架离线测试（P3-D；57 项；`node tests/vscode_ext_test.mjs`；mock 宿主非真实 VS Code）
+tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 105 项；`node tests/web_test.mjs`）· `tests/playground_test.mjs` 静态 playground 生成器（88 项；`node tests/playground_test.mjs`）· `tests/eval_reference_test.mjs` 参考评测报告（47 项；`node tests/eval_reference_test.mjs`）· `tests/vscode_ext_test.mjs` VS Code 扩展脚手架离线测试（P3-D；61 项；`node tests/vscode_ext_test.mjs`；mock 宿主非真实 VS Code）
 tests/sea_test.mjs   Node SEA 单可执行测试（`scripts/build-sea.mjs`，46 项；`node tests/sea_test.mjs`；`--bench` 复测启动）
 tests/vmopt_test.mjs VM 优化语义边界回归（独立脚本，40 项）
 scripts/             Node SEA 构建（`build-sea.mjs` + 自写 ESM→CJS 打包器 `esm-bundle.mjs`；构建期可选 postject，不入运行时依赖）· `verify-proof.mjs`（外部证明验证入口：cert_check/z3_check/Python verify_cert）· `build-playground.mjs`（P3-A 静态 playground 生成器：`--target web` 预编译示例，默认 `dist/playground/` gitignored）· `eval-reference.mjs`（P3-C 参考评测报告生成器：确定性重放 6 个语料参考任务 → `docs/eval-reference-report.json`；非外部模型评测）
