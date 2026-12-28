@@ -6,12 +6,13 @@
 // 路径参数相对服务器启动时的 cwd 解析;用户 run args 只放在 `--` 之后,不进入 ming 旗标区。
 import fs from 'node:fs';
 import path from 'node:path';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 const MING_BIN = path.join(__dirname, 'ming.js');
+const WORKER_BIN = path.join(__dirname, 'ming-worker.js');
 const CWD = process.cwd();
 
 const SERVER_NAME = 'ming-mcp';
@@ -92,9 +93,11 @@ const VERSION = readVersion();
 // 子进程环境:继承服务器环境,但剥离子工具链控制/观测旗标(否则开发者 shell 导出的
 // MING_WASM_STRICT / MING_ALLOC_TRACE / MING_STATS 等会改变命令语义或污染 stderr/工具文本)。
 // 保留 MING_CC、PATH 等工具链条目;代理变量与其他环境原样继承。
+// 与 scripts/perf-mcp-driver.mjs / src/perf.js 的 12 项 P4-0 剥离清单对齐。
 const CHILD_ENV_STRIP = new Set([
-  'ming_wasm_strict', 'ming_no_opt', 'ming_alloc_trace', 'ming_stats',
-  'ming_wasm_debug', 'ming_perf_rss',
+  'ming_no_opt', 'ming_wasm_strict', 'ming_alloc_trace', 'ming_perf_rss',
+  'ming_check_cache_log', 'ming_stats', 'ming_check_cache', 'ming_trace',
+  'ming_wasm_debug', 'ming_tools_debug', 'ming_host_trace', 'ming_lsp_trace',
 ]);
 const CHILD_ENV = Object.fromEntries(
   Object.entries(process.env).filter(([k, v]) => v !== undefined && !CHILD_ENV_STRIP.has(k.toLowerCase())),
@@ -211,6 +214,268 @@ function runMing(argv, timeoutMs) {
   return { exitCode, stdout, stderr, timedOut, note };
 }
 
+// ---------- A3b:常驻静态工具 worker 客户端(惰性启动;私有 stdio 管道) ----------
+function debugLog(msg) {
+  if (process.env.MING_MCP_DEBUG === '1') {
+    try { process.stderr.write(`[ming-mcp] ${msg}\n`); } catch { /* 尽力而为 */ }
+  }
+}
+
+class WorkerFailure extends Error {
+  constructor(message, kind = 'crash') {
+    super(message);
+    this.name = 'WorkerFailure';
+    this.kind = kind;
+  }
+}
+
+// 杀 worker 进程树:Windows taskkill /F /T /PID;POSIX 子进程 detached=新进程组,kill(-pid)。
+function killChildTree(child) {
+  if (!child) return;
+  const pid = child.pid;
+  if (process.platform === 'win32') {
+    if (pid) {
+      try {
+        spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true, timeout: 5000 });
+      } catch { /* 尽力而为 */ }
+    }
+    try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
+    return;
+  }
+  if (pid) {
+    try { process.kill(-pid, 'SIGKILL'); } catch { /* 组不存在或已退出 */ }
+    try { process.kill(pid, 'SIGKILL'); } catch { /* 已退出 */ }
+  }
+  try { child.kill('SIGKILL'); } catch { /* 已退出 */ }
+}
+
+class WorkerClient {
+  constructor({ cwd, env }) {
+    this.cwd = cwd;
+    this.env = env;
+    this.proc = null;
+    this.nextId = 1;
+    this.pending = new Map();
+    this.queue = Promise.resolve();
+  }
+
+  _spawn() {
+    const child = spawn(process.execPath, [WORKER_BIN], {
+      cwd: this.cwd,
+      env: this.env,
+      stdio: ['pipe', 'pipe', 'pipe'],
+      shell: false,
+      windowsHide: true,
+      detached: process.platform !== 'win32',
+    });
+    child.__mingBuf = '';
+    child.__mingGone = false;
+    child.__mingStderr = '';
+    this.proc = child;
+    debugLog(`worker 启动 pid=${child.pid ?? '?'}`);
+    child.stdout.setEncoding('utf8');
+    child.stdout.on('data', (chunk) => this._onStdout(child, chunk));
+    child.stderr.setEncoding('utf8');
+    child.stderr.on('data', (chunk) => {
+      const s = typeof chunk === 'string' ? chunk : String(chunk);
+      child.__mingStderr = (child.__mingStderr + s).slice(-4096);
+      if (process.env.MING_MCP_DEBUG === '1') {
+        try { process.stderr.write(`[ming-mcp][worker] ${s}`); } catch { /* 尽力而为 */ }
+      }
+    });
+    child.stdin.on('error', (e) => {
+      debugLog(`worker stdin 错误: ${e?.message ?? e}`);
+      try { killChildTree(child); } catch { /* 尽力而为 */ }
+      this._onGone(child, new WorkerFailure(`worker stdin 错误: ${e?.message ?? e}`, 'crash'));
+    });
+    child.on('error', (e) => {
+      this._onGone(child, new WorkerFailure(`worker 启动/运行失败: ${e?.message ?? e}`, 'start'));
+    });
+    child.on('exit', (code, signal) => {
+      const tail = child.__mingStderr.trim().slice(-200);
+      this._onGone(child, new WorkerFailure(`worker 退出(code=${code}, signal=${signal})${tail ? `: ${tail}` : ''}`, 'crash'));
+    });
+    return child;
+  }
+
+  _onGone(child, reason) {
+    if (child.__mingGone) return;
+    child.__mingGone = true;
+    if (this.proc === child) {
+      this.proc = null;
+      debugLog(`worker 退出 pid=${child.pid ?? '?'} (${reason?.message ?? reason})`);
+    }
+    for (const [id, entry] of [...this.pending.entries()]) {
+      if (entry.child !== child) continue;
+      this.pending.delete(id);
+      if (entry.timer) clearTimeout(entry.timer);
+      if (!entry.settled) {
+        entry.settled = true;
+        entry.reject(reason instanceof Error ? reason : new WorkerFailure(String(reason)));
+      }
+    }
+    try { child.stdout?.destroy(); child.stderr?.destroy(); child.stdin?.destroy(); } catch { /* ignore */ }
+  }
+
+  _onStdout(child, chunk) {
+    if (child !== this.proc) return;
+    child.__mingBuf += chunk;
+    let idx;
+    while ((idx = child.__mingBuf.indexOf('\n')) >= 0) {
+      const line = child.__mingBuf.slice(0, idx).replace(/\r$/, '');
+      child.__mingBuf = child.__mingBuf.slice(idx + 1);
+      if (!line.trim()) continue;
+      let msg;
+      try { msg = JSON.parse(line); } catch {
+        debugLog(`worker 协议行无法解析: ${line.slice(0, 80)}`);
+        continue;
+      }
+      if (!msg || typeof msg !== 'object' || Array.isArray(msg) || msg.id === undefined) continue;
+      const entry = this.pending.get(msg.id);
+      if (!entry || entry.child !== child || entry.settled) continue;
+      this.pending.delete(msg.id);
+      clearTimeout(entry.timer);
+      entry.settled = true;
+      entry.resolve({
+        exitCode: typeof msg.exitCode === 'number' ? msg.exitCode : null,
+        stdout: typeof msg.stdout === 'string' ? msg.stdout : '',
+        stderr: typeof msg.stderr === 'string' ? msg.stderr : '',
+        timedOut: false,
+        note: null,
+      });
+    }
+  }
+
+  _runNow(argv, timeoutMs) {
+    return new Promise((resolve, reject) => {
+      let child;
+      try {
+        child = this.proc;
+        if (!child || child.__mingGone || child.exitCode !== null || child.signalCode !== null) {
+          child = this._spawn();
+        }
+      } catch (e) {
+        reject(new WorkerFailure(`worker 启动失败: ${e?.message ?? e}`, 'start'));
+        return;
+      }
+      const id = this.nextId++;
+      const entry = { id, child, settled: false, resolve, reject, timer: null };
+      // 有效超时覆盖 spawn + 请求(spawn 在计时器之前发起)。
+      entry.timer = setTimeout(() => {
+        if (entry.settled) return;
+        entry.settled = true;
+        this.pending.delete(id);
+        if (this.proc === child) this.proc = null;
+        debugLog(`worker 请求超时(${timeoutMs} ms),杀进程树 pid=${child.pid ?? '?'}`);
+        killChildTree(child);
+        try { child.stdin?.destroy(); child.stdout?.destroy(); child.stderr?.destroy(); } catch { /* ignore */ }
+        // 与既有 spawnSync 超时同契约:exitCode=null, timedOut=true, 无输出/note。
+        entry.resolve({ exitCode: null, stdout: '', stderr: '', timedOut: true, note: null });
+      }, timeoutMs);
+      this.pending.set(id, entry);
+      try {
+        child.stdin.write(`${JSON.stringify({ id, argv })}\n`, (err) => {
+          if (!err || entry.settled) return;
+          if (this.pending.get(id) === entry) this.pending.delete(id);
+          clearTimeout(entry.timer);
+          entry.settled = true;
+          entry.reject(new WorkerFailure(`worker stdin 写入失败: ${err?.message ?? err}`, 'start'));
+        });
+        debugLog(`worker 请求 id=${id} 已发送`);
+      } catch (e) {
+        if (this.pending.get(id) === entry) this.pending.delete(id);
+        clearTimeout(entry.timer);
+        entry.settled = true;
+        reject(new WorkerFailure(`worker stdin 写入失败: ${e?.message ?? e}`, 'start'));
+      }
+    });
+  }
+
+  run(argv, timeoutMs) {
+    const task = () => this._runNow(argv, timeoutMs);
+    const p = this.queue.then(task, task);
+    this.queue = p.then(() => {}, () => {});
+    return p;
+  }
+
+  reset() {
+    const child = this.proc;
+    this.proc = null;
+    if (!child) return;
+    killChildTree(child);
+    for (const [id, entry] of [...this.pending.entries()]) {
+      if (entry.child !== child) continue;
+      this.pending.delete(id);
+      if (entry.timer) clearTimeout(entry.timer);
+      if (!entry.settled) {
+        entry.settled = true;
+        entry.reject(new WorkerFailure('worker reset', 'crash'));
+      }
+    }
+    try { child.stdin?.destroy(); child.stdout?.destroy(); child.stderr?.destroy(); } catch { /* ignore */ }
+  }
+
+  shutdown(graceMs = 500) {
+    const child = this.proc;
+    this.proc = null;
+    if (!child) return Promise.resolve();
+    debugLog(`worker 关闭(EOF) pid=${child.pid ?? '?'}`);
+    if (child.__mingGone || child.exitCode !== null || child.signalCode !== null) return Promise.resolve();
+    return new Promise((resolve) => {
+      let settled = false;
+      const done = () => {
+        if (settled) return;
+        settled = true;
+        clearTimeout(timer);
+        resolve();
+      };
+      const timer = setTimeout(() => {
+        debugLog(`worker 优雅退出超时,杀进程树 pid=${child.pid ?? '?'}`);
+        killChildTree(child);
+        done();
+      }, graceMs);
+      child.once('exit', done);
+      child.once('error', done);
+      try { child.stdin.end(); } catch { killChildTree(child); done(); }
+    });
+  }
+}
+
+let workerClient = null;
+
+function getWorkerClient() {
+  if (!workerClient) workerClient = new WorkerClient({ cwd: OPT_ROOT ?? CWD, env: CHILD_ENV });
+  return workerClient;
+}
+
+function killWorkerNow() {
+  if (!workerClient) return;
+  try { workerClient.reset(); } catch { /* 尽力而为 */ }
+}
+
+async function runStaticMing(argv, timeoutMs) {
+  const started = Date.now();
+  try {
+    const client = getWorkerClient();
+    const r = await client.run(argv, timeoutMs);
+    // 保留 spawnSync maxBuffer(8 MiB)契约:超限回退既有 runMing 由 spawnSync 产出原 ENOBUFS 语义。
+    if (Buffer.byteLength(r.stdout ?? '', 'utf8') > MAX_CHILD_OUTPUT
+      || Buffer.byteLength(r.stderr ?? '', 'utf8') > MAX_CHILD_OUTPUT) {
+      const remaining = timeoutMs - (Date.now() - started);
+      if (remaining <= 0) return { exitCode: null, stdout: '', stderr: '', timedOut: true, note: null };
+      return runMing(argv, remaining);
+    }
+    return r;
+  } catch (e) {
+    if (!(e instanceof WorkerFailure)) throw e;
+    debugLog(`worker 失败,回退 spawnSync 一次: ${e?.message ?? e}`);
+    try { getWorkerClient().reset(); } catch { /* 尽力而为 */ }
+    const remaining = timeoutMs - (Date.now() - started);
+    if (remaining <= 0) return { exitCode: null, stdout: '', stderr: '', timedOut: true, note: null };
+    return runMing(argv, remaining);
+  }
+}
+
 function composeJsonText(r) {
   let text = r.stdout;
   if (r.stderr) {
@@ -226,9 +491,10 @@ function composeJsonText(r) {
 
 // JSON 类工具契约:text = 子进程 stdout 原文(默认附加 --json);stderr 非空时追加
 // `[stderr]\n...` 段;超时/启动错误追加 `[ming-mcp] ...`;exitCode≠0 或超时 → isError=true。
-function jsonToolResult(argv, timeoutBaseMs) {
+// useWorker=true 时经常驻静态 worker(A3b);失败回退 spawnSync;timeout 覆盖 spawn+请求。
+async function jsonToolResult(argv, timeoutBaseMs, useWorker = false) {
   const timeoutMs = effectiveTimeout(timeoutBaseMs);
-  const r = runMing(argv, timeoutMs);
+  const r = useWorker ? await runStaticMing(argv, timeoutMs) : runMing(argv, timeoutMs);
   let text = composeJsonText(r);
   if (r.timedOut) {
     if (text && !text.endsWith('\n')) text += '\n';
@@ -259,7 +525,8 @@ const TOOLS = [
       if (a.json !== false) argv.push('--json');
       if (a.denyWarnings) argv.push('--deny-warnings');
       if (a.strictWasm) argv.push('--strict-wasm');
-      return jsonToolResult(argv, CHILD_TIMEOUT_MS);
+      // strictWasm 需编译 wasm 分层,保持独立 spawnSync;其余静态 check 走常驻 worker。
+      return jsonToolResult(argv, CHILD_TIMEOUT_MS, !a.strictWasm);
     },
   },
   {
@@ -343,7 +610,7 @@ const TOOLS = [
       if (a.module !== undefined) argv.push(a.module);
       if (a.fn !== undefined) argv.push(a.fn);
       argv.push('--json');
-      return jsonToolResult(argv, CHILD_TIMEOUT_MS);
+      return jsonToolResult(argv, CHILD_TIMEOUT_MS, true);
     },
   },
   {
@@ -362,7 +629,7 @@ const TOOLS = [
     handler(a) {
       const abs = resolveToolPath(a.file);
       const loc = `${abs}:${a.line}${a.col !== undefined ? `:${a.col}` : ''}`;
-      return jsonToolResult(['explain', loc, '--json'], CHILD_TIMEOUT_MS);
+      return jsonToolResult(['explain', loc, '--json'], CHILD_TIMEOUT_MS, true);
     },
   },
   {
@@ -377,7 +644,7 @@ const TOOLS = [
       additionalProperties: false,
     },
     handler(a) {
-      return jsonToolResult(['effects', resolveToolPath(a.file), '--json'], CHILD_TIMEOUT_MS);
+      return jsonToolResult(['effects', resolveToolPath(a.file), '--json'], CHILD_TIMEOUT_MS, true);
     },
   },
   {
@@ -404,7 +671,7 @@ class RpcError extends Error {
   }
 }
 
-function callTool(params) {
+async function callTool(params) {
   if (typeof params.name !== 'string' || !params.name) {
     throw new RpcError(-32602, 'Invalid params: tools/call 需要 name(非空字符串)');
   }
@@ -421,13 +688,13 @@ function callTool(params) {
   if (OPT_NO_EXEC && (tool.name === 'ming_run' || tool.name === 'ming_test')) {
     throw new RpcError(-32602, `Invalid params: 工具 ${tool.name} 已被 --no-exec 禁用(不执行用户代码)`);
   }
-  return tool.handler(args);
+  return await tool.handler(args);
 }
 
 // ---------- JSON-RPC 2.0 分发 ----------
 const NOT_HANDLED = Symbol('NOT_HANDLED');
 
-function dispatch(method, params) {
+async function dispatch(method, params) {
   switch (method) {
     case 'initialize': {
       // MCP 规范:请求的版本受支持则回显,否则回服务端支持的版本(默认 2024-11-05)。
@@ -450,7 +717,7 @@ function dispatch(method, params) {
     case 'tools/list':
       return { tools: TOOLS };
     case 'tools/call':
-      return callTool(params);
+      return await callTool(params);
     default:
       return NOT_HANDLED;
   }
@@ -460,7 +727,7 @@ function makeError(id, code, message) {
   return { jsonrpc: '2.0', id, error: { code, message } };
 }
 
-function processMessage(msg) {
+async function processMessage(msg) {
   if (msg === null || typeof msg !== 'object' || Array.isArray(msg)) {
     return makeError(null, -32600, 'Invalid Request');
   }
@@ -486,7 +753,7 @@ function processMessage(msg) {
     return null;
   }
   try {
-    const result = dispatch(msg.method, msg.params ?? {});
+    const result = await dispatch(msg.method, msg.params ?? {});
     if (result === NOT_HANDLED) return makeError(echoId, -32601, `Method not found: ${msg.method}`);
     return { jsonrpc: '2.0', id: echoId, result };
   } catch (e) {
@@ -504,7 +771,30 @@ function sendRaw(obj) {
   }
 }
 
-function handleMessageText(text) {
+// A3b:所有入站消息按到达顺序串行处理(异步 worker 请求不改变响应顺序/批量语义/通知忽略)。
+let msgQueue = Promise.resolve();
+
+function enqueueTask(fn) {
+  const run = async () => {
+    try {
+      await fn();
+    } catch (e) {
+      process.stderr.write(`[ming-mcp] 消息处理内部错误: ${e?.stack ?? e}\n`);
+    }
+  };
+  msgQueue = msgQueue.then(run, run);
+  return msgQueue;
+}
+
+function enqueueMessage(text) {
+  return enqueueTask(() => handleMessageText(text));
+}
+
+function enqueueRaw(obj) {
+  return enqueueTask(() => sendRaw(obj));
+}
+
+async function handleMessageText(text) {
   let parsed;
   try {
     parsed = JSON.parse(text);
@@ -519,13 +809,13 @@ function handleMessageText(text) {
     }
     const responses = [];
     for (const item of parsed) {
-      const res = processMessage(item);
+      const res = await processMessage(item);
       if (res) responses.push(res);
     }
     if (responses.length) sendRaw(responses);
     return;
   }
-  const res = processMessage(parsed);
+  const res = await processMessage(parsed);
   if (res) sendRaw(res);
 }
 
@@ -570,7 +860,7 @@ function pump(final) {
       const m = /^content-length[ \t]*:[ \t]*(\d+)/i.exec(headerText);
       if (!m) {
         inbuf = inbuf.subarray(sepIdx + sepLen);
-        sendRaw(makeError(null, -32700, 'Parse error: 无效的 Content-Length 头'));
+        enqueueRaw(makeError(null, -32700, 'Parse error: 无效的 Content-Length 头'));
         continue;
       }
       const len = Number(m[1]);
@@ -578,7 +868,7 @@ function pump(final) {
       if (!Number.isSafeInteger(len) || len < 0 || len > MAX_MESSAGE_BYTES) {
         // 仅消费该头(不丢弃缓冲区里已到达的后续帧),继续按正常分帧解析
         inbuf = inbuf.subarray(bodyStart);
-        sendRaw(makeError(null, -32600, 'Invalid Request: 消息超过 4 MiB 上限或 Content-Length 无效'));
+        enqueueRaw(makeError(null, -32600, 'Invalid Request: 消息超过 4 MiB 上限或 Content-Length 无效'));
         continue;
       }
       if (inbuf.length < bodyStart + len) {
@@ -590,7 +880,7 @@ function pump(final) {
       }
       const body = inbuf.subarray(bodyStart, bodyStart + len).toString('utf8');
       inbuf = inbuf.subarray(bodyStart + len);
-      handleMessageText(body);
+      enqueueMessage(body);
       continue;
     }
 
@@ -600,26 +890,26 @@ function pump(final) {
     if (nl < 0) {
       if (inbuf.length > MAX_MESSAGE_BYTES) {
         inbuf = Buffer.alloc(0);
-        sendRaw(makeError(null, -32600, 'Invalid Request: 单条消息超过 4 MiB 上限'));
+        enqueueRaw(makeError(null, -32600, 'Invalid Request: 单条消息超过 4 MiB 上限'));
         return;
       }
       if (final) {
         const rest = inbuf.toString('utf8');
         inbuf = Buffer.alloc(0);
-        if (rest.trim()) handleMessageText(rest.replace(/\r$/, ''));
+        if (rest.trim()) enqueueMessage(rest.replace(/\r$/, ''));
       }
       return;
     }
     const lineBuf = inbuf.subarray(0, nl);
     inbuf = inbuf.subarray(nl + 1);
     if (lineBuf.length > MAX_MESSAGE_BYTES) {
-      sendRaw(makeError(null, -32600, 'Invalid Request: 单条消息超过 4 MiB 上限'));
+      enqueueRaw(makeError(null, -32600, 'Invalid Request: 单条消息超过 4 MiB 上限'));
       continue;
     }
     let line = lineBuf.toString('utf8');
     if (line.endsWith('\r')) line = line.slice(0, -1);
     if (!line.trim()) continue;
-    handleMessageText(line);
+    enqueueMessage(line);
   }
 }
 
@@ -631,18 +921,31 @@ function serve() {
   });
   process.stdin.on('end', () => {
     pump(true);
-    process.exitCode = 0;
+    // 等已入队消息(含 worker 请求)全部响应后再收尾并停止常驻 worker;自然退出 0。
+    msgQueue.then(async () => {
+      try {
+        if (workerClient) await workerClient.shutdown();
+      } catch { /* 尽力而为 */ }
+      process.exitCode = 0;
+    }).catch((e) => {
+      debugLog(`EOF 收尾错误: ${e?.stack ?? e}`);
+      process.exitCode = 0;
+    });
   });
   process.stdin.on('error', (e) => {
     if (process.env.MING_MCP_DEBUG === '1') process.stderr.write(`[ming-mcp] stdin 错误: ${e?.message ?? e}\n`);
+    killWorkerNow();
     process.exitCode = 0;
   });
   process.stdout.on('error', (e) => {
     // 客户端关闭管道(EPIPE):静默退出 0
-    if (e && (e.code === 'EPIPE' || e.code === 'ERR_STREAM_DESTROYED')) process.exit(0);
+    if (e && (e.code === 'EPIPE' || e.code === 'ERR_STREAM_DESTROYED')) {
+      killWorkerNow();
+      process.exit(0);
+    }
     if (process.env.MING_MCP_DEBUG === '1') process.stderr.write(`[ming-mcp] stdout 错误: ${e?.message ?? e}\n`);
   });
-  const onSignal = () => { process.exit(0); };
+  const onSignal = () => { killWorkerNow(); process.exit(0); };
   process.on('SIGINT', onSignal);
   process.on('SIGTERM', onSignal);
 }

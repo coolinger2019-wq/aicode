@@ -2421,3 +2421,5 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
 - 测试：`tests/run.mjs` §155 22 条 + §156 23 条 + §157 12 条（登记 PAR_GROUPS 组 3）；总 **2812 项 / §1–§157**。
 - 验证：全量 `tests/run.mjs --parallel` **2812 通过 / 0 失败**（4 组 exit 0，157 节，墙钟 958.6s）；`--groups` 4 组/157 节；`docs_check` 26/26；`node --check` 新脚本；独立 `review-llm-eval` 首轮 REQUEST_CHANGES（1 BLOCKER + 2 MAJOR + 8 MINOR）→ 已修 → **复核 PASS**（2026-12-21，只读复核）。
 - 登记：README 三版文档链接/计数、AGENTS.md 文档树/§3（160 行不变）、GUIDE.md 修订记录 2026-12-21 M1–M3 条目、`docs/plan.md` §32。未改语言语义/诊断码/既有命令；未 bump 版本。
+
+- **Phase A3a/A3b + Phase B M1 记录（2026-12-29，未发布；总 2926/§1..§166 不变）**：A3a LSP memoization（lsp_flow 6→15/0）+ A3b MCP 常驻静态工具 worker（mcp_worker_test 68/0 + mcp_test 103/0；热态 check ~2.2ms 中位 vs 148.2ms；C 侧架构见 `docs/mcp.md`/`docs/threat-model.md`）；Phase B M1 实验原型 `runtime/mingrt/` + ADR-039（gcc/FTLC 双编译；native_runtime_test 260/0 带 FTLC / 206/0+1 skip 无 FTLC；不并入套件/默认关闭）。详见 GUIDE §24 / CHANGELOG Unreleased / docs/plan-perf-native.md。

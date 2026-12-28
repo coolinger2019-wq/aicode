@@ -190,6 +190,8 @@ jobs:
         run: node tests/docs_check.mjs
       - name: MCP 服务器独立测试(stdio JSON-RPC;P2-3d-1 加固旗标;无外网/无端口)
         run: node tests/mcp_test.mjs
+      - name: MCP 常驻静态工具 worker 独立测试(A3b;字节一致/超时/回退/root/env/EOF)
+        run: node tests/mcp_worker_test.mjs
       - name: 静态 playground 生成器独立测试(P3-A;--target web 预编译示例;离线/无浏览器依赖)
         run: node tests/playground_test.mjs
       - name: 参考评测报告独立测试(P3-C;离线重放参考语料 6 任务;无外部 LLM/网络)

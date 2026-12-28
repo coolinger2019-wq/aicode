@@ -8,6 +8,17 @@ import * as fs from 'node:fs';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import * as nodeModule from 'node:module';
 import { createHash } from 'node:crypto';
+// A3b(plan-perf-native Phase A):可调用 CLI 入口钩子。
+// 直接 fd 写入(fs.writeSync(1/2,...))默认逐字走 fs.writeSync;runCli(argv, hooks) 可传入
+// hooks.writeFd(fd, data) 捕获(fd 1=stdout, 2=stderr),供 bin/ming-worker.js 复用 CLI 而不落盘。
+let __cliHooks = null;
+function __writeFd(fd, data) {
+  if (__cliHooks && typeof __cliHooks.writeFd === 'function') {
+    __cliHooks.writeFd(fd, data);
+    return;
+  }
+  fs.writeSync(fd, data);
+}
 // C1(plan §26.1):perf 测量钩子——仅 MING_PERF_RSS=1 时在退出时向 stderr 同步写一行
 // `MING_PERF_RSS_KB=<maxRSS>`(KB)。默认零输出、零行为变化;fs.writeSync 保证 process.exit
 // 前落盘,不污染 check 的 stdout/JSON(perf 只对 check 50k 子进程设置该 env)。
@@ -21,7 +32,7 @@ if (process.env.MING_PERF_RSS === '1') {
       const raw = process.resourceUsage().maxRSS;
       const rssBytes = process.memoryUsage().rss;
       const kb = raw >= rssBytes / 4 ? Math.round(raw / 1024) : raw;
-      fs.writeSync(2, `MING_PERF_RSS_KB=${kb}\n`);
+      __writeFd(2, `MING_PERF_RSS_KB=${kb}\n`);
     } catch { /* 尽力而为 */ }
   });
 }
@@ -2193,13 +2204,13 @@ async function cmdBridge(rest, flags, opts) {
   }
   if (json) {
     // v1.7.0 归因:macOS+node20 上 12KB+ 的 pretty JSON 走 process.stdout.write(异步管道写)在 process.exit 时尾部未冲刷即丢——JSON.parse 截断失败(v121.12 CI 五轮复现)。改为同步写(fs.writeSync(1))。
-    fs.writeSync(1, JSON.stringify({ ok: true, from, out: outDir, files: reports }, null, 2) + '\n');
+    __writeFd(1, JSON.stringify({ ok: true, from, out: outDir, files: reports }, null, 2) + '\n');
   }
   return 0;
 }
 
 function fail(msg, json) {
-  if (json) fs.writeSync(1, JSON.stringify({ ok: false, error: msg }) + '\n');
+  if (json) __writeFd(1, JSON.stringify({ ok: false, error: msg }) + '\n');
   else process.stderr.write(msg + '\n');
   return 1;
 }
@@ -2816,7 +2827,7 @@ async function cmdBuildWeb(flags, opts, rest) {
   }
   const wasmFns = built.manifest.functions.filter((f) => f.wasm);
   if (json) {
-    fs.writeSync(1, JSON.stringify({
+    __writeFd(1, JSON.stringify({
       ok: true,
       target: 'web',
       out: built.outDir,
@@ -2945,7 +2956,7 @@ async function cmdBuildNative(flags, opts = {}, rest = []) {
     return fail(`native 目标: 无法写入输出目录/文件 "${exeFile}": ${e.message}`, json);
   }
   if (json) {
-    fs.writeSync(1, JSON.stringify({
+    __writeFd(1, JSON.stringify({
       ok: true,
       target: 'native',
       entry,
@@ -3650,7 +3661,7 @@ async function cmdApi(rest, flags) {
       summary: stdmeta.STD_MODULE_DESC[m] ?? '',
     }));
     if (json) {
-      fs.writeSync(1, JSON.stringify({ ok: true, modules: list }, null, 2) + '\n');
+      __writeFd(1, JSON.stringify({ ok: true, modules: list }, null, 2) + '\n');
       return 0;
     }
     const total = list.reduce((a, m) => a + m.functions, 0);
@@ -3688,7 +3699,7 @@ async function cmdApi(rest, flags) {
   if (rest.length === 1) {
     const items = fns.map(build);
     if (json) {
-      fs.writeSync(1, JSON.stringify({ ok: true, module: 'std.' + mod, functions: items }, null, 2) + '\n');
+      __writeFd(1, JSON.stringify({ ok: true, module: 'std.' + mod, functions: items }, null, 2) + '\n');
       return 0;
     }
     process.stdout.write(`std.${mod} (${fns.length} 个函数) — ${stdmeta.STD_MODULE_DESC[mod] ?? ''}\n`);
@@ -3705,7 +3716,7 @@ async function cmdApi(rest, flags) {
   }
   const it = build(f);
   if (json) {
-    fs.writeSync(1, JSON.stringify({ ok: true, module: 'std.' + mod, functions: [it] }, null, 2) + '\n');
+    __writeFd(1, JSON.stringify({ ok: true, module: 'std.' + mod, functions: [it] }, null, 2) + '\n');
     return 0;
   }
   process.stdout.write(`std.${mod}.${fnName}\n`);
@@ -3809,9 +3820,33 @@ async function cmdEffects(rest, flags) {
   return 0;
 }
 
-// ---------- main ----------
+// ---------- main / callable CLI runner ----------
+// A3b:export async function runCli(argv, hooks = {}) 把原 main() 包装为可调用入口(argv 数组,
+// 不再隐式读取 process.argv);CLI 入口 main() 仍传 process.argv.slice(2)。
+// CompileError 统一在 runCli 内渲染,worker 与 CLI 输出/退出码逐字节一致;其他异常原样抛出。
+export async function runCli(argv, hooks = {}) {
+  const prevHooks = __cliHooks;
+  __cliHooks = hooks && typeof hooks === 'object' ? hooks : null;
+  const args = Array.isArray(argv) ? argv : [];
+  try {
+    try {
+      return await mainWithArgs(args);
+    } catch (e) {
+      if (CompileError && e instanceof CompileError) {
+        return reportCompileError(e, args.includes('--json'));
+      }
+      throw e;
+    }
+  } finally {
+    __cliHooks = prevHooks;
+  }
+}
+
 async function main() {
-  const argv = process.argv.slice(2);
+  return runCli(process.argv.slice(2));
+}
+
+async function mainWithArgs(argv) {
   const cmd = argv[0];
   const { flags, opts, rest, dashRest, errors } = parseArgs(argv.slice(1));
   if (errors.length) {

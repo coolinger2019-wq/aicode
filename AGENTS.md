@@ -30,7 +30,7 @@ src/                 lexer → parser → checker → compiler → interp/vm/was
                      diag（诊断码与格式化）· artifact（AOT 字节码产物）· fmt · lsp · repl · manifest
                      proofsmt（S-1 SMT-LIB 导出）· bridge（S-4 契约桥：extract/loadStubs/M3052）
 tests/run.mjs        回归套件（2926 项，含各版本分节 §1..§166（165 节，§163 保留）；每次运行全量，无分节过滤）
-tests/mcp_test.mjs   MCP 服务器独立测试（`bin/ming-mcp.js`，103 项；`node tests/mcp_test.mjs`）
+tests/mcp_test.mjs   MCP 服务器独立测试（`bin/ming-mcp.js`，103 项；`node tests/mcp_test.mjs`）· `tests/mcp_worker_test.mjs` MCP 常驻静态工具 worker 独立测试（A3b：68 项；`node tests/mcp_worker_test.mjs`）· `tests/lsp_flow.mjs` LSP 会话测试（A3a memoization：15 项；`node tests/lsp_flow.mjs`）
 tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 121 项；`node tests/web_test.mjs`）· `tests/playground_test.mjs` 静态 playground 生成器（96 项；`node tests/playground_test.mjs`）· `tests/eval_reference_test.mjs` 参考评测报告（47 项；`node tests/eval_reference_test.mjs`）· `tests/vscode_ext_test.mjs` VS Code 扩展脚手架离线测试（P3-D；61 项；`node tests/vscode_ext_test.mjs`；mock 宿主非真实 VS Code）
 tests/sea_test.mjs   Node SEA 单可执行测试（`scripts/build-sea.mjs`，46 项；`node tests/sea_test.mjs`；`--bench` 复测启动）
 tests/vmopt_test.mjs VM 优化语义边界回归（独立脚本，40 项）
