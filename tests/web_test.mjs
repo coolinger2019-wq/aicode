@@ -16,6 +16,9 @@
 //   - 模拟 DOM:boot() 挂载 window.MingWeb { call, functions, ready },表单提交写结果/错误区
 //   - P4-4 wasm imports 裁剪:扫描器 used 集合(4 示例)、glue 含已用/省未用处理器、未用 stub 抛 MING_WEB_E_IMPORT、
 //     fullRuntime 恢复 86 处理器与 26/26 math 映射、wasm/program.json 字节不变、保守 fallback
+//   - P4-A2 直接测试:call_indirect/table/element fallback、planWebRuntimeImports 未知导入 fail-closed
+//     MING_WEB_E_IMPORT、fullRuntime 不扫描、valtype 0x63/0x64(locals/typed select/blocktype/global import)
+//     显式拒绝 fallback、指令流 0x63/0x64(f64.lt/gt)不误拒
 // 临时目录用后清理;不写仓库文件。
 
 import fs from 'node:fs';
@@ -32,6 +35,7 @@ import {
   formatWebManifest,
   webExportList,
   scanWasmImports,
+  planWebRuntimeImports,
   WEB_TARGET_VERSION,
   WEB_FILES,
   WEB_NO_ELIGIBLE_MSG,
@@ -592,6 +596,107 @@ async function main() {
     const scTrunc = scanWasmImports(new Uint8Array([...wasmHeader, 0x02, 0x0a, 0x01]));
     check('扫描器:截断/解析错误保守 fallback(不误判 used 为空)', !scTrunc.ok && scTrunc.fallback,
       JSON.stringify({ ok: scTrunc.ok, fallback: scTrunc.fallback, reason: scTrunc.reason }));
+
+    // P4-A2: 直接测试 tree-shake fallback / unknown-import / valtype 0x63|0x64
+    const ulebBytes = (n) => {
+      const out = [];
+      let v = n;
+      do {
+        let b = v & 0x7f;
+        v >>>= 7;
+        if (v) b |= 0x80;
+        out.push(b);
+      } while (v);
+      return out;
+    };
+    const sec = (id, payload) => [id, ...ulebBytes(payload.length), ...payload];
+    const nameBytes = (s) => [s.length, ...[...s].map((ch) => ch.charCodeAt(0))];
+    const codeSec = (body) => sec(10, [1, ...ulebBytes(body.length), ...body]);
+    const importSec = (name, kind, desc) => sec(2, [1, ...nameBytes('ming'), ...nameBytes(name), kind, ...desc]);
+    const synthetic = (sections) => new Uint8Array([...wasmHeader, ...sections.flat()]);
+    const codeCall0 = codeSec([0, 0x10, 0x00, 0x0b]);
+
+    const tickBytes = synthetic([importSec('tick', 0, [0]), codeCall0]);
+    const scTick = scanWasmImports(tickBytes);
+    check('扫描器:直接 call 已知导入 tick → used=[tick]', scTick.ok && !scTick.fallback && JSON.stringify(scTick.used) === JSON.stringify(['tick']),
+      JSON.stringify(scTick));
+    const planTick = planWebRuntimeImports(tickBytes);
+    check('planWebRuntimeImports:已知已用导入返回 usedNames=[tick] 且 fallback=false',
+      !planTick.fallback && JSON.stringify(planTick.usedNames) === JSON.stringify(['tick']) && planTick.scan && planTick.scan.ok,
+      JSON.stringify(planTick.usedNames));
+
+    const unknownBytes = synthetic([importSec('bogus_import', 0, [0]), codeCall0]);
+    const scUnknown = scanWasmImports(unknownBytes);
+    check('扫描器:未知导入名仍如实进入 used(扫描器不丢信息)',
+      scUnknown.ok && !scUnknown.fallback && JSON.stringify(scUnknown.used) === JSON.stringify(['bogus_import']), JSON.stringify(scUnknown.used));
+    const eUnknown = grab(() => planWebRuntimeImports(unknownBytes));
+    check('planWebRuntimeImports:未知已用导入 fail-closed WebTargetError(MING_WEB_E_IMPORT),不静默挂 stub',
+      eUnknown && eUnknown.name === 'WebTargetError' && eUnknown.code === 'MING_WEB_E_IMPORT' && eUnknown.message.includes('bogus_import'),
+      eUnknown ? `${eUnknown.name}/${eUnknown.code}: ${eUnknown.message}` : 'no error');
+    const eUnknownMath = grab(() => planWebRuntimeImports(synthetic([importSec('math_bogus', 0, [0]), codeCall0])));
+    check('planWebRuntimeImports:未知 math_ 导入同样 fail-closed MING_WEB_E_IMPORT',
+      eUnknownMath && eUnknownMath.name === 'WebTargetError' && eUnknownMath.code === 'MING_WEB_E_IMPORT' && eUnknownMath.message.includes('math_bogus'),
+      eUnknownMath ? `${eUnknownMath.name}/${eUnknownMath.code}: ${eUnknownMath.message}` : 'no error');
+
+    const callIndirectBytes = synthetic([codeSec([0, 0x41, 0x00, 0x11, 0x00, 0x00, 0x0b])]);
+    const scCallIndirect = scanWasmImports(callIndirectBytes);
+    check('扫描器:call_indirect 指令保守 fallback(具名原因)',
+      !scCallIndirect.ok && scCallIndirect.fallback && /call_indirect/.test(scCallIndirect.reason),
+      JSON.stringify({ ok: scCallIndirect.ok, fallback: scCallIndirect.fallback, reason: scCallIndirect.reason }));
+    const planCallIndirect = planWebRuntimeImports(callIndirectBytes);
+    check('planWebRuntimeImports:call_indirect fallback → usedNames=null(回落完整运行时)',
+      planCallIndirect.fallback && planCallIndirect.usedNames === null && planCallIndirect.scan && planCallIndirect.scan.fallback,
+      JSON.stringify({ fallback: planCallIndirect.fallback, usedNames: planCallIndirect.usedNames }));
+    const tableInstrBytes = synthetic([codeSec([0, 0x41, 0x00, 0x25, 0x00, 0x0b])]);
+    const scTableInstr = scanWasmImports(tableInstrBytes);
+    check('扫描器:table.get 指令保守 fallback',
+      !scTableInstr.ok && scTableInstr.fallback && /table/.test(scTableInstr.reason),
+      JSON.stringify({ ok: scTableInstr.ok, fallback: scTableInstr.fallback, reason: scTableInstr.reason }));
+    const scTableImport = scanWasmImports(synthetic([importSec('tbl', 1, [0x70, 0x00, 0x01])]));
+    check('扫描器:table 导入保守 fallback',
+      !scTableImport.ok && scTableImport.fallback && /table/.test(scTableImport.reason),
+      JSON.stringify({ ok: scTableImport.ok, fallback: scTableImport.fallback, reason: scTableImport.reason }));
+    const scElement = scanWasmImports(synthetic([sec(9, [0])]));
+    check('扫描器:element 节保守 fallback',
+      !scElement.ok && scElement.fallback && /element/.test(scElement.reason),
+      JSON.stringify({ ok: scElement.ok, fallback: scElement.fallback, reason: scElement.reason }));
+
+    const planFull = planWebRuntimeImports(new Uint8Array([0xde, 0xad]), { fullRuntime: true });
+    check('planWebRuntimeImports:fullRuntime:true 不扫描即保留完整运行时(usedNames=null)',
+      planFull.usedNames === null && planFull.fallback === false && planFull.scan === null, JSON.stringify(planFull));
+
+    const scLocal63 = scanWasmImports(synthetic([codeSec([1, 1, 0x63, 0x70, 0x0b])]));
+    check('扫描器:locals valtype 0x63 显式拒绝 fallback(具名 valtype/0x63)',
+      !scLocal63.ok && scLocal63.fallback && /valtype 0x63/.test(scLocal63.reason) && /locals/.test(scLocal63.reason),
+      JSON.stringify({ ok: scLocal63.ok, fallback: scLocal63.fallback, reason: scLocal63.reason }));
+    const scLocal64 = scanWasmImports(synthetic([codeSec([1, 1, 0x64, 0x70, 0x0b])]));
+    check('扫描器:locals valtype 0x64 显式拒绝 fallback',
+      !scLocal64.ok && scLocal64.fallback && /valtype 0x64/.test(scLocal64.reason) && /locals/.test(scLocal64.reason),
+      JSON.stringify({ ok: scLocal64.ok, fallback: scLocal64.fallback, reason: scLocal64.reason }));
+    const scLocalI64 = scanWasmImports(synthetic([codeSec([1, 1, 0x7e, 0x0b])]));
+    check('扫描器:locals 数值 valtype 0x7e 仍正常解析(不误拒)',
+      scLocalI64.ok && !scLocalI64.fallback && scLocalI64.used.length === 0,
+      JSON.stringify({ ok: scLocalI64.ok, fallback: scLocalI64.fallback, reason: scLocalI64.reason }));
+    const scSelect63 = scanWasmImports(synthetic([codeSec([0, 0x41, 0x00, 0x41, 0x00, 0x41, 0x00, 0x1c, 0x01, 0x63, 0x70, 0x0b])]));
+    check('扫描器:typed select valtype 0x63 显式拒绝 fallback',
+      !scSelect63.ok && scSelect63.fallback && /valtype 0x63/.test(scSelect63.reason) && /typed select/.test(scSelect63.reason),
+      JSON.stringify({ ok: scSelect63.ok, fallback: scSelect63.fallback, reason: scSelect63.reason }));
+    const scBlock64 = scanWasmImports(synthetic([codeSec([0, 0x02, 0x64, 0x70, 0x0b, 0x0b])]));
+    check('扫描器:blocktype valtype 0x64 显式拒绝 fallback',
+      !scBlock64.ok && scBlock64.fallback && /valtype 0x64/.test(scBlock64.reason) && /blocktype/.test(scBlock64.reason),
+      JSON.stringify({ ok: scBlock64.ok, fallback: scBlock64.fallback, reason: scBlock64.reason }));
+    const scGlobal63 = scanWasmImports(synthetic([importSec('g', 3, [0x63, 0x70, 0x00])]));
+    check('扫描器:global 导入 valtype 0x63 显式拒绝 fallback',
+      !scGlobal63.ok && scGlobal63.fallback && /valtype 0x63/.test(scGlobal63.reason) && /global import/.test(scGlobal63.reason),
+      JSON.stringify({ ok: scGlobal63.ok, fallback: scGlobal63.fallback, reason: scGlobal63.reason }));
+    const scGlobalI64 = scanWasmImports(synthetic([importSec('g', 3, [0x7e, 0x00])]));
+    check('扫描器:global 导入数值 valtype 0x7e 仍正常解析',
+      scGlobalI64.ok && !scGlobalI64.fallback && scGlobalI64.imports.some((i) => i.kind === 'global'),
+      JSON.stringify({ ok: scGlobalI64.ok, fallback: scGlobalI64.fallback, reason: scGlobalI64.reason }));
+    const scF64Cmp = scanWasmImports(synthetic([codeSec([0, 0x44, 0, 0, 0, 0, 0, 0, 0, 0, 0x63, 0x44, 0, 0, 0, 0, 0, 0, 0, 0, 0x64, 0x0b])]));
+    check('扫描器:指令流 0x63/0x64(f64.lt/gt 数值 opcode)不被误拒',
+      scF64Cmp.ok && !scF64Cmp.fallback,
+      JSON.stringify({ ok: scF64Cmp.ok, fallback: scF64Cmp.fallback, reason: scF64Cmp.reason }));
   }
 }
 

@@ -460,6 +460,28 @@ function skipWasmLimits(bytes, st, end) {
   if (flags & 1) readUleb(bytes, st, end);
 }
 
+// valtype 位置出现 0x63/0x64(引用类型 ref null ht / ref ht,后跟 heaptype)时显式拒绝:
+// 扫描器只支持单字节数值/向量 valtype(0x7f..0x7b/0x70/0x6f);引用类型会让后续长度/指令
+// 游标错位,保守 fallback 到完整运行时。注意指令流里的 0x63/0x64 是数值 opcode(f64.lt/gt),
+// 不在本检查范围。
+function readValtype(bytes, st, end, ctx) {
+  if (st.pos >= end) throw new Error(ctx + ' valtype 越界');
+  const b = bytes[st.pos++];
+  if (b === 0x63 || b === 0x64) {
+    throw new Error('引用类型 valtype 0x' + b.toString(16) + '(' + ctx + ')');
+  }
+  return b;
+}
+
+function skipBlocktype(bytes, st, end) {
+  if (st.pos >= end) throw new Error('blocktype 越界');
+  const b = bytes[st.pos];
+  if (b === 0x63 || b === 0x64) {
+    throw new Error('引用类型 valtype 0x' + b.toString(16) + '(blocktype)');
+  }
+  skipSleb(bytes, st, end);
+}
+
 const WASM_SIMPLE_OPS = new Set([0x00, 0x01, 0x05, 0x0b, 0x0f, 0x1a, 0x1b]);
 
 function scanWasmInstrs(bytes, st, end, funcImports, usedSet) {
@@ -470,7 +492,7 @@ function scanWasmInstrs(bytes, st, end, funcImports, usedSet) {
       if (idx < funcImports.length) usedSet.add(funcImports[idx]);
       continue;
     }
-    if (op >= 0x02 && op <= 0x04) { skipSleb(bytes, st, end); continue; } // block/loop/if blocktype
+    if (op >= 0x02 && op <= 0x04) { skipBlocktype(bytes, st, end); continue; } // block/loop/if blocktype
     if (op === 0x0c || op === 0x0d) { readUleb(bytes, st, end); continue; } // br/br_if
     if (op === 0x0e) { // br_table: vec(labelidx) + default
       const n = readUleb(bytes, st, end);
@@ -482,7 +504,7 @@ function scanWasmInstrs(bytes, st, end, funcImports, usedSet) {
     if (op === 0x1c) { // typed select: vec(valtype)
       const n = readUleb(bytes, st, end);
       if (n > end - st.pos) throw new Error('typed select 越界');
-      st.pos += n;
+      for (let i = 0; i < n; i++) readValtype(bytes, st, end, 'typed select');
       continue;
     }
     if (op >= 0x20 && op <= 0x24) { readUleb(bytes, st, end); continue; } // local.*/global.*
@@ -557,8 +579,9 @@ export function scanWasmImports(input) {
             skipWasmLimits(bytes, st, secEnd);
             imports.push({ module, name, kind: 'memory' });
           } else if (kind === 3) {
-            if (st.pos + 2 > secEnd) throw new Error('global 导入越界');
-            st.pos += 2;
+            readValtype(bytes, st, secEnd, 'global import');
+            if (st.pos >= secEnd) throw new Error('global 导入越界');
+            st.pos++; // mutability
             imports.push({ module, name, kind: 'global' });
           } else if (kind === 4) {
             if (st.pos >= secEnd) throw new Error('tag 导入越界');
@@ -585,8 +608,7 @@ export function scanWasmImports(input) {
           const localGroups = readUleb(bytes, bst, bodyEnd);
           for (let g = 0; g < localGroups; g++) {
             readUleb(bytes, bst, bodyEnd);
-            if (bst.pos >= bodyEnd) throw new Error('locals 越界');
-            bst.pos++; // valtype
+            readValtype(bytes, bst, bodyEnd, 'locals');
           }
           scanWasmInstrs(bytes, bst, bodyEnd, funcImports, usedSet);
           if (bst.pos !== bodyEnd) throw new Error('code body 尾随字节');
@@ -606,6 +628,25 @@ export function scanWasmImports(input) {
   } catch (e) {
     return { ok: false, fallback: true, reason: e && e.message ? e.message : String(e), imports, funcImports, used: [] };
   }
+}
+
+// 渲染期导入规划(P4-A2 提为导出纯函数,便于直接测试 fallback/未知导入分支):
+// - fullRuntime:true → usedNames:null 完整运行时(不扫描);
+// - 扫描失败/保守 fallback → usedNames:null 完整运行时;
+// - 已用导入必须存在于实现表,否则 WebTargetError(MING_WEB_E_IMPORT)(绝不静默挂 stub)。
+export function planWebRuntimeImports(wasmBytes, { fullRuntime = false } = {}) {
+  if (fullRuntime) return { usedNames: null, fallback: false, scan: null };
+  const scan = scanWasmImports(wasmBytes);
+  if (!scan.ok || scan.fallback) return { usedNames: null, fallback: true, scan };
+  for (const n of scan.used) {
+    const known = n.startsWith('math_')
+      ? WEB_MATH_DIRECT.has(n.slice(5))
+      : Object.prototype.hasOwnProperty.call(WEB_IMPORT_IMPLS, n);
+    if (!known) {
+      throw new WebTargetError('web 目标: 实际 wasm 使用了运行时未实现的导入 ' + n, 'MING_WEB_E_IMPORT');
+    }
+  }
+  return { usedNames: scan.used, fallback: false, scan };
 }
 
 // ============================================================================
@@ -1292,6 +1333,7 @@ function buildImportSetupSource(usedNames) {
 }
 
 function buildRuntimeSource(usedNames) {
+  // split(marker) + 字符串拼接(parts[0] + 装配片段 + parts[1]),非 join 替换,避免 `$` 替换隐患。
   const parts = WEB_RUNTIME_SOURCE.split(RUNTIME_IMPORT_MARKER);
   if (parts.length !== 2) {
     throw new WebTargetError('web 目标: 运行时模板导入标记缺失或重复', 'MING_WEB_E_IMPORT');
@@ -1430,22 +1472,10 @@ export function renderWebTarget({ check, compiled, title = WEB_DEFAULT_TITLE, mi
   const wasmBytes = w.bytes instanceof Uint8Array ? w.bytes : new Uint8Array(w.bytes);
   const strConsts = Array.isArray(w.strConsts) ? w.strConsts.map(String) : [];
   const wasmBase64 = Buffer.from(wasmBytes).toString('base64');
-  let usedNames = null; // null = 完整运行时(全部 86 实现)
-  if (!fullRuntime) {
-    const scan = scanWasmImports(wasmBytes);
-    if (scan.ok && !scan.fallback) {
-      for (const n of scan.used) {
-        const known = n.startsWith('math_')
-          ? WEB_MATH_DIRECT.has(n.slice(5))
-          : Object.prototype.hasOwnProperty.call(WEB_IMPORT_IMPLS, n);
-        if (!known) {
-          throw new WebTargetError('web 目标: 实际 wasm 使用了运行时未实现的导入 ' + n, 'MING_WEB_E_IMPORT');
-        }
-      }
-      usedNames = scan.used;
-    }
-    // scan.ok=false / fallback=true → usedNames 保持 null:保守回落完整运行时,绝不把已用导入变 stub。
-  }
+  // fullRuntime:true 或扫描 fallback → usedNames:null 完整运行时(全部 86 实现);
+  // 已用但无实现导入 → MING_WEB_E_IMPORT,绝不把已用导入变 stub。
+  const plan = planWebRuntimeImports(wasmBytes, { fullRuntime });
+  const usedNames = plan.usedNames;
   const runtimeSource = buildRuntimeSource(usedNames);
   const glue = renderGlue({ manifest, wasmBase64, strConsts, runtimeSource });
   const html = renderHtml({ manifest, wasmBase64, strConsts, runtimeSource });

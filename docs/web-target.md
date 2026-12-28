@@ -1,7 +1,7 @@
 # Web 目标（C2 · `ming build --target web`）
 
 > 模块：`src/webtarget.js` · 协议版本 `WEB_TARGET_VERSION = 1` · 示例：`examples/web_fib.ming` · 测试：`tests/web_test.mjs`
-> 状态：模块层 + CLI（`bin/ming.js build --target web`）+ 集成测试（§147 / `tests/web_test.mjs` 121 断言）已交付并经实跑验证；P4-4（未发布，2026-12-28）新增运行时按实际 wasm imports 裁剪 + 产物体积基线与守卫（见 §13）。
+> 状态：模块层 + CLI（`bin/ming.js build --target web`）+ 集成测试（§147 / `tests/web_test.mjs` 140 断言）已交付并经实跑验证；P4-4（未发布，2026-12-28）新增运行时按实际 wasm imports 裁剪 + 产物体积基线与守卫（见 §13）；P4-A2（未发布，2026-12-29）补齐 fallback/未知导入/valtype `0x63/0x64` 直接测试与 perf_trend 观察（见 §14）。
 
 ## 1. 设计
 
@@ -132,7 +132,7 @@ const used = scanWasmImports(r.wasm); // → { ok, fallback, reason, imports, fu
 
 运行时核心 `mingWebRuntimeBundle(config)` 是 `webtarget.js` 内的真实 JS 函数，经 `Function.prototype.toString()` 嵌入 `ming-web.js` / `index.html`；零外部依赖、只用 `config` 与标准全局。
 
-- **P4-4 裁剪机制**：60 个非 math 处理器移入模块级表 `WEB_IMPORT_IMPLS`（真实函数，只取其 `.toString()` 嵌入 `createRuntimeCore` 内部——届时闭包局部 `state/strTable/objTable/spanAt/keyStr/strAt/objAt/MingWebError/Vint/Vfloat/Vstr/Vvec/Vmap/chargeAlloc/ensureMem/mingAllocRaw/wasmFrames/paramTop/memory` 才存在；处理器体严禁引用模块作用域）；`mingWebRuntimeBundle` 源码保留唯一标记 `/*__MING_WEB_IMPORT_IMPLS__*/`，渲染期用 `split(marker).join(snippet)`（避免 `$` 替换隐患）注入装配片段：按 `WEB_IMPORT_CANONICAL`（= `wasm.js` 导入节规范序）建立全部 86 键，已用项取表中实现/math 直接映射，未用项统一指向 `stubImport`（可调用，调用抛 `MingWebError(code='MING_WEB_E_IMPORT')`，不静默计算）。生成时 `app.wasm` / `program.json` 字节不变（仅 glue/HTML 内运行时变化）；运行时专化于内嵌 `app.wasm`，用 `createRuntime(other)` 跑外部 wasm 时若触发被裁导入会抛该具名错误，需 `fullRuntime: true` 重新生成。
+- **P4-4 裁剪机制**：60 个非 math 处理器移入模块级表 `WEB_IMPORT_IMPLS`（真实函数，只取其 `.toString()` 嵌入 `createRuntimeCore` 内部——届时闭包局部 `state/strTable/objTable/spanAt/keyStr/strAt/objAt/MingWebError/Vint/Vfloat/Vstr/Vvec/Vmap/chargeAlloc/ensureMem/mingAllocRaw/wasmFrames/paramTop/memory` 才存在；处理器体严禁引用模块作用域）；`mingWebRuntimeBundle` 源码保留唯一标记 `/*__MING_WEB_IMPORT_IMPLS__*/`，渲染期用 `split(marker)` 拆成两段再字符串拼接 `parts[0] + 装配片段 + parts[1]`（非 `join` 替换，避免 `$` 替换隐患）注入装配片段：按 `WEB_IMPORT_CANONICAL`（= `wasm.js` 导入节规范序）建立全部 86 键，已用项取表中实现/math 直接映射，未用项统一指向 `stubImport`（可调用，调用抛 `MingWebError(code='MING_WEB_E_IMPORT')`，不静默计算）。生成时 `app.wasm` / `program.json` 字节不变（仅 glue/HTML 内运行时变化）；运行时专化于内嵌 `app.wasm`，用 `createRuntime(other)` 跑外部 wasm 时若触发被裁导入会抛该具名错误，需 `fullRuntime: true` 重新生成。
 - **实例化**：`new WebAssembly.Module(bytes)` + `new WebAssembly.Instance(mod, { ming: imports })`（同步，Node/浏览器通用）；`mem` 导出即线性内存，`grow` 按 64KiB 页对齐（`ensureMem` 与 `vm.js` 同式）。WebAssembly 实例化要求每个已声明导入可调用，故未用键必须是 stub 而**不能省略**（wasm 导入节/字节不变）。
 - **导入表（实测 86 项，模块名全为 `ming`）**：全部 86 键均存在（规范序）；默认仅已用实现被发射，未用为 `stubImport`；`fullRuntime: true` 时全部为真实实现。
   - 3：`tick`（步数 +50、`maxSteps` 默认 `Infinity`、每 16384 步轮询 `maxMs` 默认 600000ms → M4001/M4012 同文）、`panic_m4002`、`panic_m4004`（旧 AOT 泛化文案保留）。
@@ -182,10 +182,10 @@ const used = scanWasmImports(r.wasm); // → { ok, fallback, reason, imports, fu
 
 ```bash
 node --check src/webtarget.js tests/web_test.mjs
-node tests/web_test.mjs        # → Web 测试: 121 通过, 0 失败;exit 0/1;临时目录用后清理
+node tests/web_test.mjs        # → Web 测试: 140 通过, 0 失败;exit 0/1;临时目录用后清理
 ```
 
-覆盖：示例 `ming check` / `run --tree` / `--no-wasm` / 默认 / `--strict-wasm`（均输出 `55`）、`fmt --check`；四件产物存在与 `program.json` schema/声明序/`wasm:false`；两次构建 + 全新 `check/compile` 再构建逐字节相同；HTML 卡片/控件（number×5、text×1）/结果与错误区/内联 base64 与 `app.wasm` 一致/manifest 内联一致/无外网/无 `eval`/内联脚本 `node --check`；XSS 转义与 `</script>` 唯一；Node `import(ming-web.js)` + `createRuntime` 调用 `fib(10)=55`、`fib(20)=6765`、`fib(0/1/-3)`、`gcd(48,18)=6`、`gcd(0,5)`、`gcd(5,0)`、`gcd(0,0)`、`addf(0.5,0.25)=0.75`、`addf(1,2)=3.0`、`greet("ming")="hi ming"`、`greet("明")`、`callRaw` 类型、exportName 调用、内嵌运行时；与 `--tree`/`--no-wasm`/默认输出逐行一致；86 项导入全覆盖；除零 M4004 / 溢出 M4002 / `Vec[i64]`/`Vec[str]` 越界 M4003 / Map 缺键 M4007 消息与 CLI 对照、panic 后 runtime 可复用；Vec/Map 形参、插值 `str_from_i64/f64`、`std.math`(hypot/ln 与 min/max/pi/e 的 NaN/±0/±Infinity 边界)；无 eligible 具名错误且不落盘；模拟 DOM `boot()`/`window.MingWeb`/表单成功与错误提交；API 表面与 `formatWebManifest` 确定性；P4-4：4 个示例 `scanWasmImports` 精确 used 集合（fib 9 / strings 7 / math 6 / containers 4）、裁剪 glue 含已用处理器并省略未用处理器体与 `MATH_SPECS`、86 键顺序=wasm 导入规范序、未用 math/非 math stub 调用抛 `MING_WEB_E_IMPORT`、`fullRuntime` 恢复全部处理器且 26/26 math 直接映射逐项一致、默认 vs `fullRuntime` 的 `app.wasm`/`program.json` 逐字节相同、table 节/截断 wasm 保守 fallback。
+覆盖：示例 `ming check` / `run --tree` / `--no-wasm` / 默认 / `--strict-wasm`（均输出 `55`）、`fmt --check`；四件产物存在与 `program.json` schema/声明序/`wasm:false`；两次构建 + 全新 `check/compile` 再构建逐字节相同；HTML 卡片/控件（number×5、text×1）/结果与错误区/内联 base64 与 `app.wasm` 一致/manifest 内联一致/无外网/无 `eval`/内联脚本 `node --check`；XSS 转义与 `</script>` 唯一；Node `import(ming-web.js)` + `createRuntime` 调用 `fib(10)=55`、`fib(20)=6765`、`fib(0/1/-3)`、`gcd(48,18)=6`、`gcd(0,5)`、`gcd(5,0)`、`gcd(0,0)`、`addf(0.5,0.25)=0.75`、`addf(1,2)=3.0`、`greet("ming")="hi ming"`、`greet("明")`、`callRaw` 类型、exportName 调用、内嵌运行时；与 `--tree`/`--no-wasm`/默认输出逐行一致；86 项导入全覆盖；除零 M4004 / 溢出 M4002 / `Vec[i64]`/`Vec[str]` 越界 M4003 / Map 缺键 M4007 消息与 CLI 对照、panic 后 runtime 可复用；Vec/Map 形参、插值 `str_from_i64/f64`、`std.math`(hypot/ln 与 min/max/pi/e 的 NaN/±0/±Infinity 边界)；无 eligible 具名错误且不落盘；模拟 DOM `boot()`/`window.MingWeb`/表单成功与错误提交；API 表面与 `formatWebManifest` 确定性；P4-4：4 个示例 `scanWasmImports` 精确 used 集合（fib 9 / strings 7 / math 6 / containers 4）、裁剪 glue 含已用处理器并省略未用处理器体与 `MATH_SPECS`、86 键顺序=wasm 导入规范序、未用 math/非 math stub 调用抛 `MING_WEB_E_IMPORT`、`fullRuntime` 恢复全部处理器且 26/26 math 直接映射逐项一致、默认 vs `fullRuntime` 的 `app.wasm`/`program.json` 逐字节相同、table 节/截断 wasm 保守 fallback；P4-A2 追加 19 条直接测试：`planWebRuntimeImports` 已知导入返回 used / 未知非 math 与未知 `math_` 导入 fail-closed `WebTargetError(MING_WEB_E_IMPORT)`、`fullRuntime:true` 不扫描保留完整运行时、`call_indirect`/table 指令/table 导入/element 节 fallback、valtype `0x63/0x64` 在 locals/typed select/blocktype/global import 显式拒绝 fallback（数值 valtype `0x7e` 对照），并锁定指令流 `0x63/0x64`（f64.lt/gt 数值 opcode）不被误拒。
 
 ## 9. 示例
 
@@ -278,3 +278,10 @@ node scripts/build-playground.mjs [--out <目录>] [--title <文本>] [--json] [
 
 - **守卫（`tests/playground_test.mjs`）**：4 个固定示例逐一断言 `ming-web.js` ≤ **30,000 B** 且 `index.html` ≤ **40,000 B**（当前余量 fib 最小：glue −1,627 B / html −1,502 B）；`tests/web_test.mjs` 断言 scanner used 集合（fib 9 / strings 7 / math 6 / containers 4）、裁剪 glue 存在/缺失处理器体、stub 抛 `MING_WEB_E_IMPORT`、`fullRuntime` 恢复全部实现、`app.wasm`/`program.json` 字节不变。
 - **验证**：`node tests/web_test.mjs` 121/0、`node tests/playground_test.mjs` 96/0、`node tests/docs_check.mjs` 30/30、`node tests/known_defects.mjs` 18 ✓、`node tests/coverage_gate_test.mjs` 49/49；`node --check src/webtarget.js tests/web_test.mjs tests/playground_test.mjs`；`ming build --target web examples/web_fib.ming --out <temp>` 实测 28,367 / 38,480 B（默认标题；playground 标题 28,373 / 38,498 B）。无新 `src/*.js`、无版本 bump（仍 v1.27.3）、无新诊断码、零第三方依赖。
+
+## 14. P4-A2 Web/AOT 体积守卫收尾（未发布，2026-12-29）
+
+- **树摇 fallback/未知导入直接测试**：渲染期导入规划抽为导出纯函数 `planWebRuntimeImports(wasmBytes, { fullRuntime })`（行为与既有内联逻辑一致：`fullRuntime:true` 或扫描 fallback → `usedNames:null` 完整运行时；已用导入不在实现表 → `WebTargetError(MING_WEB_E_IMPORT)`，绝不把已用导入变 stub）。`renderWebTarget` 改调该函数，`app.wasm`/`program.json` 与产物字节不变。
+- **scanner valtype `0x63/0x64` 显式拒绝**：`readValtype`/`skipBlocktype` 在 locals、typed select、blocktype、global 导入位置遇引用类型 valtype `0x63/0x64` 立即具名报错并保守返回 `fallback:true`（此前按单字节跳过会与后续 heaptype 错位）；指令流里的 `0x63/0x64` 是数值 opcode（f64.lt/gt）保持接受，测试双向锁定。
+- **perf 观察**：`scripts/perf_trend.mjs` 按两份 JSON 的 metric 键并集比较，P4-0 的 `web_fib_kb`/`web_math_kb`/`aot_total_kb`/`aot_bytecode_kb` 已自动进入 `perf --quick --json` 对比；CI perf-trend job 仍 `--threshold 20 --warn-only`（仅 WARN 不阻断，不提升硬门禁、不改基线阈值）。`--self-test` 32/32（含 `web_fib_kb ×1.3` 与 nullable `native_c_kb` skip 用例）。
+- **守卫/验证**：`node tests/web_test.mjs` 121→**140/0**、`node tests/playground_test.mjs` **96/0**（`ming-web.js ≤ 30,000 B`、`index.html ≤ 40,000 B` 守卫保持；实测 fib 28,373/38,498 B、strings 27,007/36,620 B、math 27,561/38,454 B、containers 27,152/36,650 B）、`node scripts/perf_trend.mjs --self-test` 32/32、`docs_check` 30/30、`known_defects` 18 ✓、`coverage_gate_test` 49/49。无新 `src/*.js`、无版本 bump（仍 v1.27.3）、无新诊断码、零第三方依赖、无语义/协议变更。

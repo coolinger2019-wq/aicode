@@ -45,9 +45,10 @@ Ming 不在峰值速度/单文件体积上正面 PK C/Rust/Node；目标是在 *
 - 保持 `ming-web.js ≤ 30000B`、`index.html ≤ 40000B` 守卫（已由 playground_test 96 项锁）；A2 可选补：
   - `web_test` 补 tree-shake 的 fallback（table/call_indirect）与 unknown-import 分支直接测试（Stage 4 reviewer Minor）；
   - scanner valtype 对 `0x63/0x64` 显式拒绝/回退（Minor）；
-  - docs `split(marker).join` 与实现 `split + concat` 措辞统一；
-  - `perf` 的 `web_fib_kb`/`web_math_kb`/`aot_total_kb`/`aot_bytecode_kb` 纳入 `perf_trend --warn-only` 观察，稳定后可考虑提升为确定性门禁（先观察若干版本）。
+  - docs 渲染期注入措辞统一为实际实现 `split(marker) + 字符串拼接(parts[0] + snippet + parts[1])`（非 `split(marker).join`；避免 `$` 替换隐患）；
+  - `perf` 的 `web_fib_kb`/`web_math_kb`/`aot_total_kb`/`aot_bytecode_kb` 纳入 `perf_trend --warn-only` 观察（键并集已自动覆盖；不提升为硬门禁/不改阈值，稳定后再评估）。
 - **不做**：仅为了体积删减语义/错误信息/诊断；Web runtime 全表保留 `fullRuntime:true` 回退。
+- **A2 状态（2026-12-29，已完成，未发布）**：`tests/web_test.mjs` 121→**140/0**（+19 直接测试：`call_indirect`/table 指令/table 导入/element 节 fallback；`fullRuntime:true` 不扫描保留完整运行时；`planWebRuntimeImports` 已知/未知导入 fail-closed `WebTargetError(MING_WEB_E_IMPORT)`；valtype `0x63/0x64` 在 locals/typed select/blocktype/global import 显式拒绝 fallback + 数值 `0x7e` 对照 + 指令流 `0x63/0x64` f64.lt/gt 不误拒）；`tests/playground_test.mjs` **96/0** 与体积守卫保持（≤30000B/≤40000B）；`perf_trend --self-test` 32/32（含 `web_fib_kb ×1.3` 与 nullable 指标 skip；CI 仍 `--threshold 20 --warn-only`，未动 `src/perf.js`/`tests/perf.baseline.json`）；`docs/web-target.md`/`GUIDE.md` 措辞与计数同步；总套件 2938/§1..§166 不变，无版本 bump/新诊断码/新 `src/*.js`/新依赖。
 
 ## A3. Stage 1 反馈延迟（AI 体验收益最大）
 
