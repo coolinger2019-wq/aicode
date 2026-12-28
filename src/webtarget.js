@@ -25,9 +25,6 @@ export const WEB_FILES = ['index.html', 'ming-web.js', 'program.json', 'app.wasm
 export const WEB_NO_ELIGIBLE_MSG = 'web 目标: 程序没有 wasm 可资格函数(需要纯数值/str 函数;无 io/fs/net)';
 export const WEB_DEFAULT_TITLE = 'Ming Web 目标';
 
-// math 导入名/JS 实现与 src/wasm.js 同源(导入表变更时自动跟随;如 ln → Math.log;pi/e 零参常量取 Math.PI/Math.E)
-const MATH_SPECS = MATH_IMPORTS.map(([n, fn]) => [n, (n === 'pi' || n === 'e') ? (n === 'pi' ? 'PI' : 'E') : fn.name]);
-
 export class WebTargetError extends Error {
   constructor(message, code = 'MING_WEB_TARGET') {
     super(message);
@@ -141,6 +138,476 @@ function escHtml(s) {
   });
 }
 
+// 60 个非 math 导入的真实处理器(名称与 src/wasm.js 导入表一致;顺序按 wasm 导入节规范序,math 26 项在渲染期插入).
+// 注意:这些函数不由本模块直接调用;渲染期只取 Function.prototype.toString() 嵌入 createRuntimeCore 内部,
+// 届时闭包局部(state/strTable/objTable/spanAt/keyStr/strAt/objAt/MingWebError/Vint/Vfloat/Vstr/Vvec/Vmap/
+// chargeAlloc/ensureMem/mingAllocRaw/wasmFrames/paramTop/memory)才存在。
+// 因此函数体严禁引用本模块作用域变量,也不得出现 HTML 注释或脚本结束标记字样。
+const WEB_IMPORT_IMPLS = {
+  tick: () => {
+    state.steps += 50;
+    if (state.steps > state.maxSteps) {
+      throw new MingWebError('M4001', '执行步数超过上限 ' + state.maxSteps + '(可能是死循环;用 --max-steps 调整)', null);
+    }
+    if ((state.steps & 16383) < 50) {
+      if (state.maxMs !== Infinity && Date.now() - state.runStart >= state.maxMs) {
+        throw new MingWebError('M4012', '执行时间超过上限 ' + state.maxMs + 'ms(用 --max-ms 调整)', null);
+      }
+    }
+  },
+  panic_m4002: (spanIdx) => {
+    throw new MingWebError('M4002', '整数运算溢出/移位越界', spanAt(spanIdx));
+  },
+  panic_m4004: (spanIdx) => {
+    throw new MingWebError('M4004', '整数除零', spanAt(spanIdx));
+  },
+  str_const: (off) => {
+    const h = strTable.length;
+    strTable.push(strAt(off));
+    return h;
+  },
+  str_cat: (a, b) => {
+    const h = strTable.length;
+    strTable.push(strAt(a) + strAt(b));
+    return h;
+  },
+  str_eq: (a, b) => (strTable[Number(a)] === strTable[Number(b)] ? 1 : 0),
+  str_len: (h) => BigInt([...strAt(h)].length),
+  vec_new: () => { const h = objTable.length; objTable.push(Vvec([])); return h; },
+  vec_len: (h) => {
+    const o = objAt(h);
+    return BigInt(o && o.a ? o.a.length : 0);
+  },
+  vec_get_i64: (h, i) => {
+    const o = objAt(h);
+    const a = (o && o.a) || [];
+    const idx = Number(i);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= a.length) {
+      throw new MingWebError('M4003', '索引越界:长度 ' + a.length + ',访问 ' + idx + '(用 .get(i) 返回 Option)', null);
+    }
+    const el = a[idx];
+    if (!el || el.t !== 'int') throw new MingWebError('M4001', '内部错误:vec 元素类型', null);
+    return BigInt(el.v);
+  },
+  vec_get_f64: (h, i) => {
+    const o = objAt(h);
+    const a = (o && o.a) || [];
+    const idx = Number(i);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= a.length) {
+      throw new MingWebError('M4003', '索引越界:长度 ' + a.length + ',访问 ' + idx, null);
+    }
+    const el = a[idx];
+    if (!el || el.t !== 'float') throw new MingWebError('M4001', '内部错误:vec 元素类型', null);
+    return el.v;
+  },
+  vec_get_str: (h, i) => {
+    const o = objAt(h);
+    const a = (o && o.a) || [];
+    const idx = Number(i);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= a.length) {
+      throw new MingWebError('M4003', '索引越界:长度 ' + a.length + ',访问 ' + idx, null);
+    }
+    const el = a[idx];
+    if (!el || el.t !== 'str') throw new MingWebError('M4001', '内部错误:vec 元素类型', null);
+    strTable.push(el.v);
+    return strTable.length - 1;
+  },
+  vec_push_i64: (h, v) => { const o = objAt(h); if (o && o.a) o.a.push(Vint(BigInt(v), 64, true)); },
+  vec_push_f64: (h, v) => { const o = objAt(h); if (o && o.a) o.a.push(Vfloat(v)); },
+  vec_push_str: (h, sh) => { const o = objAt(h); if (o && o.a) o.a.push(Vstr(strAt(sh))); },
+  map_new: () => { const h = objTable.length; objTable.push(Vmap(new Map())); return h; },
+  map_len: (h) => {
+    const o = objAt(h);
+    return BigInt(o && o.m ? o.m.size : 0);
+  },
+  map_get_i64: (h, kh, spanIdx) => {
+    const o = objAt(h);
+    const m = (o && o.m) || new Map();
+    const k = keyStr(kh);
+    if (!m.has(k)) throw new MingWebError('M4007', 'map 中不存在键 ' + debugStr(Vstr(k)) + '(用 .get(k) 返回 Option)', spanAt(spanIdx));
+    return BigInt(m.get(k).v);
+  },
+  map_get_f64: (h, kh, spanIdx) => {
+    const o = objAt(h);
+    const m = (o && o.m) || new Map();
+    const k = keyStr(kh);
+    if (!m.has(k)) throw new MingWebError('M4007', 'map 中不存在键 ' + debugStr(Vstr(k)) + '(用 .get(k) 返回 Option)', spanAt(spanIdx));
+    return m.get(k).v;
+  },
+  map_get_str: (h, kh, spanIdx) => {
+    const o = objAt(h);
+    const m = (o && o.m) || new Map();
+    const k = keyStr(kh);
+    if (!m.has(k)) throw new MingWebError('M4007', 'map 中不存在键 ' + debugStr(Vstr(k)) + '(用 .get(k) 返回 Option)', spanAt(spanIdx));
+    strTable.push(m.get(k).v);
+    return strTable.length - 1;
+  },
+  map_set_i64: (h, kh, v) => { const o = objAt(h); if (o && o.m) o.m.set(keyStr(kh), Vint(BigInt(v), 64, true)); },
+  map_set_f64: (h, kh, v) => { const o = objAt(h); if (o && o.m) o.m.set(keyStr(kh), Vfloat(v)); },
+  map_set_str: (h, kh, sh) => { const o = objAt(h); if (o && o.m) o.m.set(keyStr(kh), Vstr(strAt(sh))); },
+  ming_grow: (ptr, newBytes) => {
+    const p = Number(ptr);
+    const dv0 = new DataView(memory.buffer);
+    const len = Number(dv0.getBigInt64(p, true));
+    const block = Number(newBytes);
+    const newTop = mingAllocRaw(block, true);
+    ensureMem(newTop + block);
+    const dv = new DataView(memory.buffer);
+    const capElems = Math.floor((block - 16) / 8);
+    dv.setBigInt64(newTop, BigInt(len), true);
+    dv.setBigInt64(newTop + 8, BigInt(capElems), true);
+    if (len > 0) {
+      const buf = new Uint8Array(memory.buffer);
+      buf.set(buf.slice(p + 16, p + 16 + len * 8), newTop + 16);
+    }
+    return newTop;
+  },
+  str_from_i64: (v) => { strTable.push(BigInt(v).toString()); return strTable.length - 1; },
+  str_from_f64: (v) => { strTable.push(floatStrOf(v)); return strTable.length - 1; },
+  str_from_bool: (v) => { strTable.push(v ? 'true' : 'false'); return strTable.length - 1; },
+  str_lt: (a, b) => (strAt(a) < strAt(b) ? 1 : 0),
+  str_le: (a, b) => (strAt(a) <= strAt(b) ? 1 : 0),
+  str_gt: (a, b) => (strAt(a) > strAt(b) ? 1 : 0),
+  str_ge: (a, b) => (strAt(a) >= strAt(b) ? 1 : 0),
+  str_trim: (h) => { strTable.push(strAt(h).trim()); return strTable.length - 1; },
+  str_trim_start: (h) => { strTable.push(strAt(h).replace(/^\s+/, '')); return strTable.length - 1; },
+  str_trim_end: (h) => { strTable.push(strAt(h).replace(/\s+$/, '')); return strTable.length - 1; },
+  str_upper: (h) => { strTable.push(strAt(h).toUpperCase()); return strTable.length - 1; },
+  str_lower: (h) => { strTable.push(strAt(h).toLowerCase()); return strTable.length - 1; },
+  str_replace: (h, a, b) => { strTable.push(strAt(h).split(strAt(a)).join(strAt(b))); return strTable.length - 1; },
+  str_contains: (h, a) => (strAt(h).includes(strAt(a)) ? 1 : 0),
+  str_starts: (h, a) => (strAt(h).startsWith(strAt(a)) ? 1 : 0),
+  str_ends: (h, a) => (strAt(h).endsWith(strAt(a)) ? 1 : 0),
+  map_key_at: (h, i) => {
+    const o = objAt(h);
+    const m = (o && o.m) || new Map();
+    const keys = [...m.keys()];
+    const idx = Number(i);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= keys.length) {
+      throw new MingWebError('M4003', 'map 迭代越界:长度 ' + keys.length + ',访问 ' + idx, null);
+    }
+    strTable.push(keys[idx]);
+    return strTable.length - 1;
+  },
+  ming_alloc: (nBytes, spanIdx) => {
+    const n = Number(nBytes);
+    chargeAlloc(n, spanAt(spanIdx));
+    const top = (paramTop + 7) & ~7;
+    ensureMem(top + n);
+    paramTop = top + n;
+    return top;
+  },
+  ming_copy_vec: (ptr) => {
+    const p = Number(ptr);
+    const dv0 = new DataView(memory.buffer);
+    const len = Number(dv0.getBigInt64(p, true));
+    const block = 16 + len * 8;
+    const newTop = mingAllocRaw(block, false);
+    ensureMem(newTop + block);
+    const dv = new DataView(memory.buffer);
+    dv.setBigInt64(newTop, BigInt(len), true);
+    dv.setBigInt64(newTop + 8, BigInt(len), true);
+    if (len > 0) {
+      const buf = new Uint8Array(memory.buffer);
+      buf.set(buf.slice(p + 16, p + 16 + len * 8), newTop + 16);
+    }
+    return newTop;
+  },
+  panic_m4003: (spanIdx, idx, len) => {
+    throw new MingWebError('M4003', '索引越界:长度 ' + len + ',访问 ' + idx + '(用 .get(i) 返回 Option)', spanAt(spanIdx));
+  },
+  panic_m4003w: (spanIdx, idx, len) => {
+    throw new MingWebError('M4003', '索引越界:长度 ' + len + ',访问 ' + idx, spanAt(spanIdx));
+  },
+  panic_m4006: (spanIdx) => {
+    throw new MingWebError('M4006', '对 None 调用 unwrap()', spanAt(spanIdx));
+  },
+  ming_alloc_elem: (nElems, spanIdx) => {
+    const n = Number(nElems);
+    chargeAlloc(n, spanAt(spanIdx));
+    return mingAllocRaw(16 + n * 8, false);
+  },
+  panic_expect: (spanIdx, strIdx) => {
+    throw new MingWebError('M4006', 'expect 失败: ' + strAt(strIdx), spanAt(spanIdx));
+  },
+  map_has: (h, kh) => {
+    const o = objAt(h);
+    const m = (o && o.m) || new Map();
+    return m.has(keyStr(kh)) ? 1 : 0;
+  },
+  vecstr_get: (h, i, spanIdx) => {
+    const o = objAt(h);
+    const a = (o && o.a) || [];
+    const idx = Number(i);
+    if (!Number.isInteger(idx) || idx < 0 || idx >= a.length) {
+      throw new MingWebError('M4003', '索引越界:长度 ' + a.length + ',访问 ' + idx + '(用 .get(i) 返回 Option)', spanAt(spanIdx));
+    }
+    const el = a[idx];
+    if (!el || el.t !== 'str') throw new MingWebError('M4001', '内部错误:vec 元素类型', null);
+    strTable.push(el.v);
+    return strTable.length - 1;
+  },
+  res_new_i64: (isErr, isU64, v) => {
+    const pv = Number(isU64) ? Vint(BigInt.asUintN(64, v), 64, false) : Vint(v, 64, true);
+    objTable.push({ t: 'enum', def: 'builtin-res', tag: Number(isErr) ? 'Err' : 'Ok', vals: [pv] });
+    return objTable.length - 1;
+  },
+  res_new_f64: (isErr, v) => {
+    objTable.push({ t: 'enum', def: 'builtin-res', tag: Number(isErr) ? 'Err' : 'Ok', vals: [Vfloat(v)] });
+    return objTable.length - 1;
+  },
+  res_new_str: (isErr, sh) => {
+    objTable.push({ t: 'enum', def: 'builtin-res', tag: Number(isErr) ? 'Err' : 'Ok', vals: [Vstr(strAt(sh))] });
+    return objTable.length - 1;
+  },
+  res_unwrap_i64: (h, spanIdx, isExpect) => {
+    const v = objTable[Number(h)];
+    if (!v || v.def !== 'builtin-res') throw new MingWebError('M4001', '内部错误:Result 句柄', null);
+    if (v.tag === 'Ok') return BigInt(v.vals[0].v);
+    throw new MingWebError('M4006', Number(isExpect) ? 'expect 失败: ' + v.vals[0].v : '对 Err(' + displayStr(v.vals[0]) + ') 调用 unwrap()', spanAt(spanIdx));
+  },
+  res_unwrap_f64: (h, spanIdx, isExpect) => {
+    const v = objTable[Number(h)];
+    if (!v || v.def !== 'builtin-res') throw new MingWebError('M4001', '内部错误:Result 句柄', null);
+    if (v.tag === 'Ok') return Number(v.vals[0].v);
+    throw new MingWebError('M4006', Number(isExpect) ? 'expect 失败: ' + v.vals[0].v : '对 Err(' + displayStr(v.vals[0]) + ') 调用 unwrap()', spanAt(spanIdx));
+  },
+  res_unwrap_str: (h, spanIdx, isExpect) => {
+    const v = objTable[Number(h)];
+    if (!v || v.def !== 'builtin-res') throw new MingWebError('M4001', '内部错误:Result 句柄', null);
+    if (v.tag === 'Ok') {
+      strTable.push(v.vals[0].v);
+      return strTable.length - 1;
+    }
+    throw new MingWebError('M4006', Number(isExpect) ? 'expect 失败: ' + v.vals[0].v : '对 Err(' + displayStr(v.vals[0]) + ') 调用 unwrap()', spanAt(spanIdx));
+  },
+  frame_push: (fnIdx, spanIdx) => {
+    wasmFrames.push({ fnIdx: Number(fnIdx), span: spanAt(spanIdx) });
+  },
+  frame_pop: () => { wasmFrames.pop(); },
+  panic_m4002_op: (a, b, op, kind, spanIdx) => {
+    const opStr = { 42: '*', 43: '+', 45: '-', 47: '/', 60: '<<', 62: '>>' }[op] || '?';
+    const u = (x) => BigInt.asUintN(64, x);
+    let msg;
+    if (kind === 0) msg = '整数' + opStr + '溢出:' + a + ' ' + opStr + ' ' + b + ' 超出 i64 范围';
+    else if (kind === 1) msg = '整数' + opStr + '溢出:' + u(a) + ' ' + opStr + ' ' + u(b) + ' 超出 i64u 范围';
+    else if (kind === 2) msg = '整数除法溢出:' + a + ' / ' + b;
+    else if (kind === 3) msg = '移位位数 ' + b + ' 越界(必须在 0..63)';
+    else if (kind === 4) msg = '移位位数 ' + u(b) + ' 越界(必须在 0..63)';
+    else msg = '整数取负溢出:-' + a + ' 超出范围';
+    throw new MingWebError('M4002', msg, spanAt(spanIdx));
+  },
+  panic_m4004_op: (a, kind, spanIdx) => {
+    const u = (x) => BigInt.asUintN(64, x);
+    let msg;
+    if (kind === 0) msg = '整数除零:' + a + ' / 0';
+    else if (kind === 1) msg = '整数取模零:' + a + ' % 0';
+    else if (kind === 2) msg = '整数除零:' + u(a) + ' / 0';
+    else msg = '整数取模零:' + u(a) + ' % 0';
+    throw new MingWebError('M4004', msg, spanAt(spanIdx));
+  },
+};
+
+// math 导入映射与 src/wasm.js MATH_IMPORTS 同源(ln → Math.log 等;pi/e 零参常量取 Math.PI/Math.E),直接内联发射。
+const WEB_MATH_DIRECT = new Map(MATH_IMPORTS.map(([n, fn]) => [n, n === 'pi' ? 'Math.PI' : (n === 'e' ? 'Math.E' : 'Math.' + fn.name)]));
+
+// 规范导入序 = src/wasm.js emitModule 导入节顺序(tick/panic_m4002/panic_m4004, math 26, 其余 57)。
+const WEB_IMPORT_CANONICAL = (() => {
+  const nonMath = Object.keys(WEB_IMPORT_IMPLS);
+  return [...nonMath.slice(0, 3), ...MATH_IMPORTS.map(([n]) => 'math_' + n), ...nonMath.slice(3)];
+})();
+
+const RUNTIME_IMPORT_MARKER = '/*__MING_WEB_IMPORT_IMPLS__*/';
+
+// ============================================================================
+// wasm 导入使用扫描(P4-4):解析 wasm 节/导入表/代码节指令,收集直接 call(0x10)
+// 命中的导入名。自包含(不依赖 src/wasm.js 内部);保守原则:未知操作码/前缀、
+// table、call_indirect、解析错误 → fallback:true,调用方回落完整运行时;
+// 绝不把已使用的导入当作 stub。导出供测试/工具检查实际使用集合。
+// ============================================================================
+function readUleb(bytes, st, end) {
+  let result = 0;
+  let shift = 0;
+  for (let i = 0; i < 5; i++) {
+    if (st.pos >= end) throw new Error('uleb 越界');
+    const b = bytes[st.pos++];
+    result += (b & 0x7f) * (2 ** shift);
+    if ((b & 0x80) === 0) return result;
+    shift += 7;
+  }
+  throw new Error('uleb 过长');
+}
+
+function skipSleb(bytes, st, end) {
+  for (let i = 0; i < 10; i++) {
+    if (st.pos >= end) throw new Error('sleb 越界');
+    if ((bytes[st.pos++] & 0x80) === 0) return;
+  }
+  throw new Error('sleb 过长');
+}
+
+function readWasmName(bytes, st, end) {
+  const len = readUleb(bytes, st, end);
+  if (st.pos + len > end) throw new Error('名称越界');
+  const s = Buffer.from(bytes.subarray(st.pos, st.pos + len)).toString('utf8');
+  st.pos += len;
+  return s;
+}
+
+function skipWasmLimits(bytes, st, end) {
+  const flags = readUleb(bytes, st, end);
+  readUleb(bytes, st, end);
+  if (flags & 1) readUleb(bytes, st, end);
+}
+
+const WASM_SIMPLE_OPS = new Set([0x00, 0x01, 0x05, 0x0b, 0x0f, 0x1a, 0x1b]);
+
+function scanWasmInstrs(bytes, st, end, funcImports, usedSet) {
+  while (st.pos < end) {
+    const op = bytes[st.pos++];
+    if (op === 0x10) {
+      const idx = readUleb(bytes, st, end);
+      if (idx < funcImports.length) usedSet.add(funcImports[idx]);
+      continue;
+    }
+    if (op >= 0x02 && op <= 0x04) { skipSleb(bytes, st, end); continue; } // block/loop/if blocktype
+    if (op === 0x0c || op === 0x0d) { readUleb(bytes, st, end); continue; } // br/br_if
+    if (op === 0x0e) { // br_table: vec(labelidx) + default
+      const n = readUleb(bytes, st, end);
+      if (n > end - st.pos) throw new Error('br_table 越界');
+      for (let i = 0; i <= n; i++) readUleb(bytes, st, end);
+      continue;
+    }
+    if (op === 0x11) throw new Error('call_indirect');
+    if (op === 0x1c) { // typed select: vec(valtype)
+      const n = readUleb(bytes, st, end);
+      if (n > end - st.pos) throw new Error('typed select 越界');
+      st.pos += n;
+      continue;
+    }
+    if (op >= 0x20 && op <= 0x24) { readUleb(bytes, st, end); continue; } // local.*/global.*
+    if (op === 0x25 || op === 0x26) throw new Error('table 指令');
+    if (op >= 0x28 && op <= 0x3e) { // memarg(align, offset)
+      const align = readUleb(bytes, st, end);
+      if (align & 0x40) throw new Error('multi-memory memarg');
+      readUleb(bytes, st, end);
+      continue;
+    }
+    if (op === 0x3f || op === 0x40) { readUleb(bytes, st, end); continue; } // memory.size/grow
+    if (op === 0x41 || op === 0x42) { skipSleb(bytes, st, end); continue; } // i32/i64.const
+    if (op === 0x43) { if (st.pos + 4 > end) throw new Error('f32.const 越界'); st.pos += 4; continue; }
+    if (op === 0x44) { if (st.pos + 8 > end) throw new Error('f64.const 越界'); st.pos += 8; continue; }
+    if (op >= 0x45 && op <= 0xc4) continue; // 数值/比较/转换/符号扩展(无立即数)
+    if (op >= 0xd0 && op <= 0xd6) { // 引用指令(ref.null heaptype / ref.func / br_on_null...)
+      if (op === 0xd0) skipSleb(bytes, st, end);
+      else if (op === 0xd2 || op === 0xd5 || op === 0xd6) readUleb(bytes, st, end);
+      continue;
+    }
+    if (op === 0xfc) {
+      const sub = readUleb(bytes, st, end);
+      if (sub <= 7) continue; // trunc_sat
+      if (sub === 8) { readUleb(bytes, st, end); readUleb(bytes, st, end); continue; } // memory.init(dataidx, memidx)
+      if (sub === 9) { readUleb(bytes, st, end); continue; } // data.drop
+      if (sub === 10) { readUleb(bytes, st, end); readUleb(bytes, st, end); continue; } // memory.copy
+      if (sub === 11) { readUleb(bytes, st, end); continue; } // memory.fill
+      if (sub >= 12 && sub <= 17) throw new Error('table 指令(bulk)');
+      throw new Error('未知 0xfc 子操作码 ' + sub);
+    }
+    if (op === 0xfd) throw new Error('simd 前缀 0xfd');
+    if (op === 0xfe) throw new Error('threads 前缀 0xfe');
+    if (op === 0xfb) throw new Error('gc 前缀 0xfb');
+    if (WASM_SIMPLE_OPS.has(op)) continue;
+    throw new Error('未知操作码 0x' + op.toString(16));
+  }
+}
+
+export function scanWasmImports(input) {
+  const bytes = input instanceof Uint8Array ? input : new Uint8Array(input || []);
+  const imports = [];
+  const funcImports = [];
+  const usedSet = new Set();
+  try {
+    if (bytes.length < 8 || bytes[0] !== 0 || bytes[1] !== 0x61 || bytes[2] !== 0x73 || bytes[3] !== 0x6d) {
+      throw new Error('wasm 魔数无效');
+    }
+    if (bytes[4] !== 1 || bytes[5] !== 0 || bytes[6] !== 0 || bytes[7] !== 0) throw new Error('wasm 版本无效');
+    const st = { pos: 8 };
+    let codeSeen = false;
+    while (st.pos < bytes.length) {
+      const id = bytes[st.pos++];
+      if (id > 12) throw new Error('未知 section id ' + id);
+      const size = readUleb(bytes, st, bytes.length);
+      const secEnd = st.pos + size;
+      if (secEnd > bytes.length) throw new Error('section 越界');
+      if (id === 2) { // import section
+        if (codeSeen) throw new Error('import 节在 code 节之后');
+        const count = readUleb(bytes, st, secEnd);
+        for (let i = 0; i < count; i++) {
+          const module = readWasmName(bytes, st, secEnd);
+          const name = readWasmName(bytes, st, secEnd);
+          if (st.pos >= secEnd) throw new Error('import kind 越界');
+          const kind = bytes[st.pos++];
+          if (kind === 0) {
+            readUleb(bytes, st, secEnd);
+            imports.push({ module, name, kind: 'func' });
+            funcImports.push(name);
+          } else if (kind === 1) {
+            throw new Error('table 导入');
+          } else if (kind === 2) {
+            skipWasmLimits(bytes, st, secEnd);
+            imports.push({ module, name, kind: 'memory' });
+          } else if (kind === 3) {
+            if (st.pos + 2 > secEnd) throw new Error('global 导入越界');
+            st.pos += 2;
+            imports.push({ module, name, kind: 'global' });
+          } else if (kind === 4) {
+            if (st.pos >= secEnd) throw new Error('tag 导入越界');
+            st.pos++;
+            readUleb(bytes, st, secEnd);
+            imports.push({ module, name, kind: 'tag' });
+          } else {
+            throw new Error('未知导入 kind ' + kind);
+          }
+        }
+        if (st.pos !== secEnd) throw new Error('import section 尾随字节');
+      } else if (id === 4) {
+        throw new Error('table 节');
+      } else if (id === 9) {
+        throw new Error('element 节');
+      } else if (id === 10) { // code section
+        codeSeen = true;
+        const count = readUleb(bytes, st, secEnd);
+        for (let i = 0; i < count; i++) {
+          const bodySize = readUleb(bytes, st, secEnd);
+          const bodyEnd = st.pos + bodySize;
+          if (bodyEnd > secEnd) throw new Error('code body 越界');
+          const bst = { pos: st.pos };
+          const localGroups = readUleb(bytes, bst, bodyEnd);
+          for (let g = 0; g < localGroups; g++) {
+            readUleb(bytes, bst, bodyEnd);
+            if (bst.pos >= bodyEnd) throw new Error('locals 越界');
+            bst.pos++; // valtype
+          }
+          scanWasmInstrs(bytes, bst, bodyEnd, funcImports, usedSet);
+          if (bst.pos !== bodyEnd) throw new Error('code body 尾随字节');
+          st.pos = bodyEnd;
+        }
+        if (st.pos !== secEnd) throw new Error('code section 尾随字节');
+      } else {
+        st.pos = secEnd;
+      }
+    }
+    const used = [];
+    const seen = new Set();
+    for (const n of funcImports) {
+      if (usedSet.has(n) && !seen.has(n)) { seen.add(n); used.push(n); }
+    }
+    return { ok: true, fallback: false, reason: null, imports, funcImports, used };
+  } catch (e) {
+    return { ok: false, fallback: true, reason: e && e.message ? e.message : String(e), imports, funcImports, used: [] };
+  }
+}
+
 // ============================================================================
 // 浏览器运行时(纯 JS,自包含)。注意:本函数经 Function.prototype.toString()
 // 原样嵌入生成的 ming-web.js 与 index.html —— 函数体内严禁引用模块作用域变量,
@@ -151,7 +618,6 @@ function mingWebRuntimeBundle(config) {
   const PROGRAM = config.PROGRAM || null;
   const STR_CONSTS = config.STR_CONSTS || [];
   const WASM_BASE64 = config.WASM_BASE64 || '';
-  const MATH_SPECS = config.MATH_SPECS || [];
   const VERSION = 1;
   const I64_MIN = -(2n ** 63n);
   const I64_MAX = 2n ** 63n - 1n;
@@ -319,276 +785,11 @@ function mingWebRuntimeBundle(config) {
       return top;
     }
 
-    // 导入表:名称/签名与 src/wasm.js emitModule 的导入节逐项对齐;语义逐条对照 src/vm.js。
-    const imports = {
-      tick: () => {
-        state.steps += 50;
-        if (state.steps > state.maxSteps) {
-          throw new MingWebError('M4001', '执行步数超过上限 ' + state.maxSteps + '(可能是死循环;用 --max-steps 调整)', null);
-        }
-        if ((state.steps & 16383) < 50) {
-          if (state.maxMs !== Infinity && Date.now() - state.runStart >= state.maxMs) {
-            throw new MingWebError('M4012', '执行时间超过上限 ' + state.maxMs + 'ms(用 --max-ms 调整)', null);
-          }
-        }
-      },
-      panic_m4002: (spanIdx) => {
-        throw new MingWebError('M4002', '整数运算溢出/移位越界', spanAt(spanIdx));
-      },
-      panic_m4004: (spanIdx) => {
-        throw new MingWebError('M4004', '整数除零', spanAt(spanIdx));
-      },
-      panic_m4004_op: (a, kind, spanIdx) => {
-        const u = (x) => BigInt.asUintN(64, x);
-        let msg;
-        if (kind === 0) msg = '整数除零:' + a + ' / 0';
-        else if (kind === 1) msg = '整数取模零:' + a + ' % 0';
-        else if (kind === 2) msg = '整数除零:' + u(a) + ' / 0';
-        else msg = '整数取模零:' + u(a) + ' % 0';
-        throw new MingWebError('M4004', msg, spanAt(spanIdx));
-      },
-      panic_m4002_op: (a, b, op, kind, spanIdx) => {
-        const opStr = { 42: '*', 43: '+', 45: '-', 47: '/', 60: '<<', 62: '>>' }[op] || '?';
-        const u = (x) => BigInt.asUintN(64, x);
-        let msg;
-        if (kind === 0) msg = '整数' + opStr + '溢出:' + a + ' ' + opStr + ' ' + b + ' 超出 i64 范围';
-        else if (kind === 1) msg = '整数' + opStr + '溢出:' + u(a) + ' ' + opStr + ' ' + u(b) + ' 超出 i64u 范围';
-        else if (kind === 2) msg = '整数除法溢出:' + a + ' / ' + b;
-        else if (kind === 3) msg = '移位位数 ' + b + ' 越界(必须在 0..63)';
-        else if (kind === 4) msg = '移位位数 ' + u(b) + ' 越界(必须在 0..63)';
-        else msg = '整数取负溢出:-' + a + ' 超出范围';
-        throw new MingWebError('M4002', msg, spanAt(spanIdx));
-      },
-      str_const: (off) => {
-        const h = strTable.length;
-        strTable.push(strAt(off));
-        return h;
-      },
-      str_cat: (a, b) => {
-        const h = strTable.length;
-        strTable.push(strAt(a) + strAt(b));
-        return h;
-      },
-      str_eq: (a, b) => (strTable[Number(a)] === strTable[Number(b)] ? 1 : 0),
-      str_len: (h) => BigInt([...strAt(h)].length),
-      vec_new: () => { const h = objTable.length; objTable.push(Vvec([])); return h; },
-      vec_len: (h) => {
-        const o = objAt(h);
-        return BigInt(o && o.a ? o.a.length : 0);
-      },
-      vec_get_i64: (h, i) => {
-        const o = objAt(h);
-        const a = (o && o.a) || [];
-        const idx = Number(i);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= a.length) {
-          throw new MingWebError('M4003', '索引越界:长度 ' + a.length + ',访问 ' + idx + '(用 .get(i) 返回 Option)', null);
-        }
-        const el = a[idx];
-        if (!el || el.t !== 'int') throw new MingWebError('M4001', '内部错误:vec 元素类型', null);
-        return BigInt(el.v);
-      },
-      vec_get_f64: (h, i) => {
-        const o = objAt(h);
-        const a = (o && o.a) || [];
-        const idx = Number(i);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= a.length) {
-          throw new MingWebError('M4003', '索引越界:长度 ' + a.length + ',访问 ' + idx, null);
-        }
-        const el = a[idx];
-        if (!el || el.t !== 'float') throw new MingWebError('M4001', '内部错误:vec 元素类型', null);
-        return el.v;
-      },
-      vec_get_str: (h, i) => {
-        const o = objAt(h);
-        const a = (o && o.a) || [];
-        const idx = Number(i);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= a.length) {
-          throw new MingWebError('M4003', '索引越界:长度 ' + a.length + ',访问 ' + idx, null);
-        }
-        const el = a[idx];
-        if (!el || el.t !== 'str') throw new MingWebError('M4001', '内部错误:vec 元素类型', null);
-        strTable.push(el.v);
-        return strTable.length - 1;
-      },
-      vec_push_i64: (h, v) => { const o = objAt(h); if (o && o.a) o.a.push(Vint(BigInt(v), 64, true)); },
-      vec_push_f64: (h, v) => { const o = objAt(h); if (o && o.a) o.a.push(Vfloat(v)); },
-      vec_push_str: (h, sh) => { const o = objAt(h); if (o && o.a) o.a.push(Vstr(strAt(sh))); },
-      map_new: () => { const h = objTable.length; objTable.push(Vmap(new Map())); return h; },
-      map_len: (h) => {
-        const o = objAt(h);
-        return BigInt(o && o.m ? o.m.size : 0);
-      },
-      map_get_i64: (h, kh, spanIdx) => {
-        const o = objAt(h);
-        const m = (o && o.m) || new Map();
-        const k = keyStr(kh);
-        if (!m.has(k)) throw new MingWebError('M4007', 'map 中不存在键 ' + debugStr(Vstr(k)) + '(用 .get(k) 返回 Option)', spanAt(spanIdx));
-        return BigInt(m.get(k).v);
-      },
-      map_get_f64: (h, kh, spanIdx) => {
-        const o = objAt(h);
-        const m = (o && o.m) || new Map();
-        const k = keyStr(kh);
-        if (!m.has(k)) throw new MingWebError('M4007', 'map 中不存在键 ' + debugStr(Vstr(k)) + '(用 .get(k) 返回 Option)', spanAt(spanIdx));
-        return m.get(k).v;
-      },
-      map_get_str: (h, kh, spanIdx) => {
-        const o = objAt(h);
-        const m = (o && o.m) || new Map();
-        const k = keyStr(kh);
-        if (!m.has(k)) throw new MingWebError('M4007', 'map 中不存在键 ' + debugStr(Vstr(k)) + '(用 .get(k) 返回 Option)', spanAt(spanIdx));
-        strTable.push(m.get(k).v);
-        return strTable.length - 1;
-      },
-      map_set_i64: (h, kh, v) => { const o = objAt(h); if (o && o.m) o.m.set(keyStr(kh), Vint(BigInt(v), 64, true)); },
-      map_set_f64: (h, kh, v) => { const o = objAt(h); if (o && o.m) o.m.set(keyStr(kh), Vfloat(v)); },
-      map_set_str: (h, kh, sh) => { const o = objAt(h); if (o && o.m) o.m.set(keyStr(kh), Vstr(strAt(sh))); },
-      str_from_i64: (v) => { strTable.push(BigInt(v).toString()); return strTable.length - 1; },
-      str_from_f64: (v) => { strTable.push(floatStrOf(v)); return strTable.length - 1; },
-      str_from_bool: (v) => { strTable.push(v ? 'true' : 'false'); return strTable.length - 1; },
-      str_lt: (a, b) => (strAt(a) < strAt(b) ? 1 : 0),
-      str_le: (a, b) => (strAt(a) <= strAt(b) ? 1 : 0),
-      str_gt: (a, b) => (strAt(a) > strAt(b) ? 1 : 0),
-      str_ge: (a, b) => (strAt(a) >= strAt(b) ? 1 : 0),
-      str_trim: (h) => { strTable.push(strAt(h).trim()); return strTable.length - 1; },
-      str_trim_start: (h) => { strTable.push(strAt(h).replace(/^\s+/, '')); return strTable.length - 1; },
-      str_trim_end: (h) => { strTable.push(strAt(h).replace(/\s+$/, '')); return strTable.length - 1; },
-      str_upper: (h) => { strTable.push(strAt(h).toUpperCase()); return strTable.length - 1; },
-      str_lower: (h) => { strTable.push(strAt(h).toLowerCase()); return strTable.length - 1; },
-      str_replace: (h, a, b) => { strTable.push(strAt(h).split(strAt(a)).join(strAt(b))); return strTable.length - 1; },
-      str_contains: (h, a) => (strAt(h).includes(strAt(a)) ? 1 : 0),
-      str_starts: (h, a) => (strAt(h).startsWith(strAt(a)) ? 1 : 0),
-      str_ends: (h, a) => (strAt(h).endsWith(strAt(a)) ? 1 : 0),
-      map_key_at: (h, i) => {
-        const o = objAt(h);
-        const m = (o && o.m) || new Map();
-        const keys = [...m.keys()];
-        const idx = Number(i);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= keys.length) {
-          throw new MingWebError('M4003', 'map 迭代越界:长度 ' + keys.length + ',访问 ' + idx, null);
-        }
-        strTable.push(keys[idx]);
-        return strTable.length - 1;
-      },
-      ming_alloc: (nBytes, spanIdx) => {
-        const n = Number(nBytes);
-        chargeAlloc(n, spanAt(spanIdx));
-        const top = (paramTop + 7) & ~7;
-        ensureMem(top + n);
-        paramTop = top + n;
-        return top;
-      },
-      ming_grow: (ptr, newBytes) => {
-        const p = Number(ptr);
-        const dv0 = new DataView(memory.buffer);
-        const len = Number(dv0.getBigInt64(p, true));
-        const block = Number(newBytes);
-        const newTop = mingAllocRaw(block, true);
-        ensureMem(newTop + block);
-        const dv = new DataView(memory.buffer);
-        const capElems = Math.floor((block - 16) / 8);
-        dv.setBigInt64(newTop, BigInt(len), true);
-        dv.setBigInt64(newTop + 8, BigInt(capElems), true);
-        if (len > 0) {
-          const buf = new Uint8Array(memory.buffer);
-          buf.set(buf.slice(p + 16, p + 16 + len * 8), newTop + 16);
-        }
-        return newTop;
-      },
-      ming_copy_vec: (ptr) => {
-        const p = Number(ptr);
-        const dv0 = new DataView(memory.buffer);
-        const len = Number(dv0.getBigInt64(p, true));
-        const block = 16 + len * 8;
-        const newTop = mingAllocRaw(block, false);
-        ensureMem(newTop + block);
-        const dv = new DataView(memory.buffer);
-        dv.setBigInt64(newTop, BigInt(len), true);
-        dv.setBigInt64(newTop + 8, BigInt(len), true);
-        if (len > 0) {
-          const buf = new Uint8Array(memory.buffer);
-          buf.set(buf.slice(p + 16, p + 16 + len * 8), newTop + 16);
-        }
-        return newTop;
-      },
-      ming_alloc_elem: (nElems, spanIdx) => {
-        const n = Number(nElems);
-        chargeAlloc(n, spanAt(spanIdx));
-        return mingAllocRaw(16 + n * 8, false);
-      },
-      panic_m4003: (spanIdx, idx, len) => {
-        throw new MingWebError('M4003', '索引越界:长度 ' + len + ',访问 ' + idx + '(用 .get(i) 返回 Option)', spanAt(spanIdx));
-      },
-      panic_m4003w: (spanIdx, idx, len) => {
-        throw new MingWebError('M4003', '索引越界:长度 ' + len + ',访问 ' + idx, spanAt(spanIdx));
-      },
-      panic_m4006: (spanIdx) => {
-        throw new MingWebError('M4006', '对 None 调用 unwrap()', spanAt(spanIdx));
-      },
-      panic_expect: (spanIdx, strIdx) => {
-        throw new MingWebError('M4006', 'expect 失败: ' + strAt(strIdx), spanAt(spanIdx));
-      },
-      map_has: (h, kh) => {
-        const o = objAt(h);
-        const m = (o && o.m) || new Map();
-        return m.has(keyStr(kh)) ? 1 : 0;
-      },
-      vecstr_get: (h, i, spanIdx) => {
-        const o = objAt(h);
-        const a = (o && o.a) || [];
-        const idx = Number(i);
-        if (!Number.isInteger(idx) || idx < 0 || idx >= a.length) {
-          throw new MingWebError('M4003', '索引越界:长度 ' + a.length + ',访问 ' + idx + '(用 .get(i) 返回 Option)', spanAt(spanIdx));
-        }
-        const el = a[idx];
-        if (!el || el.t !== 'str') throw new MingWebError('M4001', '内部错误:vec 元素类型', null);
-        strTable.push(el.v);
-        return strTable.length - 1;
-      },
-      res_new_i64: (isErr, isU64, v) => {
-        const pv = Number(isU64) ? Vint(BigInt.asUintN(64, v), 64, false) : Vint(v, 64, true);
-        objTable.push({ t: 'enum', def: 'builtin-res', tag: Number(isErr) ? 'Err' : 'Ok', vals: [pv] });
-        return objTable.length - 1;
-      },
-      res_new_f64: (isErr, v) => {
-        objTable.push({ t: 'enum', def: 'builtin-res', tag: Number(isErr) ? 'Err' : 'Ok', vals: [Vfloat(v)] });
-        return objTable.length - 1;
-      },
-      res_new_str: (isErr, sh) => {
-        objTable.push({ t: 'enum', def: 'builtin-res', tag: Number(isErr) ? 'Err' : 'Ok', vals: [Vstr(strAt(sh))] });
-        return objTable.length - 1;
-      },
-      res_unwrap_i64: (h, spanIdx, isExpect) => {
-        const v = objTable[Number(h)];
-        if (!v || v.def !== 'builtin-res') throw new MingWebError('M4001', '内部错误:Result 句柄', null);
-        if (v.tag === 'Ok') return BigInt(v.vals[0].v);
-        throw new MingWebError('M4006', Number(isExpect) ? 'expect 失败: ' + v.vals[0].v : '对 Err(' + displayStr(v.vals[0]) + ') 调用 unwrap()', spanAt(spanIdx));
-      },
-      res_unwrap_f64: (h, spanIdx, isExpect) => {
-        const v = objTable[Number(h)];
-        if (!v || v.def !== 'builtin-res') throw new MingWebError('M4001', '内部错误:Result 句柄', null);
-        if (v.tag === 'Ok') return Number(v.vals[0].v);
-        throw new MingWebError('M4006', Number(isExpect) ? 'expect 失败: ' + v.vals[0].v : '对 Err(' + displayStr(v.vals[0]) + ') 调用 unwrap()', spanAt(spanIdx));
-      },
-      res_unwrap_str: (h, spanIdx, isExpect) => {
-        const v = objTable[Number(h)];
-        if (!v || v.def !== 'builtin-res') throw new MingWebError('M4001', '内部错误:Result 句柄', null);
-        if (v.tag === 'Ok') {
-          strTable.push(v.vals[0].v);
-          return strTable.length - 1;
-        }
-        throw new MingWebError('M4006', Number(isExpect) ? 'expect 失败: ' + v.vals[0].v : '对 Err(' + displayStr(v.vals[0]) + ') 调用 unwrap()', spanAt(spanIdx));
-      },
-      frame_push: (fnIdx, spanIdx) => {
-        wasmFrames.push({ fnIdx: Number(fnIdx), span: spanAt(spanIdx) });
-      },
-      frame_pop: () => { wasmFrames.pop(); },
-    };
-    for (let i = 0; i < MATH_SPECS.length; i++) {
-      const spec = MATH_SPECS[i];
-      const fn = (spec[0] === 'pi' || spec[0] === 'e') ? function () { return Math[spec[1]]; } : Math[spec[1]];
-      imports['math_' + spec[0]] = fn;
+    function stubImport() {
+      throw new MingWebError('MING_WEB_E_IMPORT', 'web 目标: 该运行时已按实际 wasm imports 裁剪,调用了未包含的导入(fullRuntime 模式包含全部实现)', null);
     }
+    const imports = {};
+    /*__MING_WEB_IMPORT_IMPLS__*/
 
     let mod;
     try {
@@ -1063,7 +1264,42 @@ button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .foot p { margin: 4px 0; }
 `;
 
-function renderHtml({ manifest, wasmBase64, strConsts }) {
+const WEB_RUNTIME_SOURCE = mingWebRuntimeBundle.toString();
+
+// 生成 createRuntimeCore 内部的导入装配片段:全 86 键按 wasm.js 导入节规范序建立
+// (WebAssembly.Instance 要求每个已声明导入可调用);usedNames=null → 完整运行时(全部实现),
+// 否则只发射实际使用的处理器(math 直接映射 Math.*;其余取自 WEB_IMPORT_IMPLS),未用键挂 stubImport。
+function buildImportSetupSource(usedNames) {
+  const used = usedNames ? new Set(usedNames) : null;
+  const entries = [];
+  for (const key of WEB_IMPORT_CANONICAL) {
+    if (used && !used.has(key)) continue;
+    if (key.startsWith('math_')) {
+      const base = key.slice(5);
+      const direct = WEB_MATH_DIRECT.get(base);
+      entries.push('      ' + key + ': ' + ((base === 'pi' || base === 'e') ? 'function () { return ' + direct + '; }' : direct));
+    } else {
+      entries.push('      ' + key + ': ' + WEB_IMPORT_IMPLS[key].toString());
+    }
+  }
+  return [
+    '    const __impl = {',
+    entries.join(',\n'),
+    '    };',
+    '    const __names = ' + JSON.stringify(WEB_IMPORT_CANONICAL.join(' ')) + '.split(" ");',
+    '    for (let i = 0; i < __names.length; i++) { const n = __names[i]; imports[n] = __impl[n] || stubImport; }',
+  ].join('\n');
+}
+
+function buildRuntimeSource(usedNames) {
+  const parts = WEB_RUNTIME_SOURCE.split(RUNTIME_IMPORT_MARKER);
+  if (parts.length !== 2) {
+    throw new WebTargetError('web 目标: 运行时模板导入标记缺失或重复', 'MING_WEB_E_IMPORT');
+  }
+  return parts[0] + buildImportSetupSource(usedNames) + parts[1];
+}
+
+function renderHtml({ manifest, wasmBase64, strConsts, runtimeSource }) {
   const title = String(manifest.title ?? WEB_DEFAULT_TITLE);
   const fns = manifest.functions || [];
   const wasmFns = fns.filter((f) => f.wasm);
@@ -1079,8 +1315,7 @@ function renderHtml({ manifest, wasmBase64, strConsts }) {
     `  const PROGRAM = ${safeJsJson(manifest)};`,
     `  const STR_CONSTS = ${safeJsJson(strConsts)};`,
     `  const WASM_BASE64 = ${JSON.stringify(wasmBase64)};`,
-    `  const MATH_SPECS = ${safeJsJson(MATH_SPECS)};`,
-    `  const RUNTIME = (${mingWebRuntimeBundle.toString()})({ PROGRAM: PROGRAM, STR_CONSTS: STR_CONSTS, WASM_BASE64: WASM_BASE64, MATH_SPECS: MATH_SPECS });`,
+    `  const RUNTIME = (${runtimeSource})({ PROGRAM: PROGRAM, STR_CONSTS: STR_CONSTS, WASM_BASE64: WASM_BASE64 });`,
     '  RUNTIME.boot();',
     '})();',
     '</script>',
@@ -1118,7 +1353,7 @@ ${inlineScript}
 `;
 }
 
-function renderGlue({ manifest, wasmBase64, strConsts }) {
+function renderGlue({ manifest, wasmBase64, strConsts, runtimeSource }) {
   const lines = [
     '// ming-web.js — Ming Web 目标运行时(由 ming build --target web 生成;请勿手改)',
     '// 纯 ESM / 零 Node API / 无外网依赖。浏览器顶层自动 boot;Node 下 import 后调 createRuntime(bytes) 即可测试。',
@@ -1126,9 +1361,8 @@ function renderGlue({ manifest, wasmBase64, strConsts }) {
     `const PROGRAM = ${safeJsJson(manifest)};`,
     `const STR_CONSTS = ${safeJsJson(strConsts)};`,
     `const WASM_BASE64 = ${JSON.stringify(wasmBase64)};`,
-    `const MATH_SPECS = ${safeJsJson(MATH_SPECS)};`,
     '',
-    `const RUNTIME = (${mingWebRuntimeBundle.toString()})({ PROGRAM: PROGRAM, STR_CONSTS: STR_CONSTS, WASM_BASE64: WASM_BASE64, MATH_SPECS: MATH_SPECS });`,
+    `const RUNTIME = (${runtimeSource})({ PROGRAM: PROGRAM, STR_CONSTS: STR_CONSTS, WASM_BASE64: WASM_BASE64 });`,
     '',
     'export const WEB_TARGET_VERSION = RUNTIME.VERSION;',
     'export const program = RUNTIME.Program;',
@@ -1150,7 +1384,7 @@ function renderGlue({ manifest, wasmBase64, strConsts }) {
 }
 
 // 生成三件文本 + wasm 字节(纯函数;不写盘)。无 eligible 函数或 wasm 编译失败 → 抛 WebTargetError。
-export function renderWebTarget({ check, compiled, title = WEB_DEFAULT_TITLE, mingVersion = readMingVersion() } = {}) {
+export function renderWebTarget({ check, compiled, title = WEB_DEFAULT_TITLE, mingVersion = readMingVersion(), fullRuntime = false } = {}) {
   if (!compiled || !Array.isArray(compiled.functions)) {
     throw new WebTargetError('web 目标: 缺少编译产物 compiled.functions');
   }
@@ -1196,18 +1430,35 @@ export function renderWebTarget({ check, compiled, title = WEB_DEFAULT_TITLE, mi
   const wasmBytes = w.bytes instanceof Uint8Array ? w.bytes : new Uint8Array(w.bytes);
   const strConsts = Array.isArray(w.strConsts) ? w.strConsts.map(String) : [];
   const wasmBase64 = Buffer.from(wasmBytes).toString('base64');
-  const glue = renderGlue({ manifest, wasmBase64, strConsts });
-  const html = renderHtml({ manifest, wasmBase64, strConsts });
+  let usedNames = null; // null = 完整运行时(全部 86 实现)
+  if (!fullRuntime) {
+    const scan = scanWasmImports(wasmBytes);
+    if (scan.ok && !scan.fallback) {
+      for (const n of scan.used) {
+        const known = n.startsWith('math_')
+          ? WEB_MATH_DIRECT.has(n.slice(5))
+          : Object.prototype.hasOwnProperty.call(WEB_IMPORT_IMPLS, n);
+        if (!known) {
+          throw new WebTargetError('web 目标: 实际 wasm 使用了运行时未实现的导入 ' + n, 'MING_WEB_E_IMPORT');
+        }
+      }
+      usedNames = scan.used;
+    }
+    // scan.ok=false / fallback=true → usedNames 保持 null:保守回落完整运行时,绝不把已用导入变 stub。
+  }
+  const runtimeSource = buildRuntimeSource(usedNames);
+  const glue = renderGlue({ manifest, wasmBase64, strConsts, runtimeSource });
+  const html = renderHtml({ manifest, wasmBase64, strConsts, runtimeSource });
   const programJson = formatWebManifest(manifest);
   return { html, glue, wasm: wasmBytes, programJson, manifest };
 }
 
 // 写产物到 outDir:index.html / ming-web.js / program.json / app.wasm(确定性内容;返回绝对路径列表)。
-export function buildWebTarget({ check, compiled, outDir, title = WEB_DEFAULT_TITLE, mingVersion = readMingVersion() } = {}) {
+export function buildWebTarget({ check, compiled, outDir, title = WEB_DEFAULT_TITLE, mingVersion = readMingVersion(), fullRuntime = false } = {}) {
   if (!outDir || typeof outDir !== 'string') {
     throw new WebTargetError('web 目标: 缺少输出目录 outDir', 'MING_WEB_E_OUTDIR');
   }
-  const r = renderWebTarget({ check, compiled, title, mingVersion });
+  const r = renderWebTarget({ check, compiled, title, mingVersion, fullRuntime });
   const absOut = path.resolve(outDir);
   try {
     // 保护:--out 指向已存在普通文件,或已存在含同名产物但非 web 目标输出的目录(用户文件)时具名拒绝,

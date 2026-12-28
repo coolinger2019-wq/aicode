@@ -13,6 +13,7 @@
 //   - 模拟 DOM 验证生成 glue 的 attachUi 表单绑定(非真实浏览器);不宣称浏览器 E2E
 //   - 输出目录保护:非 playground 非空目录/普通文件/空串标题拒绝且不落盘;空目录允许;
 //    纯函数 renderPlayground 具名错误码(缺源/非法 slug/重复 slug/无 wasm 资格)
+//   - P4-4 产物体积基线:4 个固定示例 ming-web.js ≤ 30,000B、index.html ≤ 40,000B
 // 临时目录用后清理;不写仓库文件。
 
 import fs from 'node:fs';
@@ -496,6 +497,14 @@ async function main() {
   console.log('[9] 默认输出目录常量(不实际写仓库)');
   check('默认输出目录 = <repo>/dist/playground', path.resolve(PLAYGROUND_DEFAULT_OUT) === path.join(ROOT, 'dist', 'playground'));
   check('PLAYGROUND_EXAMPLES 每项含 slug/file/title/description', PLAYGROUND_EXAMPLES.every((e) => e.slug && e.file && e.title && e.description));
+
+  console.log('[10] P4-4 产物体积基线(ming-web.js ≤ 30,000B / index.html ≤ 40,000B)');
+  for (const ex of EXPECTED) {
+    const glueBytes = fs.statSync(path.join(out1, ex.slug, 'ming-web.js')).size;
+    const htmlBytes = fs.statSync(path.join(out1, ex.slug, 'index.html')).size;
+    check(`${ex.slug}: ming-web.js ${glueBytes}B ≤ 30,000B`, glueBytes <= 30000, `${glueBytes}B`);
+    check(`${ex.slug}: index.html ${htmlBytes}B ≤ 40,000B`, htmlBytes <= 40000, `${htmlBytes}B`);
+  }
 }
 
 try {

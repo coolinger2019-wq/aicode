@@ -14,6 +14,8 @@
 //   - Vec/Map 形参、字符串插值(str_from_i64/f64)、std.math 导入、内嵌运行时、panic 后状态可复用
 //   - 无 eligible 函数程序 → 具名 WebTargetError(MING_WEB_E_NO_ELIGIBLE)且不落盘
 //   - 模拟 DOM:boot() 挂载 window.MingWeb { call, functions, ready },表单提交写结果/错误区
+//   - P4-4 wasm imports 裁剪:扫描器 used 集合(4 示例)、glue 含已用/省未用处理器、未用 stub 抛 MING_WEB_E_IMPORT、
+//     fullRuntime 恢复 86 处理器与 26/26 math 映射、wasm/program.json 字节不变、保守 fallback
 // 临时目录用后清理;不写仓库文件。
 
 import fs from 'node:fs';
@@ -23,11 +25,13 @@ import { spawnSync } from 'node:child_process';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { Checker } from '../src/checker.js';
 import { compile } from '../src/compiler.js';
+import { MATH_IMPORTS } from '../src/wasm.js';
 import {
   buildWebTarget,
   renderWebTarget,
   formatWebManifest,
   webExportList,
+  scanWasmImports,
   WEB_TARGET_VERSION,
   WEB_FILES,
   WEB_NO_ELIGIBLE_MSG,
@@ -512,6 +516,82 @@ async function main() {
       renderWebTarget({ check: exCheck, compiled: exCompiled, title: TITLE });
       return exCompiled.spans.length === before;
     })());
+  }
+
+  console.log('[12] P4-4 wasm imports 裁剪 / 扫描器 / stub / fullRuntime');
+  {
+    const EXPECTED_USED = [
+      ['examples/web_fib.ming', ['tick', 'str_const', 'str_cat', 'str_len', 'ming_alloc', 'frame_push', 'frame_pop', 'panic_m4002_op', 'panic_m4004_op']],
+      ['examples/web_strings.ming', ['tick', 'str_const', 'str_cat', 'str_len', 'str_from_i64', 'str_from_f64', 'ming_alloc']],
+      ['examples/web_math.ming', ['tick', 'math_hypot', 'math_min', 'math_max', 'math_pi', 'panic_m4002_op']],
+      ['examples/web_containers.ming', ['tick', 'map_get_i64', 'panic_m4003', 'vecstr_get']],
+    ];
+    const rendered = {};
+    for (const [rel, expected] of EXPECTED_USED) {
+      const src = fs.readFileSync(path.join(ROOT, rel), 'utf8');
+      const ck = new Checker(rel, () => src).run();
+      const cp = compile(ck);
+      const r = renderWebTarget({ check: ck, compiled: cp, title: 'TreeShake ' + rel });
+      const scan = scanWasmImports(r.wasm);
+      rendered[rel] = { r, scan };
+      check(`${rel}: scanWasmImports used 集合 = 预期 ${expected.length} 项`, scan.ok && !scan.fallback
+        && JSON.stringify([...scan.used].sort()) === JSON.stringify([...expected].sort()),
+      JSON.stringify(scan.used));
+    }
+    const fibR = rendered['examples/web_fib.ming'].r;
+    check('web_fib 裁剪 glue 含已用处理器(含 str_cat/panic_m4002_op)且省未用处理器(Math.sinh/toUpperCase/map 缺键)',
+      fibR.glue.includes('strTable.push(strAt(a) + strAt(b))') && fibR.glue.includes("'整数' + opStr")
+        && !fibR.glue.includes('Math.sinh') && !fibR.glue.includes('.toUpperCase()') && !fibR.glue.includes('map 中不存在键'),
+      `len=${fibR.glue.length}`);
+    const mathR = rendered['examples/web_math.ming'].r;
+    check('web_math 裁剪 glue 直接内联 math 映射(Math.hypot/min/max/PI)且无 MATH_SPECS',
+      mathR.glue.includes('math_hypot: Math.hypot') && mathR.glue.includes('math_min: Math.min')
+        && mathR.glue.includes('math_max: Math.max') && mathR.glue.includes('return Math.PI')
+        && !mathR.glue.includes('MATH_SPECS') && !mathR.glue.includes('Math.sinh'),
+      `len=${mathR.glue.length}`);
+    check('四示例裁剪 glue 均无 MATH_SPECS 且省略未用 math/res 处理器',
+      Object.values(rendered).every(({ r }) => !r.glue.includes('MATH_SPECS') && !r.glue.includes('Math.log10') && !r.glue.includes('Result 句柄')));
+    const impNamesOrdered = impList.map((i) => i.name);
+    const rtKeys = Object.keys(rt.imports);
+    check('runtime.imports 保留 86 键且顺序 = wasm import 节规范序', rtKeys.length === 86
+      && JSON.stringify(rtKeys) === JSON.stringify(impNamesOrdered), `keys=${rtKeys.length} orderMatch=${JSON.stringify(rtKeys) === JSON.stringify(impNamesOrdered)}`);
+    const stubMath = grab(() => rt.imports.math_sinh());
+    const stubNonMath = grab(() => rt.imports.str_upper());
+    check('未用 math 导入为可调用 stub,调用抛 MING_WEB_E_IMPORT', stubMath && stubMath.name === 'MingWebError' && stubMath.code === 'MING_WEB_E_IMPORT',
+      stubMath ? `${stubMath.name}/${stubMath.code}: ${stubMath.message}` : 'no error');
+    check('未用非 math 导入为可调用 stub,调用抛 MING_WEB_E_IMPORT', stubNonMath && stubNonMath.name === 'MingWebError' && stubNonMath.code === 'MING_WEB_E_IMPORT',
+      stubNonMath ? `${stubNonMath.name}/${stubNonMath.code}: ${stubNonMath.message}` : 'no error');
+
+    const full = renderWebTarget({ check: exCheck, compiled: exCompiled, title: fibR.manifest.title, fullRuntime: true });
+    check('fullRuntime glue 恢复全部处理器(Math.sinh/toUpperCase/map 缺键)且无 MATH_SPECS',
+      full.glue.includes('Math.sinh') && full.glue.includes('.toUpperCase()') && full.glue.includes('map 中不存在键')
+        && !full.glue.includes('MATH_SPECS'), `len=${full.glue.length}`);
+    const fullDir = path.join(TMP, 'full-runtime');
+    fs.mkdirSync(fullDir, { recursive: true });
+    const fullGluePath = path.join(fullDir, 'ming-web.js');
+    fs.writeFileSync(fullGluePath, full.glue, 'utf8');
+    const glueFull = await importGlue(fullGluePath);
+    const rtFull = glueFull.createRuntime(full.wasm);
+    const mathMapOk = MATH_IMPORTS.every(([n, fn]) => {
+      const got = rtFull.imports['math_' + n];
+      if (n === 'pi' || n === 'e') return typeof got === 'function' && got() === fn();
+      return got === fn;
+    });
+    check('fullRuntime 26/26 math 导入直接映射逐项一致(pi/e 零参常量)', mathMapOk && Object.keys(rtFull.imports).length === 86);
+    check('fullRuntime 非 math 处理器非 stub(str_upper 可用且与裁剪运行时不是同一 stub)',
+      rtFull.imports.str_upper !== rt.imports.str_upper && rtFull.imports.str_upper(0) === rtFull.strTable.length - 1
+        && rtFull.call('fib', [10]) === '55', 'str_upper restore');
+    check('裁剪仅改 glue:默认与 fullRuntime 的 app.wasm / program.json 逐字节相同',
+      Buffer.compare(Buffer.from(fibR.wasm), Buffer.from(full.wasm)) === 0 && fibR.programJson === full.programJson
+        && fibR.manifest.title === full.manifest.title);
+
+    const wasmHeader = [0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00];
+    const scTable = scanWasmImports(new Uint8Array([...wasmHeader, 0x04, 0x01, 0x00]));
+    check('扫描器:table 节保守 fallback(ok:false,fallback:true)', !scTable.ok && scTable.fallback && /table/.test(scTable.reason),
+      JSON.stringify({ ok: scTable.ok, fallback: scTable.fallback, reason: scTable.reason }));
+    const scTrunc = scanWasmImports(new Uint8Array([...wasmHeader, 0x02, 0x0a, 0x01]));
+    check('扫描器:截断/解析错误保守 fallback(不误判 used 为空)', !scTrunc.ok && scTrunc.fallback,
+      JSON.stringify({ ok: scTrunc.ok, fallback: scTrunc.fallback, reason: scTrunc.reason }));
   }
 }
 
