@@ -406,29 +406,27 @@ secBegin('66');
   });
 
   // v66.8 请求体 9MB > 8MB 上限 → 413 {code:body_too_large},handler 不执行(拒绝优于截断)。
-  // v0.63 校准:隔离 harness 10/10 稳定;全量套件上下文偶发 fetch failed(服务端对超限体
-  // 提前关闭连接,客户端仍在写 9MB → ECONNRESET 竞态,undici 抛错而非交付响应)。
-  // 就绪探测已在(waitReady66);对 fetch 抛错重试 ≤2 次、间隔 200ms——仅传输层失败重试,
-  // 拿到 HTTP 响应(含非 413)即停:语义失败不得被重试掩盖;最终失败明细带 server stderr 首行。
+  // v0.63 校准:原 fetch 实际写 9MB 体,服务端按 Content-Length 立即回 413 后关闭连接,
+  // 客户端仍在写 → ECONNRESET 竞态(插桩/全量负载下偶发 3 次重试全失败)。
+  // 现用 http.request 声明 Content-Length 9MB 并仅 flushHeaders:服务端在读体前即按请求头
+  // 拒绝(不实际写 9MB 体,无未读体 → 无 RST 竞态);断言语义不变(413 + code + handler 未执行)。
   await runCase66('v66.8:9MB 体超限 → 413 {code:body_too_large}', async (start) => {
     const s = await start(8, 0, SRC66.get);
     if (!(await waitReady66(s.port))) throw new Error('server 15s 未就绪');
-    let res = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      try {
-        res = await fetchText66('http://127.0.0.1:' + s.port + '/upload', {
-          method: 'POST', body: 'a'.repeat(9 * 1024 * 1024), signal: AbortSignal.timeout(30000),
-        });
-        break;
-      } catch (e) {
-        const cause = e && e.cause ? ' cause=' + String(e.cause.code ?? e.cause) : '';
-        if (attempt === 2) {
-          throw new Error(`413 请求 3 次均传输失败: ${String(e && e.message ? e.message : e)}${cause}`
-            + ' stderr[0]=' + JSON.stringify((s.stderr || '').split('\n')[0]));
-        }
-        await sleep66(200);
-      }
-    }
+    const res = await new Promise((resolve, reject) => {
+      const req = httpRequest66({
+        host: '127.0.0.1', port: s.port, path: '/upload', method: 'POST', agent: false,
+        headers: { 'content-type': 'text/plain', 'content-length': String(9 * 1024 * 1024) },
+        timeout: 30000,
+      }, (r) => {
+        const chunks = [];
+        r.on('data', (c) => chunks.push(c));
+        r.on('end', () => resolve({ status: r.statusCode, body: Buffer.concat(chunks).toString('utf8') }));
+      });
+      req.on('error', reject);
+      req.on('timeout', () => req.destroy(new Error('client timeout 30000ms')));
+      req.flushHeaders();
+    });
     const j = parseJson66(res.body);
     check('v66.8:9MB 体超限 → 413 {code:body_too_large}',
       res.status === 413 && j !== null && j.code === 'body_too_large',
