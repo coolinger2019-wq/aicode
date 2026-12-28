@@ -1,6 +1,6 @@
 # Ming 性能/体积/内存计划：Phase A（小原生 exe + 常驻引擎）与 Phase B（原生 `mingrt` 运行时）
 
-> **状态**：计划草案 v1（2026-12-29；待维护者确认后拆任务执行）；本轮只写计划，不改语义/版本/协议。
+> **状态**：计划草案 v1（2026-12-29；待维护者确认后拆任务执行）；本轮只写计划，不改语义/版本/协议。**更新（2026-12-29）**：B0.1 FTLC 0.5.0 M0 spike 与 Phase B M1 原型（ADR-039 + `runtime/mingrt/` + `tests/native_runtime_test.mjs`）已交付，结果与边界见文末「§B-M1 实测记录」；Phase A 未因本实验改动。
 > **前置现状**：v1.27.3 已发布（`origin/main` = `9c5e256` 之后继续推进）；P4-4 Web 运行时 tree-shake（`ming-web.js` ~27–28KB / `index.html` ~37–39KB）、P4-0 16 项 perf 基线、P4-2 首个内存切片已完成；P4-3a wasm 正确性/资格修复 + `__ri` 修复 + lexer 惰性表 + fuzz harness 修复待随覆盖率基线一并推送。
 > **相关文档**：`docs/perf` 指标见 `tests/perf.baseline.json` / `GUIDE.md` perf 行；`docs/cross-compile.md`；`docs/native-target.md`；`docs/support-matrix.md`；`docs/adr-038-fs-symlink-policy.md`（ADR 风格先例）。
 
@@ -170,3 +170,26 @@ node bin/ming.js perf --quick --json               # 观测 mcp_warm_ms/产物�
 node scripts/perf_trend.mjs --self-test
 git diff --check
 ```
+
+---
+
+## §B-M1 实测记录（2026-12-29；FTLC M0 spike + Phase B M1 原型；实验轨，默认关闭）
+
+> 交付物：`docs/adr-039-native-runtime.md`（提案/实验，含完整工件 schema、parity 合同、FTLC 评估、M1/M2/M3 与停止条件）、`runtime/mingrt/{mingrt.c,compile-proto.mjs,build.mjs,README.md,.gitignore}`、独立测试 `tests/native_runtime_test.mjs`（不并入 `tests/run.mjs`/2926 套件）、报告 `.superpowers/sdd/improvement-plan/p4-b-m1-runtime-report.md`。**零 `src/`/`bin/`/既有测试/版本/诊断码/语义/基线改动**；无 push/tag。
+
+### B0.1 FTLC 0.5.0 M0 spike（已验证事实）
+- 工具：FTLC 0.5.0（`ftlc 0.5.0 (x64-windows, experimental)`），本地二进制临时路径验证，sha256 `0e2406e44de958ac436d576a3140c5f845f7d0355f3431c5883d1c74a9378794`；许可证 MIT + runtime exception；平台 x86-64 Linux 稳定、arm64 Linux / macOS Apple silicon / x86-64 Windows 实验；WASI 需源码构建。
+- 用法/限制：`ftlc -march=x86-64 -o out.exe hello.c` 可用（x86-64 基线避免 Haswell 默认；支持 `-O0/-O3/-Wall/-Werror/-std=gnu23`，默认 `-O3`/`gnu23`）；无预编译库链接（`-lm`/`-lpthread` no-op，`-lws2_32` 被拒绝）；自带 runtime/library 的数学末位、`rand()`/哈希/容器顺序等与 gcc 不同——**不依赖 FTLC 标准库语义作为 Ming 语义**。
+- 体积实测：最小 C hello FTLC **17,920 B** vs gcc **87,313 B**；`ming cc --emit-c examples/hello.ming` C 经 FTLC **46,592 B**（输出正确，有 unused variable 警告）vs gcc **89,288 B**。
+- 结论：保留 FTLC 为**可选实验构建编译器**（`MING_FTLC`/PATH 探测，不 vendor、不自动下载、不进 CI、不进默认/Release 资产），gcc/clang 为 canonical；任何产物须双编译对比一致（本机 gcc/clang 中 clang 未安装未实测）。
+
+### Phase B M1 原型（已交付，实验）
+- **实现**：`runtime/mingrt/mingrt.c`（C23 单文件，仅标准 C 头文件；栈式字节码解释器 + 严格工件加载器；i64 检查溢出 M4002、除/模零 M4004、>250 层递归 M4005（含 main 帧，与 tree 同口径）；panic 首行 `<file>:<line>:<col>: error <code>[<name>]: <message>` + exit 101；`main -> i64` 退出码 mod 256；Windows 二进制 stdio 仅 LF）；`compile-proto.mjs`（零依赖 Node ESM，只读复用 `src/checker.js`/`parser.js`，先跑完整 checker 再 fail-closed 白名单编译；子集外 `mingrt-unsupported: ... (at file:line:col)` exit 1 无工件）；`build.mjs`（gcc `-std=c23 -O2 -Wall -Wextra -Werror`；FTLC `-march=x86-64`；`build.json` 记录路径/版本/命令/源码 sha256/产物字节数，无时间戳）；独立工件 `ming-native-artifact/1`（小端：52B 头 magic `MNGA`/版本/标志/FNV-1a 校验和/段长 + 源路径段/字符串表/函数表/20B 定长指令；不触碰既有 `ming build` AOT 字节码）。
+- **M1 子集（冻结）**：`main with io`（unit 或 `-> i64`，无参数）+ 纯函数/`with io` 函数；类型 i64/bool/str/unit；let/mut/块级遮蔽/`_`；`= += -= *= /= %=`；if/else if/else（语句/表达式）；while；range-`for`（`break`/`continue`）；`return`；一元 `- !`；二元 `+ - * / % == != < <= > >= && ||`（短路；str `+`/比较用 UTF-16 码元序；全部 i64 运算检查溢出）；直接调用/递归；内建 `print`/`str`；字符串插值。子集外（async/host/extern/net/serve/fs/exec/ffi/unsafe/asm/eval/sync/闭包/HOF/Json/struct/enum/trait/impl/Option/Result/Vec/Map/契约/test/use/const/泛型/浮点/窄整数/位运算等）编译期具名拒绝，加载期未知操作码/越界操作数/坏校验/未知版本/标志拒绝。
+- **实测（本机 win32 x64 / Node v24.11.0 / gcc 16.2.0 / FTLC 0.5.0）**：
+  - `node --check runtime/mingrt/build.mjs runtime/mingrt/compile-proto.mjs tests/native_runtime_test.mjs` 通过。
+  - 有 FTLC（`MING_FTLC=...`）：**208 pass / 0 fail / 0 skip**；无 FTLC：**170 pass / 0 fail / 1 skip**（FTLC 腿显式跳过并打印原因，不伪绿）。覆盖：15 正常夹具对 `--tree`/default/`--no-wasm` stdout+exit+stderr 逐字节一致；9 panic 夹具 exit 101 + stdout + stderr 首行逐字一致（M4002 加/减/乘/除法溢出/取负溢出/复合赋值，M4004 除零/模零，M4005 深递归）；17 子集外源码具名拒绝+源位置+无工件；8 类损坏/截断/未知版本/标志/操作码/校验和/越界/段偏移工件双二进制 exit 1 无信号；CLI 错误路径；重复编译逐字节确定；gcc 70,290B / FTLC 74,752B 双编译对全夹具输出/退出码/panic 首行逐字节一致。
+  - 编译耗时（本机，波动）：gcc ~0.63–0.81s；FTLC ~0.07–0.11s。粗测进程启动（`process.hrtime` 包裹 spawn，仅信息性）：gcc `--version` 中位 7.6–16.6ms、跑 hello 8.4–16.2ms；FTLC 9.4ms / 10.0ms；`node bin/ming.js run hello --tree` 约 131–156ms（含 Node 启动）。**RSS 未测**（PowerShell 5.1 `Start-Process` 不暴露峰值工作集，不编造数字）。
+  - 既有引擎分歧观察（未改 `src/`）：`f(249)` 在 `--tree` 报 M4005 而 `--no-wasm` 成功；`f(250/251/1000)` 在 `--tree`/`--no-wasm` 报 M4005 而默认（VM+wasm）成功返回；`mingrt` 采用 tree 口径（含 main 帧 >250），M4005 差分只与 tree/--no-wasm 比较。M1 未实现完整 panic 渲染（不输出源码摘录/调用栈后续行）、无 GC/配额/`--max-steps`、非沙箱、未测 clang/Linux/macOS/fuzz/恶意工件。
+- **状态**：M1 原型达成（实验轨，默认关闭）；M2（Vec/Map/struct/enum/Option/Result/字符串方法/契约/限额与 GC 口径）与 M3（打包/发布/perf 指标）**未开始**，须维护者按 ADR-039 §7 停止条件另行批准；不启动全原生工具链重写。
+- **验证**（本任务，不跑 13 分钟全量套件）：`node --check` 通过；`tests/native_runtime_test.mjs` 208/0（有 FTLC）与 170/0/1 skip（无 FTLC）；`tests/docs_check.mjs` 30/30；`tests/known_defects.mjs` 18 ✓；`tests/coverage_gate_test.mjs` 49/49；`git diff --check` 干净；`AGENTS.md` 160 行 / `docs/quickref.md` 400 行；未改 `tests/perf.baseline.json` / 覆盖率基线。
