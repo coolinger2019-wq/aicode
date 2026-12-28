@@ -4023,12 +4023,16 @@ function __flushAndExit(code) {
   }
 }
 if (__isCliEntry()) {
-  let __code;
+  let __code = null;
   try {
     __code = await main();
   } catch (e) {
-    if (CompileError && e instanceof CompileError) __flushAndExit(reportCompileError(e, process.argv.includes('--json')));
-    throw e;
+    if (CompileError && e instanceof CompileError) {
+      __code = reportCompileError(e, process.argv.includes('--json'));
+    } else {
+      throw e;
+    }
   }
+  // lsp/repl 常驻返回 null:不调用退出;其余(含 CompileError 归一的 1)只在此单点冲刷退出。
   if (__code !== null) __flushAndExit(__code);
 }
