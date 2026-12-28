@@ -247,8 +247,7 @@ C1–C6 已交付面），传入 `{ unsafe: true, asm: true }`（与 `ming cc` �
   不进入 C 发射）、`Vec[u8]` / `Vec[u64]` / `Vec[f64]` / `Vec[bool]` 等 let 标注（
   `let 标注 Vec(C2 仅数值/str/Vec[i64])`）；
 - `Vec[str]` 的其余方法（`contains`/`reverse` 等；`len`/`is_empty`/下标读/`push`/`join`/`get`/`pop`
-  与下标赋值已支持）、`for-in Vec[str]` 循环体内直接重赋值迭代变量、`Option[str]` 的 `expect`/match/
-  `print`/`str()` 显示转换（`Option[i64]` 既有面不变）；既有 `vu8` 载体（如 `fs.read_bytes` 结果）上的
+  与下标赋值已支持）、`for-in Vec[str]` 循环体内直接重赋值迭代变量；`Option[str].expect` 具名 C1 拒绝（`Option[str]` 的 `print`/`str()` 为 checker `M3002`，与 `Option[i64]` 同口径；`match` 绑定臂为通用 C1 `let 推导 null`，字面量臂为具名 `match 宗量 os(C2 仅整数)`）；既有 `vu8` 载体（如 `fs.read_bytes` 结果）上的
   mut 操作与 `for-in` 同样具名拒绝；
 - 容器载体的值比较：`Vec[i64]` / `Vec[u8]` / `Vec[str]` / Map / Option / Result 等
   `==` / `!=`（以及容器排序比较）不再输出裸 struct 比较，而是具名 `C1` 拒绝：
