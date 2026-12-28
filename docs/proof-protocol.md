@@ -452,4 +452,10 @@ node scripts/verify-proof.mjs [--json] [--no-python] [--no-z3] [--help]
 
 ---
 
+## 12. 循环 invariant 注解不在冻结协议内（ADR-037 指针，未实现）
+
+**本节不是新能力声明，也不改变 §1–§11 的冻结面。** 当前协议只有 §1 的 QF_LIA Vec 索引边界义务；`while`/`loop` 仍静默放弃（§7），语言里的 `invariant` 仍只是 struct 字段的运行时契约（M3040/M4015/M3043），**不是**循环不变式注解。显式循环 invariant 注解 + 独立版本化义务/清单协议 + 可选外部 SMT/Why3 旁路的设计提案见 [`docs/adr-037-loop-invariants.md`](adr-037-loop-invariants.md)（仅设计；需维护者裁决与后续独立计划，**尚未批准/实现**）。任何未来实现都必须走新协议/新版本，不得静默扩展本协议的 `(set-logic QF_LIA)`、§3.1 结构不变式、§5 冻结承诺、`solver_status` 值域或 §10 证书判据；旧消费者兼容路径与外部结果信任边界见 ADR-037 §4。
+
+---
+
 *本文档是 S-1/S-2/S-3a 切片的交付物之一;实现面变更必须同步修订本文档(AGENTS §6 纪律:文档 ≠ 已交付,任何声明必须可被 tests/run.mjs 证明)。*
