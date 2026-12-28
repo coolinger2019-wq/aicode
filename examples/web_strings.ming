@@ -1,0 +1,23 @@
+// examples/web_strings.ming — 字符串 / 插值示例(Web 目标纯函数,wasm-eligible)。
+fn greet(name: str) -> str {
+    return "hello, " + name + "!";
+}
+
+fn echo2(s: str) -> str {
+    return s + " · " + s;
+}
+
+fn label(n: i64) -> str {
+    return "n=\{n}";
+}
+
+fn ratio(x: f64) -> str {
+    return "x=\{x}";
+}
+
+fn main() with io {
+    print(greet("Ming"));
+    print(echo2("hi"));
+    print(label(42));
+    print(ratio(1.5));
+}

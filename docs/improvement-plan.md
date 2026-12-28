@@ -85,7 +85,7 @@
 
 **P3 产品化与生态（长期，可并行）**
 
-- **P3-1 分发**：Win/Linux/macOS 可执行产物、npm 发布决策与元数据、交叉编译文档、基于 `--target web` 的在线 playground。验收：全新机器按 README 安装后 `ming version`/`ming run examples/hello.ming` 成功。
+- **P3-1 分发**：Win/Linux/macOS 可执行产物、npm 发布决策与元数据、交叉编译文档、基于 `--target web` 的在线 playground。验收：全新机器按 README 安装后 `ming version`/`ming run examples/hello.ming` 成功。**状态（2026-12-28，未发布 P3-A 已完成切片）**：离线静态 playground 生成器 `scripts/build-playground.mjs`（复用 `renderWebTarget` 预编译 4 个策划示例 `examples/web_fib|web_strings|web_math|web_containers.ming`，默认 `dist/playground/` 已 gitignore，确定性/输出目录保护/无外网/无绝对路径，不是浏览器内编译器）；`tests/playground_test.mjs` 88 断言 + CI `docs-and-matrix` 运行；`docs/web-target.md` §12。仍待独立推进：Win/Linux/macOS 可执行产物、npm 发布决策/元数据、交叉编译文档、真实托管/部署与全新机器按 README 验收。
 - **P3-2 编辑器**：基于现有 LSP 的 VS Code 扩展（诊断/补全/跳转/hover）。验收：扩展在示例项目里展示 3 类功能且日志无错。
 - **P3-3 外部验证**：用真实外部 agent 跑 `scripts/eval.mjs` 语料并发布可复现 `ming-eval-report/1` 报告；推动 R-21 第三方采用与案例；关键文档英文版。验收：报告可在全新环境按 `docs/eval-protocol.md` 复现；至少 1 个第三方仓库引用。
 - **P3-4 验证深度（仅独立 ADR 后）**：显式循环 invariant 注解 + 外部 SMT/Why3 旁路；协议升版前不扩 QF_LIA 理论、不宣称数组内容性质。验收：ADR 通过后的单独计划。

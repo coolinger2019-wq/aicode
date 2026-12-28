@@ -223,7 +223,7 @@ fn main() with io {
 ## 10. 限制与未决
 
 - **CLI 已接入**：`bin/ming.js build --target web [file] [--out 目录] [--title 标题] [--json]` 已交付（行为见 §3）；`GUIDE`/`README`/`plan` 与 `tests/run.mjs` §147 已同步。
-- **无在线 playground 托管**：只生成静态文件，不提供服务器/上传；`file://` 或任意静态托管均可。
+- **无在线 playground 托管**：只生成静态文件，不提供服务器/上传；`file://` 或任意静态托管均可。P3-A 新增离线静态 playground 生成器（`scripts/build-playground.mjs`，预编译固定策划示例，见 §12）；托管/部署仍由外部完成，也不提供浏览器内 Ming 编译器。
 - **无 TLS / 后端逻辑**：纯前端 wasm 计算；不能调用 `io/fs/net`（这些效果本就不在 wasm 资格面）。
 - **错误位置（span）未显示**：`compiled.spans` 未随产物发布，panic 只显示码 + 消息；消息文本已与 VM/tree 逐字一致。
 - **整模块发射失败粒度粗**：任一 eligible-shape 函数在 `emitBody` 被拒绝（如数值 `VecLit`）会让 `tryCompileWasm` 返回 null，整个 web 构建抛 `MING_WEB_E_WASM_COMPILE`；没有按函数剔除后再编译（需要 `wasm.js` 资格/发射同步，不能由 webtarget 私自近似）。
@@ -239,3 +239,20 @@ fn main() with io {
 4. 发射期拒绝的形态（数值 `VecLit`/`MapLit`、`Vec.len()`/`Map.len()`）在 `wasm.js` 修复后自动进入可导出面（webtarget 零改动）。
 5. 页面增强：示例参数预设、调用历史、键盘快捷键、复制结果、`--template` 自定义主题；可选 `WebAssembly.instantiateStreaming` 外部 `.wasm` 模式。
 6. `Vec`/`Map` 返回值支持需先修 `src/wasm.js` 发射面（当前拒绝）；之后页面显示与输入预设自动纳入；更多 UI 回归（真实 headless 浏览器）。
+
+## 12. 静态 playground 生成器（P3-A，未发布）
+
+`scripts/build-playground.mjs`（零依赖 Node ESM）把**固定策划示例集**经同一 `renderWebTarget` 预编译为自包含离线静态目录：
+
+```bash
+node scripts/build-playground.mjs [--out <目录>] [--title <文本>] [--json] [--help]
+# 默认输出 <repo>/dist/playground/（.gitignore 已忽略）；--json 输出确定性摘要
+```
+
+- **产物结构**：`<out>/index.html`（示例目录：示例选择 `nav` + 每示例源码 `<pre><code>` + 指向 `<slug>/index.html` 的 `iframe` 预览 + 独立页面链接；顶层无脚本/外链）、`<out>/playground.json`（schema `ming-playground/1`：`generator/version/target/title/ming/examples[...]`，兼作自有产物标记）、每示例 `<slug>/{index.html,ming-web.js,program.json,app.wasm,source.ming}`（前 4 件与 `ming build --target web` 同源产物，`source.ming` 为示例源码副本）。
+- **策划示例（顺序固定）**：`examples/web_fib.ming`（fib/gcd/addf/greet + 字符串）、`examples/web_strings.ming`（字符串/插值）、`examples/web_math.ming`（数值/循环/std.math）、`examples/web_containers.ming`（Vec/Map 形参）；全部通过 `fmt --check`、`run --tree` 与 `--strict-wasm` 输出一致、`--target web` 构建成功。
+- **确定性**：无时间戳/随机/机器绝对路径；同一输入两次生成（以及重建已有 playground 目录）文件树逐字节相同（sha256 对照）。
+- **离线与安全**：无 http(s) URL/CDN/外链 script/link/@import/外部字体；顶层仅有相对链接与 `iframe`（`file://` 与任意静态托管可用）；每示例页继承 web 目标的内联 base64 wasm/HTML 转义/无 `eval`/无 `innerHTML`。
+- **输出目录保护**：拒绝覆盖非空且无有效 `playground.json`（`generator=ming-playground`）标记的目录或普通文件（`MING_PLAYGROUND_E_OUTDIR`）；重建自有目录会清理陈旧文件；渲染全部成功后才写盘。错误码 `MING_PLAYGROUND_E_OUTDIR` / `_SOURCE` / `_CHECK` / `_WEB` / `_TITLE`（stderr + exit 1）。
+- **诚实边界**：**只预编译固定示例集**，不是浏览器内 Ming 编译器，不能运行任意用户代码；仅 wasm-eligible 纯函数/容器形参（见 §4）；不包含服务器、上传、部署或托管（静态目录可由外部自行托管）；未做真实浏览器自动化 E2E（Node 导入生成运行时黄金值 + 模拟 DOM 接线 + 静态 HTML/内联脚本检查；真实浏览器/键盘/视觉仍需人工或外部工具）。`--target web` 子集限制（无 io/fs/net/闭包/泛型/契约等）同样适用。
+- **测试**：`node tests/playground_test.mjs`（88 断言，独立零依赖，临时目录用后清理）；CI `docs-and-matrix` job 运行该测试。无新 `src/*.js`、无新语言语义/CLI 子命令。

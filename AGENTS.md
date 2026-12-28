@@ -31,10 +31,10 @@ src/                 lexer → parser → checker → compiler → interp/vm/was
                      proofsmt（S-1 SMT-LIB 导出）· bridge（S-4 契约桥：extract/loadStubs/M3052）
 tests/run.mjs        回归套件（2898 项，含各版本分节 §1..§166（165 节，§163 保留）；每次运行全量，无分节过滤）
 tests/mcp_test.mjs   MCP 服务器独立测试（`bin/ming-mcp.js`，103 项；`node tests/mcp_test.mjs`）
-tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 105 项；`node tests/web_test.mjs`）
+tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 105 项；`node tests/web_test.mjs`）· `tests/playground_test.mjs` 静态 playground 生成器（88 项；`node tests/playground_test.mjs`）
 tests/sea_test.mjs   Node SEA 单可执行测试（`scripts/build-sea.mjs`，46 项；`node tests/sea_test.mjs`；`--bench` 复测启动）
 tests/vmopt_test.mjs VM 优化语义边界回归（独立脚本，40 项）
-scripts/             Node SEA 构建（`build-sea.mjs` + 自写 ESM→CJS 打包器 `esm-bundle.mjs`；构建期可选 postject，不入运行时依赖）· `verify-proof.mjs`（外部证明验证入口：cert_check/z3_check/Python verify_cert）
+scripts/             Node SEA 构建（`build-sea.mjs` + 自写 ESM→CJS 打包器 `esm-bundle.mjs`；构建期可选 postject，不入运行时依赖）· `verify-proof.mjs`（外部证明验证入口：cert_check/z3_check/Python verify_cert）· `build-playground.mjs`（P3-A 静态 playground 生成器：`--target web` 预编译示例，默认 `dist/playground/` gitignored）
 tests/fuzz.mjs       多后端差分模糊器（树 / VM+wasm / VM-only / C 腿；wide 族含 std 窄型形态 tbase64/tutf8/tcompress/tflag）
 tests/proof_fuzz.mjs 静态证明模糊器（边界证明 1/2 + summaries + v0.57 loops 模式；反例独立求值器）
 tests/bench.mjs      性能基准（tree vs vm(wasm) vs cc；v0.57 基线对比 --write-baseline）

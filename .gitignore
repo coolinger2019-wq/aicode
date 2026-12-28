@@ -20,6 +20,9 @@ ming-cc-out/
 # Node SEA 单可执行产物(scripts/build-sea.mjs;本机生成,不入库)
 dist/sea/
 
+# P3-A 静态 playground 生成产物(scripts/build-playground.mjs;本机生成,不入库)
+dist/playground/
+
 # 套件并行化子载体残件(编排器异常退出时残留)
 tests/.par-child-*
 

@@ -1,0 +1,21 @@
+// examples/web_containers.ming — Vec / Map 形参示例(Web 目标纯函数,wasm-eligible)。
+fn at(v: Vec[i64], i: i64) -> i64 {
+    return v[i];
+}
+
+fn at_str(v: Vec[str], i: i64) -> str {
+    return v[i];
+}
+
+fn mget(m: Map[str, i64], k: str) -> i64 {
+    return m[k];
+}
+
+fn main() with io {
+    let nums: Vec[i64] = [10, 20, 30];
+    print(str(at(nums, 1)));
+    let words: Vec[str] = ["alpha", "beta"];
+    print(at_str(words, 0));
+    let ages: Map[str, i64] = { "a": 1, "b": 2 };
+    print(str(mget(ages, "b")));
+}
