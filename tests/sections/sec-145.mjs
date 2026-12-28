@@ -693,14 +693,22 @@ secBegin('145');
     const cacheCwd = cacheCall ? cacheCall.opt.cwd : '';
     const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-') && !before.has(n));
     const relRepo = cacheCwd ? path.relative(ROOT, cacheCwd) : '';
-    check('v145.33:缓存校验完成后构建失败 → throw;临时 cwd(.ming-cache/check 假文件)整体清理、不在仓库根内、仓库 .ming-cache/check 无 fake-p4-0.json、无 ming-perf-* 残留',
+    // 跨盘符(Windows: 仓库在 D:、os.tmpdir() 在 C:)时 path.relative 返回绝对路径(如
+    // "C:\\Users\\..."),并非以 '..' 开头,但仍明确表示 cacheCwd 不在仓库内;同盘符仓库外返回
+    // 以 '..' 开头。两者都视为 repo 外;仓库内(含 ROOT 本身)则两条件均不成立。
+    const cacheResolved = cacheCwd ? path.resolve(cacheCwd) : '';
+    const repoResolved = path.resolve(ROOT);
+    const repoPrefix = repoResolved.endsWith(path.sep) ? repoResolved : repoResolved + path.sep;
+    const outsideRepo = !!relRepo && (relRepo.startsWith('..') || path.isAbsolute(relRepo))
+      && !!cacheResolved && cacheCwd !== ROOT && cacheResolved !== repoResolved
+      && !cacheResolved.startsWith(repoPrefix);
+    check('v145.33:缓存校验完成后构建失败 → throw;临时 cwd(.ming-cache/check 假文件)整体清理、不在仓库根内(同盘符 .. / 跨盘符绝对路径)、仓库 .ming-cache/check 无 fake-p4-0.json、无 ming-perf-* 残留',
       err instanceof Error && err.message.includes('web build boom')
-        && cacheCwd && cacheCwd !== ROOT && !path.resolve(cacheCwd).startsWith(path.resolve(ROOT))
-        && relRepo.startsWith('..')
+        && outsideRepo
         && !fs.existsSync(cacheCwd) && !fs.existsSync(path.join(cacheCwd, '.ming-cache', 'check', 'fake-p4-0.json'))
         && !fs.existsSync(path.join(ROOT, '.ming-cache', 'check', 'fake-p4-0.json'))
         && after.length === 0,
-      JSON.stringify({ err: err && err.message, cacheCwd, relRepo, after, repoFake: fs.existsSync(path.join(ROOT, '.ming-cache', 'check', 'fake-p4-0.json')) }));
+      JSON.stringify({ err: err && err.message, cacheCwd, relRepo, outsideRepo, after, repoFake: fs.existsSync(path.join(ROOT, '.ming-cache', 'check', 'fake-p4-0.json')) }));
   }
 
   try { fs.rmSync(D145, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
