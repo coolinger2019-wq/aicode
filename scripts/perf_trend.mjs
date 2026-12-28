@@ -17,6 +17,8 @@
 // 规则(确定性,无时间/随机依赖):
 //   - 对两份输入 metric 键的并集排序逐个比较;共有有限数值且 baseline > 0 时
 //     deltaPct = (current - baseline) / baseline * 100(展示保留两位小数,比较用原始值);
+//     P4-0 新增 10 项(缓存命中/MCP warm/web·AOT·native 体积/RSS)自动纳入同一比较;
+//     null/缺失指标(如无编译器时 native_*_kb 为 null)→ skip 并带 reason;
 //   - deltaPct > --threshold(默认 20,严格大于;等于阈值不算退化)→ status "regress";
 //     否则 "ok";
 //   - baseline 缺失/非数值/<=0,或 current 缺失/非有限数值 → status "skip" 并带 reason;
@@ -66,7 +68,7 @@ const HELP = `perf_trend — Ming 性能 JSON 相对基线趋势检查(零依赖
   - schema 字段若存在必须为 "${BASELINE_SCHEMA}";否则报错
 
 判定:
-  对两份 metric 键并集(按名排序)比较;
+  对两份 metric 键并集(按名排序)比较(P4-0 新增指标自动纳入;null/缺失 → skip);
   deltaPct = (current - baseline) / baseline * 100;
   baseline 缺失/非数值/<=0 或 current 缺失/非有限数值 → skip(带 reason);
   deltaPct > threshold → regress;否则 ok。
@@ -400,6 +402,22 @@ function selfTest() {
     const ex = j && j.metrics.find((x) => x.metric === 'brand_new_ms');
     check('仅 current 有 metric → skip(baseline-missing)',
       r.status === 0 && !!ex && ex.status === 'skip' && ex.reason === 'baseline-missing', JSON.stringify(ex));
+
+    // 6b) P4-0 新指标自动比较 + null 指标 skip(不误报)。
+    const curNewMetric = write('cur-newmetric.json', curDoc({ web_fib_kb: 65 }));
+    const baseNewMetric = write('base-newmetric.json', { ...baseDoc, metrics: { ...baseMetrics, web_fib_kb: 50 } });
+    r = runCli([curNewMetric, baseNewMetric, '--json']);
+    j = null; try { j = JSON.parse(r.stdout); } catch { /* */ }
+    const nm = j && j.metrics.find((x) => x.metric === 'web_fib_kb');
+    check('P4-0 新指标 web_fib_kb ×1.3 → regress +30%',
+      r.status === 1 && !!nm && nm.status === 'regress' && nm.deltaPct === 30, JSON.stringify(nm));
+    const curNullMetric = write('cur-nullmetric.json', curDoc({ native_c_kb: null }));
+    const baseNullMetric = write('base-nullmetric.json', { ...baseDoc, metrics: { ...baseMetrics, native_c_kb: 20 } });
+    r = runCli([curNullMetric, baseNullMetric, '--json']);
+    j = null; try { j = JSON.parse(r.stdout); } catch { /* */ }
+    const nu = j && j.metrics.find((x) => x.metric === 'native_c_kb');
+    check('P4-0 nullable 新指标 current=null → skip(current-non-numeric) 且 exit 0',
+      r.status === 0 && !!nu && nu.status === 'skip' && nu.reason === 'current-non-numeric', JSON.stringify(nu));
 
     // 7) 形状兼容:嵌套 current.metrics / baseline.metrics、扁平顶层数值对象、默认基线与 cwd 无关。
     const curNested = write('cur-nested.json', { current: { metrics: { check_50k_ms: 500 } } });

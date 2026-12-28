@@ -168,7 +168,7 @@ node tests/bench_vs/run.mjs --json
 - **逐项数字以你机器上的复跑为准**，本文表格只在"同机同版本"前提下可逐字对照；你复跑的 min 与本文 min 差异 >15% 的项属于机器/版本状态漂移，以你自己的 results.json 为准。
 - harness 退出码：全部腿 ok 或 na → 0；出现 fail（验证 token 不一致/运行失败）→ 1，错误走 stderr。
 - 回归锚另有其表：`node tests/bench.mjs`（Ming 三腿整进程墙钟，`--write-baseline` 刷新回归基线，加速比回退 >20% 打 WARN）——**它不产生跨语言数字**，不要拿 bench.mjs 的输出跟本文对照语言列比。
-- 性能趋势（CI perf artifact）：CI `perf-trend` job 上传 `ming perf --quick --json` 产物并用 `scripts/perf_trend.mjs` 对 `tests/perf.baseline.json` 做相对阈值比较（跨机仅 WARN；同机可用默认 FAIL 模式）——JSON 为原始实测产物，本节历史数据不随之刷新。
+- 性能趋势（CI perf artifact）：CI `perf-trend` job 上传 `ming perf --quick --json` 产物并用 `scripts/perf_trend.mjs` 对 `tests/perf.baseline.json` 做相对阈值比较（跨机仅 WARN；同机可用默认 FAIL 模式）——JSON 为原始实测产物，本节历史数据不随之刷新。P4-0（未发布）起 `perf` JSON 含 16 指标（旧 6 + 缓存命中/MCP warm/web·AOT·native 体积/run RSS 新 10 项趋势只读，不入门禁；nullable 指标如 `native_*_kb` 缺失时 `perf_trend` 记 skip）；本文历史跨语言数字仍不随之刷新。
 - harness 内部实现（验证 token、mulberry32 生成器复刻、cc 编译参数等）以 `tests/bench_vs/run.mjs` 头注为单一事实来源；本文不复述 harness 内部实现，防止两处漂移。
 
 ## 10. 修订记录

@@ -2,7 +2,7 @@ secBegin('145');
 {
   const perf = await import('../src/perf.js');
   const {
-    PERF_KEYS, PERF_ASSIGN_LINES, PERF_BASELINE_SCHEMA, PERF_GATE_CORE,
+    PERF_KEYS, PERF_ASSIGN_LINES, PERF_BASELINE_SCHEMA, PERF_GATE_CORE, PERF_GATE_EXTRA,
     makePerfFixture, writePerfFixture, measurePerf, evaluatePerf, computeLimits,
     saveBaseline, loadBaseline, perfDate, formatPerfText, median,
   } = perf;
@@ -11,6 +11,11 @@ secBegin('145');
   const repoBaselinePath = path.join(ROOT, 'tests', 'perf.baseline.json');
   const repoBaselineBefore = fs.readFileSync(repoBaselinePath, 'utf8');
   const v145Version = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8')).version;
+  const MARGIN145 = {
+    startup_ms: 1.5, check_50k_ms: 1.5, peak_rss_mb: 1.3, run_hello_ms: 1.5, startup_overhead_ms: 1.5,
+    run_hello_rss_mb: 1.3, check_cache_hit_ms: 1.5, check_cache_hit_rss_mb: 1.3, mcp_warm_ms: 1.5,
+    web_fib_kb: 1.3, web_math_kb: 1.3, aot_total_kb: 1.3, aot_bytecode_kb: 1.3, native_c_kb: 1.3, native_exe_kb: 1.3,
+  };
 
   // ---- 模块纯函数:fixture 确定性 ----
   const f3 = makePerfFixture(3);
@@ -28,16 +33,85 @@ secBegin('145');
       && fs.readFileSync(wf145.file, 'utf8') === makePerfFixture(5));
 
   // ---- 模块:measurePerf(注入 runner;不跑真实子进程)----
+  // fake runner 按 P4-0 契约模拟:
+  //   run hello 写 MING_PERF_RSS_KB;缓存 cold 写 miss + 临时 .ming-cache/check 文件,hit 写 hit+RSS;
+  //   MCP driver 打印 {ok:true,calls_ms};web/aot/native 构建写已知字节产物(便于精确 KB 断言)。
   const mkRunner145 = (o = {}) => {
     const calls = [];
     const sleep = (ms) => { if (ms > 0) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); };
+    const writeSized = (dir, name, bytes) => {
+      const p = path.join(dir, name);
+      fs.mkdirSync(path.dirname(p), { recursive: true });
+      fs.writeFileSync(p, Buffer.alloc(bytes, 0x61));
+    };
     const runner = (cmd, args, opt) => {
       calls.push({ cmd, args, opt });
-      if (o.failCheck && args[1] === 'check') return { status: 1, stdout: '', stderr: '模拟失败' };
       if (args[0] === '-e') { sleep(o.bootMs ?? 1); return { status: 0, stdout: '0', stderr: '' }; }
       if (args[1] === 'version') { sleep(o.versionMs ?? 2); return { status: 0, stdout: 'Ming vX\n', stderr: '' }; }
-      if (args[1] === 'run') { sleep(o.runMs ?? 3); return { status: 0, stdout: 'hi\n', stderr: '' }; }
+      if (args[1] === 'run') {
+        sleep(o.runMs ?? 3);
+        return { status: 0, stdout: 'hi\n', stderr: o.noRss ? '' : `MING_PERF_RSS_KB=${o.runRssKb ?? 20480}\n` };
+      }
+      if (args[0] && path.basename(args[0]) === 'perf-mcp-driver.mjs') {
+        if (o.mcpThrow) throw new Error('mcp spawn boom');
+        if (o.mcpFailStatus) return { status: 1, stdout: '', stderr: 'mcp driver boom' };
+        if (o.mcpBadJson) return { status: 0, stdout: 'not-json\n', stderr: '' };
+        const runsIdx = args.indexOf('--runs');
+        const n = runsIdx >= 0 ? Number(args[runsIdx + 1]) : 3;
+        if (o.mcpBadShape) return { status: 0, stdout: JSON.stringify({ ok: true, calls_ms: [] }) + '\nnoise\n', stderr: '' };
+        const arr = o.mcpCalls ? o.mcpCalls.slice() : Array.from({ length: n }, (_, i) => (i + 1) * 10);
+        sleep(o.mcpDriverMs ?? 2);
+        return { status: 0, stdout: JSON.stringify({ ok: true, calls_ms: arr }) + '\n', stderr: '' };
+      }
+      if (args[1] === 'build') {
+        if (args.includes('--target') && args.includes('web')) {
+          const outDir = args[args.indexOf('--out') + 1];
+          const ex = args.some((a) => a.endsWith('web_fib.ming')) ? 'fib' : 'math';
+          if (o.webFail && ex === 'fib') return { status: 1, stdout: '', stderr: 'web build boom' };
+          if (o.webFailMath && ex === 'math') return { status: 1, stdout: '', stderr: 'web math boom' };
+          const sizes = ex === 'fib'
+            ? { 'index.html': 2048, 'ming-web.js': 1024, 'program.json': 1024, 'app.wasm': 512 }
+            : { 'index.html': 3072, 'ming-web.js': 1536, 'program.json': 1024, 'app.wasm': 512 };
+          if (o.webMissing && ex === 'fib') delete sizes['app.wasm'];
+          for (const [name, bytes] of Object.entries(sizes)) writeSized(outDir, name, bytes);
+          return { status: 0, stdout: '{"ok":true}\n', stderr: '' };
+        }
+        if (args.includes('--target') && args.includes('native')) {
+          const outDir = args[args.indexOf('--out') + 1];
+          if (o.nativeThrow) throw new Error('native runner boom');
+          if (o.nativeFail) return { status: 1, stdout: '{"ok":false,"error":"no cc"}\n', stderr: '' };
+          writeSized(outDir, 'hello.c', o.nativeCBytes ?? 4096);
+          if (!o.nativePartial) writeSized(outDir, process.platform === 'win32' ? 'hello.exe' : 'hello', o.nativeExeBytes ?? 8192);
+          return { status: 0, stdout: '{"ok":true}\n', stderr: '' };
+        }
+        if (!fs.existsSync(path.join(opt.cwd, 'ming.toml')) || !fs.existsSync(path.join(opt.cwd, 'main.ming'))) {
+          return { status: 1, stdout: '', stderr: 'aot project files missing' };
+        }
+        if (o.aotFail) return { status: 1, stdout: '', stderr: 'aot build boom' };
+        if (o.aotNoDist) return { status: 0, stdout: '{"ok":true}\n', stderr: '' };
+        const dist = path.join(opt.cwd, 'dist');
+        writeSized(dist, '.ming-dist.json', 48);
+        writeSized(dist, 'ming-app.mjs', 512);
+        writeSized(dist, 'runtime/a.js', 2000);
+        if (!o.aotMissingBytecode) writeSized(dist, 'app.bytecode.json', 1024);
+        return { status: 0, stdout: '{"ok":true}\n', stderr: '' };
+      }
       if (args[1] === 'check') {
+        const env = opt.env || {};
+        if (env.MING_CHECK_CACHE === '1') {
+          if (!env.MING_PERF_RSS) {
+            if (o.cacheFailCold) return { status: 1, stdout: '', stderr: 'cold boom' };
+            writeSized(opt.cwd, '.ming-cache/check/fake-p4-0.json', 64);
+            return { status: 0, stdout: '{"ok":true}\n', stderr: o.cacheNoMiss ? 'no marker\n' : '[check-cache] miss\n' };
+          }
+          sleep(o.cacheHitMs ?? 5);
+          if (o.cacheFailHit) return { status: 1, stdout: '', stderr: 'hit boom' };
+          return {
+            status: 0, stdout: '{"ok":true}\n',
+            stderr: (o.cacheNoHit ? 'no marker\n' : '[check-cache] hit\n') + (o.noRss ? '' : `MING_PERF_RSS_KB=${o.cacheRssKb ?? 51200}\n`),
+          };
+        }
+        if (o.failCheck) return { status: 1, stdout: '', stderr: '模拟失败' };
         sleep(o.checkMs ?? 4);
         return { status: 0, stdout: '', stderr: o.noRss ? 'clear' : `warn-line\n${o.rssStderr ?? 'MING_PERF_RSS_KB=102400\n'}` };
       }
@@ -45,33 +119,78 @@ secBegin('145');
     };
     return { calls, runner };
   };
+  const kind145 = (c) => {
+    if (c.args[0] === '-e') return 'boot';
+    if (c.args[1] === 'version') return 'version';
+    if (c.args[1] === 'run') return 'run';
+    if (c.args[1] === 'check') {
+      const env = c.opt.env || {};
+      if (env.MING_CHECK_CACHE === '1') return env.MING_PERF_RSS === '1' ? 'cache-hit' : 'cache-cold';
+      return 'check';
+    }
+    if (c.args[1] === 'build') {
+      if (c.args.includes('--target') && c.args.includes('web')) return c.args.some((a) => a.endsWith('web_fib.ming')) ? 'web-fib' : 'web-math';
+      if (c.args.includes('--target') && c.args.includes('native')) return 'native';
+      return 'aot';
+    }
+    if (c.args[0] && path.basename(c.args[0]) === 'perf-mcp-driver.mjs') return 'mcp';
+    return 'other';
+  };
+  const countKinds145 = (calls) => {
+    const out = {};
+    for (const c of calls) { const k = kind145(c); out[k] = (out[k] || 0) + 1; }
+    return out;
+  };
   {
     const { calls, runner } = mkRunner145();
     const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, runner });
-    const kinds = calls.map((c) => c.args[0] === '-e' ? 'boot' : c.args[1]);
-    const checkCall = calls.find((c) => c.args[1] === 'check');
+    const kinds = calls.map(kind145);
+    const counts = countKinds145(calls);
+    const checkCall = calls.find((c) => kind145(c) === 'check');
     const checkDir = checkCall ? path.dirname(checkCall.args[2]) : '';
-    check('v145.4:measurePerf(full 默认 3 次) = 12 次调用(4 类×3)、指标顺序/数值、RSS=102400KB→100MB、check env MING_PERF_RSS=1、cwd 透传、临时目录已清理',
-      calls.length === 12 && kinds.filter(k => k === 'boot').length === 3 && kinds.filter(k => k === 'version').length === 3
-        && kinds.filter(k => k === 'run').length === 3 && kinds.filter(k => k === 'check').length === 3
+    const cacheCalls = calls.filter((c) => kind145(c) === 'cache-cold' || kind145(c) === 'cache-hit');
+    const aotCall = calls.find((c) => kind145(c) === 'aot');
+    const aotCwd = aotCall ? aotCall.opt.cwd : '';
+    const mcpCall = calls.find((c) => kind145(c) === 'mcp');
+    check('v145.4:measurePerf(full 默认 3 次) = 21 次调用(旧 4 类×3 + 缓存 cold1/hit3 + MCP1 + 构建 4×1)、16 指标顺序/数值、RSS 100/20/50MB、web/AOT/native 精确 KB、env 分步、cwd 透传、缓存/临时目录已清理',
+      calls.length === 21 && counts.boot === 3 && counts.version === 3 && counts.run === 3 && counts.check === 3
+        && counts['cache-cold'] === 1 && counts['cache-hit'] === 3 && counts.mcp === 1
+        && counts['web-fib'] === 1 && counts['web-math'] === 1 && counts.aot === 1 && counts.native === 1
+        && Object.keys(counts).length === 11
         && JSON.stringify(Object.keys(m)) === JSON.stringify(PERF_KEYS)
         && m.node_boot_ms > 0 && m.startup_ms > 0 && m.startup_overhead_ms >= 0 && m.check_50k_ms > 0 && m.run_hello_ms > 0
-        && m.peak_rss_mb === 100
-        && calls.every((c) => c.opt.cwd === D145 && c.cmd === process.execPath)
-        && calls.filter((c) => c.args[1] === 'check').every((c) => c.opt.env && c.opt.env.MING_PERF_RSS === '1')
-        && calls.filter((c) => c.args[1] !== 'check').every((c) => !c.opt.env)
+        && m.peak_rss_mb === 100 && m.run_hello_rss_mb === 20 && m.check_cache_hit_ms > 0 && m.check_cache_hit_rss_mb === 50
+        && m.mcp_warm_ms === 20 && m.web_fib_kb === 4.5 && m.web_math_kb === 6 && m.aot_total_kb === 3.5
+        && m.aot_bytecode_kb === 1 && m.native_c_kb === 4 && m.native_exe_kb === 8
+        && calls.every((c) => c.cmd === process.execPath && c.opt.env && typeof c.opt.env === 'object')
+        && calls.filter((c) => !['cache-cold', 'cache-hit', 'aot'].includes(kind145(c))).every((c) => c.opt.cwd === D145)
+        && cacheCalls.length === 4 && cacheCalls.every((c) => c.opt.cwd === checkDir && c.args[0] === '/x/bin/ming.js'
+          && path.basename(c.args[2]) === 'perf50k.ming' && c.args[c.args.length - 1] === '--json')
+        && path.dirname(aotCwd) === checkDir
+        && mcpCall && path.basename(mcpCall.args[0]) === 'perf-mcp-driver.mjs'
+        && mcpCall.args.includes('--runs') && mcpCall.args[mcpCall.args.indexOf('--runs') + 1] === '3' && mcpCall.opt.cwd === D145
+        && calls.filter((c) => kind145(c) === 'check').every((c) => c.opt.env.MING_PERF_RSS === '1' && c.opt.env.MING_CHECK_CACHE === '0')
+        && calls.filter((c) => kind145(c) === 'run').every((c) => c.opt.env.MING_PERF_RSS === '1')
+        && cacheCalls.filter((c) => kind145(c) === 'cache-cold').every((c) => c.opt.env.MING_CHECK_CACHE === '1' && c.opt.env.MING_CHECK_CACHE_LOG === '1' && !c.opt.env.MING_PERF_RSS)
+        && cacheCalls.filter((c) => kind145(c) === 'cache-hit').every((c) => c.opt.env.MING_PERF_RSS === '1' && c.opt.env.MING_CHECK_CACHE === '1')
         && checkCall.args[0] === '/x/bin/ming.js' && checkCall.args[1] === 'check' && path.basename(checkCall.args[2]) === 'perf50k.ming'
         && checkDir && !fs.existsSync(checkDir),
-      JSON.stringify({ m, kinds }));
+      JSON.stringify({ m, kinds, counts }));
   }
   {
     const { calls, runner } = mkRunner145({ bootMs: 5, versionMs: 0, noRss: true });
     const before = new Set(fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-')));
     const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner });
     const after = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-') && !before.has(n));
-    check('v145.5:measurePerf(quick)= 4 次调用(每类 1 次)、startup_overhead_ms 下限 0、RSS 缺失→null、无临时目录残留',
-      calls.length === 4 && m.peak_rss_mb === null && m.startup_overhead_ms >= 0 && after.length === 0,
-      JSON.stringify({ calls: calls.length, m, after }));
+    const counts = countKinds145(calls);
+    check('v145.5:measurePerf(quick)= 11 次调用(每类 1 次 + 缓存 cold/hit + MCP1 + 构建 4×1)、startup_overhead_ms 下限 0、RSS 缺失→null、无临时目录残留',
+      calls.length === 11 && counts.boot === 1 && counts.version === 1 && counts.run === 1 && counts.check === 1
+        && counts['cache-cold'] === 1 && counts['cache-hit'] === 1 && counts.mcp === 1
+        && counts['web-fib'] === 1 && counts['web-math'] === 1 && counts.aot === 1 && counts.native === 1
+        && m.peak_rss_mb === null && m.run_hello_rss_mb === null && m.check_cache_hit_rss_mb === null
+        && m.mcp_warm_ms === 10 && m.native_c_kb === 4 && m.native_exe_kb === 8
+        && m.startup_overhead_ms >= 0 && after.length === 0,
+      JSON.stringify({ calls: calls.length, counts, m, after }));
   }
   {
     const { runner } = mkRunner145({ failCheck: true });
@@ -85,9 +204,14 @@ secBegin('145');
       err ? err.message : JSON.stringify(m));
   }
   {
-    const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, count: 2, runner: mkRunner145({ bootMs: 0, versionMs: 0, runMs: 0, checkMs: 0 }).runner });
-    check('v145.7:measurePerf(count:2) 每类 2 次 + 指标非负(获准值为 0 的测量不伪装为正)',
-      PERF_KEYS.every(k => typeof m[k] === 'number' && m[k] >= 0), JSON.stringify(m));
+    const { calls, runner } = mkRunner145({ bootMs: 0, versionMs: 0, runMs: 0, checkMs: 0 });
+    const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, count: 2, runner });
+    const counts = countKinds145(calls);
+    check('v145.7:measurePerf(count:2) 每类 2 次 + 构建类各 1 次(尺寸不受 runs 影响) + 指标非负',
+      calls.length === 16 && counts.boot === 2 && counts.version === 2 && counts.run === 2 && counts.check === 2
+        && counts['cache-cold'] === 1 && counts['cache-hit'] === 2 && counts.mcp === 1
+        && counts['web-fib'] === 1 && counts['web-math'] === 1 && counts.aot === 1 && counts.native === 1
+        && PERF_KEYS.every(k => typeof m[k] === 'number' && m[k] >= 0), JSON.stringify({ counts, m }));
   }
 
   // ---- 模块:evaluatePerf / computeLimits ----
@@ -156,7 +280,7 @@ secBegin('145');
     const txtBad = formatPerfText({ date: '2026-12-18', node: process.version, ming: '1.26.0', quick: false, metrics: { ...M145, peak_rss_mb: null }, limits: L145,
       gate: { ok: false, breaches: [{ metric: 'startup_ms', value: 250, limit: 200, ratio: 1.25 }], checked: ['startup_ms'], skipped: [{ metric: 'peak_rss_mb', limit: 300 }] } });
     const txtNull = formatPerfText({ date: '2026-12-18', node: process.version, ming: '1.26.0', quick: true, metrics: M145, limits: {}, gate: null });
-    check('v145.15:formatPerfText 人读:6 指标标签 + gate 未启用/✓ 通过/✗ 失败明细 + skipped 提示 + N/A',
+    check('v145.15:formatPerfText 人读:16 指标标签 + gate 未启用/✓ 通过/✗ 失败明细 + skipped 提示 + N/A',
       PERF_KEYS.every(k => txtOk.includes(k)) && txtOk.includes('gate: ✓ 通过') && txtOk.includes('startup_ms')
         && txtBad.includes('gate: ✗ 失败(1 项超阈值)') && txtBad.includes('✗ startup_ms: 250 > 200 (ratio 1.25)')
         && txtBad.includes('跳过 1 项') && txtBad.includes('N/A') && txtNull.includes('gate: 未启用'),
@@ -172,12 +296,18 @@ secBegin('145');
   const newPerfDirs = fs.readdirSync(os.tmpdir()).filter(n => n.startsWith('ming-perf-') && !beforePerfDirs.has(n));
   const keyShapeA = jA && JSON.stringify(Object.keys(jA)) === JSON.stringify(['date', 'node', 'ming', 'quick', 'metrics', 'limits', 'gate']);
   const metricsA = jA && jA.metrics && JSON.stringify(Object.keys(jA.metrics)) === JSON.stringify(PERF_KEYS);
-  check('v145.16:CLI perf --quick --json:exit 0、键集固定、6 指标为正数(startup_overhead_ms 为 max(0,…) 可 0)、gate=null、limits={}、date/node/ming/quick 正确、无 ming-perf-* 残留、耗时合理',
+  const nullable145 = new Set(['run_hello_rss_mb', 'check_cache_hit_rss_mb', 'native_c_kb', 'native_exe_kb']);
+  check('v145.16:CLI perf --quick --json:exit 0、顶层 7 键与 16 指标键集固定、非 null 指标为正数(startup_overhead_ms 可 0/可空指标 null 或 >0)、gate=null、limits={}、date/node/ming/quick 正确、无 ming-perf-* 残留、耗时合理',
     rA.code === 0 && !rA.timedOut && keyShapeA && metricsA
-      && PERF_KEYS.every(k => typeof jA.metrics[k] === 'number' && (k === 'startup_overhead_ms' ? jA.metrics[k] >= 0 : jA.metrics[k] > 0))
+      && PERF_KEYS.every(k => {
+        const v = jA.metrics[k];
+        if (nullable145.has(k)) return v === null || (typeof v === 'number' && v > 0);
+        if (k === 'startup_overhead_ms') return typeof v === 'number' && v >= 0;
+        return typeof v === 'number' && v > 0;
+      })
       && jA.gate === null && JSON.stringify(jA.limits) === '{}' && jA.quick === true
       && /^\d{4}-\d{2}-\d{2}$/.test(jA.date) && jA.node === process.version && jA.ming === v145Version
-      && newPerfDirs.length === 0 && elapsedA < 60000,
+      && newPerfDirs.length === 0 && elapsedA < 90000,
     JSON.stringify({ code: rA.code, elapsedA, jA, stderr: rA.stderr.slice(0, 300), newPerfDirs }));
 
   const rB = runMing(['perf', '--quick', '--gate', '--json', '--limit-startup-ms', '999999', '--limit-check-ms', '999999', '--limit-rss-mb', '999999']);
@@ -186,6 +316,7 @@ secBegin('145');
     rB.code === 0 && jB && jB.gate && jB.gate.ok === true && jB.gate.breaches.length === 0
       && JSON.stringify(jB.gate.checked) === JSON.stringify(PERF_GATE_CORE)
       && jB.limits.startup_ms === 999999 && jB.limits.check_50k_ms === 999999 && jB.limits.peak_rss_mb === 999999
+      && Object.keys(jB.limits).every((k) => PERF_KEYS.includes(k))
       && rB.stderr.trim() === '',
     JSON.stringify({ code: rB.code, jB: jB && jB.gate, stderr: rB.stderr.slice(0, 300) }));
 
@@ -201,14 +332,22 @@ secBegin('145');
   const tmpBase145 = T145('cli-baseline.json');
   const rW = runMing(['perf', '--quick', '--write-baseline', tmpBase145]);
   let jW = null; try { jW = JSON.parse(fs.readFileSync(tmpBase145, 'utf8')); } catch { /* 断言报错 */ }
-  check('v145.19:CLI perf --quick --write-baseline <tmp>:exit 0、stdout 打印路径、临时文件可解析(含 limits/budgets/metrics)、阈值=实测×余量、quick:true、仓库默认基线未被改动',
+  const limitsFormulaW145 = jW && PERF_KEYS.every((k) => {
+    if (!(k in jW.metrics)) return false;
+    const v = jW.metrics[k];
+    if (v === null) return !(k in jW.limits);
+    return typeof v === 'number' && jW.limits[k] === Math.max(1, Math.ceil(v * (MARGIN145[k] ?? 1.5)));
+  });
+  check('v145.19:CLI perf --quick --write-baseline <tmp>:exit 0、stdout 打印路径、临时文件可解析(16 指标/limits/budgets)、全部数值阈值=实测×余量(旧 1.5/1.3 + 新 10 项)、null 不写 limits、quick:true、仓库默认基线未被改动',
     rW.code === 0 && rW.stdout.includes(`基线已写入 ${tmpBase145}`) && jW && jW.schema === PERF_BASELINE_SCHEMA
       && jW.quick === true && jW.node === process.version && jW.ming === v145Version
       && JSON.stringify(Object.keys(jW.metrics)) === JSON.stringify(PERF_KEYS)
       && jW.limits && Object.keys(jW.limits).length >= 5 && JSON.stringify(jW.budgets) === JSON.stringify(jW.limits)
+      && limitsFormulaW145
       && jW.limits.startup_ms === Math.max(1, Math.ceil(jW.metrics.startup_ms * 1.5))
       && jW.limits.check_50k_ms === Math.max(1, Math.ceil(jW.metrics.check_50k_ms * 1.5))
       && jW.limits.peak_rss_mb === Math.max(1, Math.ceil(jW.metrics.peak_rss_mb * 1.3))
+      && Object.keys(jW.limits).every((k) => PERF_KEYS.includes(k))
       && fs.readFileSync(repoBaselinePath, 'utf8') === repoBaselineBefore,
     JSON.stringify({ code: rW.code, stdout: rW.stdout.slice(-200), jW, stderr: rW.stderr.slice(0, 200) }));
 
@@ -253,10 +392,15 @@ secBegin('145');
 
   // ---- 仓库基线 + 行为不变回归(checker 热路径优化:树/VM 输出一致 + 契约/循环语料)----
   const repoBase = loadBaseline(repoBaselinePath);
-  check('v145.24:仓库 tests/perf.baseline.json 可解析:含 startup_ms/check_50k_ms/peak_rss_mb 正阈值与 date/node/ming 元数据',
-    repoBase && repoBase.limits.startup_ms > 0 && repoBase.limits.check_50k_ms > 0 && repoBase.limits.peak_rss_mb > 0
-      && typeof repoBase.date === 'string' && typeof repoBase.node === 'string' && repoBase.ming === v145Version,
-    JSON.stringify(repoBase && { date: repoBase.date, node: repoBase.node, ming: repoBase.ming, limits: repoBase.limits }));
+  check('v145.24:仓库 tests/perf.baseline.json 可解析:16 指标键集、旧 3 项正阈值、非 null 指标 limits 均为正、date/node/ming 元数据且 quick:false',
+    repoBase && JSON.stringify(Object.keys(repoBase.metrics ?? {})) === JSON.stringify(PERF_KEYS)
+      && repoBase.limits.startup_ms > 0 && repoBase.limits.check_50k_ms > 0 && repoBase.limits.peak_rss_mb > 0
+      && PERF_KEYS.every((k) => (repoBase.metrics[k] === null
+        ? !(k in repoBase.limits)
+        : (typeof repoBase.metrics[k] === 'number' && typeof repoBase.limits[k] === 'number' && repoBase.limits[k] > 0)))
+      && typeof repoBase.date === 'string' && typeof repoBase.node === 'string'
+      && repoBase.ming === v145Version && repoBase.quick === false,
+    JSON.stringify(repoBase && { date: repoBase.date, node: repoBase.node, ming: repoBase.ming, quick: repoBase.quick, keys: Object.keys(repoBase.metrics ?? {}), limits: repoBase.limits }));
   const fReg145 = mingFile('reg145.ming', [
     'fn addk(x: i64, k: i64) -> i64',
     '    requires x >= 0 && k >= 0',
@@ -290,6 +434,228 @@ secBegin('145');
       && regChk145.code === 0 && jChk145 && jChk145.ok === true && jChk145.diagnostics.length === 0,
     JSON.stringify({ vm: [regVm145.code, regVm145.stdout, regVm145.stderr.slice(0, 200)], tree: [regTree145.code, regTree145.stdout], chk: jChk145 }));
 
+  // ---- P4-0 新指标聚焦断言 ----
+  // v145.26: env 剥离/分步设置 + cwd 归属 + 缓存假文件随临时目录清理(仓库根无写入)
+  {
+    const savedEnv = {};
+    const ambient = {
+      MING_NO_OPT: '1', MING_WASM_STRICT: '1', MING_ALLOC_TRACE: '1', MING_PERF_RSS: 'leak',
+      MING_CHECK_CACHE_LOG: '1', MING_STATS: '1', MING_CHECK_CACHE: '1',
+      MING_CC: 'fake-cc-145', HTTPS_PROXY: 'http://proxy.test:8080',
+    };
+    for (const [k, v] of Object.entries(ambient)) { savedEnv[k] = process.env[k]; process.env[k] = v; }
+    let calls = [], m = null, err = null;
+    try {
+      const rr = mkRunner145();
+      calls = rr.calls;
+      m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: rr.runner });
+    } catch (e) { err = e; } finally {
+      for (const [k, v] of Object.entries(savedEnv)) {
+        if (v === undefined) delete process.env[k]; else process.env[k] = v;
+      }
+    }
+    const cacheCalls = calls.filter((c) => kind145(c) === 'cache-cold' || kind145(c) === 'cache-hit');
+    const cacheCwd = cacheCalls.length ? cacheCalls[0].opt.cwd : '';
+    const aotCall = calls.find((c) => kind145(c) === 'aot');
+    const envOf = (kind, pick) => calls.filter((c) => kind145(c) === kind).every((c) => pick(c.opt.env || {}));
+    const hasKeyCI = (env, key) => Object.keys(env).some((k) => k.toUpperCase() === key.toUpperCase());
+    const noForbidden = calls.every((c) => {
+      const env = c.opt.env || {};
+      const kind = kind145(c);
+      return !hasKeyCI(env, 'MING_NO_OPT') && !hasKeyCI(env, 'MING_WASM_STRICT') && !hasKeyCI(env, 'MING_ALLOC_TRACE')
+        && !hasKeyCI(env, 'MING_STATS')
+        && (kind === 'cache-cold' || kind === 'cache-hit' ? hasKeyCI(env, 'MING_CHECK_CACHE_LOG') : !hasKeyCI(env, 'MING_CHECK_CACHE_LOG'))
+        && (['run', 'check', 'cache-hit'].includes(kind) ? env.MING_PERF_RSS === '1' : !hasKeyCI(env, 'MING_PERF_RSS'))
+        && (['check', 'cache-cold', 'cache-hit', 'mcp'].includes(kind) ? hasKeyCI(env, 'MING_CHECK_CACHE') : !hasKeyCI(env, 'MING_CHECK_CACHE'));
+    });
+    const preserved = calls.every((c) => {
+      const env = c.opt.env || {};
+      const cc = Object.keys(env).find((k) => k.toUpperCase() === 'MING_CC');
+      const px = Object.keys(env).find((k) => k.toUpperCase() === 'HTTPS_PROXY');
+      const pk = Object.keys(process.env).find((k) => k.toUpperCase() === 'PATH');
+      const prevPath = pk && Object.keys(env).find((k) => k.toUpperCase() === 'PATH');
+      return cc && env[cc] === 'fake-cc-145' && px && env[px] === 'http://proxy.test:8080'
+        && (!pk || (prevPath && env[prevPath] === process.env[pk]));
+    });
+    check('v145.26:measurePerf 子进程 env 剥离 ambient 7 旗标并按步设置(保留 PATH/MING_CC/proxy);缓存 cwd 在临时目录且失败/成功后无 .ming-cache 残留、仓库根无假缓存文件',
+      !err && m && calls.length === 11 && noForbidden && preserved
+        && envOf('run', (e) => e.MING_PERF_RSS === '1' && !hasKeyCI(e, 'MING_CHECK_CACHE'))
+        && envOf('check', (e) => e.MING_PERF_RSS === '1' && e.MING_CHECK_CACHE === '0' && !hasKeyCI(e, 'MING_CHECK_CACHE_LOG'))
+        && envOf('cache-cold', (e) => e.MING_CHECK_CACHE === '1' && e.MING_CHECK_CACHE_LOG === '1' && !hasKeyCI(e, 'MING_PERF_RSS'))
+        && envOf('cache-hit', (e) => e.MING_CHECK_CACHE === '1' && e.MING_CHECK_CACHE_LOG === '1' && e.MING_PERF_RSS === '1')
+        && envOf('mcp', (e) => e.MING_CHECK_CACHE === '0' && !hasKeyCI(e, 'MING_CHECK_CACHE_LOG') && !hasKeyCI(e, 'MING_PERF_RSS'))
+        && envOf('web-fib', (e) => !hasKeyCI(e, 'MING_CHECK_CACHE') && !hasKeyCI(e, 'MING_PERF_RSS'))
+        && calls.filter((c) => !['cache-cold', 'cache-hit', 'aot'].includes(kind145(c))).every((c) => c.opt.cwd === D145)
+        && cacheCwd && cacheCwd !== D145 && cacheCwd !== ROOT && path.resolve(cacheCwd).startsWith(path.resolve(os.tmpdir()))
+        && cacheCalls.every((c) => c.opt.cwd === cacheCwd && !path.isAbsolute(c.args[2]))
+        && aotCall && path.dirname(aotCall.opt.cwd) === cacheCwd
+        && !fs.existsSync(cacheCwd) && !fs.existsSync(path.join(cacheCwd, '.ming-cache'))
+        && !fs.existsSync(path.join(ROOT, '.ming-cache', 'check', 'fake-p4-0.json')),
+      JSON.stringify({ err: err && err.message, calls: calls.length, cacheCwd, repoFake: fs.existsSync(path.join(ROOT, '.ming-cache', 'check', 'fake-p4-0.json')) }));
+  }
+  // v145.27: 缓存 miss/hit 校验失败 throw 且清理临时目录
+  {
+    const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-')));
+    const tryErr = (opts) => {
+      let err = null;
+      try { measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: mkRunner145(opts).runner }); } catch (e) { err = e; }
+      return err;
+    };
+    const eNoMiss = tryErr({ cacheNoMiss: true });
+    const eNoHit = tryErr({ cacheNoHit: true });
+    const eFailCold = tryErr({ cacheFailCold: true });
+    const eFailHit = tryErr({ cacheFailHit: true });
+    const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-') && !before.has(n));
+    check('v145.27:缓存 cold 缺 miss/hit 缺 hit/子进程非 0 → throw 具名错误且清理临时目录',
+      eNoMiss instanceof Error && /check cache cold miss 失败:缺少 \[check-cache\] miss 标记/.test(eNoMiss.message)
+        && eNoHit instanceof Error && /check cache hit 失败:缺少 \[check-cache\] hit 标记/.test(eNoHit.message)
+        && eFailCold instanceof Error && /check cache cold miss 失败\(exit 1\)/.test(eFailCold.message) && eFailCold.message.includes('cold boom')
+        && eFailHit instanceof Error && /check cache hit 失败\(exit 1\)/.test(eFailHit.message) && eFailHit.message.includes('hit boom')
+        && after.length === 0,
+      JSON.stringify({ eNoMiss: eNoMiss && eNoMiss.message, eNoHit: eNoHit && eNoHit.message, eFailCold: eFailCold && eFailCold.message, eFailHit: eFailHit && eFailHit.message, after }));
+  }
+  // v145.28: MCP driver JSON 单行/median/错误路径
+  {
+    const rr = mkRunner145({ mcpCalls: [40, 10, 30] });
+    const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, runner: rr.runner });
+    const mcpCalls = rr.calls.filter((c) => kind145(c) === 'mcp');
+    const tryErr = (opts) => {
+      let err = null;
+      try { measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: mkRunner145(opts).runner }); } catch (e) { err = e; }
+      return err;
+    };
+    const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-')));
+    const eJson = tryErr({ mcpBadJson: true });
+    const eShape = tryErr({ mcpBadShape: true });
+    const eStatus = tryErr({ mcpFailStatus: true });
+    const eThrow = tryErr({ mcpThrow: true });
+    const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-') && !before.has(n));
+    check('v145.28:MCP driver 单次调用(3 runs)JSON → median 30、cwd/env 正确;坏 JSON/坏形状(多行或长度不符)/非 0/抛错 → throw 且清理',
+      m.mcp_warm_ms === 30 && mcpCalls.length === 1
+        && mcpCalls[0].opt.cwd === D145 && mcpCalls[0].opt.env.MING_CHECK_CACHE === '0'
+        && mcpCalls[0].args.includes('--timeout') && mcpCalls[0].args[mcpCalls[0].args.indexOf('--timeout') + 1] === '120000'
+        && eJson instanceof Error && /mcp warm driver 输出无效:null/.test(eJson.message)
+        && eShape instanceof Error && /mcp warm driver 输出无效/.test(eShape.message)
+        && eStatus instanceof Error && /mcp warm driver 失败\(exit 1\)/.test(eStatus.message) && eStatus.message.includes('mcp driver boom')
+        && eThrow instanceof Error && eThrow.message.includes('mcp spawn boom') && after.length === 0,
+      JSON.stringify({ mcpWarm: m.mcp_warm_ms, mcpCalls: mcpCalls.length, errors: [eJson, eShape, eStatus, eThrow].map((e) => e && e.message), after }));
+  }
+  // v145.29: web/AOT 尺寸聚合精确 bytes→KB、仅构建一次(count 无关)、确定性、失败/缺失 throw
+  {
+    const a1 = mkRunner145();
+    const m1 = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, count: 2, runner: a1.runner });
+    const a2 = mkRunner145();
+    const m2 = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, count: 3, runner: a2.runner });
+    const buildCounts = (calls) => countKinds145(calls);
+    const c1 = buildCounts(a1.calls), c2 = buildCounts(a2.calls);
+    const webFibCall = a1.calls.find((c) => kind145(c) === 'web-fib');
+    const aotCall = a1.calls.find((c) => kind145(c) === 'aot');
+    const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-')));
+    const tryErr = (opts) => {
+      let err = null;
+      try { measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: mkRunner145(opts).runner }); } catch (e) { err = e; }
+      return err;
+    };
+    const eWebFail = tryErr({ webFail: true });
+    const eWebMiss = tryErr({ webMissing: true });
+    const eAotNoDist = tryErr({ aotNoDist: true });
+    const eAotMissBc = tryErr({ aotMissingBytecode: true });
+    const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-') && !before.has(n));
+    check('v145.29:web/AOT 尺寸精确 bytes→1024 round1(4.5/6/3.5/1 KB)、count=2/3 均每构建一次且结果确定、web/AOT 失败或产物缺失 throw 具名且清理',
+      m1.web_fib_kb === 4.5 && m1.web_math_kb === 6 && m1.aot_total_kb === 3.5 && m1.aot_bytecode_kb === 1
+        && m2.web_fib_kb === m1.web_fib_kb && m2.web_math_kb === m1.web_math_kb
+        && m2.aot_total_kb === m1.aot_total_kb && m2.aot_bytecode_kb === m1.aot_bytecode_kb
+        && c1['web-fib'] === 1 && c1['web-math'] === 1 && c1.aot === 1 && c1.native === 1
+        && c2['web-fib'] === 1 && c2['web-math'] === 1 && c2.aot === 1 && c2.native === 1
+        && webFibCall && webFibCall.args[1] === 'build' && webFibCall.args.includes('examples/web_fib.ming')
+        && webFibCall.args.includes('--target') && webFibCall.args.includes('web') && webFibCall.args.includes('--json')
+        && path.basename(webFibCall.args[webFibCall.args.indexOf('--out') + 1]) === 'web-fib'
+        && aotCall && aotCall.args[0] === '/x/bin/ming.js' && aotCall.args[1] === 'build' && aotCall.args.includes('--json')
+        && path.basename(aotCall.opt.cwd) === 'aot-proj'
+        && eWebFail instanceof Error && /build web examples\/web_fib\.ming 失败\(exit 1\)/.test(eWebFail.message) && eWebFail.message.includes('web build boom')
+        && eWebMiss instanceof Error && /web 产物缺失:/.test(eWebMiss.message) && eWebMiss.message.includes('app.wasm')
+        && eAotNoDist instanceof Error && /aot 产物缺失:/.test(eAotNoDist.message)
+        && eAotMissBc instanceof Error && /aot 字节码产物缺失:/.test(eAotMissBc.message) && eAotMissBc.message.includes('app.bytecode.json')
+        && after.length === 0,
+      JSON.stringify({ m1, m2, c1, c2, errors: [eWebFail, eWebMiss, eAotNoDist, eAotMissBc].map((e) => e && e.message), after }));
+  }
+  // v145.30: native best-effort(失败/部分/抛错 → null 不抛;成功数值见 v145.4)
+  {
+    const mFail = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: mkRunner145({ nativeFail: true }).runner });
+    const mPartial = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: mkRunner145({ nativePartial: true }).runner });
+    const mThrow = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: mkRunner145({ nativeThrow: true }).runner });
+    const mOk = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: mkRunner145({ nativeCBytes: 2048, nativeExeBytes: 3072 }).runner });
+    check('v145.30:native best-effort:构建非 0/缺 exe/runner 抛错 → null 不抛;成功按 c/exe 字节→KB(c 2/exe 3;4/8 见 v145.4)',
+      mFail.native_c_kb === null && mFail.native_exe_kb === null && mFail.web_fib_kb === 4.5
+        && mPartial.native_c_kb === 4 && mPartial.native_exe_kb === null
+        && mThrow.native_c_kb === null && mThrow.native_exe_kb === null
+        && mOk.native_c_kb === 2 && mOk.native_exe_kb === 3,
+      JSON.stringify({ fail: [mFail.native_c_kb, mFail.native_exe_kb], partial: [mPartial.native_c_kb, mPartial.native_exe_kb], thr: [mThrow.native_c_kb, mThrow.native_exe_kb], ok: [mOk.native_c_kb, mOk.native_exe_kb] }));
+  }
+  // v145.31: 新指标 limits 余量/基线往返/null 省略/门禁忽略
+  {
+    const mNew = {
+      ...M145,
+      node_boot_ms: 100, run_hello_rss_mb: 10, check_cache_hit_ms: 20, check_cache_hit_rss_mb: 30, mcp_warm_ms: 40,
+      web_fib_kb: 50, web_math_kb: 60, aot_total_kb: 70, aot_bytecode_kb: 80, native_c_kb: 90, native_exe_kb: null,
+    };
+    const cl = computeLimits(mNew);
+    const bp = T145('roundtrip16.json');
+    const saved = saveBaseline(bp, { date: '2026-12-28', node: 'v0.0.0-test', ming: '9.9.9', quick: false, metrics: mNew, limits: cl, gate: null });
+    const raw = JSON.parse(fs.readFileSync(bp, 'utf8'));
+    const loaded = loadBaseline(bp);
+    const evIgnore = evaluatePerf(
+      { ...mNew, run_hello_rss_mb: 9999, check_cache_hit_ms: 9999, mcp_warm_ms: 9999, web_fib_kb: 9999, native_c_kb: 9999, native_exe_kb: 9999 },
+      { ...L145, run_hello_rss_mb: 1, check_cache_hit_ms: 1, mcp_warm_ms: 1, web_fib_kb: 1, native_c_kb: 1, native_exe_kb: 1 });
+    check('v145.31:computeLimits 新指标余量(延迟 ×1.5、RSS/体积 ×1.3、null 省略)、基线往返保留 16 指标+null 且 limits/budgets 同步、evaluatePerf 门禁忽略新指标',
+      cl.run_hello_rss_mb === 13 && cl.check_cache_hit_ms === 30 && cl.check_cache_hit_rss_mb === 39
+        && cl.mcp_warm_ms === 60 && cl.web_fib_kb === 65 && cl.web_math_kb === 78 && cl.aot_total_kb === 91
+        && cl.aot_bytecode_kb === 104 && cl.native_c_kb === 117 && !('native_exe_kb' in cl)
+        && saved.metrics.native_exe_kb === null && raw.metrics.native_exe_kb === null && loaded.metrics.native_exe_kb === null
+        && JSON.stringify(Object.keys(raw.metrics)) === JSON.stringify(PERF_KEYS)
+        && JSON.stringify(raw.budgets) === JSON.stringify(raw.limits) && raw.limits.web_fib_kb === 65 && raw.limits.mcp_warm_ms === 60
+        && !('native_exe_kb' in loaded.limits)
+        && JSON.stringify(PERF_GATE_CORE) === JSON.stringify(['startup_ms', 'check_50k_ms', 'peak_rss_mb'])
+        && JSON.stringify(PERF_GATE_EXTRA) === JSON.stringify(['run_hello_ms', 'startup_overhead_ms'])
+        && evIgnore.ok === true && evIgnore.breaches.length === 0
+        && JSON.stringify(evIgnore.checked) === JSON.stringify([...PERF_GATE_CORE, ...PERF_GATE_EXTRA])
+        && !evIgnore.checked.includes('web_fib_kb') && !evIgnore.checked.includes('mcp_warm_ms'),
+      JSON.stringify({ cl, evIgnore, raw: { metrics: raw.metrics, limits: raw.limits } }));
+  }
+  // v145.32: 人读文本新行单位/N/A
+  {
+    const mTxt = {
+      ...M145, run_hello_rss_mb: 20.5, check_cache_hit_ms: 45.2, check_cache_hit_rss_mb: null, mcp_warm_ms: 60.1,
+      web_fib_kb: 4.5, web_math_kb: 6, aot_total_kb: 3.5, aot_bytecode_kb: 1, native_c_kb: null, native_exe_kb: null,
+    };
+    const txt = formatPerfText({ date: '2026-12-28', node: process.version, ming: v145Version, quick: true, metrics: mTxt, limits: {}, gate: null });
+    check('v145.32:formatPerfText 新 10 行:单位 ms/MB/KB 与 null → N/A(缓存命中 RSS/native 双项)',
+      /run_hello_rss_mb\s+20\.5 MB/.test(txt) && /check_cache_hit_ms\s+45\.2 ms/.test(txt)
+        && /check_cache_hit_rss_mb\s+N\/A/.test(txt) && /mcp_warm_ms\s+60\.1 ms/.test(txt)
+        && /web_fib_kb\s+4\.5 KB/.test(txt) && /web_math_kb\s+6\.0 KB/.test(txt)
+        && /aot_total_kb\s+3\.5 KB/.test(txt) && /aot_bytecode_kb\s+1\.0 KB/.test(txt)
+        && /native_c_kb\s+N\/A/.test(txt) && /native_exe_kb\s+N\/A/.test(txt),
+      JSON.stringify(txt));
+  }
+  // v145.33: 失败路径清理无 .ming-cache 残留(临时 cwd 在 os.tmpdir,仓库根不落假缓存文件)
+  {
+    const before = new Set(fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-')));
+    const rr = mkRunner145({ webFail: true });
+    let err = null;
+    try { measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, quick: true, runner: rr.runner }); } catch (e) { err = e; }
+    const cacheCall = rr.calls.find((c) => kind145(c) === 'cache-cold');
+    const cacheCwd = cacheCall ? cacheCall.opt.cwd : '';
+    const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-') && !before.has(n));
+    const relRepo = cacheCwd ? path.relative(ROOT, cacheCwd) : '';
+    check('v145.33:缓存校验完成后构建失败 → throw;临时 cwd(.ming-cache/check 假文件)整体清理、不在仓库根内、仓库 .ming-cache/check 无 fake-p4-0.json、无 ming-perf-* 残留',
+      err instanceof Error && err.message.includes('web build boom')
+        && cacheCwd && cacheCwd !== ROOT && !path.resolve(cacheCwd).startsWith(path.resolve(ROOT))
+        && relRepo.startsWith('..')
+        && !fs.existsSync(cacheCwd) && !fs.existsSync(path.join(cacheCwd, '.ming-cache', 'check', 'fake-p4-0.json'))
+        && !fs.existsSync(path.join(ROOT, '.ming-cache', 'check', 'fake-p4-0.json'))
+        && after.length === 0,
+      JSON.stringify({ err: err && err.message, cacheCwd, relRepo, after, repoFake: fs.existsSync(path.join(ROOT, '.ming-cache', 'check', 'fake-p4-0.json')) }));
+  }
+
   try { fs.rmSync(D145, { recursive: true, force: true }); } catch { /* 尽力而为 */ }
 }
-

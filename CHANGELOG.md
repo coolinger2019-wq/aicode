@@ -5,7 +5,7 @@
 
 ## [Unreleased]
 
-- 尚无未发布条目（后续计划见 [docs/improvement-plan.md](docs/improvement-plan.md)）。
+- **P4-0 · 性能/内存/体积基线 Stage 0（未发布）**：`ming perf` 6→16 指标（追加 `run_hello_rss_mb`/`check_cache_hit_ms`/`check_cache_hit_rss_mb`/`mcp_warm_ms`/`web_fib_kb`/`web_math_kb`/`aot_total_kb`/`aot_bytecode_kb`/`native_c_kb`/`native_exe_kb`；新 10 项仅趋势不入门禁，`PERF_GATE_CORE`/`PERF_GATE_EXTRA` 与 `ming-perf-baseline-v1` schema/顶层 7 键不变）；新增零依赖 `scripts/perf-mcp-driver.mjs`（MCP warm 计时）；缓存命中校验/构建类尺寸一次测量/native best-effort null/子进程 env 剥离；§145 25→33（套件 2910→2918）、`perf_trend` 自检 30→32；基线重生成 date 2026-12-28/ming 1.27.3（旧 6 项保守沿用上一基线值/阈值：peak_rss 248MB/限 323；新 10 项当次实测）；文档同步（GUIDE/docs/README/AGENTS/CHANGELOG）。
 
 ## [v1.27.3] - 2026-12-28
 

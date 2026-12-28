@@ -1,6 +1,6 @@
 {
   "schema": "ming-perf-baseline-v1",
-  "date": "2026-12-19",
+  "date": "2026-12-28",
   "node": "v24.11.0",
   "ming": "1.27.3",
   "quick": false,
@@ -10,7 +10,17 @@
     "startup_overhead_ms": 19.1,
     "check_50k_ms": 470,
     "run_hello_ms": 189.3,
-    "peak_rss_mb": 248
+    "peak_rss_mb": 248,
+    "run_hello_rss_mb": 54.9,
+    "check_cache_hit_ms": 91.7,
+    "check_cache_hit_rss_mb": 49,
+    "mcp_warm_ms": 148.2,
+    "web_fib_kb": 68.6,
+    "web_math_kb": 68,
+    "aot_total_kb": 1388.8,
+    "aot_bytecode_kb": 0.7,
+    "native_c_kb": 18.4,
+    "native_exe_kb": 87.2
   },
   "budgets": {
     "node_boot_ms": 165,
@@ -18,7 +28,17 @@
     "startup_overhead_ms": 29,
     "check_50k_ms": 705,
     "run_hello_ms": 284,
-    "peak_rss_mb": 323
+    "peak_rss_mb": 323,
+    "run_hello_rss_mb": 72,
+    "check_cache_hit_ms": 138,
+    "check_cache_hit_rss_mb": 64,
+    "mcp_warm_ms": 223,
+    "web_fib_kb": 90,
+    "web_math_kb": 89,
+    "aot_total_kb": 1806,
+    "aot_bytecode_kb": 1,
+    "native_c_kb": 24,
+    "native_exe_kb": 114
   },
   "limits": {
     "node_boot_ms": 165,
@@ -26,6 +46,16 @@
     "startup_overhead_ms": 29,
     "check_50k_ms": 705,
     "run_hello_ms": 284,
-    "peak_rss_mb": 323
+    "peak_rss_mb": 323,
+    "run_hello_rss_mb": 72,
+    "check_cache_hit_ms": 138,
+    "check_cache_hit_rss_mb": 64,
+    "mcp_warm_ms": 223,
+    "web_fib_kb": 90,
+    "web_math_kb": 89,
+    "aot_total_kb": 1806,
+    "aot_bytecode_kb": 1,
+    "native_c_kb": 24,
+    "native_exe_kb": 114
   }
 }

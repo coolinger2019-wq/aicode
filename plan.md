@@ -2082,6 +2082,7 @@ Wave 2 的 **B3(std)** 与 **B4(`own`)** 需要各自 ADR/需求证据;不预支
   - metrics:`node_boot_ms`(`node -e 0` 中位)、`startup_ms`(`ming version` 中位)、`startup_overhead_ms`(=startup−node_boot)、`check_50k_ms`(生成确定性 50k 行 `.ming` 临时文件: 1 行 `let mut x = 0;` + 25,000 行 `x = x + i;` ≈ 25k 行? 定义为 **50,000 条赋值语句**的 fixture、`ming check` 中位)、`run_hello_ms`、`peak_rss_mb`(check 50k 子进程 `process.resourceUsage().maxRSS`,KB→MB; 由 bin/ming.js 的 `MING_PERF_RSS=1` 退出钩子或等效方式上报 stderr)。
   - **基线/门禁**:`tests/perf.baseline.json`(日期/Node/Ming 版本/阈值,阈值=实测×余量);`--gate` 比较阈值→ breach exit 1 具名 FAIL,通过 exit 0;`--write-baseline` 重写(full 模式)。CI(`.github/workflows/ci.yml`)增加 perf 步骤。
   - **测试 §145**:`perf --quick --json` 键集/正数/临时文件清理;`--gate` + `--limit-*` 注入极小值 → exit 1 具名失败、极大值 → exit 0;`--write-baseline <path>` 不写仓库默认路径(临时路径);不含时间戳干扰 JSON 稳定性(除 measured 数)。
+- **P4-0 扩展状态（2026-12-28，未发布）**：`src/perf.js` 6→16 指标（新增 10 项趋势只读，不入门禁；schema `ming-perf-baseline-v1` 与 `--json` 顶层 7 键不变）、新增零依赖 `scripts/perf-mcp-driver.mjs`（MCP warm）、§145 25→33（总 2910→2918）、`perf_trend` 自检 30→32、`tests/perf.baseline.json` 重生成（date 2026-12-28/ming 1.27.3/full 16 指标；旧 6 项沿用上一基线保守值/阈值防收紧抖动：peak_rss 248MB/限 323、现测 185MB；新 10 项当次实测）；详见 GUIDE §24 与 `docs/plan.md` §33。
 - **实测优化(必做,报告前后数字)**:
   - 启动/内存:按命令惰性加载(plain `check` 不加载 interp/vm/compiler/artifact/proofsmt 等; `proofsmt` 从 loadCore 移出为 lazy; 按命令拆分 loadCore 绑定并保证所有调用点已 await);实测 RSS/启动改善。
   - 热路径:对 check 50k / VM 循环做 profile 并至少实施 1–2 项可验证优化(必须保持 tree/VM 语义一致、§1–§148 全绿、fuzz 0 分歧)。若某项优化收益不足或风险高则放弃并如实报告。

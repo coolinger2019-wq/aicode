@@ -48,7 +48,7 @@
 //      (§142 = ADR-036 Wave 2 B3 T4:std.flag(parse)= 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/stdmeta/explain/interp,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§143 = ADR-036 Wave 2 B3 T5:Vec.take/skip/enumerate/zip 急切适配器 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 lsp/completionFor,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§144 = ADR-036 Wave 2 B3 T2 Option C:Vec heap_*/bit_* 方法族 + Set-on-Map 文档化 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 checker/interp/lsp,无端口/无监听 → 非固定端口组(清单 LPT 分配))
-//      (§145 = plan §26.1 C1:ming perf + 实测优化回归 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/perf.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§145 = plan §26.1 C1:ming perf + 实测优化回归 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/perf.js,无端口/无监听 → 非固定端口组(清单 LPT 分配);P4-0 扩展 16 指标(25→33 check))
 //      (§146 = plan §26.3 C3:ming cc --target/--target-list = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/crosstarget.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§147 = plan §26.4 C2:ming build --target web = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/webtarget.js/产物 ming-web.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§148 = plan §27.1 C1 后续:ming check 增量结果缓存 = 临时目录 + 一次性 CLI 子进程 + 进程内导入 src/checkcache.js,无端口/无监听 → 非固定端口组(清单 LPT 分配))

@@ -29,12 +29,12 @@ bin/ming.js          CLI 入口（run/check/test/fmt/doc/build/cc/lsp/repl/api/d
 src/                 lexer → parser → checker → compiler → interp/vm/wasm/cbackend
                      diag（诊断码与格式化）· artifact（AOT 字节码产物）· fmt · lsp · repl · manifest
                      proofsmt（S-1 SMT-LIB 导出）· bridge（S-4 契约桥：extract/loadStubs/M3052）
-tests/run.mjs        回归套件（2910 项，含各版本分节 §1..§166（165 节，§163 保留）；每次运行全量，无分节过滤）
+tests/run.mjs        回归套件（2918 项，含各版本分节 §1..§166（165 节，§163 保留）；每次运行全量，无分节过滤）
 tests/mcp_test.mjs   MCP 服务器独立测试（`bin/ming-mcp.js`，103 项；`node tests/mcp_test.mjs`）
 tests/web_test.mjs   Web 目标独立测试（`src/webtarget.js` 121 项；`node tests/web_test.mjs`）· `tests/playground_test.mjs` 静态 playground 生成器（96 项；`node tests/playground_test.mjs`）· `tests/eval_reference_test.mjs` 参考评测报告（47 项；`node tests/eval_reference_test.mjs`）· `tests/vscode_ext_test.mjs` VS Code 扩展脚手架离线测试（P3-D；61 项；`node tests/vscode_ext_test.mjs`；mock 宿主非真实 VS Code）
 tests/sea_test.mjs   Node SEA 单可执行测试（`scripts/build-sea.mjs`，46 项；`node tests/sea_test.mjs`；`--bench` 复测启动）
 tests/vmopt_test.mjs VM 优化语义边界回归（独立脚本，40 项）
-scripts/             Node SEA 构建（`build-sea.mjs` + 自写 ESM→CJS 打包器 `esm-bundle.mjs`；构建期可选 postject，不入运行时依赖）· `verify-proof.mjs`（外部证明验证入口：cert_check/z3_check/Python verify_cert）· `build-playground.mjs`（P3-A 静态 playground 生成器：`--target web` 预编译示例，默认 `dist/playground/` gitignored）· `eval-reference.mjs`（P3-C 参考评测报告生成器：确定性重放 6 个语料参考任务 → `docs/eval-reference-report.json`；非外部模型评测）
+scripts/             Node SEA 构建（`build-sea.mjs` + 自写 ESM→CJS 打包器 `esm-bundle.mjs`；构建期可选 postject，不入运行时依赖）· `verify-proof.mjs`（外部证明验证入口：cert_check/z3_check/Python verify_cert）· `build-playground.mjs`（P3-A 静态 playground 生成器：`--target web` 预编译示例，默认 `dist/playground/` gitignored）· `eval-reference.mjs`（P3-C 参考评测报告生成器：确定性重放 6 个语料参考任务 → `docs/eval-reference-report.json`；非外部模型评测）· `perf-mcp-driver.mjs`（P4-0 MCP warm 计时驱动：单服务器进程 initialize+runs 次 tools/call ming_check 单行 JSON）
 tests/fuzz.mjs       多后端差分模糊器（树 / VM+wasm / VM-only / C 腿；wide 族含 std 窄型形态 tbase64/tutf8/tcompress/tflag）
 tests/proof_fuzz.mjs 静态证明模糊器（边界证明 1/2 + summaries + v0.57 loops 模式；反例独立求值器）
 tests/bench.mjs      性能基准（tree vs vm(wasm) vs cc；v0.57 基线对比 --write-baseline）
