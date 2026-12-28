@@ -202,6 +202,8 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 - **[docs/threat-model.md](docs/threat-model.md)** — threat model: claims/non-claims, trusted base, known holes, AI-code threats (**not a formal proof**)
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — contract coverage metric (declaration coverage, not proof)
 - **[docs/native-target.md](docs/native-target.md)** — `ming build --target native` static-subset AOT
+- **[docs/cross-compile.md](docs/cross-compile.md)** — cross-compile targets (`ming cc --target`) and SEA/native distribution limits (no prebuilt binaries; npm not published)
+- **[docs/release.md](docs/release.md)** — release packaging flow, archive contents/checksums, and npm publication status (not published; local dry-run only)
 - **[docs/llm-research.md](docs/llm-research.md)** — LLM research support design draft (M0–M3)
 - **[docs/eval-protocol.md](docs/eval-protocol.md)** — evaluation/reward protocol (experimental v1; §11 external-agent run playbook)
 - **[docs/eval-reference.md](docs/eval-reference.md)** — reference evaluation report snapshot and boundaries (reference-corpus self-check, not an external-model evaluation)

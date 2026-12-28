@@ -14,6 +14,11 @@ Application)可执行文件:`dist/sea/ming.exe`。不需要目标机安装 Node,
 | `tests/sea_test.mjs` | 独立测试(默认实跑构建 + 与 `node bin/ming.js` 逐字节对照 + 无仓库环境 + 支持面;可选 `--bench` 测量) |
 | `dist/sea/ming.exe` | 构建产物(本机生成,**不入库**;`dist/sea/.gitignore` 忽略本目录,根 `.gitignore` 未含 `dist/`) |
 
+> **分发状态（P3-B）**：SEA 仅支持**宿主平台**本地构建，没有跨平台/交叉编译，也没有 SEA release job；
+> 仓库与 Release zip **不包含**预编译 SEA 二进制。本机 `dist/sea/ming.exe` 是 `.gitignore` 忽略的
+> 本地构建产物（版本可能落后于源码，本机实测曾为旧版），**不是发布物**。完整分发限制与其它渠道状态见
+> [cross-compile.md](cross-compile.md) 与 [release.md](release.md)。
+
 ## 1. 前置条件
 
 - **Node.js ≥ 20.12**(需要 `node:sea` 的 `isSea()` / `getAsset()`;本机实测
@@ -319,7 +324,8 @@ exe 单独拷贝或默认位置实跑(不是只看 `version`):
   `--host` 冒烟/失败自动回退;本机只有 24.11,无法实跑验证这条分支,属未测路径
   (升级 Node 后用 `tests/sea_test.mjs` 应能直接验证)。
 - **只支持宿主平台构建**:blob 与 `node.exe` 必须同版本/同平台;`useCodeCache`/`snapshot`
-  不能跨平台。`scripts/build-sea.mjs` 没有交叉编译 SEA 的选项。
+  不能跨平台。`scripts/build-sea.mjs` 没有交叉编译 SEA 的选项。需要交叉目标请用 `ming cc --target <triple>`
+  （仅 C 静态子集，需外部交叉工具链；见 [cross-compile.md](cross-compile.md)）。
 - **打包器限制**见 §4 末尾;新增 ESM 语法/循环依赖/外部包导入需先更新打包器与测试。
 - **`perf` 不支持**见 §6;这属于 SEA 环境下 `bin/ming.js/src/perf.js` 的 `process.execPath`
   假设,未改那些文件。

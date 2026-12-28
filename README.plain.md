@@ -110,6 +110,7 @@ Ming 已经 **1.0 正式发布**(2026-11-23),语义和工具会继续变,但"说
 - 想看"怎么支持大语言模型研究"的设计稿 → [docs/llm-research.md](docs/llm-research.md)（设计稿/提案，未实现：不把 Ming 做成训练框架；主张做评测/沙箱/可验证奖励）
 - 想看"LLM 评测/奖励协议"（实验性 v1） → [docs/eval-protocol.md](docs/eval-protocol.md)：`scripts/eval.mjs` 沙箱/奖励入口 + manifest + 对比、`scripts/llm-cassette.mjs` 录制/回放、`tests/eval-corpus/` 语料（不是操作系统级沙箱，不内置模型适配器/分词器）
 - 让 AI 助手按 Ming 工作流干活 → [skills/ming/SKILL.md](skills/ming/SKILL.md)
+- 想看怎么打包、npm 发没发、怎么交叉编译 → [docs/release.md](docs/release.md)（npm 未发布，仅本地 dry-run）、[docs/cross-compile.md](docs/cross-compile.md)（7 个 C 交叉目标；SEA 仅宿主平台；仓库无预编译二进制）
 - 想看完整版本历史 → [README.md 版本历史](README.md#版本历史)
 
 ## 设计上坚持的六句话

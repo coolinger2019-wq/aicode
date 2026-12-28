@@ -48,7 +48,7 @@ examples/            可运行示例
 docs/                design.md 设计 · diagnostics.md 诊断码 · capabilities.md 能力矩阵 · plan.md 计划 · improvement-plan.md 改进计划(v1.27.1 起 P0–P3;P0 已于 v1.27.2 完成) · known-defects.json 已知缺陷机器可读台账(§159) · llm-research.md LLM 研究支持设计稿(M1–M3 已交付) · eval-protocol.md 评测/奖励协议(scripts/eval.mjs、scripts/llm-cassette.mjs;不是 OS 沙箱;§11 外部 agent playbook) · eval-reference.md 参考评测报告快照与边界(P3-C;docs/eval-reference-report.json;非外部模型评测)
 docs/threat-model.md 威胁模型（承诺/不承诺、可信基 14 项、已知洞、AI 生成代码威胁；非形式化证明）
 docs/verdict.md      `ming check --verdict` 裁决协议（`src/verdict.js`，`ming-verdict/1`，§149 36 条）
-docs/contract-coverage.md 契约覆盖率（`src/contractcoverage.js`，§151 24 条；只统计声明非证明）· docs/rattle-followup-eval.md Rattle 后续 4–6 项评估（§30）· docs/native-target.md native 目标（`build --target native`，§153/§154）
+docs/contract-coverage.md 契约覆盖率（`src/contractcoverage.js`，§151 24 条；只统计声明非证明）· docs/rattle-followup-eval.md Rattle 后续 4–6 项评估（§30）· docs/native-target.md native 目标（`build --target native`，§153/§154）· cross-compile.md 跨编译目标（`ming cc --target` 7 triple）与 native/SEA 分发限制（P3-B；无预编译二进制/npm 未发布）
 GUIDE.md             使用指南 + 修订记录（每次改动必须登记）· 治理文件 SECURITY.md 安全披露 / CONTRIBUTING.md 贡献指南 / CHANGELOG.md 变更记录
 skills/              Agent Skill（`ming/SKILL.md` 工作流 SOP + `README.md`；含 `--verdict` v1.27.0+）
 ```

@@ -202,6 +202,8 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 - **[docs/threat-model.md](docs/threat-model.md)** — 威胁模型：承诺/不承诺、可信基、已知洞、AI 生成代码威胁（并非形式化证明）
 - **[docs/contract-coverage.md](docs/contract-coverage.md)** — 契约覆盖率指标（只统计声明，不等于证明）
 - **[docs/native-target.md](docs/native-target.md)** — `ming build --target native` 静态子集 AOT 说明
+- **[docs/cross-compile.md](docs/cross-compile.md)** — 跨编译目标（`ming cc --target`）与 SEA/native 分发限制（无预编译二进制；npm 未发布）
+- **[docs/release.md](docs/release.md)** — Release 打包流程、包内容物与校验和、npm 发布状态（未发布，仅本地 dry-run）
 - **[docs/llm-research.md](docs/llm-research.md)** — LLM 研究支持设计稿（M0–M3）
 - **[docs/eval-protocol.md](docs/eval-protocol.md)** — 评测/奖励协议（实验性 v1；§11 外部 agent 运行 playbook）
 - **[docs/eval-reference.md](docs/eval-reference.md)** — 参考评测报告快照与边界（参考语料自检，非外部模型评测）

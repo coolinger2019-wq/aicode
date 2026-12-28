@@ -2,7 +2,7 @@
 
 > 入口：`bin/ming.js` 的 `cmdBuildNative` · 资格/C 发射：`src/cbackend.js`（与 `ming cc` 同一单源）
 > 测试：`tests/run.mjs` §153 / §154（组 3）
-> 相关文档：[web 目标](web-target.md)、[支持矩阵](support-matrix.md)、[稳定性契约](stability-contract.md)
+> 相关文档：[web 目标](web-target.md)、[支持矩阵](support-matrix.md)、[稳定性契约](stability-contract.md)、[跨编译与分发限制](cross-compile.md)
 
 `ming build --target native` 把 **C 后端静态类型子集**内的 Ming 程序经已有的 C 后端资格分析与
 C 发射器生成为 C 源码，再调用本机 C 编译器（gcc / clang）编译为**本机可执行文件**。
@@ -283,7 +283,8 @@ C1–C6 已交付面），传入 `{ unsafe: true, asm: true }`（与 `ming cc` �
 - **无构建缓存**：每次都重新检查、发射、调用 C 编译器（`--clean-cache` 因此互斥）；
   不写 `.ming-cache`。
 - **无交叉编译**：使用本机 `detectCCompiler` 选出的编译器（`MING_CC` → PATH → 已知便携
-  位置）编译宿主可执行文件；不支持 `--target <triple>`、不下载工具链。
+  位置）编译宿主可执行文件；不支持 `--target <triple>`、不下载工具链。需要交叉编译时请改用
+  `ming cc --target <triple>`（仅 C 静态子集，需外部交叉工具链；见 [cross-compile.md](cross-compile.md)）。
 - **无 `--static`**：固定链接参数 `-O2 <cFile> -o <tmpExe> -lm`（Win32 追加 `-lws2_32`）。
   传入 `--static` / `--emit-c` / `--no-run` / `--target-list` 会被具名拒绝（见 §1），不静默忽略。
 - **不运行产物**：构建成功只返回/打印路径；运行可执行文件是调用方的事。

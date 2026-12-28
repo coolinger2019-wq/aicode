@@ -908,20 +908,46 @@ secBegin('62');
   }
 
   // ---- v58.34(任务 33):release.yml 静态校验(零 YAML 依赖) ----
+  // P3-B 更新(理由):发布 zip 补齐 release.md 承诺的根文档/治理文件(LICENSE/README.en/plain/
+  // SECURITY/CONTRIBUTING/CHANGELOG)并新增关键文件核对、SHA256SUMS、docs_check/known_defects 门禁;
+  // 断言同步扩展但不削弱原有官方 action / 零依赖 / 不自动 Release / 不发布 npm 纪律。
   {
     const ymlPath = path.join(ROOT, '.github', 'workflows', 'release.yml');
     const yml = fs.existsSync(ymlPath) ? fs.readFileSync(ymlPath, 'utf8') : null;
     const usesLines = yml === null ? [] : yml.split('\n').filter((l) => /^\s*uses:/.test(l)).map((l) => l.trim());
     const artifactName = 'name: ming-${{ github.ref_name }}';
     const zipName = 'ming-${{ github.ref_name }}.zip';
-    check('v58.34:C34 release_workflow_static —— 可解析结构(name/jobs/steps);触发含 tags v* 与 workflow_dispatch;uses 全部 actions/ 前缀;artifact 名 ming-<tag> 无双 v',
+    const requiredZipEntries = [
+      'bin src tools skills scripts tests examples docs',
+      'GUIDE.md README.md README.en.md README.plain.md AGENTS.md',
+      'LICENSE SECURITY.md CONTRIBUTING.md CHANGELOG.md package.json',
+    ];
+    const requiredZipFiles = [
+      'bin/ming.js', 'src/checker.js', 'tools/mingkit.ming', 'skills/ming/SKILL.md',
+      'GUIDE.md', 'README.md', 'README.en.md', 'README.plain.md', 'AGENTS.md',
+      'LICENSE', 'SECURITY.md', 'CONTRIBUTING.md', 'CHANGELOG.md', 'package.json',
+    ];
+    const zipStepComplete = yml !== null
+      && requiredZipEntries.every((s) => yml.includes(s))
+      && requiredZipFiles.every((f) => yml.includes(f));
+    const checksumsOk = yml !== null && yml.includes('sha256sum') && yml.includes('SHA256SUMS')
+      && yml.includes('dist-release/SHA256SUMS');
+    const verifyOk = yml !== null && yml.includes('unzip -Z1') && yml.includes('dist-release/zip-files.txt')
+      && /for f in/.test(yml);
+    const gatesOk = yml !== null && yml.includes('node tests/docs_check.mjs') && yml.includes('node tests/known_defects.mjs');
+    const noAutoPublish = yml !== null && !/npm\s+publish/.test(yml) && !/gh\s+release/.test(yml)
+      && yml.includes('contents: read');
+    check('v58.34:C34 release_workflow_static —— 可解析结构(name/jobs/steps);触发含 tags v* 与 workflow_dispatch;uses 全部 actions/ 前缀;artifact 名 ming-<tag> 无双 v;zip 含三语 README+治理文件/关键核对+SHA256SUMS+docs_check/known_defects;零依赖/不自动 Release/不 npm publish',
       yml !== null && yml.startsWith('name: Release') && yml.includes('jobs:') && yml.includes('steps:')
       && yml.includes("tags: ['v*']") && yml.includes('workflow_dispatch:')
       && usesLines.length >= 3 && usesLines.every((l) => /^uses:\s*actions\//.test(l))
       && yml.includes(artifactName)
       && yml.includes(zipName)
-      && !yml.includes('ming-v${{'),
-      `exists=${yml !== null} uses=${JSON.stringify(usesLines)}`);
+      && !yml.includes('ming-v${{')
+      && zipStepComplete && verifyOk
+      && checksumsOk && gatesOk && noAutoPublish
+      && yml.includes('零 npm 依赖校验'),
+      `exists=${yml !== null} uses=${JSON.stringify(usesLines)} zip=${zipStepComplete} verify=${verifyOk} checksums=${checksumsOk} gates=${gatesOk} noAutoPublish=${noAutoPublish}`);
   }
 }
 
