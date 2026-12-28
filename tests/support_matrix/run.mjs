@@ -544,7 +544,7 @@ fn main() with io {
   },
   {
     id: '25', form: 'Vec[str] 构造/push/join',
-    note: 'P2-2b 局部 Vec[str] 进入 C 静态子集(空/非空字面量、push、join;仅局部,get/for-in/下标赋值/函数签名仍 C1 具名拒绝):tree/VM(默认 wasm 形状不资格回落 VM)执行;cc --emit-c 发射 ming_vecs_*(需 gcc 编译运行,缺失自动跳列);AOT 真字节码可用',
+    note: 'P2-2b 局部 Vec[str] 进入 C 静态子集(空/非空字面量、push、join),P4-A1a 补齐 get/pop(Option[str] 载体)/for-in/下标赋值/函数签名/mut 深拷贝(仍余 contains/reverse 等其余方法、for-in 循环体重赋值迭代变量 C1 具名拒绝):tree/VM(默认 wasm 形状不资格回落 VM)执行;cc --emit-c 发射 ming_vecs_*/ming_opts(需 gcc 编译运行,缺失自动跳列);AOT 真字节码可用',
     src: `fn main() with io {
     let mut xs: Vec[str] = [];
     xs.push("b");

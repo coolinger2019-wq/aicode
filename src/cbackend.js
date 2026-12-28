@@ -63,7 +63,7 @@ function cstr(text) {
     .replace(/\0/g, '\\000');
 }
 
-const CTYPE = { i64: 'long long', u64: 'unsigned long long', f64: 'double', bool: 'long long', str: 'ming_str', vi64: 'ming_vec', vu8: 'ming_vec', vs: 'ming_vecs', mi64: 'ming_map', oi64: 'ming_opt', ri64: 'ming_res', rstr: 'ming_res_s', rbool: 'ming_res', rvec: 'ming_res_v', rvecs: 'ming_res_vs', hs: 'ming_hs', rhs: 'ming_res_hs', pu8: 'unsigned char*', pcu8: 'const unsigned char*' }; // v0.54/C5:bool 局部 + Ptr[mut u8]/Ptr[u8];v1.12(ADR-023):rstr = Result[str,*](ming_res_s)/rbool = Result[bool,*](复用 ming_res 的 long long v 槽);v1.13(ADR-024):vu8 = Vec[u8] ≡ ming_vec 复用(元素 long long 承载字节值)/vs = Vec[str](新 ming_vecs)/rvec = Result[Untrusted[Vec[u8]],*](擦除 ≡ Vec[u8])/rvecs = Result[Vec[Untrusted[str]],*](擦除 ≡ Vec[str]);v1.14(ADR-025):hs = 元组 (i64, Untrusted[str]) 扁平特化(ming_hs,status+body,无指针零释放面)/rhs = Result[(i64, Untrusted[str]),str](ming_res_hs)
+const CTYPE = { i64: 'long long', u64: 'unsigned long long', f64: 'double', bool: 'long long', str: 'ming_str', vi64: 'ming_vec', vu8: 'ming_vec', vs: 'ming_vecs', mi64: 'ming_map', oi64: 'ming_opt', os: 'ming_opts', ri64: 'ming_res', rstr: 'ming_res_s', rbool: 'ming_res', rvec: 'ming_res_v', rvecs: 'ming_res_vs', hs: 'ming_hs', rhs: 'ming_res_hs', pu8: 'unsigned char*', pcu8: 'const unsigned char*' }; // v0.54/C5:bool 局部 + Ptr[mut u8]/Ptr[u8];v1.12(ADR-023):rstr = Result[str,*](ming_res_s)/rbool = Result[bool,*](复用 ming_res 的 long long v 槽);v1.13(ADR-024):vu8 = Vec[u8] ≡ ming_vec 复用(元素 long long 承载字节值)/vs = Vec[str](新 ming_vecs)/rvec = Result[Untrusted[Vec[u8]],*](擦除 ≡ Vec[u8])/rvecs = Result[Vec[Untrusted[str]],*](擦除 ≡ Vec[str]);v1.14(ADR-025):hs = 元组 (i64, Untrusted[str]) 扁平特化(ming_hs,status+body,无指针零释放面)/rhs = Result[(i64, Untrusted[str]),str](ming_res_hs);P4-A1a:os = Option[str](新 ming_opts)
 const CSUF = { i64: 'LL', u64: 'ULL', f64: '' };
 const FMT = { i64: '%lld', u64: '%llu' };
 
@@ -118,8 +118,11 @@ function mingTyNum(t) {
   if (t.k === 'float' && t.bits === 64) return 'f64';
   if (t.k === 'str') return 'str';
   if (t.k === 'vec' && t.el?.k === 'int' && t.el?.bits === 64 && t.el?.signed) return 'vi64';
+  // P4-A1a:Vec[str](ming_vecs)/ Option[str](ming_opts) 载体映射;签名资格仍由 wasm.js 显式门控
+  if (t.k === 'vec' && t.el?.k === 'str') return 'vs';
   if (t.k === 'map' && t.kt?.k === 'str' && t.vt?.k === 'int' && t.vt?.bits === 64 && t.vt?.signed) return 'mi64';
   if (t.k === 'opt' && t.el?.k === 'int' && t.el?.bits === 64 && t.el?.signed) return 'oi64';
+  if (t.k === 'opt' && t.el?.k === 'str') return 'os';
   if (t.k === 'res' && t.err?.k === 'str') {
     // v1.12(ADR-023):ok 载体穿透 Untrusted[str](运行时擦除,v0.61 先例;fs.read_file
     // 的签名即 Result[Untrusted[str],str])+ str/bool 载荷变体(ming_res 泛化载体面)
@@ -182,6 +185,8 @@ function annoTarget(t) {
     if ((n === 'Option') && t.args?.length === 1) {
       const el = annoTarget(t.args[0]);
       if (el && el.k === 'int' && el.bits === 64 && el.signed) return { k: 'opt', el };
+      // P4-A1a:Option[str](Vec[str].get/pop 载体;局部/签名最小切片)
+      if (el && el.k === 'str') return { k: 'opt', el };
       return null;
     }
     if ((n === 'Result') && t.args?.length === 2) {
@@ -221,7 +226,7 @@ function annoTy(t) {
   if (a.k === 'str') return 'str';
   if (a.k === 'vec') return a.el?.k === 'str' ? 'vs' : 'vi64';
   if (a.k === 'map') return 'mi64';
-  if (a.k === 'opt') return 'oi64';
+  if (a.k === 'opt') return a.el?.k === 'str' ? 'os' : 'oi64';
   if (a.k === 'res') return 'r' + (a.ok ?? 'i64'); // v1.12:ok 载体入 id(ri64/rstr/rbool)
   if (a.k === 'ptr') return a.mut ? 'pu8' : 'pcu8'; // v0.54/C5
   return mingTyNum(a);
@@ -246,6 +251,8 @@ class CEmit {
     this.usesFsBytesW = false; // write_bytes/append_bytes 已发射(ming_fs_write_bytes/append_bytes)
     this.usesFsDir = false;    // list_dir 已发射(ming_fs_list_dir/ming_vecs/ming_res_vs 运行时同锁)
     this.usesVecStr = false;   // P2-2b:Vec[str] 本地构造/push/join 已发射(ming_vecs typedef + vecsRuntime + vecStrOpsRuntime 同锁;与 fs.list_dir 独立按需)
+    this.usesVecStrSet = false; // P4-A1a:Vec[str] 下标赋值已发射(ming_vecs_set 写 flavor M4003)
+    this.usesOptStr = false;   // P4-A1a:Option[str] 载体(ming_opts typedef/助手 + Vec[str].get_opt/pop)按需发射
     this.usesStrConv = false;  // P2-2b:值位 str(x) 标量转字符串已发射(ming_str_from_i64/u64/f64/bool 运行时同锁)
     this.usesFsMut = false;    // make_dir/remove_*/copy_file/rename 已发射(mkdir_p/rm_rf + 六 ming_fs_*)
     this.usesResS = false;    // rstr 载体(Result[str,*])已出现(ming_res_s 运行时按需)
@@ -382,11 +389,7 @@ class CEmit {
             if (m === 'len') return 'i64';
             if (m === 'is_empty') return 'bool';
             if (m === 'join') return 'str'; // P2-2b:Vec[str].join → str(let 推导必需)
-            if (m === 'get') {
-              // v1.13 联调批(ADR-024):vs.get 不在 C 消费面——Option[str] 载荷 C 面无载体;
-              // 具名化(fail-closed 不变;诊断质量纪律:未支持形态必须具名不泛型)。
-              throw new Unsupported('Vec[str].get(C 面 = len/is_empty/下标读/push/join;get 登记载体泛化批,ADR-024)');
-            }
+            if (m === 'get' || m === 'pop') return 'os'; // P4-A1a:Option[str] 载体
             return null;
           }
           if (bt === 'rvec' || bt === 'rvecs') {
@@ -405,6 +408,12 @@ class CEmit {
           if (bt === 'oi64') {
             if (m === 'is_some' || m === 'is_none') return 'bool';
             if (m === 'unwrap' || m === 'unwrap_or') return 'i64';
+            return null;
+          }
+          if (bt === 'os') {
+            // P4-A1a:Option[str] 最小切片(由 Vec[str].get/pop 产生)
+            if (m === 'is_some' || m === 'is_none') return 'bool';
+            if (m === 'unwrap' || m === 'unwrap_or') return 'str';
             return null;
           }
           if (bt === 'ri64') {
@@ -437,7 +446,11 @@ class CEmit {
         }
         if (e.callee.nt !== 'Ident') return null;
         // 裸枚举构造器:Option[i64] 的 Some/None 与 Result[i64,str] 的 Ok/Err(C3/C3.5)
-        if (e.callee.name === 'Some' && e.args?.length === 1 && this.inferTy(e.args[0], ctx) === 'i64') return 'oi64';
+        if (e.callee.name === 'Some' && e.args?.length === 1) {
+          const at = this.inferTy(e.args[0], ctx);
+          if (at === 'i64') return 'oi64';
+          if (at === 'str') return 'os'; // P4-A1a:Option[str]
+        }
         if (e.callee.name === 'None' && (!e.args || e.args.length === 0)) return 'oi64';
         if (e.callee.name === 'Ok' && e.args?.length === 1) {
           // v1.12(ADR-023):Ok 载荷按实参推断(i64→ri64 / str→rstr / bool→rbool;
@@ -649,8 +662,9 @@ class CEmit {
       case 'Ident': {
         // prelude 裸变体:None(无括号形式)
         if (e.name === 'None') {
-          if (ty !== 'oi64') throw new Unsupported('None 位置 ' + ty);
-          return 'ming_opt_none()';
+          if (ty === 'oi64') return 'ming_opt_none()';
+          if (ty === 'os') { this.usesOptStr = true; return 'ming_opts_none()'; } // P4-A1a
+          throw new Unsupported('None 位置 ' + ty);
         }
         const local = ctx.nameOf(e.name);
         if (local) return local;
@@ -1107,7 +1121,7 @@ class CEmit {
         baseIsIdent = true;
       } else {
         bt = this.inferTy(e.callee.base, ctx);
-        if (bt === 'str' || bt === 'vi64' || bt === 'mi64' || bt === 'oi64' || bt === 'ri64' || bt === 'pu8' || bt === 'pcu8' || bt === 'rstr' || bt === 'rbool' || bt === 'vu8' || bt === 'vs' || bt === 'rvec' || bt === 'rvecs' || bt === 'hs' || bt === 'rhs') {
+        if (bt === 'str' || bt === 'vi64' || bt === 'mi64' || bt === 'oi64' || bt === 'os' || bt === 'ri64' || bt === 'pu8' || bt === 'pcu8' || bt === 'rstr' || bt === 'rbool' || bt === 'vu8' || bt === 'vs' || bt === 'rvec' || bt === 'rvecs' || bt === 'hs' || bt === 'rhs') {
           // 非 Ident base:求值一次入临时(方法体可能引用 baseText 两次,如 unwrap_or)。
           // v1.12.0 联调批(ADR-023):补 rstr/rbool——一点式方法链 `fs.read_file(..).unwrap()`
           // 的 base 是 Call,白名单缺 Result 载体时 baseText 留 null → 发射 ming_res_s_unwrap(null,..)
@@ -1232,6 +1246,21 @@ class CEmit {
         }
         throw new Unsupported('Option.' + m + '(C3 面:unwrap/unwrap_or/is_some/is_none)');
       }
+      if (bt === 'os') {
+        // P4-A1a:Option[str](Vec[str].get/pop 产生)最小消费面
+        const SPo = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
+        this.usesOptStr = true;
+        if (m === 'is_some' && e.args.length === 0) return { call: `(${baseText}.some)`, retTy: 'bool' };
+        if (m === 'is_none' && e.args.length === 0) return { call: `(!${baseText}.some)`, retTy: 'bool' };
+        if (m === 'unwrap' && e.args.length === 0) return { call: `ming_opts_unwrap(${baseText}, ${SPo})`, retTy: 'str' };
+        if (m === 'unwrap_or' && e.args.length === 1) {
+          // 同 Option/Result.unwrap_or:回退实参物化为临时,急切求值对齐 tree/VM。
+          const fe = this.emitExpr(e.args[0], 'str', ctx);
+          const ft = this.newTmp(ctx, 'str', fe);
+          return { call: `(${baseText}.some ? ${baseText}.v : ${ft})`, retTy: 'str' };
+        }
+        throw new Unsupported('Option[str].' + m + '(C 面:unwrap/unwrap_or/is_some/is_none)');
+      }
       if (bt === 'ri64') {
         const SPm = `"${cstr(e.span?.file ?? '?')}", ${e.span?.line ?? 0}, ${e.span?.col ?? 0}`;
         if (m === 'is_ok' && e.args.length === 0) return { call: `(${baseText}.ok)`, retTy: 'bool' };
@@ -1335,6 +1364,19 @@ class CEmit {
       if (bt === 'vs') {
         if (m === 'len' && e.args.length === 0) return { call: `(${baseText}.n)`, retTy: 'i64' };
         if (m === 'is_empty' && e.args.length === 0) return { call: `(${baseText}.n == 0)`, retTy: 'bool' };
+        if (m === 'get' && e.args.length === 1) {
+          // P4-A1a:Vec[str].get(i) → Option[str](越界 None,不 panic;树/VM 同口径)
+          this.usesVecStr = true;
+          this.usesOptStr = true;
+          const i = this.emitArgTmp(e.args[0], 'i64', ctx); // #90
+          return { call: `ming_vecs_get_opt(${baseText}, ${i})`, retTy: 'os' };
+        }
+        if (m === 'pop' && e.args.length === 0) {
+          // P4-A1a:Vec[str].pop() → Option[str](空 None;与 Vec[i64].pop 同构)
+          this.usesVecStr = true;
+          this.usesOptStr = true;
+          return { call: `ming_vecs_pop(&${baseText})`, retTy: 'os' };
+        }
         if (m === 'push' && e.args.length === 1) {
           if (!baseIsIdent) throw new Unsupported('Vec[str].push(变异方法要求局部变量接收者)');
           this.usesVecStr = true;
@@ -1346,7 +1388,7 @@ class CEmit {
           const sep = this.emitArgTmp(e.args[0], 'str', ctx); // #90
           return { call: `ming_vecs_join(${baseText}, ${sep})`, retTy: 'str' };
         }
-        throw new Unsupported('Vec[str].' + m + '(C 面 = len/is_empty/下标读/push/join;其余 mut/get 操作登记后续批,ADR-024 §4)');
+        throw new Unsupported('Vec[str].' + m + '(C 面 = len/is_empty/下标读/push/join/get/pop;其余 mut 操作登记后续批,ADR-024 §4)');
       }
     }
     // 类型级数值函数:i64.max_value() / u64.min_value() / f64.infinity() 等
@@ -1375,10 +1417,16 @@ class CEmit {
     if (e.callee.nt === 'Ident' && ['Some', 'None', 'Ok', 'Err'].includes(e.callee.name)) {
       if (e.callee.name === 'None') {
         if (e.args?.length) throw new Unsupported('None 带参数');
+        if (ty === 'os') { this.usesOptStr = true; return { call: 'ming_opts_none()', retTy: 'os' }; }
         return { call: 'ming_opt_none()', retTy: 'oi64' };
       }
       if (e.callee.name === 'Some') {
         if (e.args?.length !== 1) throw new Unsupported('Some 参数数');
+        // P4-A1a:Option[str] 构造(目标载体 os 或实参推断 str)
+        if (ty === 'os' || this.inferTy(e.args[0], ctx) === 'str') {
+          this.usesOptStr = true;
+          return { call: `ming_opts_some(${this.emitArgTmp(e.args[0], 'str', ctx)})`, retTy: 'os' };
+        }
         return { call: `ming_opt_some(${this.emitArgTmp(e.args[0], 'i64', ctx)})`, retTy: 'oi64' };
       }
       if (e.callee.name === 'Ok') {
@@ -1422,7 +1470,7 @@ class CEmit {
       // v0.43:str 参数/返回进 ffi 面(ming_str ↔ NUL 结尾 C 串)
       const args = e.args.map((ar, i) => {
         const pt = mingTyNum(sig.params[i]?.type);
-        if (!pt || pt === 'vi64' || pt === 'mi64' || pt === 'oi64' || pt === 'ri64') throw new Unsupported('extern 参数类型 ' + i + '(v1 面仅数值/str)');
+        if (!pt || pt === 'vi64' || pt === 'vs' || pt === 'mi64' || pt === 'oi64' || pt === 'os' || pt === 'ri64') throw new Unsupported('extern 参数类型 ' + i + '(v1 面仅数值/str)');
         // #90:实参按源码序物化;str 载体临时为 ming_str,ming_cstr 转换留在调用文本
         // (纯分配,无用户可见求值序)
         const txt = this.emitArgTmp(ar, pt, ctx);
@@ -1430,7 +1478,7 @@ class CEmit {
       });
       const rt = sig.ret?.k === 'unit' ? null : mingTyNum(sig.ret);
       if (rt === null && sig.ret?.k !== 'unit') throw new Unsupported('extern 返回类型');
-      if (rt && (rt === 'vi64' || rt === 'mi64' || rt === 'oi64' || rt === 'ri64')) throw new Unsupported('extern 返回类型(v1 面仅数值/str)');
+      if (rt && (rt === 'vi64' || rt === 'vs' || rt === 'mi64' || rt === 'oi64' || rt === 'os' || rt === 'ri64')) throw new Unsupported('extern 返回类型(v1 面仅数值/str)');
       const call = `ming_ffi_${e.callee.name}(${args.join(', ')})`;
       return { call: rt === 'str' ? `ming_str_from_c(${call})` : call, retTy: rt };
     }
@@ -1442,9 +1490,13 @@ class CEmit {
       // #90:按源码序物化(含 mut Vec/Map 的深拷贝——tree/VM 在实参求值处即 deepCopy,
       // 拷贝落在该实参的物化语句里与之一致;非 mut 容器不可变,浅拷不引入别名可观察面)
       let txt = this.emitExpr(ar, pt, ctx);
+      // P4-A1a:Vec[str]/Option[str] 载体出现即按需发射对应运行时(防御签名在体前/体后)
+      if (pt === 'vs') this.usesVecStr = true;
+      if (pt === 'os') this.usesOptStr = true;
       // 值语义:mut Vec/Map 实参在调用边界深拷贝(同 wasm ming_copy_vec 边界)
       if (pt === 'vi64' && sig.params[i]?.mut) txt = `ming_vec_copy(${txt})`;
       if (pt === 'mi64' && sig.params[i]?.mut) txt = `ming_map_copy(${txt})`;
+      if (pt === 'vs' && sig.params[i]?.mut) txt = `ming_vecs_copy(${txt})`; // P4-A1a
       return this.newTmp(ctx, pt, txt);
     });
     const retTy = sig.ret?.k === 'unit' ? null : mingTyNum(sig.ret);
@@ -1649,6 +1701,67 @@ class CEmit {
   }
 
   // ---- 语句 ----
+  // P4-A1a:for-in Vec[str] 循环体内是否直接重赋值迭代变量(不含内层 let 遮蔽)。
+  // tree/VM 迭代器捕获循环开始时的容器对象(重赋值不改变迭代对象;push/pop/下标写
+  // 则活变更该对象)。C 局部值直接活迭代,单独重绑定会失去对象身份 → 静态具名 fail-closed。
+  forBodyRebindsIterVar(body, name) {
+    const patHas = (pat) => {
+      if (!pat) return false;
+      if (pat.nt === 'PIdent') return pat.name === name;
+      if (pat.nt === 'PTuple') return (pat.pats ?? []).some(patHas);
+      return false;
+    };
+    const blockHas = (blk, shadowed) => {
+      if (!blk) return false;
+      let sh = shadowed;
+      if (Array.isArray(blk.stmts)) {
+        for (const st of blk.stmts) {
+          if (stmtHas(st, sh)) return true;
+          if (st?.nt === 'Let' && patHas(st.pat)) sh = true;
+        }
+      }
+      if (blk.tail && exprHas(blk.tail, sh)) return true;
+      return false;
+    };
+    const exprHas = (n, shadowed) => {
+      if (!n || typeof n !== 'object' || shadowed) return false;
+      if (Array.isArray(n)) return n.some((x) => exprHas(x, shadowed));
+      if (typeof n.stmts !== 'undefined' && blockHas(n, shadowed)) return true;
+      if (n.nt === 'Assign') {
+        if (!shadowed && n.target?.nt === 'Ident' && n.target.name === name) return true;
+        return exprHas(n.target, shadowed) || exprHas(n.value, shadowed);
+      }
+      for (const k of Object.keys(n)) {
+        if (k === 'span') continue;
+        const v = n[k];
+        if (v && typeof v === 'object' && exprHas(v, shadowed)) return true;
+      }
+      return false;
+    };
+    const stmtHas = (st, shadowed) => {
+      if (!st || typeof st !== 'object') return false;
+      if (st.nt === 'Let') return st.init ? exprHas(st.init, shadowed) : false;
+      if (st.nt === 'Assign') {
+        if (!shadowed && st.target?.nt === 'Ident' && st.target.name === name) return true;
+        return exprHas(st.target, shadowed) || exprHas(st.value, shadowed);
+      }
+      if (st.nt === 'For') {
+        if (exprHas(st.iter, shadowed)) return true;
+        return blockHas(st.body, shadowed || patHas(st.pat));
+      }
+      if (st.nt === 'UnsafeBlock') return blockHas(st.body, shadowed);
+      if (st.nt === 'FnStmt') return false;
+      for (const k of Object.keys(st)) {
+        if (k === 'span') continue;
+        const v = st[k];
+        if (v && typeof v === 'object' && exprHas(v, shadowed)) return true;
+      }
+      return false;
+    };
+    return blockHas(body, false);
+  }
+
+
   emitStmt(s, ctx) {
     switch (s.nt) {
       case 'Let': {
@@ -1705,6 +1818,9 @@ class CEmit {
           }
         }
         if (ty === 'rstr') this.usesResS = true; // v1.12:ming_res_s 运行时按需
+        // P4-A1a:Vec[str]/Option[str] 载体出现即按需发射对应 typedef/运行时
+        if (ty === 'vs') this.usesVecStr = true;
+        if (ty === 'os') this.usesOptStr = true;
         // v1.14(ADR-025):rhs/hs 载体出现(ming_hs/ming_res_hs 运行时同锁)
         if (ty === 'rhs' || ty === 'hs') this.usesNet = true;
         const v = this.emitExpr(s.init, ty, ctx);
@@ -1739,6 +1855,17 @@ class CEmit {
             const k = this.emitArgTmp(s.target.index, 'str', ctx); // #90
             const val = this.emitArgTmp(s.value, 'i64', ctx);
             ctx.line(`ming_map_set(&${base}, ${k}, ${val});`);
+            return;
+          }
+          if (bt === 'vs') {
+            // P4-A1a:Vec[str] 元素写(写 flavor M4003 无读后缀;span 对齐 tree/VM 写界 = target.span)
+            const base = ctx.nameOf(s.target.base.name);
+            const idx = this.emitArgTmp(s.target.index, 'i64', ctx);
+            const val = this.emitArgTmp(s.value, 'str', ctx);
+            const tsp = s.target.span;
+            this.usesVecStr = true;
+            this.usesVecStrSet = true;
+            ctx.line(`ming_vecs_set(&${base}, ${idx}, ${val}, "${cstr(tsp?.file ?? s.span?.file ?? '?')}", ${tsp?.line ?? s.span?.line ?? 0}, ${tsp?.col ?? s.span?.col ?? 0});`);
             return;
           }
           throw new Unsupported('下标赋值目标 ' + bt);
@@ -1864,11 +1991,31 @@ class CEmit {
         if (s.iter.nt === 'Ident') {
           const bt = ctx.typeOf(s.iter.name);
           // v1.13(ADR-024)+P2-2b:载体批 for-in 具名拒绝(Vec[u8] C 面 MVP 只读消费;
-          // Vec[str] C 面 = len/is_empty/下标读/push/join;for-in 登记后续批,不静默)
-          if (bt === 'vu8' || bt === 'vs') {
-            throw new Unsupported(bt === 'vs'
-              ? 'for-in Vec[str](C 面 = len/is_empty/下标读/push/join;for-in 登记后续批,ADR-024 §4)'
-              : 'for-in Vec[u8](C 载体批 MVP 只读消费 = len/is_empty/下标读;for-in 登记后续批,ADR-024 §4)');
+          // Vec[str] P4-A1a 已解锁活迭代——首次迭代器语义见下)
+          if (bt === 'vu8') {
+            throw new Unsupported('for-in Vec[u8](C 载体批 MVP 只读消费 = len/is_empty/下标读;for-in 登记后续批,ADR-024 §4)');
+          }
+          if (bt === 'vs') {
+            // P4-A1a:for-in Vec[str]——对齐 tree/VM 迭代器语义:捕获容器对象引用,长度与元素
+            // 每轮活读(循环体内 push/pop/下标写可见);循环变量每轮新绑定(值语义 header 拷贝);
+            // 直接重赋值迭代变量会换对象身份(迭代器仍看旧对象)→ 静态具名 fail-closed。
+            if (s.pat.nt !== 'PIdent') throw new Unsupported('for-in Vec[str] 模式(C 面仅 PIdent)');
+            if (this.forBodyRebindsIterVar(s.body, s.iter.name)) {
+              throw new Unsupported('for-in Vec[str] 循环体内重赋值迭代变量(C 面迭代器对象身份跟踪未实现,登记后续批)');
+            }
+            this.usesVecStr = true;
+            const base = ctx.nameOf(s.iter.name);
+            ctx.open('{');
+            ctx.pushScope();
+            const ivar = `__ivs${++this.tmpSeq}`;
+            ctx.open(`for (long long ${ivar} = 0; ${ivar} < ${base}.n; ${ivar}++) {`);
+            const ev = ctx.declare(s.pat.name, 'str');
+            ctx.line(`ming_str ${ev}; ${ev}.p = ${base}.d[${ivar}].p; ${ev}.n = ${base}.d[${ivar}].n;`);
+            this.emitBlock(s.body, ctx);
+            ctx.close('}');
+            ctx.close('}');
+            ctx.popScope();
+            return;
           }
           if (bt === 'str') {
             if (s.pat.nt !== 'PIdent') throw new Unsupported('str for-in 模式');
@@ -2236,7 +2383,8 @@ class CEmit {
     if (!mainFn?.entry?.decl?.body) throw new Unsupported('main 无函数体');
     if (mainFn.entry.sig?.params?.length) throw new Unsupported('main 带参数(C1)');
     const mainRet = mainFn.entry.sig?.ret?.k === 'unit' ? null : mingTyNum(mainFn.entry.sig?.ret);
-    if (mainFn.entry.sig?.ret?.k !== 'unit' && !mainRet) throw new Unsupported('main 返回类型');
+    // P4-A1a:main 返回容器载体(vs/os)维持具名拒绝(main 的 C 签名是 int/void)
+    if (mainFn.entry.sig?.ret?.k !== 'unit' && (!mainRet || mainRet === 'vs' || mainRet === 'os')) throw new Unsupported('main 返回类型');
 
     // eligible 函数体(发射失败 → 整体回落);extern fn 跳过(体为桩,dlsym 槽替代)
     const bodies = [];
@@ -2251,6 +2399,9 @@ class CEmit {
       // 返回值的恒等传递不触发射点,防御零值行仍需 ming_res_s typedef)
       this.stampFsAuth(ctx, f.entry, f.name);
       if (retTy === 'rstr' || sig.params.some(p => mingTyNum(p.type) === 'rstr')) this.usesResS = true;
+      // P4-A1a:签名级 Vec[str]/Option[str] 出现即按需发射载体 typedef/运行时(恒等传递零触发射点)
+      if (retTy === 'vs' || sig.params.some(p => mingTyNum(p.type) === 'vs')) this.usesVecStr = true;
+      if (retTy === 'os' || sig.params.some(p => mingTyNum(p.type) === 'os')) this.usesOptStr = true;
       const params = sig.params.map((p, i) => {
         const pt = mingTyNum(p.type);
         if (!pt) throw new Unsupported('参数 ' + p.name);
@@ -2264,8 +2415,10 @@ class CEmit {
       if (retTy) {
         ctx.line(retTy === 'str' ? 'return (ming_str){0, 0};'
           : retTy === 'vi64' ? 'return (ming_vec){0, 0, 0};'
+          : retTy === 'vs' ? 'return (ming_vecs){0, 0, 0};'
           : retTy === 'mi64' ? 'return (ming_map){0, 0, 0};'
           : retTy === 'oi64' ? 'return (ming_opt){0, 0};'
+          : retTy === 'os' ? 'return (ming_opts){0, {0, 0}};'
           : retTy === 'ri64' ? 'return (ming_res){0, 0, {0, 0}};'
           : retTy === 'rstr' ? 'return (ming_res_s){0, {0, 0}, {0, 0}};'
           : retTy === 'rbool' ? 'return (ming_res){0, 0, {0, 0}};'
@@ -2418,6 +2571,47 @@ class CEmit {
       '        if (v.d[i].n) { memcpy(d + w, v.d[i].p, (size_t)v.d[i].n); w += v.d[i].n; }',
       '    }',
       '    ming_str s; s.p = d; s.n = total; return s;',
+      '}',
+      '',
+    ] : [];
+    // P4-A1a:Vec[str] 元素写运行时(按需:仅 usesVecStrSet 置位;非 Vec[str] 程序产物逐字节不变)。
+    const vecStrSetRuntime = this.usesVecStrSet ? [
+      '/* P4-A1a:Vec[str] 元素写(写 flavor M4003——消息无读后缀,与 interp.js 写界逐字) */',
+      'static void ming_vecs_set(ming_vecs* v, long long i, ming_str x, const char* f, int l, int c) {',
+      '    if (i < 0 || i >= v->n) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4003[index-out-of-bounds]: 索引越界:长度 %lld,访问 %lld\\n", f, l, c, v->n, i);',
+      '        exit(101);',
+      '    }',
+      '    v->d[i] = x;',
+      '}',
+      '',
+    ] : [];
+    // P4-A1a:Option[str] 载体运行时(按需:仅 usesOptStr 置位;非 Vec[str]/Option[str] 程序产物不变)。
+    const optStrRuntime = this.usesOptStr ? [
+      '/* P4-A1a:Option[str] 载体(ming_opts)——Vec[str].get/pop 的返回载体最小切片 */',
+      'static ming_opts ming_opts_some(ming_str v) { ming_opts o; o.some = 1; o.v = v; return o; }',
+      'static ming_opts ming_opts_none(void) { ming_opts o; o.some = 0; o.v.p = 0; o.v.n = 0; return o; }',
+      '',
+      'static ming_str ming_opts_unwrap(ming_opts o, const char* f, int l, int c) {',
+      '    if (!o.some) {',
+      '        fprintf(stderr, "%s:%d:%d: error M4006[unwrap-failed]: 对 None 调用 unwrap()\\n", f, l, c);',
+      '        exit(101);',
+      '    }',
+      '    return o.v;',
+      '}',
+      '',
+    ] : [];
+    // P4-A1a:Vec[str].get/pop → Option[str] 运行时(需 ming_vecs + ming_opts 双双出现;按需)。
+    const vecStrOptRuntime = (this.usesVecStr && this.usesOptStr) ? [
+      'static ming_opts ming_vecs_get_opt(ming_vecs v, long long i) {',
+      '    if (i < 0 || i >= v.n) return ming_opts_none();',
+      '    return ming_opts_some(v.d[i]);',
+      '}',
+      '',
+      'static ming_opts ming_vecs_pop(ming_vecs* v) {',
+      '    if (v->n == 0) return ming_opts_none();',
+      '    v->n--;',
+      '    return ming_opts_some(v->d[v->n]);',
       '}',
       '',
     ] : [];
@@ -3792,6 +3986,7 @@ class CEmit {
       // ming_res_vs(Result[Vec[Untrusted[str]],*] 擦除 ≡ Vec[str])。非载体批 fs 程序与
       // 全部非 fs 程序产物逐字节不变(v58.11 非 fs 指纹锚 / batch 4 零校准锚不动)。
       ...((this.usesFsDir || this.usesVecStr) ? ['typedef struct { ming_str* d; long long n; long long cap; } ming_vecs;', ''] : []),
+      ...((this.usesOptStr) ? ['typedef struct { long long some; ming_str v; } ming_opts;', ''] : []),
       ...((this.usesFsBytesR) ? ['typedef struct { long long ok; ming_vec v; ming_str e; } ming_res_v;', ''] : []),
       ...((this.usesFsDir) ? ['typedef struct { long long ok; ming_vecs v; ming_str e; } ming_res_vs;', ''] : []),
       // v1.14(ADR-025):net 元组载体(按需,usesNet = net.http_get/Err-rhs/hs let 出现)——
@@ -3831,6 +4026,9 @@ class CEmit {
       ...resBURuntime,
       ...vecsRuntime,
       ...vecStrOpsRuntime,
+      ...vecStrSetRuntime,
+      ...optStrRuntime,
+      ...vecStrOptRuntime,
       ...resVRuntime,
       ...resVsRuntime,
       '/* v0.43:ffi 字符串桥(ming_str ↔ NUL 结尾 C 串) */',

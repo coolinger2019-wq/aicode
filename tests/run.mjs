@@ -67,7 +67,7 @@
 //      (§162 = P2-1a std 表面元数据单源化:进程内导入 checker/stdmeta/interp/wasm/cbackend/explain + 独立 mkdtemp + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§164 = P2-3a fs 授权路径词法规范化:独立 mkdtemp + 显式 cwd + 一次性 CLI 子进程 + gcc 门控 C 腿 + 进程内导入 checker,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§165 = P2-4a Map.add/remove(Set-on-Map 便利 mut 方法):独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 checker,无端口/无监听 → 非固定端口组(清单 LPT 分配))
-//      (§166 = P2-2b 局部 Vec[str] 进入 C 静态子集(标注/字面量/push/join + bench 形态矩阵/native/AOT):独立 mkdtemp + 一次性 CLI 子进程(cc --emit-c/--no-run/build --target native)+ gcc 门控编译运行,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§166 = P2-2b 局部 Vec[str] 进入 C 静态子集(标注/字面量/push/join + bench 形态矩阵/native/AOT) + P4-3a wasm 修复 + P4-A1a Vec[str] 完整形态(get/pop/Option[str]/for-in/下标赋值/签名/native):独立 mkdtemp + 一次性 CLI 子进程(cc --emit-c/--no-run/build --target native)+ gcc 门控编译运行,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 // 依赖审计结论(分组依据,详见报告):
 //   1) 标识符跨节依赖唯一:§1 GOLDEN → §6 使用,必须同组(本布局组5)。
 //   2) 固定端口(非 0 listen/绑定)的分节仅 §66(serve,26000 段漂移)/§68(serve,28100–28199 段)
@@ -109,7 +109,7 @@
 //      §162:std 表面元数据一致性守卫全部在进程内导入 checker/stdmeta/interp/wasm/cbackend/explain(只读 src)+ 独立 mkdtemp 运行时探针夹具 + 一次性 CLI 子进程,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §164:P2-3a fs 授权路径词法规范化全部夹具/C 产物/AOT 项目在独立 mkdtemp 内 + 显式 cwd + 一次性 CLI 子进程(cc 编译运行 gcc 缺失优雅跳过)+ 进程内导入 checker,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §165:P2-4a Map.add/remove 夹具全部在独立 mkdtemp 内 + 一次性 CLI 子进程(含 cc --emit-c 拒绝探针)+ 进程内导入 checker,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
-//      §166:P2-2b 局部 Vec[str] 夹具/C 产物/native/AOT 项目全部在独立 mkdtemp 内 + 一次性 CLI 子进程(含 cc --emit-c/--no-run/build --target native,gcc 缺失优雅跳过),无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
+//      §166:P2-2b 局部 Vec[str] + P4-3a wasm 修复 + P4-A1a Vec[str] 完整形态夹具/C 产物/native/AOT 项目全部在独立 mkdtemp 内 + 一次性 CLI 子进程(含 cc --emit-c/--no-run/build --target native,gcc 缺失优雅跳过),无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 
 import { execFileSync, spawnSync, spawn } from 'node:child_process';
 import * as fs from 'node:fs';

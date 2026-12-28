@@ -1828,7 +1828,7 @@ secBegin('123');
           `emitW=${crW.emit.code} hasW=${crW.csrc.includes('ming_fs_write_bytes')} leakW=${['ming_fs_read_bytes', 'ming_fs_list_dir', 'ming_fs_make_dir', 'ming_fs_copy_file'].filter((s) => crW.csrc.includes(s))} emitL=${crL.emit.code} hasL=${crL.csrc.includes('ming_fs_list_dir')} leakL=${crL.csrc.includes('ming_fs_read_bytes')}`);
       }
 
-      // ---- v123.112:Vec[str] push 已支持(P2-2b)/for-in 仍具名拒绝(C 面 = len/is_empty/下标读/push/join;登记后续批,不静默) ----
+      // ---- v123.112:Vec[str] push 已支持(P2-2b);P4-A1a 起 for-in Vec[str] 也进入 C 子集(活迭代) ----
       {
         const fFor = w4('b5_vsfor.ming', [
           'use std.fs;',
@@ -1853,10 +1853,12 @@ secBegin('123');
         const rFor = runMing(['cc', fFor, '--emit-c', '--out', path.join(cc4Dir, 'out112-for')]);
         const rPush = runMing(['cc', fPush, '--emit-c', '--out', outPush112]);
         const csrcPush112 = fs.existsSync(path.join(outPush112, 'b5_vspush.c')) ? fs.readFileSync(path.join(outPush112, 'b5_vspush.c'), 'utf8') : '';
-        check('v123.112:Vec[str] P2-2b 后 push 已支持——for-in over Vec[Untrusted[str]] check 可过但 cc 发射期仍具名拒绝("C1 不支持该程序形态:for-in Vec[str](C 面 = len/is_empty/下标读/push/join;for-in 登记后续批,ADR-024 §4)");mut push(ls.push(ls[0])) --emit-c exit 0 且 C 源含 ming_vecs_push/ming_vecs_get/ming_vecs_copy(自引用实参先物化;不产拒绝消息);对照:for-in over Untrusted[Vec[u8]] 由 checker M3026 上游拒绝,不达 C 面;--emit-c 面平台无关',
-          rFor.code === 1 && (rFor.stderr || '').includes('C1 不支持该程序形态:for-in Vec[str](C 面 = len/is_empty/下标读/push/join;for-in 登记后续批,ADR-024 §4)')
+        const outFor112 = path.join(cc4Dir, 'out112-for');
+        const csrcFor112 = fs.existsSync(path.join(outFor112, 'b5_vsfor.c')) ? fs.readFileSync(path.join(outFor112, 'b5_vsfor.c'), 'utf8') : '';
+        check('v123.112:Vec[str] P2-2b 后 push 已支持;P4-A1a 起 for-in over Vec[Untrusted[str]] 进入 C 子集(cc --emit-c exit 0 且 C 源含 ming_vecs 载体与活长度 for 循环,不再拒绝);mut push(ls.push(ls[0])) --emit-c exit 0 且 C 源含 ming_vecs_push/ming_vecs_get/ming_vecs_copy(自引用实参先物化;不产拒绝消息);对照:for-in over Untrusted[Vec[u8]] 由 checker M3026 上游拒绝,不达 C 面;--emit-c 面平台无关',
+          rFor.code === 0 && csrcFor112.includes('ming_vecs') && /for \(long long __ivs\d+ = 0; __ivs\d+ < v_ls\.n; __ivs\d+\+\+\)/.test(csrcFor112)
           && rPush.code === 0 && csrcPush112.includes('ming_vecs_push') && csrcPush112.includes('ming_vecs_get') && csrcPush112.includes('ming_vecs_copy'),
-          `rFor=${rFor.code}/${JSON.stringify((rFor.stderr || '').split('\n')[0])} rPush=${rPush.code}/${JSON.stringify((rPush.stderr || '').split('\n')[0])} hasPush=${csrcPush112.includes('ming_vecs_push')} hasGet=${csrcPush112.includes('ming_vecs_get')} hasCopy=${csrcPush112.includes('ming_vecs_copy')}`);
+          `rFor=${rFor.code}/${JSON.stringify((rFor.stderr || '').split('\n')[0])} hasFor=${/for \(long long __ivs/.test(csrcFor112)} rPush=${rPush.code}/${JSON.stringify((rPush.stderr || '').split('\n')[0])} hasPush=${csrcPush112.includes('ming_vecs_push')} hasGet=${csrcPush112.includes('ming_vecs_get')} hasCopy=${csrcPush112.includes('ming_vecs_copy')}`);
       }
 
       // ---- v123.113:unwrap_err-on-Ok 的 M4006 首行(Vec 载荷 display = interp debugStr(vec) "[a, b]") ----

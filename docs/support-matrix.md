@@ -17,7 +17,7 @@
 >
 > 每格只标最短原因;逐形态完整说明(含 cc 拒绝原文与 AOT 回退口径)见表格下方的"逐形态说明"。探针源程序见 `tests/support_matrix/run.mjs` 的 PROBES 表。
 
-**生成时间**:2026-12-28(harness 实测;重新生成:`node tests/support_matrix/run.mjs --write`)
+**生成时间**:2026-12-29(harness 实测;重新生成:`node tests/support_matrix/run.mjs --write`)
 **Ming**:v1.27.3 · Node v24.11.0 · win32-x64 · cc 腿:C:/w64devkit/bin/gcc.exe
 
 | # | 语言形态 | tree | VM(--no-wasm) | VM+wasm(默认) | cc(C 后端) | AOT dist(ming build) |
@@ -74,7 +74,7 @@
 - **22 async/await(async v1)** —— async fn + await + with async(ADR-029):tree/VM 真实执行;wasm 默认回落 VM 输出一致(strict 才 exit 2);cc 发射期 C1;AOT 具名回退源码模式
 - **23 host fn 声明位(未调用)** —— host fn 声明(ADR-030):仅声明不调用时 tree/VM 无需 --host 即可运行;wasm 默认回落 VM(strict 声明位 exit 2);cc 发射期 C1;AOT 因 host 签名自带 async 效果具名回退源码模式
 - **24 Map.add/remove(Set-on-Map)** —— v1.27.3 P2-4a Set-on-Map 便利 mut 方法:tree/VM 执行;wasm 默认形状不资格回落 VM;cc 在 Map[str,bool] 标注处 C1 具名拒绝(调用前);AOT 真字节码可用
-- **25 Vec[str] 构造/push/join** —— P2-2b 局部 Vec[str] 进入 C 静态子集(空/非空字面量、push、join;仅局部,get/for-in/下标赋值/函数签名仍 C1 具名拒绝):tree/VM(默认 wasm 形状不资格回落 VM)执行;cc --emit-c 发射 ming_vecs_*(需 gcc 编译运行,缺失自动跳列);AOT 真字节码可用
+- **25 Vec[str] 构造/push/join** —— P2-2b 局部 Vec[str] 进入 C 静态子集(空/非空字面量、push、join),P4-A1a 补齐 get/pop(Option[str] 载体)/for-in/下标赋值/函数签名/mut 深拷贝(仍余 contains/reverse 等其余方法、for-in 循环体重赋值迭代变量 C1 具名拒绝):tree/VM(默认 wasm 形状不资格回落 VM)执行;cc --emit-c 发射 ming_vecs_*/ming_opts(需 gcc 编译运行,缺失自动跳列);AOT 真字节码可用
 
 ## 覆盖统计
 

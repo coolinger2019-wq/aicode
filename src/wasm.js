@@ -529,12 +529,17 @@ export class WasmCompiler {
   isNumericSig(f, ext = false, ext2 = false, ext3 = false, ext4 = false) {
     const sig = f.entry?.sig;
     if (!sig) return false;
+    // P4-A1a:Vec[str]/Option[str] 签名仅 C 后端扩展面(wasm 路径不调用 isNumericSig;ext/ext2 为
+    // C 专用旗标;extern FFI 槽不含容器载体,维持既有拒绝面)。
+    const notExtern = f.entry?.decl?.nt !== 'ExternFnDecl';
     const numOk = (t) => {
       if ((t?.k === 'int' && t.bits === 64) || (t?.k === 'float' && t.bits === 64)) return true;
       if (ext && t?.k === 'str') return true;
       if (ext && t?.k === 'vec' && t.el?.k === 'int' && t.el?.bits === 64 && t.el?.signed) return true;
+      if (ext && notExtern && t?.k === 'vec' && t.el?.k === 'str') return true;
       if (ext2 && t?.k === 'map' && t.kt?.k === 'str' && t.vt?.k === 'int' && t.vt?.bits === 64 && t.vt?.signed) return true;
       if (ext2 && t?.k === 'opt' && t.el?.k === 'int' && t.el?.bits === 64 && t.el?.signed) return true;
+      if (ext2 && notExtern && t?.k === 'opt' && t.el?.k === 'str') return true;
       if (ext3 && t?.k === 'res' && t.ok?.k === 'int' && t.ok?.bits === 64 && t.ok?.signed && t.err?.k === 'str') return true;
       // v1.12(ADR-023):Result[str,str]/Result[bool,str](str/bool 载荷变体)仅 C 后端
       // 扩展面(wasm 不传 opts.sigExt4);ok 载体穿透 Untrusted[str](运行时擦除 ≡ str,

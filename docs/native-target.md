@@ -226,8 +226,15 @@ C1–C6 已交付面），传入 `{ unsafe: true, asm: true }`（与 `ming cc` �
   **helper 内 `str(...)`（P4-3a 已解除旧边界）**：C-eligible helper 函数内出现值位内建 `str(...)`
   由共享资格分析识别为内建调用（`BUILTIN_CALL_NAMES`），不再被当作未解析调用而被判不 eligible；
   `let mut xs: Vec[str] = []; … xs.push("k" + str(i))` 一类 helper 现可发射 `ming_vecs_*` +
-  `ming_str_from_i64` 并按需编译运行（`Vec[str].get` / 下标赋值 / `for-in` / 其他 mut 方法 /
-  函数签名（形参/返回）仍具名拒绝）；
+  `ming_str_from_i64` 并按需编译运行；
+- **`Vec[str]` 完整形态（P4-A1a）**：`get` / `pop` 返回 `Option[str]`（最小载体 `ming_opts`：
+  `Some(str)`/`None`/`Option[str]` 注解、`unwrap`/`unwrap_or`/`is_some`/`is_none`；越界 get/负索引/空 pop
+  返 None，None `unwrap` M4006 首行与 tree/VM 逐字）、`for-in Vec[str]`（按 tree/VM 迭代器语义活读长度
+  与元素，循环变量每轮新绑定，支持 break/continue/嵌套/遮蔽/空向量；循环体内直接重赋值迭代变量静态
+  具名 C1 拒绝）、下标赋值（`ming_vecs_set` 写 flavor M4003 无读后缀，span 对齐）、`Vec[str]`/`Option[str]`
+  函数形参与返回（`isNumericSig` 仅 C 扩展旗标放行，extern FFI 槽与 wasm 路径不变）、mut `Vec[str]`
+  实参 `ming_vecs_copy` 深拷贝；`usesOptStr`/`usesVecStrSet` 按需发射（非 Vec[str] 程序 C 产物逐字节
+  不变）；
   **NUL 边界**：`join` 按 UTF-8 字节完整拼接（`byte_len`/`char_len` 正确），但 C 端 `print` 对
   所有 `str` 沿用 `printf("%.*s")`——嵌入 NUL 之后的字节打印截止（既有 C 字符串打印边界，
   非 Vec[str] 特有；tree/VM 会完整输出 NUL 后内容）。
@@ -239,9 +246,10 @@ C1–C6 已交付面），传入 `{ unsafe: true, asm: true }`（与 `ming cc` �
 - 无类型标注的空 Vec 字面量（`let v = [];` 由 checker 以 `M3003[cannot-infer-type]` 拒绝，
   不进入 C 发射）、`Vec[u8]` / `Vec[u64]` / `Vec[f64]` / `Vec[bool]` 等 let 标注（
   `let 标注 Vec(C2 仅数值/str/Vec[i64])`）；
-- `Vec[str]` 的 `get` / 下标赋值 / `for-in` / 其他 mut 方法（`push`/`join` 已支持）与函数签名
-  （形参/返回；被调方不 eligible）；既有 `vu8` 载体（如 `fs.read_bytes` 结果）上的 mut 操作与
-  `for-in` 同样具名拒绝；
+- `Vec[str]` 的其余方法（`contains`/`reverse` 等；`len`/`is_empty`/下标读/`push`/`join`/`get`/`pop`
+  与下标赋值已支持）、`for-in Vec[str]` 循环体内直接重赋值迭代变量、`Option[str]` 的 `expect`/match/
+  `print`/`str()` 显示转换（`Option[i64]` 既有面不变）；既有 `vu8` 载体（如 `fs.read_bytes` 结果）上的
+  mut 操作与 `for-in` 同样具名拒绝；
 - 容器载体的值比较：`Vec[i64]` / `Vec[u8]` / `Vec[str]` / Map / Option / Result 等
   `==` / `!=`（以及容器排序比较）不再输出裸 struct 比较，而是具名 `C1` 拒绝：
   `Vec/容器 == 比较(C 后端不支持 vi64 值比较)`（`ming cc --emit-c` 同样拒绝；`str` 比较不受影响）；
