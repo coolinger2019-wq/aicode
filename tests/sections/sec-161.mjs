@@ -12,6 +12,12 @@ secBegin('161');
 //   v161.4 运行确定性：6 个确定性示例（hello/fib/closures/generics/shapes/traits；仅 with io，静态守卫确认
 //          无 time/rand/net/host/fs/proc/browser/serve/listen）三腿（--tree/--no-wasm/默认）各跑两次，
 //          stdout/stderr/exit 逐字节相同且跨腿一致；hello 与 traits 的 `check --json --no-cache` 两次逐字节相同。
+//   v161.5 P4-2 词法热路径：全部两/单字符运算符 token 形态；下划线数字/suffix clean 值；无后缀 int/float
+//          共享冻结 DEFAULT_* extra（Reflect.set 不可写、显式 suffix 独立对象）；标识符/整数字符串驻留表。
+//   v161.6 P4-2 惰性源码行缓存：diag.js 缓存只存 raw src、首次 formatDiag 才切行（静态形状）；摘录文本
+//          逐字；clearSourceCache 后无摘录；重复 cacheSourceLines 覆盖旧源；JSON 不受影响。
+//   v161.7 P4-2 resolveT 无绑定：null/undefined 与空 Map 读语义等价、Map 绑定链仍解析、unify Map 写入仍工作；
+//          泛型示例/诊断夹具经 Checker 无崩溃；checker 源无 resolveT(..., new Map()) / checkExprInner binds Map。
 // 注：P1-5 路线中“新 std 函数注册到差分生成器资产表”本轮延后（tests/fuzz.mjs 现无资产表，本任务不改 fuzz）。
 {
   const D161 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-v161-'));
@@ -261,6 +267,144 @@ secBegin('161');
         srcFail.length === 0 && runFail.length === 0
           && legRunsOk === DET161.length * 3 && runs161 === DET161.length * 3 * 2 && checkDet.length === 2,
         `legsOk=${legRunsOk}/${DET161.length * 3} runs=${runs161} checkDet=${checkDet.join(',')} srcFail=${srcFail.join('|')} fails=${runFail.length}: ${runFail.slice(0, 8).join(' | ')}`);
+    }
+
+    // ---- v161.5 P4-2 词法热路径回归（运算符表/下划线数字/驻留字符串/共享冻结 extra）----
+    {
+      const { DEFAULT_INT_EXTRA, DEFAULT_FLOAT_EXTRA } = await import('../src/lexer.js');
+      const ops2 = ['->', '=>', '==', '!=', '<=', '>=', '&&', '||', '<<', '>>',
+        '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '..'];
+      const ops1 = '+-*/%<>=!&|^?:;,(){}[].';
+      const opsSrc = ops2.join(' ') + ' ' + ops1.split('').join(' ') + ' ';
+      const lxOps = lex('ops-probe.ming', opsSrc);
+      const gotOps = lxOps.tokens.filter((t) => t.kind === 'op').map((t) => t.val);
+      const wantOps = ops2.concat(ops1.split(''));
+      const opsOk = gotOps.length === wantOps.length && gotOps.every((v, i) => v === wantOps[i]);
+      const numSrc = [
+        'let x = 1_000;',
+        'let y = 0xFF_FF;',
+        'let z = 0b10_10;',
+        'let w = 1_2.3_4;',
+        'let a = 42i64;',
+        'let b = 7u8;',
+        'let c = 3f32;',
+        'let d = 1.5f64;',
+        'let e = 42;',
+        'let f = 42;',
+        'let g = 1.5;',
+        'let h = 1.5;',
+        'let i = 42i64;',
+        'x = x + x;',
+      ].join('\n');
+      const lxNum = lex('num-probe.ming', numSrc);
+      const nums = lxNum.tokens.filter((t) => t.kind === 'int' || t.kind === 'float');
+      const byVal = (kind, val) => nums.filter((t) => t.kind === kind && t.val === val);
+      const t1000 = byVal('int', '1000'), tHex = byVal('int', '0xFFFF'), tBin = byVal('int', '0b1010');
+      const tFloatDec = byVal('float', 12.34);
+      const t42 = nums.filter((t) => t.kind === 'int' && t.val === '42' && t.extra && t.extra.suffix === null);
+      const t1_5 = nums.filter((t) => t.kind === 'float' && t.val === 1.5 && t.extra && t.extra.suffix === null);
+      const explInt = nums.filter((t) => t.kind === 'int' && t.extra && t.extra.suffix === 'i64');
+      const explU8 = nums.filter((t) => t.kind === 'int' && t.extra && t.extra.suffix === 'u8');
+      const explF32 = nums.filter((t) => t.kind === 'float' && t.extra && t.extra.suffix === 'f32');
+      const explF64 = nums.filter((t) => t.kind === 'float' && t.extra && t.extra.suffix === 'f64');
+      const extrasOk = t1000.length === 1 && t1000[0].extra === DEFAULT_INT_EXTRA
+        && tHex.length === 1 && tHex[0].extra === DEFAULT_INT_EXTRA
+        && tBin.length === 1 && tBin[0].extra === DEFAULT_INT_EXTRA
+        && tFloatDec.length === 1 && tFloatDec[0].extra === DEFAULT_FLOAT_EXTRA
+        && t42.length === 2 && t42.every((t) => t.extra === DEFAULT_INT_EXTRA)
+        && t1_5.length === 2 && t1_5.every((t) => t.extra === DEFAULT_FLOAT_EXTRA)
+        && explInt.length === 2 && explU8.length === 1 && explF32.length === 1 && explF64.length === 1
+        && explInt[0].extra !== DEFAULT_INT_EXTRA && explInt[1].extra !== DEFAULT_INT_EXTRA
+        && explInt[0].extra !== explInt[1].extra
+        && explU8[0].extra.bits === 8 && explU8[0].extra.signed === false && explU8[0].extra.suffix === 'u8'
+        && explF32[0].extra.bits === 32 && explF32[0].extra.suffix === 'f32'
+        && explF64[0].extra !== DEFAULT_FLOAT_EXTRA && explF64[0].extra.bits === 64 && explF64[0].extra.suffix === 'f64'
+        && DEFAULT_INT_EXTRA.bits === 64 && DEFAULT_INT_EXTRA.signed === true && DEFAULT_INT_EXTRA.suffix === null
+        && DEFAULT_FLOAT_EXTRA.bits === 64 && DEFAULT_FLOAT_EXTRA.suffix === null;
+      const frozenOk = Object.isFrozen(DEFAULT_INT_EXTRA) && Object.isFrozen(DEFAULT_FLOAT_EXTRA)
+        && Reflect.set(DEFAULT_INT_EXTRA, 'bits', 32) === false && DEFAULT_INT_EXTRA.bits === 64
+        && Reflect.set(DEFAULT_FLOAT_EXTRA, 'bits', 32) === false && DEFAULT_FLOAT_EXTRA.bits === 64;
+      const internOk = lxNum.identCache instanceof Map && lxNum.intStrCache instanceof Map
+        && lxNum.identCache.get('x') === 'x' && lxNum.intStrCache.get('42') === '42';
+      const validNumSrc = 'fn main() with io {\n    let a = 1_000;\n    let b = 42i64;\n    let c = 7u8;\n    let d = 3f32;\n    let e = 1_2.3_4;\n    print(str(a + b));\n}\n';
+      let parseNumOk = false;
+      try {
+        const pNum = parse('num-valid-probe.ming', validNumSrc);
+        parseNumOk = pNum.diags.length === 0
+          && formatProgram(pNum.program.items, pNum.comments).length > 0
+          && DEFAULT_INT_EXTRA.bits === 64 && DEFAULT_FLOAT_EXTRA.bits === 64;
+      } catch (e) { parseNumOk = false; }
+      check('v161.5:P4-2 词法回归——全部 OPS2/OPS1 运算符 token 值逐项一致；下划线十进制/hex/bin/浮点 clean 值正确；无后缀 int/float 共享 Object.isFrozen DEFAULT_* extra 且 Reflect.set 拒写、显式后缀各独立对象；标识符/数字串驻留表；parser/fmt 读取 extra 无副作用',
+        opsOk && extrasOk && frozenOk && internOk && parseNumOk,
+        `ops=${opsOk} got=${gotOps.length} extras=${extrasOk} frozen=${frozenOk} intern=${internOk} parse=${parseNumOk}`);
+    }
+
+    // ---- v161.6 P4-2 惰性源码行缓存回归 ----
+    {
+      const { cacheSourceLines, clearSourceCache, formatDiag, Diagnostic, SEVERITY } = await import('../src/diag.js');
+      const diagSrc = fs.readFileSync(path.join(ROOT, 'src', 'diag.js'), 'utf8');
+      const lazyShapeOk = /sourceLineCache\.set\(file,\s*src\)/.test(diagSrc)
+        && !/sourceLineCache\.set\(file,\s*src\.split/.test(diagSrc)
+        && /typeof entry === 'string'/.test(diagSrc)
+        && /entry\.split\(\/\\r\?\\n\/\)/.test(diagSrc);
+      const dLazy = new Diagnostic('M3002', SEVERITY.ERROR, 'probe', { file: 'lazy-probe.ming', line: 2, col: 2, endLine: 2, endCol: 5 });
+      clearSourceCache();
+      cacheSourceLines('lazy-probe.ming', 'first line\n\tsecond line\nthird line');
+      const head = 'lazy-probe.ming:2:2: error M3002[mismatched-types]: probe';
+      const excerpt1 = formatDiag(dLazy, false);
+      const expected1 = [head, '       2 |     second line', '         ^^^'].join('\n');
+      const excerpt2 = formatDiag(dLazy, false);
+      const jsonOk = JSON.stringify(dLazy.toJson()).includes('"line":2') && !JSON.stringify(dLazy.toJson()).includes('second line');
+      cacheSourceLines('lazy-probe.ming', 'alpha\nchanged');
+      const overwriteOk = formatDiag(dLazy, false) === [head, '       2 | changed', '         ^^^'].join('\n');
+      clearSourceCache();
+      const clearedOk = formatDiag(dLazy, false) === head;
+      clearSourceCache();
+      check('v161.6:P4-2 惰性源码行缓存——diag.js 只存 raw src、首次摘录才 split(\r?\n) 并以 lines 替换条目；文本摘录逐字含 tab 展开/脱字符；第二次一致；cacheSourceLines 同文件覆盖生效；clearSourceCache 后无摘录；JSON 不含源码行',
+        lazyShapeOk && excerpt1 === expected1 && excerpt2 === expected1 && overwriteOk && clearedOk && jsonOk,
+        `shape=${lazyShapeOk} excerpt=${excerpt1 === expected1} twice=${excerpt2 === expected1} overwrite=${overwriteOk} cleared=${clearedOk} json=${jsonOk} got=${JSON.stringify(excerpt1)}`);
+    }
+
+    // ---- v161.7 P4-2 resolveT 无绑定/checker 热路径回归 ----
+    {
+      const { resolveT, typeStr, T_STR, tvar } = await import('../src/typestr.js');
+      const { unify, Checker } = await import('../src/checker.js');
+      const v1 = tvar(), v2 = tvar();
+      const binds = new Map();
+      binds.set(v1.id, T_STR);
+      binds.set(v2.id, v1);
+      const resolveOk = resolveT(v2, binds) === T_STR
+        && resolveT(v2, null) === v2 && resolveT(v2, undefined) === v2 && resolveT(v2, new Map()) === v2
+        && resolveT(null, null) === null && resolveT(T_STR, null) === T_STR
+        && typeStr(T_STR, null) === 'str' && typeStr(v2) === '?';
+      const v3 = tvar();
+      const b2 = new Map();
+      const unifyOk = unify(v3, T_STR, b2) === true && b2.get(v3.id) === T_STR && resolveT(v3, b2) === T_STR;
+      const runProbe = (name, src) => {
+        try {
+          const c = new Checker(name, () => src);
+          const r = c.run();
+          return { ok: true, diags: r.diags };
+        } catch (e) {
+          return { ok: false, diags: [], err: String(e && e.message || e) };
+        }
+      };
+      const genericSrc = fs.readFileSync(path.join(ROOT, 'examples', 'generics.ming'), 'utf8');
+      const genRes = runProbe('resolve-generics.ming', genericSrc);
+      const genOk = genRes.ok && genRes.diags.filter((d) => d.severity === 'error').length === 0;
+      const badRes = runProbe('resolve-bad-generic.ming', 'fn bad[T](x: T) -> T { return x + x; }\nfn main() { }\n');
+      const badCallRes = runProbe('resolve-bad-call.ming', 'fn id[T](x: T) -> T { return x; }\nfn main() with io { let x: i64 = id("s"); print(str(x)); }\n');
+      const badOk = badRes.ok && badRes.diags.some((d) => d.code === 'M3018')
+        && badCallRes.ok && badCallRes.diags.some((d) => d.code === 'M3002');
+      const checkerSrc = fs.readFileSync(path.join(ROOT, 'src', 'checker.js'), 'utf8');
+      const exprStart = checkerSrc.indexOf('checkExprInner(e, ctx, expected, valuePos = false) {');
+      const exprEnd = exprStart >= 0 ? checkerSrc.indexOf('\n  checkIdent(', exprStart) : -1;
+      const exprBody = exprStart >= 0 && exprEnd > exprStart ? checkerSrc.slice(exprStart, exprEnd) : '';
+      const noTransientOk = !/resolveT\([^)\n]*,[ \t]*new Map\(\)\)/.test(checkerSrc)
+        && exprBody.length > 0 && !exprBody.includes('const binds = new Map()') && !/\bbinds\b/.test(exprBody);
+      check('v161.7:P4-2 resolveT 无绑定/checker 回归——resolveT(v,null/undefined) 与空 Map 等价且不改原类型、Map 绑定链仍解析、typeStr 正常；unify 用真实 Map 写入仍工作；examples/generics.ming 经 Checker error=0、泛型运算 M3018 与泛型实例化失配 M3002 诊断仍发射；checker 源无 resolveT(...,new Map()) 且 checkExprInner 不再分配/传递 binds Map',
+        resolveOk && unifyOk && genOk && badOk && noTransientOk,
+        `resolve=${resolveOk} unify=${unifyOk} gen=${genOk} bad=${badOk} static=${noTransientOk} genDiags=${genRes.diags.length} badCodes=${badRes.diags.map((d) => d.code).join(',')}/${badCallRes.diags.map((d) => d.code).join(',')}`);
     }
   } finally {
     try { fs.rmSync(D161, { recursive: true, force: true }); } catch { /* 尽力而为 */ }

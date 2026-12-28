@@ -52,6 +52,23 @@ const OPS2 = ['->', '=>', '==', '!=', '<=', '>=', '&&', '||', '<<', '>>',
   '+=', '-=', '*=', '/=', '%=', '&=', '|=', '^=', '..'];
 const OPS1 = '+-*/%<>=!&|^?:;,(){}[].';
 
+// P4-2(内存切片):运算符按首字符/次字符查表匹配——取代每 token 的 slice+includes
+// (旧实现还保留一个从未使用的三字符 slice 死分配)。表值即规范两字符 op 字符串常量,
+// 命中时直接复用,只有未命中两字符时单字符 `ch` 原样入 token;输入字符分类结果逐字节不变。
+const OPS2_BY_FIRST = new Map();
+for (const op of OPS2) {
+  let bySecond = OPS2_BY_FIRST.get(op[0]);
+  if (!bySecond) { bySecond = new Map(); OPS2_BY_FIRST.set(op[0], bySecond); }
+  bySecond.set(op[1], op);
+}
+const OPS1_SET = new Set(OPS1);
+
+// P4-2(内存切片):无后缀 int/float 字面量共享冻结的默认 extra 对象(只读)。
+// 全仓读取点(parser.signed/bits/suffix、fmt、checker IntLit 范围检查)只读不写;显式
+// 后缀仍各建独立对象(不共享)。冻结把"共享对象被未来代码原地改写"变成显式失败。
+export const DEFAULT_INT_EXTRA = Object.freeze({ bits: 64, signed: true, suffix: null });
+export const DEFAULT_FLOAT_EXTRA = Object.freeze({ bits: 64, suffix: null });
+
 // v0.75(plan §4.10 残留裸栈崩溃面清零):插值嵌套递归深度上限——裸栈 RangeError →
 // 稳定 M4005[stack-overflow] 诊断("栈溢出"语义本名,复用零新增码;先例 = v0.73 parser
 // exprDepth 复用 M2001 的变体模式)。递归链:scanString → lexInterpExpr → lexToken →
@@ -74,6 +91,10 @@ export class Lexer {
     this.tokens = [];
     this.comments = []; // {span, text, doc}
     this.interpDepth = 0; // v0.75:插值嵌套递归层数(scanString 进入插值表达式前计数)
+    // P4-2:每次 lex 调用独立的字符串驻留表(重复标识符/整数字面量复用同一 string 值;
+    // 按 Lexer 实例隔离 → 无跨调用状态增长/确定性问题;值相等语义不变)。
+    this.identCache = new Map();
+    this.intStrCache = new Map();
   }
 
   peek(o = 0) { return this.src[this.i + o] ?? ''; }
@@ -89,6 +110,13 @@ export class Lexer {
 
   spanFrom(m) {
     return { file: this.file, line: m.line, col: m.col, endLine: this.line, endCol: this.col };
+  }
+
+  internInt(s) {
+    const cached = this.intStrCache.get(s);
+    if (cached !== undefined) return cached;
+    this.intStrCache.set(s, s);
+    return s;
   }
 
   error(code, msg, m) { throw new MingError([err(code, msg, this.spanFrom(m ?? this.mark()))]); }
@@ -150,12 +178,13 @@ export class Lexer {
     if (isDigit(ch)) { this.lexNumber(m); return; }
     if (ch === '"') { this.lexString(m, false); return; }
 
-    // 运算符:三/两/一字符
-    const three = this.src.slice(this.i, this.i + 3);
-    void three;
-    const two = this.src.slice(this.i, this.i + 2);
-    if (OPS2.includes(two)) { this.adv(); this.adv(); this.tokens.push(new Token('op', two, this.spanFrom(m))); return; }
-    if (OPS1.includes(ch)) { this.adv(); this.tokens.push(new Token('op', ch, this.spanFrom(m))); return; }
+    // 运算符:首字符分派 → 次字符查两字符表 → 否则单字符(P4-2:无投递切片分配)
+    const bySecond = OPS2_BY_FIRST.get(ch);
+    if (bySecond) {
+      const op2 = bySecond.get(this.peek(1));
+      if (op2 !== undefined) { this.adv(); this.adv(); this.tokens.push(new Token('op', op2, this.spanFrom(m))); return; }
+    }
+    if (OPS1_SET.has(ch)) { this.adv(); this.tokens.push(new Token('op', ch, this.spanFrom(m))); return; }
 
     this.error('M1001', `无法识别的字符 ${JSON.stringify(ch)}`, m);
   }
@@ -167,6 +196,9 @@ export class Lexer {
     if (RESERVED.has(name)) {
       this.error('M1006', `"${name}" 是 Ming 的保留字(v0.1 未使用,为未来版本预留),不能作为标识符`, m);
     }
+    const interned = this.identCache.get(name);
+    if (interned !== undefined) name = interned;
+    else this.identCache.set(name, name);
     this.tokens.push(new Token('id', name, this.spanFrom(m)));
   }
 
@@ -210,18 +242,19 @@ export class Lexer {
       if (!INT_SUFFIXES.has(suf)) this.error('M1003', `未知的数字后缀 "${suf}"(可用:${[...INT_SUFFIXES].join(' ')})`, sm);
       suffix = suf;
     }
-    const clean = text.replace(/_/g, '');
+    // P4-2:仅当确有下划线时才做 replace 去下划线(常见无下划线字面量零替换分配)
+    const clean = text.includes('_') ? text.replace(/_/g, '') : text;
     if (suffix && suffix[0] === 'f') {
       const v = Number(clean);
       if (!Number.isFinite(v) && !/e/i.test(clean)) this.error('M1003', `浮点字面量 "${text}" 无效`, m);
       this.tokens.push(new Token('float', v, this.spanFrom(m), { bits: suffix === 'f32' ? 32 : 64, suffix }));
     } else if (suffix) {
       const bits = Number(suffix.slice(1));
-      this.tokens.push(new Token('int', clean, this.spanFrom(m), { bits, signed: suffix[0] === 'i', suffix }));
+      this.tokens.push(new Token('int', this.internInt(clean), this.spanFrom(m), { bits, signed: suffix[0] === 'i', suffix }));
     } else if (isFloat) {
-      this.tokens.push(new Token('float', Number(clean), this.spanFrom(m), { bits: 64, suffix: null }));
+      this.tokens.push(new Token('float', Number(clean), this.spanFrom(m), DEFAULT_FLOAT_EXTRA));
     } else {
-      this.tokens.push(new Token('int', clean, this.spanFrom(m), { bits: 64, signed: true, suffix: null }));
+      this.tokens.push(new Token('int', this.internInt(clean), this.spanFrom(m), DEFAULT_INT_EXTRA));
     }
   }
 

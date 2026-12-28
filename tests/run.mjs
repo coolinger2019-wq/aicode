@@ -63,7 +63,7 @@
 //      (§158 = R2 Map 整数键类型保真:临时目录 + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§159 = 已知缺陷台账 docs/known-defects.json + 校验器 tests/known_defects.mjs:临时目录 + 一次性 CLI 子进程 + 进程内导入,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§160 = #77 模块 const 分配计费三腿对齐:临时目录 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无监听 → 非固定端口组(清单 LPT 分配))
-//      (§161 = P1-5 性质测试:fmt 幂等/诊断保留/解析往返/运行确定性 = 独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无监听 → 非固定端口组(清单 LPT 分配))
+//      (§161 = P1-5 性质测试:fmt 幂等/诊断保留/解析往返/运行确定性 + P4-2 lexer/惰性源码行缓存/resolveT 回归 = 独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer/diag/checker/typestr,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§162 = P2-1a std 表面元数据单源化:进程内导入 checker/stdmeta/interp/wasm/cbackend/explain + 独立 mkdtemp + 一次性 CLI 子进程,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§164 = P2-3a fs 授权路径词法规范化:独立 mkdtemp + 显式 cwd + 一次性 CLI 子进程 + gcc 门控 C 腿 + 进程内导入 checker,无端口/无监听 → 非固定端口组(清单 LPT 分配))
 //      (§165 = P2-4a Map.add/remove(Set-on-Map 便利 mut 方法):独立 mkdtemp + 一次性 CLI 子进程 + 进程内导入 checker,无端口/无监听 → 非固定端口组(清单 LPT 分配))
@@ -105,7 +105,7 @@
 //      §158:R2 Map 整数键夹具/输出全部在独立 mkdtemp 内,仅一次性 CLI 子进程,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §159:known-defects 负例夹具在独立 mkdtemp 内 + 进程内导入 tests/known_defects.mjs + 一次性 CLI 子进程,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §160:#77 const 计费夹具/构建 dist 在独立 mkdtemp 内 + 一次性 CLI 子进程 + 进程内导入 artifact/vm,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
-//      §161:性质测试语料副本/诊断夹具/临时格式化输出全部在独立 mkdtemp 内(仓库 examples/tools 只读)+ 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
+//      §161:性质测试语料副本/诊断夹具/临时格式化输出全部在独立 mkdtemp 内(仓库 examples/tools 只读)+ 一次性 CLI 子进程 + 进程内导入 fmt/parser/lexer/diag/checker/typestr,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §162:std 表面元数据一致性守卫全部在进程内导入 checker/stdmeta/interp/wasm/cbackend/explain(只读 src)+ 独立 mkdtemp 运行时探针夹具 + 一次性 CLI 子进程,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §164:P2-3a fs 授权路径词法规范化全部夹具/C 产物/AOT 项目在独立 mkdtemp 内 + 显式 cwd + 一次性 CLI 子进程(cc 编译运行 gcc 缺失优雅跳过)+ 进程内导入 checker,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。
 //      §165:P2-4a Map.add/remove 夹具全部在独立 mkdtemp 内 + 一次性 CLI 子进程(含 cc --emit-c 拒绝探针)+ 进程内导入 checker,无端口/无跨节标识符 → 非固定端口组(清单 LPT 分配)。

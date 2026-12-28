@@ -50,8 +50,12 @@ export function tvar(binds = null) {
 let nextVarId = 0;
 export function resetVarIds() { nextVarId = 0; }
 
+// P4-2(内存切片):binds 可为 null/undefined = 无绑定(与空 Map 读语义等价:resolveT 只读)。
+// 调用方传真实 Map 仍完全兼容;unify/checkBinaryOp 等写绑定路径继续要求真实 Map。
 export function resolveT(t, binds) {
-  while (t && t.k === 'var' && binds.has(t.id)) t = binds.get(t.id);
+  if (binds) {
+    while (t && t.k === 'var' && binds.has(t.id)) t = binds.get(t.id);
+  }
   return t;
 }
 

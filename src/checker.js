@@ -1045,9 +1045,9 @@ export class Checker {
   // v0.72(v0.71 审查 MINOR-1/MINOR-2):if 分支混型点双向接入(仿 match 先例);
   // remedy 按载体形态分流(直传位逐字不变,复合载体中性措辞)。
   untrustedMismatchDiag(actualT, expectedT, span, what) {
-    const a = resolveT(actualT, new Map());
+    const a = resolveT(actualT);
     if (!typeContainsUntrusted(a)) return false;
-    const e = expectedT != null ? resolveT(expectedT, new Map()) : null;
+    const e = expectedT != null ? resolveT(expectedT) : null;
     // 双侧都含污(如 Option[Untrusted[str]] vs Option[Untrusted[Json]])是结构错配,
     // 不是"污进净槽"——维持通用 M3002(给净化处方即误导)。
     if (e && typeContainsUntrusted(e)) return false;
@@ -1061,7 +1061,7 @@ export class Checker {
     //     (Json 内嵌复合形态的 as_str 指引不丢),不给"整体改声明"类误导处方。
     let remedy;
     if (a.k === 'untrusted') {
-      const carrier = resolveT(a.el, new Map());
+      const carrier = resolveT(a.el);
       remedy = carrier?.k === 'json'
         ? '不可信 Json:先经 .as_str() 投影取出 Untrusted[str] 字段并净化(重建 Json 走 std.json.parse),或把目标改声明为 Untrusted[Json]'
         : carrier?.k === 'map'
@@ -1135,7 +1135,7 @@ export class Checker {
   // 的窄型归一测试正需要它(`await f() + 100u8` → M4002)。`f32` 仍不放行:
   // 宿主侧 f32 无独立载体,按 f64 传会引入精度口径分歧(与 wasm 的 f32 守护同源)。
   hostPortTyOk(t) {
-    const r = resolveT(t, new Map());
+    const r = resolveT(t);
     if (!r) return false;
     if (r.k === 'int') return [8, 16, 32, 64].includes(r.bits); // i8..u64 全放行(见上注释)
     if (r.k === 'float') return r.bits === 64;                     // 仅 f64
@@ -1169,7 +1169,7 @@ export class Checker {
     }
     const rt = this.resolveHostPortTy(d.ret, mod, tp);
     if (!this.hostPortTyOk(rt)) {
-      const r = resolveT(rt, new Map());
+      const r = resolveT(rt);
       const why = r?.k === 'future' ? ';Future 不能嵌套(await 的结果已经是值)' : '';
       this.diags.push(err('M3002',
         `host fn "${d.name}" 的返回类型是 ${typeStr(rt)}:宿主端口只支持标量/str/Json 载体(允许 i8/u8/i16/u16/i32/u32/i64/u64 f64 bool str Json${why})`,
@@ -1278,7 +1278,7 @@ export class Checker {
         // 类型(净)照常检查,错误恰一条落在形参声明处;此检查对任何顶层 fn main 生效
         // (uniform:带参 main 不存在合法净形态,与是否入口模块无关)。
         if (d.name === 'main' && entry.sig.params.length === 1) {
-          const pt = resolveT(entry.sig.params[0].type, new Map());
+          const pt = resolveT(entry.sig.params[0].type);
           if (pt?.k === 'vec' && pt.el?.k === 'str') {
             this.diags.push(err('M3049',
               `main 的参数来自 OS argv(外部输入),必须声明为 Vec[Untrusted[str]](元素级污点;得到 Vec[str]——要产出净路径,先过 std.unstr.sanitize_cli_path)`,
@@ -1382,7 +1382,7 @@ export class Checker {
       }
       case 'Unary': {
         const t = this.constExprType(ast.expr, mod, visiting);
-        const r = resolveT(t, new Map());
+        const r = resolveT(t);
         if (ast.op === '!' && r?.k === 'bool') return T_BOOL;
         // v0.56(A2):const 初始化式与普通表达式同一规则——无符号整数不可取负。
         if (ast.op === '-' && r?.k === 'int' && !r.signed) {
@@ -1398,7 +1398,7 @@ export class Checker {
         const rt = this.constExprType(ast.r, mod, visiting);
         if (!lt || !rt) return null;
         const t = this.checkBinaryOp(ast.op, lt, rt, ast.span, new Map());
-        return resolveT(t, new Map());
+        return resolveT(t);
       }
       case 'VecLit': {
         let elT = null;
@@ -1448,7 +1448,7 @@ export class Checker {
       case 'As': {
         const t = this.constExprType(ast.expr, mod, visiting);
         const target = this.resolveTypeAst(ast.type, mod);
-        const r = resolveT(t, new Map()), tr = resolveT(target, new Map());
+        const r = resolveT(t), tr = resolveT(target);
         const numOk = (x) => x?.k === 'int' || x?.k === 'float';
         if (!numOk(r) || !numOk(tr)) {
           this.diags.push(err('M3019', `常量表达式中的 as 只支持数值类型`, ast.span));
@@ -1712,13 +1712,13 @@ export class Checker {
         const binds = new Map();
         let ok = true;
         nonSelf.forEach((p, i) => {
-          const want = resolveT(spec.params[i].type, new Map())?.k === 'selftype' ? selfT : spec.params[i].type;
+          const want = resolveT(spec.params[i].type)?.k === 'selftype' ? selfT : spec.params[i].type;
           if (!unify(p.type, want, binds)) {
             this.diags.push(err('M3002', '方法 ' + m.name + ' 参数 #' + (i + 1) + ' 类型与 trait 声明不符:期望 ' + typeStr(want) + ',实际 ' + typeStr(p.type), p.span));
             ok = false;
           }
         });
-        const wantRet = resolveT(spec.ret, new Map())?.k === 'selftype' ? selfT : spec.ret;
+        const wantRet = resolveT(spec.ret)?.k === 'selftype' ? selfT : spec.ret;
         if (!unify(sig.ret, wantRet, binds)) {
           this.diags.push(err('M3002', '方法 ' + m.name + ' 返回类型与 trait 声明不符:期望 ' + typeStr(wantRet) + ',实际 ' + typeStr(sig.ret), m.span));
           ok = false;
@@ -1752,12 +1752,12 @@ export class Checker {
   // 载体 = str/Json/Vec[u8],与 resolveTypeAst 白名单一致)。运行时擦除:子任务返回值
   // 就是载体值,vToWire/wireToV 按值序列化零改动;"sync.spawn 同口径"的实现位。
   wireableRetType(ret) {
-    const r = resolveT(ret, new Map());
+    const r = resolveT(ret);
     if (!r) return false;
     if (r.k === 'int' || r.k === 'float' || r.k === 'bool' || r.k === 'str' || r.k === 'json' ||
         r.k === 'vec' || r.k === 'map' || r.k === 'unit') return true;
     if (r.k === 'untrusted') {
-      const c = resolveT(r.el, new Map());
+      const c = resolveT(r.el);
       return c?.k === 'str' || c?.k === 'json' ||
         (c?.k === 'vec' && c.el?.k === 'int' && c.el.bits === 8 && c.el.signed === false);
     }
@@ -1805,7 +1805,7 @@ export class Checker {
 
 
   // 泛型 bound 检查:类型必须实现 trait(泛型 impl 递归校验其自身 bound)
-  boundSatisfied(targ, traitName, ctx, span) {    const r = resolveT(targ, new Map());
+  boundSatisfied(targ, traitName, ctx, span) {    const r = resolveT(targ);
     if (!r) return;
     if (r.k === 'param') {
       if (ctx.genericBounds?.get(r.name) === traitName) return;
@@ -1888,7 +1888,7 @@ export class Checker {
     if (d.requires) {
       const pureCtx = { ...ctx, scope, effects: new Set(), fnDecl: d, contractMode: true };
       const t = this.checkExpr(d.requires.expr, pureCtx, T_BOOL);
-      const r = t ? resolveT(t, new Map()) : null;
+      const r = t ? resolveT(t) : null;
       if (r && r.k !== 'bool') this.diags.push(err('M3014', `requires 条件必须是 bool,实际是 ${typeStr(r)}`, d.requires.expr.span));
     }
     if (d.ensures) {
@@ -1896,7 +1896,7 @@ export class Checker {
       resScope.bind('result', bodyRet, false, d.ensures.expr.span, true);
       const pureCtx = { ...ctx, scope: resScope, effects: new Set(), fnDecl: d, contractMode: true };
       const t = this.checkExpr(d.ensures.expr, pureCtx, T_BOOL);
-      const r = t ? resolveT(t, new Map()) : null;
+      const r = t ? resolveT(t) : null;
       if (r && r.k !== 'bool') this.diags.push(err('M3014', `ensures 条件必须是 bool,实际是 ${typeStr(r)}`, d.ensures.expr.span));
     }
     // REPL 求值包装(按名字识别):块值即返回值(类型随块推断),不设期望
@@ -1991,7 +1991,7 @@ export class Checker {
     if (d.requires) {
       const pureCtx = { ...ctx, scope, effects: new Set(), fnDecl: d, contractMode: true };
       const t = this.checkExpr(d.requires.expr, pureCtx, T_BOOL);
-      const r = t ? resolveT(t, new Map()) : null;
+      const r = t ? resolveT(t) : null;
       if (r && r.k !== 'bool') this.diags.push(err('M3014', `requires 条件必须是 bool,实际是 ${typeStr(r)}`, d.requires.expr.span));
     }
     if (d.ensures) {
@@ -1999,7 +1999,7 @@ export class Checker {
       resScope.bind('result', bodyRet, false, d.ensures.expr.span, true);
       const pureCtx = { ...ctx, scope: resScope, effects: new Set(), fnDecl: d, contractMode: true };
       const t = this.checkExpr(d.ensures.expr, pureCtx, T_BOOL);
-      const r = t ? resolveT(t, new Map()) : null;
+      const r = t ? resolveT(t) : null;
       if (r && r.k !== 'bool') this.diags.push(err('M3014', `ensures 条件必须是 bool,实际是 ${typeStr(r)}`, d.ensures.expr.span));
     }
     const bt = this.checkBlock(d.body, ctx, bodyRet.k === 'unit' ? null : bodyRet);
@@ -2052,7 +2052,7 @@ export class Checker {
   checkPtrArgs(args, argTs, ctx, calleeDesc, allowPtr = false) {
     if (allowPtr || ctx.inUnsafe) return;
     for (let i = 0; i < args.length; i++) {
-      const t = resolveT(argTs[i], new Map());
+      const t = resolveT(argTs[i]);
       if (!typeContainsPtr(t)) continue;
       const key = spanKey(args[i]?.span);
       if (key && this.ptrPayloadSpans.has(key)) continue; // 构造点已报,不重复
@@ -2066,7 +2066,7 @@ export class Checker {
   // site 是载荷位置的中文主语(如 "Vec 元素"/"结构体字段")。
   checkPtrPayload(t, span, ctx, site) {
     if (ctx.inUnsafe) return;
-    const r = t ? resolveT(t, new Map()) : null;
+    const r = t ? resolveT(t) : null;
     if (!typeContainsPtr(r)) return;
     const key = spanKey(span);
     if (key && this.ptrPayloadSpans.has(key)) return; // 同一表达式已报(嵌套构造/实参去重)
@@ -2088,7 +2088,7 @@ export class Checker {
   // 实参逃逸门禁(镜像 checkPtrArgs;Slice 无 unsafe 豁免——视图永远不可跨调用边界)。
   checkSliceArgs(args, argTs, calleeDesc) {
     for (let i = 0; i < args.length; i++) {
-      const t = resolveT(argTs[i], new Map());
+      const t = resolveT(argTs[i]);
       if (!typeContainsSlice(t)) continue;
       this.diags.push(err('M3051',
         `Slice 视图不可逃逸当前块(线性约束):不能作为${calleeDesc}的实参 #${i + 1}`,
@@ -2098,7 +2098,7 @@ export class Checker {
 
   // 载荷逃逸门禁(镜像 checkPtrPayload):Vec/Map 元素、变体载荷、元组成分、结构体字段。
   checkSlicePayload(t, span, site) {
-    const r = t ? resolveT(t, new Map()) : null;
+    const r = t ? resolveT(t) : null;
     if (!typeContainsSlice(r)) return;
     this.diags.push(err('M3051',
       `Slice 视图不可逃逸当前块(线性约束):${site}不能承载 Slice(${typeStr(r)})`,
@@ -2343,14 +2343,14 @@ export class Checker {
         continue;
       }
       v.used = true; // asm 写入视为使用(抑制 W3101;与 checkPlace 口径一致)
-      const r = v.type ? resolveT(v.type, new Map()) : null;
+      const r = v.type ? resolveT(v.type) : null;
       if (!r || r.k !== 'int' || r.bits !== 64 || !r.signed) {
         this.diags.push(err('M3002', `asm out 目标 "${o.target}" 必须是 i64,实际是 ${typeStr(v.type)}`, span));
       }
     }
     for (const iv of s.ins) {
       const t = this.checkExpr(iv.value, ctx);
-      const r = t ? resolveT(t, new Map()) : null;
+      const r = t ? resolveT(t) : null;
       if (r && !(r.k === 'int' && r.bits === 64 && r.signed)) {
         this.diags.push(err('M3002', `asm in 操作数必须是 i64,实际是 ${typeStr(t)}`, iv.value.span ?? s.span));
       }
@@ -2451,7 +2451,7 @@ export class Checker {
           if (t === null) break; // 表达式已报错;不再连锁
           // v0.87(ADR-009 S2):Slice 逃逸门禁——视图不可 return(块内线性,ADR-009 §2.2
           // 硬约束 2)。专用码先行:根因是逃逸而非类型不匹配。
-          if (typeContainsSlice(resolveT(t, new Map()))) {
+          if (typeContainsSlice(resolveT(t))) {
             this.diags.push(err('M3051',
               'Slice 视图不可逃逸当前块(线性约束):不能 return 视图',
               s.value.span, CODE_HINTS.M3051));
@@ -2484,14 +2484,14 @@ export class Checker {
         const t = this.checkExpr(s.expr, ctx);
         const inner = new Scope(ctx.scope, ctx.mod);
         const ctx2 = { ...ctx, scope: inner, bindings: new Map() };
-        const r = t ? resolveT(t, new Map()) : null;
+        const r = t ? resolveT(t) : null;
         this.checkMatchPattern(s.pat, t, r, ctx2, new Map());
         this.checkBlock(s.body, { ...ctx2, inLoop: true }, T_UNIT);
         return;
       }
       case 'For': {
         const it = this.checkExpr(s.iter, ctx);
-        const r = resolveT(it, new Map());
+        const r = resolveT(it);
         let elemT = null;
         if (r?.k === 'vec') elemT = r.el;
         else if (r?.k === 'range') elemT = r.el;
@@ -2595,7 +2595,7 @@ export class Checker {
     // v0.87(ADR-009 S2):let 的 Slice 逃逸门禁——绑定既有视图值(`let s2 = s`)拒绝;
     // 唯一放行形态 = 初始化器是直接的 .view() 方法调用(视图就地产生)。if/match 等复合
     // 表达式产生的视图同样拒(v1 最保守:Slice 只能由 view() 产生并就地消费)。
-    if (initT && typeContainsSlice(resolveT(initT, new Map()))) {
+    if (initT && typeContainsSlice(resolveT(initT))) {
       const isViewInit = s.init.nt === 'Call' && s.init.callee?.nt === 'Field' && s.init.callee.name === 'view';
       // 审查 MINOR-4:初始化检查窗口内已发 M3051(载荷/实参位)则不重复(let 闸降噪,
       // 避免同根因双诊断;initDiagMark 即本初始化器的诊断窗口起点)。
@@ -2618,7 +2618,7 @@ export class Checker {
         // declared 含 Untrusted → 不给处方(摘标注即洗白旁路);不可标注形态由
         // annotationFixType 判 null(宁缺毋滥)。v0.87:含 Slice 的初始化器同样不给
         // (建议标注 Slice[u8] 对再绑定形态应用后仍是 M3051,处方必然引入新错误)。
-        const fixT = (typeContainsUntrusted(declared) || typeContainsSlice(resolveT(initT, new Map())))
+        const fixT = (typeContainsUntrusted(declared) || typeContainsSlice(resolveT(initT)))
           ? null : annotationFixType(initT, binds);
         // 审查 MAJOR-2:六操作符起始形态的 init.span 自操作符起,右界取表达式真实首 token
         const endSp = exprFirstSpan(s.init) || s.init?.span;
@@ -2695,7 +2695,7 @@ export class Checker {
           pat.pats.forEach((p) => this.checkPattern(p, T_NEVER, ctx, p.span, refutableOk, forceMut, true));
           return;
         }
-        const r = resolveT(t, new Map());
+        const r = resolveT(t);
         if (t && r.k !== 'tuple') {
           this.diags.push(err('M3002', `元组模式要求元组类型,实际是 ${typeStr(t)}`, span));
           return;
@@ -2727,7 +2727,7 @@ export class Checker {
     const valueT = this.checkExpr(s.value, ctx, targetT ?? undefined, true);
     // v0.87(ADR-009 S2):Slice 逃逸门禁——`s2 = s` 与 `s2 = v.view(...)` 都拒(v1 最保守:
     // 视图绑定一经创建不可再赋值)。复合赋值不在此判(切片无算术,checkBinaryOp M3008 为根因)。
-    if (s.op === '=' && typeContainsSlice(resolveT(valueT, new Map()))) {
+    if (s.op === '=' && typeContainsSlice(resolveT(valueT))) {
       this.diags.push(err('M3051',
         'Slice 视图不可逃逸当前块(线性约束):视图不可赋值/再绑定(只能由 .view() 就地创建并就地消费)',
         s.value.span ?? s.span, CODE_HINTS.M3051));
@@ -2752,7 +2752,7 @@ export class Checker {
   // 把闭包/函数值放进已声明的函数类型位置(赋值、结构体字段初始化)时,
   // 值的效果集必须 ⊆ 目标效果集——效果只增不减。
   checkFnEffectNarrowing(targetT, valueT, span) {
-    const tv = resolveT(targetT, new Map()), vv = valueT ? resolveT(valueT, new Map()) : null;
+    const tv = resolveT(targetT), vv = valueT ? resolveT(valueT) : null;
     if (tv?.k !== 'fn' || vv?.k !== 'fn') return;
     const have = tv.effects ?? new Set();
     const extra = [...(vv.effects ?? new Set())].filter(e => !have.has(e));
@@ -2804,7 +2804,7 @@ export class Checker {
       case 'Field': {
         const baseT = this.checkPlace(e.base, ctx);
         if (!baseT) return null;
-        const r = resolveT(baseT, new Map());
+        const r = resolveT(baseT);
         if (r?.k !== 'struct') {
           this.diags.push(err('M3006', `${typeStr(baseT)} 没有字段 "${e.name}"(字段访问只支持结构体)`, e.span));
           return null;
@@ -2825,7 +2825,7 @@ export class Checker {
       case 'Index': {
         const baseT = this.checkPlace(e.base, ctx);
         if (!baseT) return null;
-        const r = resolveT(baseT, new Map());
+        const r = resolveT(baseT);
         const iT = this.checkExpr(e.index, ctx);
         if (r?.k === 'vec') {
           if (!unify(iT, INT_TYPES.i64, new Map())) this.diags.push(err('M3002', `Vec 索引必须是 i64,实际是 ${typeStr(iT)}`, e.index.span));
@@ -2895,11 +2895,10 @@ export class Checker {
   }
 
   checkExprInner(e, ctx, expected, valuePos = false) {
-    const binds = new Map();
     switch (e.nt) {
       case 'IntLit': {
         if (expected) {
-          const r = resolveT(expected, binds);
+          const r = resolveT(expected);
           if (r?.k === 'int') {
             if (!intLitFits(e, r)) this.diags.push(err('M3002', `字面量 ${e.v} 超出 ${typeStr(r)} 的范围`, e.span));
             return { ...r };
@@ -2909,7 +2908,7 @@ export class Checker {
       }
       case 'FloatLit': {
         if (expected) {
-          const r = resolveT(expected, binds);
+          const r = resolveT(expected);
           if (r?.k === 'float') return { ...r };
         }
         return tfloat(e.bits);
@@ -2926,14 +2925,14 @@ export class Checker {
             const t = this.checkExpr(p.expr, ctx);
             const probe = this.nameProbe;
             this.nameProbe = prevProbe;
-            const r = resolveT(t, new Map());
+            const r = resolveT(t);
             if (r?.k === 'untrusted') {
               // v0.61(ADR-002 §3.2 补丁 b):插值是洗白通道,对 Untrusted 静态拒绝
               // (不用 M3012 的通用 hint——它会误导用户改走同样被禁的 debug)。
               this.diags.push(err('M3050',
                 `插值 \\{...} 不接受 ${typeStr(r)}:插值是洗白通道,污点值禁止转成净 str`,
                 p.expr.span, CODE_HINTS.M3050));
-            } else if (!isPrimitiveDisplay(r, binds)) {
+            } else if (!isPrimitiveDisplay(r, null)) {
               // v0.67(切口 2):根因是名字未解析/绑定毒化时,通用 debug 建议误导
               // (根因未修时 debug(同名) 仍错,快照 e19/e16;:1957 污点分支先例同款
               // 抑制模式)——改发中性 hint。真类型错(名字已解析)保留现 hint。
@@ -2963,14 +2962,14 @@ export class Checker {
       case 'Call': return this.checkCall(e, ctx, expected);
       case 'Index': {
         const baseT = this.checkExpr(e.base, ctx);
-        const r = resolveT(baseT, new Map());
+        const r = resolveT(baseT);
         const iT = this.checkExpr(e.index, ctx);
         // v1.0.0-rc.2(ADR-012 清单 1)污字节元素读解锁:Untrusted[Vec[u8]] 下标读
         // → Untrusted[i64](元素读即 i64 拓宽,不引入 Untrusted[u8] 载体;"校验 ≠ 净化",
         // 读取不构成洗白出口——提取出的字节仍是攻击者可控原始数据)。越界 M4003 消息与
         // 退出码 101 与净 Vec 同轨逐字(运行时擦除,同一求值路径);mut 元素写不做
         // (ADR-012 §8——checkPlace 索引赋值位维持 M3020)。
-        if (r?.k === 'untrusted' && resolveT(r.el, new Map())?.k === 'vec') {
+        if (r?.k === 'untrusted' && resolveT(r.el)?.k === 'vec') {
           if (!unify(iT, INT_TYPES.i64, new Map())) this.diags.push(err('M3002', `Vec 索引必须是 i64,实际是 ${typeStr(iT)}`, e.index.span));
           return mkUntrusted(INT_TYPES.i64);
         }
@@ -2997,8 +2996,8 @@ export class Checker {
       }
       case 'Unary': {
         // v0.40 修复:操作数是值位置(此前缺 valuePos → if 表达式操作数返回 unit)
-        const t = this.checkExpr(e.expr, ctx, e.op === '!' ? T_BOOL : (expected && resolveT(expected, binds)?.k === 'float' ? expected : undefined), true);
-        const r = resolveT(t, new Map());
+        const t = this.checkExpr(e.expr, ctx, e.op === '!' ? T_BOOL : (expected && resolveT(expected)?.k === 'float' ? expected : undefined), true);
+        const r = resolveT(t);
         if (e.op === '!') {
           if (r?.k !== 'bool') this.diags.push(err('M3008', `"!" 要求 bool,实际是 ${typeStr(r)}`, e.expr.span));
           return T_BOOL;
@@ -3016,7 +3015,7 @@ export class Checker {
         }
         // v1.0.0-rc.2(ADR-012 §4.2)污标量取负传播对称:Untrusted[i64] → Untrusted[i64]
         // (污点只增不减;运行时擦除,与净侧同一求值路径)。
-        if (r?.k === 'untrusted' && resolveT(r.el, new Map())?.k === 'int') return t;
+        if (r?.k === 'untrusted' && resolveT(r.el)?.k === 'int') return t;
         if (r?.k === 'int' || r?.k === 'float') return t;
         this.diags.push(err('M3008', `一元 "-" 要求数字类型,实际是 ${typeStr(r)}`, e.expr.span));
         return t;
@@ -3030,7 +3029,7 @@ export class Checker {
         // 顺序:先判操作数形态再查效果——非 future 的 await 本身已无意义,效果缺失不双报。
         const t = this.checkExpr(e.expr, ctx, undefined, true);
         if (!t) return null; // 操作数本身已报根因(poisoned)——不级联第二条 M3002
-        const r = resolveT(t, new Map());
+        const r = resolveT(t);
         if (r?.k === 'future') {
           // 效果门禁:await 需要 async 效果。**但操作数本身是调用点时跳过本处检查**——
           // future 只能由 async fn 的调用产生,而那次调用的 checkEffects 已经要求 async
@@ -3049,7 +3048,7 @@ export class Checker {
       case 'Range': {
         const lt = this.checkExpr(e.lo, ctx);
         const rt = this.checkExpr(e.hi, ctx, lt ?? undefined);
-        const lr = resolveT(lt, new Map()), rr = resolveT(rt, new Map());
+        const lr = resolveT(lt), rr = resolveT(rt);
         if (lr?.k !== 'int' || !unify(lr, rr, new Map())) {
           this.diags.push(err('M3008', `区间两端必须是同宽度的整数,实际是 ${typeStr(lr)} 与 ${typeStr(rr)}`, e.span));
           return mkRange(INT_TYPES.i64);
@@ -3060,7 +3059,7 @@ export class Checker {
         // v0.39 修复:as 操作数是值位置(此前缺 valuePos → if 表达式操作数返回 unit)
         const t = this.checkExpr(e.expr, ctx, undefined, true);
         const target = this.resolveTypeAst(e.type, ctx.mod);
-        const r = resolveT(t, new Map()), tr = resolveT(target, new Map());
+        const r = resolveT(t), tr = resolveT(target);
         const numOk = (x) => x?.k === 'int' || x?.k === 'float';
         // v0.61(ADR-002 §3.2 补丁 b):as 是洗白通道(M3019 通道对 Untrusted 关闭),
         // 专用码 M3050 指向净化出口。
@@ -3119,7 +3118,7 @@ export class Checker {
       // v0.87(ADR-009 S2):Slice 捕获门禁——lambda 体内引用的 Slice 绑定若不在 lambda
       // 自己的作用域层内(沿 scope 链上溯、在 lambdaBase 层之前未命中),即闭包捕获 =
       // 逃逸词法块,M3051。Slice 类型稀有,非 Slice 绑定在此零开销(switch 单跳)。
-      if (typeContainsSlice(resolveT(found.v.type, new Map()))) {
+      if (typeContainsSlice(resolveT(found.v.type))) {
         let s = ctx.scope;
         let captured = false;
         for (; s; s = s.parent) {
@@ -3258,7 +3257,7 @@ export class Checker {
     }
     // 普通字段访问
     const baseT = this.checkExpr(base, ctx, undefined);
-    const r = baseT ? resolveT(baseT, new Map()) : null;
+    const r = baseT ? resolveT(baseT) : null;
     if (r?.k === 'struct') {
       const f = r.def.fields.find(x => x.name === e.name);
       if (!f) {
@@ -4950,7 +4949,7 @@ export class Checker {
   }
 
   callFnType(ft, e, ctx, expected) {
-    const r = resolveT(ft, new Map());
+    const r = resolveT(ft);
     if (!r) return null;
     if (r.k === 'ctor') return this.callCtor(r, e, ctx);
     if (r.k !== 'fn') {
@@ -4986,10 +4985,10 @@ export class Checker {
     const argTs = e.args.map(a => this.checkExpr(a, ctx, ctor.ps?.[0] ?? undefined));
     // v0.54 审查 B3:Some(q)/Ok(q)/用户变体把 Ptr 装进载荷,同样不能在 unsafe 块外。
     // 报在调用表达式 span 上,便于与 checkPtrArgs(直接作为实参)按 span 去重。
-    const ptrI = argTs.findIndex(t => typeContainsPtr(t ? resolveT(t, new Map()) : null));
+    const ptrI = argTs.findIndex(t => typeContainsPtr(t ? resolveT(t) : null));
     if (ptrI >= 0) this.checkPtrPayload(argTs[ptrI], e.span, ctx, '变体载荷');
     // v0.87(ADR-009 S2):变体载荷 Slice 禁面(与 Vec 元素/结构体字段同口径)
-    const sliceI = argTs.findIndex(t => typeContainsSlice(t ? resolveT(t, new Map()) : null));
+    const sliceI = argTs.findIndex(t => typeContainsSlice(t ? resolveT(t) : null));
     if (sliceI >= 0) this.checkSlicePayload(argTs[sliceI], e.span, '变体载荷');
     if (ctor.ps) {
       for (let i = 0; i < Math.min(argTs.length, ctor.ps.length); i++) {
@@ -5024,7 +5023,7 @@ export class Checker {
       const p = spec.params[i];
       // v0.87(ADR-009 S2):Slice 实参逃逸门禁(先行)——内建的一切参数位都是逃逸面
       // (debug/print/assert_eq/fs/net 全等);已发 M3051 则跳过位特定检查,避免双报。
-      if (typeContainsSlice(resolveT(argTs[i], new Map()))) {
+      if (typeContainsSlice(resolveT(argTs[i]))) {
         this.diags.push(err('M3051',
           `Slice 视图不可逃逸当前块(线性约束):不能作为内建 ${name} 的实参 #${i + 1}`,
           e.args[i]?.span, CODE_HINTS.M3051));
@@ -5050,7 +5049,7 @@ export class Checker {
         // 复合 remedy,对齐 v0.71 嵌套位纪律)——不再落 M3002+误导 hint(走 debug 撞 M3050)。
         const rt = resolveT(argTs[i], binds);
         if (rt?.k === 'untrusted') {
-          if (resolveT(rt.el, new Map())?.k !== 'str') {
+          if (resolveT(rt.el)?.k !== 'str') {
             this.untrustedMismatchDiag(argTs[i], T_STR, e.args[i].span, `${name} 的参数 #${i + 1} 类型不匹配`);
           }
           // Untrusted[str]:透传放行(存储面,污值写出)
@@ -5148,7 +5147,7 @@ export class Checker {
         return null;
       }
       const fnT = this.checkExpr(e.args[0], ctx);
-      const fnR = resolveT(fnT, new Map());
+      const fnR = resolveT(fnT);
       if (!fnR || fnR.k !== 'fn') {
         this.diags.push(err('M3002', `spawn 的第一个参数必须是函数值(实际 ${typeStr(fnR, new Map())})`, e.args[0].span,
           'spawn 只接受模块级命名函数值;子任务在隔离子 VM 中运行,建议只 spawn 纯函数。'));
@@ -5162,7 +5161,7 @@ export class Checker {
         const at = this.checkExpr(a, ctx, fnR.ps[i]);
         // v0.87(ADR-009 S2):跨任务实参 = 逃逸面(视图不可随任务过界;子任务独立 VM,
         // 视图的宿主侧引用表示无对应物)
-        if (typeContainsSlice(resolveT(at, new Map()))) {
+        if (typeContainsSlice(resolveT(at))) {
           this.diags.push(err('M3051',
             `Slice 视图不可逃逸当前块(线性约束):不能作为 spawn 任务实参 #${i + 1}(视图不可跨任务)`,
             a.span, CODE_HINTS.M3051));
@@ -5189,13 +5188,13 @@ export class Checker {
         return null;
       }
       const fnT = this.checkExpr(e.args[0], ctx);
-      const fnR = resolveT(fnT, new Map());
+      const fnR = resolveT(fnT);
       if (!fnR || fnR.k !== 'fn' || fnR.ps.length !== 1) {
         this.diags.push(err('M3002', `spawn_all 的第一个参数必须是单参数函数值(实际 ${typeStr(fnR, new Map())})`, e.args[0].span));
         return null;
       }
       const vT = this.checkExpr(e.args[1], ctx);
-      const vR = resolveT(vT, new Map());
+      const vR = resolveT(vT);
       if (!vR || vR.k !== 'vec' || !unify(vR.el, fnR.ps[0], new Map())) {
         // v0.71(#69 N-63.1):元素含污(实际 Vec[Untrusted[...]] 传给净参数函数)→ M3049
         // 指向元素类型,不再回落"第二个参数必须是 Vec[X]"通用码;其余形态维持 M3002。
@@ -5219,7 +5218,7 @@ export class Checker {
         return null;
       }
       const ht = this.checkExpr(e.args[0], ctx);
-      const hr = resolveT(ht, new Map());
+      const hr = resolveT(ht);
       if (!hr || hr.k !== 'join') {
         this.diags.push(err('M3002', `join 的参数必须是 Join[T] 句柄(实际 ${typeStr(hr, new Map())})`, e.args[0].span));
         return null;
@@ -5233,14 +5232,14 @@ export class Checker {
         return null;
       }
       const ht = this.checkExpr(e.args[0], ctx);
-      const hr = resolveT(ht, new Map());
+      const hr = resolveT(ht);
       if (!hr || hr.k !== 'join') {
         this.diags.push(err('M3002', `join_detailed 的参数必须是 Join[T] 句柄(实际 ${typeStr(hr, new Map())})`, e.args[0].span));
         return null;
       }
       if (e.args.length === 2) {
         const tt = this.checkExpr(e.args[1], ctx, INT_TYPES.i64);
-        const tr = resolveT(tt, new Map());
+        const tr = resolveT(tt);
         if (!tr || tr.k !== 'int' || tr.bits !== 64 || tr.signed !== true) {
           this.diags.push(err('M3002', `join_detailed 的超时参数必须是 i64 毫秒(实际 ${typeStr(tr, new Map())})`, e.args[1].span));
           return null;
@@ -5255,7 +5254,7 @@ export class Checker {
         return null;
       }
       const ht = this.checkExpr(e.args[0], ctx);
-      const hr = resolveT(ht, new Map());
+      const hr = resolveT(ht);
       if (!hr || hr.k !== 'join') {
         this.diags.push(err('M3002', `cancel 的参数必须是 Join[T] 句柄(实际 ${typeStr(hr, new Map())})`, e.args[0].span));
         return null;
@@ -5278,7 +5277,7 @@ export class Checker {
         return null;
       }
       const pt = this.checkExpr(e.args[0], ctx, INT_TYPES.i64);
-      const pr = resolveT(pt, new Map());
+      const pr = resolveT(pt);
       if (!pr || pr.k !== 'int' || pr.bits !== 64 || pr.signed !== true) {
         this.diags.push(err('M3002', `serve 的端口参数必须是 i64(实际 ${typeStr(pr, new Map())})`, e.args[0].span));
       }
@@ -5307,7 +5306,7 @@ export class Checker {
       }
       if (!namedRef) {
         const ft = this.checkExpr(hArg, ctx); // 未定义名等自然诊断先行产出(spawn 同款)
-        const fr = resolveT(ft, new Map());
+        const fr = resolveT(ft);
         this.diags.push(err('M3002',
           crossModRef
             ? `serve 的 handler 不能是跨模块函数引用(${crossModRef};v1 worker 管线不支持跨模块模块源加载,运行期每请求必失败)`
@@ -5319,7 +5318,7 @@ export class Checker {
         return null;
       }
       const ht = this.checkExpr(hArg, ctx);
-      const hr = resolveT(ht, new Map());
+      const hr = resolveT(ht);
       if (!hr || hr.k !== 'fn' || hr.ps.length !== 1) {
         this.diags.push(err('M3002', `serve 的 handler 必须是单参数函数 fn(Untrusted[Json]) -> Json(实际 ${typeStr(hr, new Map())})`, hArg.span));
         return null;
@@ -5327,13 +5326,13 @@ export class Checker {
       // 载荷形态(清单 3):形参 Untrusted[Json](v0.68 ADR-004 §2.1——请求载荷不可信,
       // 整树污进 handler)、返回 Json(响应 {status, headers, body} 是 Ming 产出,不标,
       // 清单 6);键集固定 additive,v1 只检类型不深检键集
-      const pR = resolveT(hr.ps[0], new Map());
-      if (!pR || pR.k !== 'untrusted' || resolveT(pR.el, new Map())?.k !== 'json') {
+      const pR = resolveT(hr.ps[0]);
+      if (!pR || pR.k !== 'untrusted' || resolveT(pR.el)?.k !== 'json') {
         this.diags.push(err('M3002', `serve 的 handler 形参必须是 Untrusted[Json](实际 ${typeStr(hr.ps[0], new Map())})`, hArg.span,
           '请求载荷不可信(ADR-004):字段经 .get()/.as_str() 投影后净化使用;返回 Json 不标(响应是 Ming 产出)。'));
         return null;
       }
-      const rR = resolveT(hr.ret, new Map());
+      const rR = resolveT(hr.ret);
       if (!rR || rR.k !== 'json') {
         this.diags.push(err('M3002', `serve 的 handler 返回类型必须是 Json(实际 ${typeStr(hr.ret, new Map())})`, hArg.span,
           '响应载荷是 Json{status, headers, body}(键集固定 additive)。'));
@@ -5377,8 +5376,8 @@ export class Checker {
     // 与 stringify 拒绝对称——读侧污进污出、写侧整体出口闭合。
     if (f.mod === 'json' && f.fn.name === 'parse' && e.args.length === 1) {
       const t = this.checkExpr(e.args[0], ctx, T_STR, true);
-      const r = resolveT(t, new Map());
-      if (r?.k === 'untrusted' && resolveT(r.el, new Map())?.k === 'str') {
+      const r = resolveT(t);
+      if (r?.k === 'untrusted' && resolveT(r.el)?.k === 'str') {
         return mkRes(mkUntrusted({ k: 'json' }), T_STR);
       }
       if (!this.untrustedMismatchDiag(t, T_STR, e.args[0].span, '参数 #1 类型不匹配')
@@ -5398,9 +5397,9 @@ export class Checker {
     // untrustedJsonMethod,双形式同 v0.58 use std 口径。零新 M 码。
     if (f.mod === 'json' && f.fn.name === 'stringify_untrusted' && e.args.length === 1) {
       const t = this.checkExpr(e.args[0], ctx);
-      const r = resolveT(t, new Map());
+      const r = resolveT(t);
       if (r?.k === 'untrusted') {
-        if (resolveT(r.el, new Map())?.k === 'json') return mkUntrusted(T_STR);
+        if (resolveT(r.el)?.k === 'json') return mkUntrusted(T_STR);
         this.untrustedMismatchDiag(t, { k: 'json' }, e.args[0].span, '参数 #1 类型不匹配');
         return mkUntrusted(T_STR);
       }
@@ -5418,7 +5417,7 @@ export class Checker {
     if (f.mod === 'bin' && f.fn.name.startsWith('unpack_') && e.args.length === 2) {
       const bytesBase = mkVec(INT_TYPES.u8);
       const bt = this.checkExpr(e.args[0], ctx, bytesBase, true);
-      const br = resolveT(bt, new Map());
+      const br = resolveT(bt);
       const ot = this.checkExpr(e.args[1], ctx, INT_TYPES.i64, true);
       if (br?.k === 'untrusted' && unify(br.el, bytesBase, new Map())) {
         if (!this.untrustedMismatchDiag(ot, INT_TYPES.i64, e.args[1].span, '参数 #2 类型不匹配')
@@ -5450,7 +5449,7 @@ export class Checker {
       const base = strIn ? T_STR : mkVec(INT_TYPES.u8);
       const baseName = strIn ? 'str' : 'Vec[u8]';
       const t = this.checkExpr(e.args[0], ctx, base, true);
-      const r = resolveT(t, new Map());
+      const r = resolveT(t);
       if (r?.k === 'untrusted' && unify(r.el, base, new Map())) {
         if (f.mod === 'base64' && f.fn.name === 'encode') return mkUntrusted(T_STR);
         if (f.mod === 'base64' && f.fn.name === 'decode') return mkRes(mkUntrusted(mkVec(INT_TYPES.u8)), T_STR);
@@ -5471,7 +5470,7 @@ export class Checker {
       || (f.fn.name === 'gunzip' && e.args.length === 2))) {
       const base = mkVec(INT_TYPES.u8);
       const t = this.checkExpr(e.args[0], ctx, base, true);
-      const r = resolveT(t, new Map());
+      const r = resolveT(t);
       const checkMaxOut = () => {
         const ot = this.checkExpr(e.args[1], ctx, INT_TYPES.i64, true);
         if (!this.untrustedMismatchDiag(ot, INT_TYPES.i64, e.args[1].span, '参数 #2 类型不匹配')
@@ -5510,7 +5509,7 @@ export class Checker {
         const base = p === 'outstr' ? T_STR : mkVec(INT_TYPES.u8);
         const t = this.checkExpr(a, ctx, base, true);
         argTs.push(t);
-        const r = resolveT(t, new Map());
+        const r = resolveT(t);
         // 审查 m7:never 豁免与 outdisplay 分支对齐(v0.59 P2 底类型口径——never 兼容一切)。
         if (r?.k === 'never') { argTs.push(t); return; }
         const okCarrier = !!r && r.k === base.k && unify(r, base, new Map());
@@ -5561,7 +5560,7 @@ export class Checker {
     }
 
     const recvT = this.checkExpr(fieldCallee.base, ctx);
-    const r = recvT ? resolveT(recvT, new Map()) : null;
+    const r = recvT ? resolveT(recvT) : null;
     if (!r) return null;
 
 
@@ -5595,7 +5594,7 @@ export class Checker {
     // v0.82(ADR-008 清单 5):载体键控扩第四载体 Map[str,str](untrustedMapMethod
     // 投影表,只读 v1.3)。白名单外一律 M3050[untrusted-method-forbidden]。
     if (r.k === 'untrusted') {
-      const carrier = resolveT(r.el, new Map());
+      const carrier = resolveT(r.el);
       if (carrier?.k === 'json') {
         return this.untrustedJsonMethod(r, name, args, ctx, callNode, expected);
       }
@@ -5737,14 +5736,14 @@ export class Checker {
         }
         const mbinds = new Map();
         args.forEach((a, i) => {
-          const want = resolveT(spec.params[i].type, new Map())?.k === 'selftype' ? r : spec.params[i].type;
+          const want = resolveT(spec.params[i].type)?.k === 'selftype' ? r : spec.params[i].type;
           const t = this.checkExpr(a, ctx, want, true);
           if (!this.untrustedMismatchDiag(t, want, a.span, `方法 .${name}() 参数 #${i + 1} 类型不匹配`)
             && !unify(t, want, mbinds)) {
             this.diags.push(err('M3002', `方法 .${name}() 参数 #${i + 1} 类型不匹配:期望 ${typeStr(want, mbinds)},实际 ${typeStr(t, mbinds)}`, a.span));
           }
         });
-        return resolveT(spec.ret, new Map())?.k === 'selftype' ? r : spec.ret;
+        return resolveT(spec.ret)?.k === 'selftype' ? r : spec.ret;
       }
       this.diags.push(err('M3018', `泛型参数 ${r.name} 上没有方法 ".${name}"(为类型参数添加 bound,例如 [${r.name}: Eq];traits:Eq / ToStr)`, fieldCallee.span));
       return null;
@@ -5912,7 +5911,7 @@ export class Checker {
         if (!this.arityCheck(name, args, 0, 0, span)) return null;
         this.checkMutReceiver(fieldCallee.base, ctx, name, span);
         {
-          const rr = resolveT(T, new Map());
+          const rr = resolveT(T);
           if (!(rr?.k === 'int' || rr?.k === 'float' || rr?.k === 'str')) {
             this.diags.push(err('M3008', `.sort() 只支持元素为整数/浮点/str 的 Vec;其他类型用 sort_by(比较函数)`, span));
           }
@@ -5933,7 +5932,7 @@ export class Checker {
       case 'heap_push': {
         if (!this.arityCheck(name, args, 1, 1, span)) return null;
         this.checkMutReceiver(fieldCallee.base, ctx, name, span);
-        const rr = resolveT(T, new Map());
+        const rr = resolveT(T);
         if (!(rr?.k === 'int' || rr?.k === 'float' || rr?.k === 'str')) {
           this.diags.push(err('M3008', `.heap_push() 只支持元素为整数/浮点/str 的 Vec;其他类型不支持`, span));
         }
@@ -5948,7 +5947,7 @@ export class Checker {
       case 'heap_pop': case 'heap_peek': case 'heapify': {
         if (!this.arityCheck(name, args, 0, 0, span)) return null;
         if (name !== 'heap_peek') this.checkMutReceiver(fieldCallee.base, ctx, name, span);
-        const rr = resolveT(T, new Map());
+        const rr = resolveT(T);
         if (!(rr?.k === 'int' || rr?.k === 'float' || rr?.k === 'str')) {
           this.diags.push(err('M3008', `.${name}() 只支持元素为整数/浮点/str 的 Vec;其他类型不支持`, span));
         }
@@ -5959,7 +5958,7 @@ export class Checker {
       case 'bit_set': case 'bit_clear': {
         if (!this.arityCheck(name, args, 1, 1, span)) return null;
         this.checkMutReceiver(fieldCallee.base, ctx, name, span);
-        const rr = resolveT(T, new Map());
+        const rr = resolveT(T);
         if (!(rr?.k === 'int' && rr?.bits === 8 && rr?.signed === false)) {
           this.diags.push(err('M3008', `.${name}() 只支持 Vec[u8](元素必须为 u8);其他元素类型不支持`, span));
         }
@@ -5969,7 +5968,7 @@ export class Checker {
       }
       case 'bit_test': {
         if (!this.arityCheck(name, args, 1, 1, span)) return null;
-        const rr = resolveT(T, new Map());
+        const rr = resolveT(T);
         if (!(rr?.k === 'int' && rr?.bits === 8 && rr?.signed === false)) {
           this.diags.push(err('M3008', `.bit_test() 只支持 Vec[u8](元素必须为 u8);其他元素类型不支持`, span));
         }
@@ -5979,7 +5978,7 @@ export class Checker {
       }
       case 'bit_count': {
         if (!this.arityCheck(name, args, 0, 0, span)) return null;
-        const rr = resolveT(T, new Map());
+        const rr = resolveT(T);
         if (!(rr?.k === 'int' && rr?.bits === 8 && rr?.signed === false)) {
           this.diags.push(err('M3008', `.bit_count() 只支持 Vec[u8](元素必须为 u8);其他元素类型不支持`, span));
         }
@@ -6019,7 +6018,7 @@ export class Checker {
       case 'join': {
         if (!this.arityCheck(name, args, 1, 1, span)) return null;
         {
-          const rr = resolveT(T, new Map());
+          const rr = resolveT(T);
           if (rr?.k !== 'str') this.diags.push(err('M3008', `.join() 只支持 Vec[str];其他类型先 map((x) => str(x))`, span));
         }
         const t = aT(0, T_STR);
@@ -6151,7 +6150,7 @@ export class Checker {
       }
     }
     // 元素类型:只支持 Vec[u8](r.k === 'vec' 由分派保证)
-    const el = r.el ? resolveT(r.el, new Map()) : null;
+    const el = r.el ? resolveT(r.el) : null;
     if (!(el?.k === 'int' && el.bits === 8 && el.signed === false)) {
       this.diags.push(err('M3051',
         `Slice 视图构造被拒绝:view 只支持 Vec[u8] 接收者(得到 Vec[${typeStr(r.el, new Map())}];Slice[str]/泛型 Slice 登记另裁,ADR-009 §2.2)`,
@@ -6241,7 +6240,7 @@ export class Checker {
       case 'add': case 'remove': {
         if (!this.arityCheck(name, args, 1, 1, span)) return null;
         this.checkMutReceiver(fieldCallee.base, ctx, name, span);
-        const rv = resolveT(V, new Map());
+        const rv = resolveT(V);
         if (rv?.k !== 'bool') {
           this.diags.push(err('M3008', `.${name}() 只支持 Map[K, bool](值类型必须为 bool);其他值类型不支持`, span));
         }
@@ -6508,8 +6507,8 @@ export class Checker {
       case 'eq': {
         if (!this.arityCheck(name, args, 1, 1, span)) return null;
         const t = this.checkExpr(args[0], ctx, { k: 'json' });
-        const ar = resolveT(t, new Map());
-        const jsonish = ar?.k === 'json' || (ar?.k === 'untrusted' && resolveT(ar.el, new Map())?.k === 'json');
+        const ar = resolveT(t);
+        const jsonish = ar?.k === 'json' || (ar?.k === 'untrusted' && resolveT(ar.el)?.k === 'json');
         if (!jsonish) this.diags.push(err('M3002', 'eq 的参数必须是 Json', args[0].span));
         return T_BOOL;
       }
@@ -6614,8 +6613,8 @@ export class Checker {
     // 唯一标量形态,ADR-012 清单 3)参与算术/位运算/比较。taintScalar 判污标量;
     // underInt 展开到底层 int 型——宽度门禁按底层型执行(污标量仅与 i64 域自由组合,
     // 净窄型不隐式拓宽,ADR-012 §4.2),错误消息用原类型渲染(污标签可见)。
-    const taintScalar = (t) => t?.k === 'untrusted' && resolveT(t.el, new Map())?.k === 'int';
-    const underInt = (t, taint) => (taint ? resolveT(t.el, new Map()) : t);
+    const taintScalar = (t) => t?.k === 'untrusted' && resolveT(t.el)?.k === 'int';
+    const underInt = (t, taint) => (taint ? resolveT(t.el) : t);
     switch (op) {
       case '+': case '-': case '*': case '/': {
         if (op === '+' && l?.k === 'str' && r?.k === 'str') return T_STR;
@@ -6623,7 +6622,7 @@ export class Checker {
         // 污值参与拼接,输出保污(污点只增不减;结果仍被全部 sink 拒绝,无洗白面)。
         // v0.61 的 "a"+u → M3008 拦截面据此收窄:拒绝位后移到消费 sink(M3049)。
         if (op === '+') {
-          const isStrish = (t) => t?.k === 'str' || (t?.k === 'untrusted' && resolveT(t.el, new Map())?.k === 'str');
+          const isStrish = (t) => t?.k === 'str' || (t?.k === 'untrusted' && resolveT(t.el)?.k === 'str');
           if (isStrish(l) && isStrish(r) && (l.k === 'untrusted' || r.k === 'untrusted')) {
             return mkUntrusted(T_STR);
           }
@@ -6775,7 +6774,7 @@ export class Checker {
           return T_BOOL;
         }
         if (!isComparable(l, binds)) this.diags.push(err('M3008',
-          resolveT(l, new Map())?.k === 'slice'
+          resolveT(l)?.k === 'slice'
             ? 'Slice 视图不支持相等比较(视图无值相等面;用逐字节 get 比较)'
             : '函数值不支持相等比较', span));
         if ((resolveT(l, binds)?.k === 'float')) {
@@ -6802,7 +6801,7 @@ export class Checker {
       this.diags.push(err('M3014', `if 条件必须是 bool,实际是 ${typeStr(ct)}`, e.cond.span,
         'Ming 没有真值化:显式写比较,例如 x != 0。'));
     }
-    const expR = expected != null ? resolveT(expected, new Map()) : null;
+    const expR = expected != null ? resolveT(expected) : null;
     const stmtForm = expR ? expR.k === 'unit' : !valuePos;
     if (stmtForm) {
       // 语句形式:分支必须是 unit;else 可省略
@@ -6848,7 +6847,7 @@ export class Checker {
     const binds = new Map();
     let resultT = null;
     const covered = { all: false, variants: new Set(), lits: new Set() };
-    const scrutR = st ? resolveT(st, new Map()) : null;
+    const scrutR = st ? resolveT(st) : null;
 
     for (const arm of e.arms) {
       // 模式检查
@@ -6978,7 +6977,7 @@ export class Checker {
         if (scrutR.k === 'opt' && (enumName === null || enumName === 'Option')) {
           if (pat.variant === 'Some') {
             if (pat.args.length !== 1) this.diags.push(err('M3005', 'Some 模式需要 1 个子模式', pat.span));
-            else this.checkMatchPattern(pat.args[0], scrutR.el, resolveT(scrutR.el, new Map()), ctx, binds);
+            else this.checkMatchPattern(pat.args[0], scrutR.el, resolveT(scrutR.el), ctx, binds);
             return 'variant';
           }
           if (pat.variant === 'None') {
@@ -6993,7 +6992,7 @@ export class Checker {
           if (pat.variant === 'Ok' || pat.variant === 'Err') {
             const el = pat.variant === 'Ok' ? scrutR.ok : scrutR.err;
             if (pat.args.length !== 1) this.diags.push(err('M3005', `${pat.variant} 模式需要 1 个子模式`, pat.span));
-            else this.checkMatchPattern(pat.args[0], el, resolveT(el, new Map()), ctx, binds);
+            else this.checkMatchPattern(pat.args[0], el, resolveT(el), ctx, binds);
             return 'variant';
           }
           this.diags.push(err('M3024', `Result 没有变体 "${pat.variant}"`, pat.span));
@@ -7021,7 +7020,7 @@ export class Checker {
           const sub = new Map(scrutR.def.tparams.map((n, i) => [n, scrutR.targs[i]]));
           pat.args.forEach((ap, i) => {
             const vt = substTypes(v.rtypes[i], scrutR.def.tparams, sub);
-            this.checkMatchPattern(ap, vt, resolveT(vt, new Map()), ctx, binds);
+            this.checkMatchPattern(ap, vt, resolveT(vt), ctx, binds);
           });
           return 'variant';
         }
@@ -7046,7 +7045,7 @@ export class Checker {
           this.diags.push(err('M3002', `元组模式有 ${pat.pats.length} 个元素,类型有 ${scrutR.ts.length} 个`, pat.span));
           return null;
         }
-        const cov = pat.pats.map((p, i) => this.checkMatchPattern(p, scrutR.ts[i], resolveT(scrutR.ts[i], new Map()), ctx, binds, poisonArms));
+        const cov = pat.pats.map((p, i) => this.checkMatchPattern(p, scrutR.ts[i], resolveT(scrutR.ts[i]), ctx, binds, poisonArms));
         return cov.every(x => x === 'all') ? 'all' : 'variant';
       }
       default:
@@ -7058,7 +7057,7 @@ export class Checker {
   checkVecLit(e, ctx, expected) {
     let elT = null;
     if (expected) {
-      const r = resolveT(expected, new Map());
+      const r = resolveT(expected);
       if (r?.k === 'vec') elT = r.el;
     }
     if (e.elems.length === 0 && !elT) {
@@ -7081,7 +7080,7 @@ export class Checker {
   }
 
   checkMapKey(t, span) {
-    const r = t ? resolveT(t, new Map()) : null;
+    const r = t ? resolveT(t) : null;
     if (!r || r.k === 'param' || r.k === 'var') return;
     if (!['int', 'float', 'bool', 'str'].includes(r.k)) {
       this.diags.push(err('M3044', `Map 键类型必须是 int/float/bool/str,实际是 ${typeStr(r)}`, span,
@@ -7092,7 +7091,7 @@ export class Checker {
   checkMapLit(e, ctx, expected) {
     let kt = null, vt = null;
     if (expected) {
-      const r = resolveT(expected, new Map());
+      const r = resolveT(expected);
       if (r?.k === 'map') { kt = r.kt; vt = r.vt; }
     }
     if (e.entries.length === 0 && !kt) {
@@ -7201,7 +7200,7 @@ export class Checker {
       const pureCtx = { ...ctx, scope: invScope, effects: new Set(), fnDecl: ctx.fnDecl, contractMode: true };
       for (const inv of decl.invariants) {
         const t = this.checkExpr(inv.expr, pureCtx, T_BOOL);
-        const r = t ? resolveT(t, new Map()) : null;
+        const r = t ? resolveT(t) : null;
         if (r && r.k !== 'bool') this.diags.push(err('M3014', `invariant 条件必须是 bool,实际是 ${typeStr(r)}`, inv.expr.span));
       }
     }
@@ -7213,7 +7212,7 @@ export class Checker {
   checkLambda(e, ctx, expected) {
     let fnExpected = null;
     if (expected) {
-      const r = resolveT(expected, new Map());
+      const r = resolveT(expected);
       if (r?.k === 'fn') fnExpected = r;
     }
     const binds = new Map();
@@ -7243,7 +7242,7 @@ export class Checker {
     // 外层变量赋值不获得 mut 插入处方(声明在彼函数,机械改彼处声明跨边界)。
     const ctx2 = { ...ctx, scope, effectSink: sink, inLoop: false, fnId: ++this.fnSeq };
     let retT;
-    const retExpected = fnExpected ? fnExpected.ret : (expected && resolveT(expected, new Map())?.k !== 'fn' ? expected : undefined);
+    const retExpected = fnExpected ? fnExpected.ret : (expected && resolveT(expected)?.k !== 'fn' ? expected : undefined);
     if (e.body.nt === 'BlockExpr') retT = this.checkBlock(e.body.block, ctx2, retExpected ?? undefined);
     else retT = this.checkExpr(e.body, ctx2, retExpected ?? undefined, true);
     // 返回类型与期望的函数类型对齐(绑定 U 这样的推断变量)
@@ -7267,7 +7266,7 @@ export class Checker {
     e.narrowRetSpec = retT ?? null;
     // v0.87(审查 MAJOR-1):lambda 块尾隐式返回的 Slice 门禁——显式 return 语句已有
     // 逃逸发射点,块尾值/推断返回类型此前无检查点;视图越 lambda 边界 = 逃逸(M3051)。
-    if (retT && typeContainsSlice(resolveT(retT, new Map()))) {
+    if (retT && typeContainsSlice(resolveT(retT))) {
       this.diags.push(err('M3051',
         'Slice 视图不可逃逸 lambda(线性约束):块尾/返回值不能是视图',
         e.span ?? e.body.span, CODE_HINTS.M3051));
@@ -7278,8 +7277,8 @@ export class Checker {
 
   checkPostQ(e, ctx) {
     const t = this.checkExpr(e.expr, ctx);
-    const r = resolveT(t, new Map());
-    const fnRet = resolveT(ctx.fnRet, new Map());
+    const r = resolveT(t);
+    const fnRet = resolveT(ctx.fnRet);
     if (r?.k === 'opt') {
       if (fnRet?.k !== 'opt') {
         this.diags.push(err('M3002', `"?" 作用于 Option[T],但当前函数返回 ${typeStr(fnRet)}`, e.span,

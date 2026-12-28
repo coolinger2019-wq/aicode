@@ -236,9 +236,9 @@ export function formatDiag(d, color = false) {
   const head = `${d.span?.file ?? '<unknown>'}:${d.span?.line ?? 0}:${d.span?.col ?? 0}: ${sev} ${colorize(color, d.code + '[' + d.name + ']', BOLD)}: ${d.message}`;
   out.push(head);
   if (d.span && d.span.file && sourceLineCache.has(d.span.file)) {
-    const lines = sourceLineCache.get(d.span.file);
+    const lines = sourceLinesFor(d.span.file);
     const ln = d.span.line;
-    if (ln >= 1 && ln <= lines.length) {
+    if (lines && ln >= 1 && ln <= lines.length) {
       const text = lines[ln - 1];
       const gutter = String(ln).padStart(4);
       out.push(colorize(color, `    ${gutter} | `, DIM) + text.replace(/\t/g, '    '));
@@ -252,9 +252,23 @@ export function formatDiag(d, color = false) {
   return out.join('\n');
 }
 
+// P4-2(内存切片):源码行缓存惰性化——cacheSourceLines 只存原始 src 字符串(零诊断时
+// 不切行,避免 50k 行 check 白付 50k 字符串切片);首次文本诊断摘录需要某文件时按旧口径
+// split(/\r?\n/) 并原地用 lines 数组替换 Map 条目(不再同时保留 raw 与 lines)。JSON 诊断
+// 不读此缓存输出(逐字节不变);clearSourceCache 清理所有 raw/lines 条目(watch 重检查
+// 前调用);同 file 再次 cacheSourceLines 覆盖旧条目(不残留上次源码/旧行)。
 const sourceLineCache = new Map();
+function sourceLinesFor(file) {
+  const entry = sourceLineCache.get(file);
+  if (typeof entry === 'string') {
+    const lines = entry.split(/\r?\n/);
+    sourceLineCache.set(file, lines);
+    return lines;
+  }
+  return entry;
+}
 export function cacheSourceLines(file, src) {
-  if (!sourceLineCache.has(file)) sourceLineCache.set(file, src.split(/\r?\n/));
+  sourceLineCache.set(file, src);
 }
 export function clearSourceCache() { sourceLineCache.clear(); }
 
