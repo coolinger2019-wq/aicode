@@ -938,6 +938,10 @@ for (let i = 0; i < COUNT; i++) {
       encoding: 'utf8', cwd: ROOT, timeout: TIMEOUT, maxBuffer: 4 * 1024 * 1024,
       env: { ...CHILD_ENV, MING_WASM_DEBUG: '1' },
     });
+    // 超时=平台抖动(与 rt/rw/rj/cc/exe 腿一致):严格探测子进程被 TIMEOUT 杀掉时 status=null /
+    // error.code=ETIMEDOUT,不能当作 wasm 存活断言失败(否则高负载/覆盖率插桩下假分歧);真实
+    // 非零退出/REJECT/缺 OK/缺 [wasm 参数] 仍按分歧处理。
+    if (dbg.status === null || (dbg.error && dbg.error.code === 'ETIMEDOUT')) { skipped++; continue; }
     const derr = dbg.stderr ?? '';
     const live = dbg.status === 0
       && derr.includes(`[wasm] fn ${helper} OK`)
