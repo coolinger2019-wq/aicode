@@ -242,13 +242,13 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 | 当前版本 | **v1.27.3**(2026-12-28) |
 | 回归测试 | **2910 项全绿**(§1–§166;165 节,§163 保留;每次全量运行) |
 | 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
-| 覆盖率 | **91.5% 行 / 93.3% 函数**(31 文件当前基线;v1.27.2 源码实测 27947/30536 行、1807/1937 函数;v1.27.3 无 src 变更沿用) |
+| 覆盖率 | **91.5% 行 / 93.3% 函数**(31 文件当前基线;commit 6701334 全量实测 27947/30536 行、1807/1937 函数,该 commit 的 `src/` 已含本版 P1–P3 改动;发布准备提交 d77a24c 未改 `src/`,数字对 v1.27.3 HEAD 有效) |
 | 自举工具 | **20 个**(Ming 自写;`ming tools` 统一入口) |
 | 能力矩阵 | 55 行 ≈85%([docs/capabilities.md](docs/capabilities.md)) |
 | 运行要求 | Node.js ≥ 18,零第三方依赖;C 后端需 gcc/clang |
 | 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
 
-下一步：v1.27.3 已发布（2026-12-28：P1–P3 批次——CI/测试基建、安全与元数据加固、C/wasm 扩面、静态 playground/参考评测/发布包/VS Code 脚手架、ADR-037 M0 与 ADR-038 裁决、真实 CI 修复；2910 项/§1–§166）。v1.27.2 已发布（2026-12-27：P0 批次——R2 Map 整数键类型保真 / #77 模块 const 分配计费对齐 / 已知缺陷机器可读台账 / 文档与治理门禁；2840 项/§1–§160）。v1.27.1 已发布（2026-12-19 累积：N-1 安全修复 / 验证基建 / 热点下沉），其后同版本追加 LLM 研究支持 M1–M3（`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`，§155–§157）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、Vec[str]/闭包/struct 的 C 资格面、native 构建缓存/交叉编译、改进计划 P1–P3（[docs/improvement-plan.md](docs/improvement-plan.md)）；按 [docs/plan.md](docs/plan.md) §31–§33 与 [plan.md](plan.md) §33–§34 推进。
+下一步：v1.27.3 已发布（2026-12-28：P1–P3 批次——CI/测试基建、安全与元数据加固、C/wasm 扩面、静态 playground/参考评测/发布包/VS Code 脚手架、ADR-037 M0 与 ADR-038 裁决、真实 CI 修复；2910 项/§1–§166）。v1.27.2 已发布（2026-12-27：P0 批次——R2 Map 整数键类型保真 / #77 模块 const 分配计费对齐 / 已知缺陷机器可读台账 / 文档与治理门禁；2840 项/§1–§160）。v1.27.1 已发布（2026-12-19 累积：N-1 安全修复 / 验证基建 / 热点下沉），其后同版本追加 LLM 研究支持 M1–M3（`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`，§155–§157）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、C 资格面扩展（Vec[str] 函数签名等/闭包/struct）、native 构建缓存/交叉编译、改进计划余项 P2-3a2a lstat parity / ADR-037 M1（[docs/improvement-plan.md](docs/improvement-plan.md)）；外部推进项：外部 LLM/agent 评测、R-21 第三方采用、npm 发布、Marketplace 上架、托管 playground、真实 VS Code 宿主验收。按 [docs/plan.md](docs/plan.md) §31–§33 与 [plan.md](plan.md) §33–§34 推进。
 
 ---
 

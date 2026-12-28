@@ -526,7 +526,7 @@ fn main() with io {
   },
   {
     id: '24', form: 'Map.add/remove(Set-on-Map)',
-    note: 'v1.27.2 P2-4a Set-on-Map 便利 mut 方法:tree/VM 执行;wasm 默认形状不资格回落 VM;cc 在 Map[str,bool] 标注处 C1 具名拒绝(调用前);AOT 真字节码可用',
+    note: 'v1.27.3 P2-4a Set-on-Map 便利 mut 方法:tree/VM 执行;wasm 默认形状不资格回落 VM;cc 在 Map[str,bool] 标注处 C1 具名拒绝(调用前);AOT 真字节码可用',
     src: `fn main() with io {
     let mut m: Map[str, bool] = [:];
     m.add("a");
