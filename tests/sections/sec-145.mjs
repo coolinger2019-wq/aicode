@@ -54,6 +54,13 @@ secBegin('145');
       }
       if (args[0] && path.basename(args[0]) === 'perf-mcp-driver.mjs') {
         if (o.mcpThrow) throw new Error('mcp spawn boom');
+        if (o.mcpTimeout) {
+          if (o.mcpTimeoutChildPid) {
+            const pfIdx = args.indexOf('--pid-file');
+            if (pfIdx >= 0) fs.writeFileSync(args[pfIdx + 1], String(o.mcpTimeoutChildPid), 'utf8');
+          }
+          return { status: null, stdout: '', stderr: '', signal: 'SIGKILL', pid: o.mcpTimeoutPid ?? 424242, error: { code: 'ETIMEDOUT', message: 'spawnSync node ETIMEDOUT' } };
+        }
         if (o.mcpFailStatus) return { status: 1, stdout: '', stderr: 'mcp driver boom' };
         if (o.mcpBadJson) return { status: 0, stdout: 'not-json\n', stderr: '' };
         const runsIdx = args.indexOf('--runs');
@@ -168,7 +175,10 @@ secBegin('145');
           && path.basename(c.args[2]) === 'perf50k.ming' && c.args[c.args.length - 1] === '--json')
         && path.dirname(aotCwd) === checkDir
         && mcpCall && path.basename(mcpCall.args[0]) === 'perf-mcp-driver.mjs'
+        && mcpCall.args[0] === path.join(ROOT, 'scripts', 'perf-mcp-driver.mjs')
         && mcpCall.args.includes('--runs') && mcpCall.args[mcpCall.args.indexOf('--runs') + 1] === '3' && mcpCall.opt.cwd === D145
+        && mcpCall.opt.timeout === 130000 && mcpCall.opt.killSignal === 'SIGKILL'
+        && mcpCall.opt.detached === (process.platform !== 'win32')
         && calls.filter((c) => kind145(c) === 'check').every((c) => c.opt.env.MING_PERF_RSS === '1' && c.opt.env.MING_CHECK_CACHE === '0')
         && calls.filter((c) => kind145(c) === 'run').every((c) => c.opt.env.MING_PERF_RSS === '1')
         && cacheCalls.filter((c) => kind145(c) === 'cache-cold').every((c) => c.opt.env.MING_CHECK_CACHE === '1' && c.opt.env.MING_CHECK_CACHE_LOG === '1' && !c.opt.env.MING_PERF_RSS)
@@ -330,6 +340,8 @@ secBegin('145');
     JSON.stringify({ code: rC.code, jC: jC && jC.gate, stderr: rC.stderr.slice(0, 300) }));
 
   const tmpBase145 = T145('cli-baseline.json');
+  const rQGuard = runMing(['perf', '--quick', '--write-baseline', '--json']);
+  let jQGuard = null; try { jQGuard = JSON.parse(rQGuard.stdout); } catch { /* 断言报错 */ }
   const rW = runMing(['perf', '--quick', '--write-baseline', tmpBase145]);
   let jW = null; try { jW = JSON.parse(fs.readFileSync(tmpBase145, 'utf8')); } catch { /* 断言报错 */ }
   const limitsFormulaW145 = jW && PERF_KEYS.every((k) => {
@@ -338,7 +350,7 @@ secBegin('145');
     if (v === null) return !(k in jW.limits);
     return typeof v === 'number' && jW.limits[k] === Math.max(1, Math.ceil(v * (MARGIN145[k] ?? 1.5)));
   });
-  check('v145.19:CLI perf --quick --write-baseline <tmp>:exit 0、stdout 打印路径、临时文件可解析(16 指标/limits/budgets)、全部数值阈值=实测×余量(旧 1.5/1.3 + 新 10 项)、null 不写 limits、quick:true、仓库默认基线未被改动',
+  check('v145.19:CLI perf --quick --write-baseline <tmp>:exit 0、stdout 打印路径、临时文件可解析(16 指标/limits/budgets)、全部数值阈值=实测×余量(旧 1.5/1.3 + 新 10 项)、null 不写 limits、quick:true、仓库默认基线未被改动;--quick --write-baseline(缺省仓库路径)被具名拒绝 exit 1 且仓库基线不变',
     rW.code === 0 && rW.stdout.includes(`基线已写入 ${tmpBase145}`) && jW && jW.schema === PERF_BASELINE_SCHEMA
       && jW.quick === true && jW.node === process.version && jW.ming === v145Version
       && JSON.stringify(Object.keys(jW.metrics)) === JSON.stringify(PERF_KEYS)
@@ -348,8 +360,9 @@ secBegin('145');
       && jW.limits.check_50k_ms === Math.max(1, Math.ceil(jW.metrics.check_50k_ms * 1.5))
       && jW.limits.peak_rss_mb === Math.max(1, Math.ceil(jW.metrics.peak_rss_mb * 1.3))
       && Object.keys(jW.limits).every((k) => PERF_KEYS.includes(k))
+      && rQGuard.code === 1 && jQGuard && jQGuard.ok === false && jQGuard.error.includes('perf --quick 不能覆盖仓库默认基线')
       && fs.readFileSync(repoBaselinePath, 'utf8') === repoBaselineBefore,
-    JSON.stringify({ code: rW.code, stdout: rW.stdout.slice(-200), jW, stderr: rW.stderr.slice(0, 200) }));
+    JSON.stringify({ code: rW.code, stdout: rW.stdout.slice(-200), jW, stderr: rW.stderr.slice(0, 200), guard: [rQGuard.code, jQGuard] }));
 
   // 错误路径(均在测量前拒绝,毫秒级)
   const rE1 = runMing(['perf', '--bogus', '--json']);
@@ -441,6 +454,7 @@ secBegin('145');
     const ambient = {
       MING_NO_OPT: '1', MING_WASM_STRICT: '1', MING_ALLOC_TRACE: '1', MING_PERF_RSS: 'leak',
       MING_CHECK_CACHE_LOG: '1', MING_STATS: '1', MING_CHECK_CACHE: '1',
+      MING_TRACE: '1', MING_WASM_DEBUG: '1', MING_TOOLS_DEBUG: '1', MING_HOST_TRACE: '1', MING_LSP_TRACE: '1',
       MING_CC: 'fake-cc-145', HTTPS_PROXY: 'http://proxy.test:8080',
     };
     for (const [k, v] of Object.entries(ambient)) { savedEnv[k] = process.env[k]; process.env[k] = v; }
@@ -463,7 +477,8 @@ secBegin('145');
       const env = c.opt.env || {};
       const kind = kind145(c);
       return !hasKeyCI(env, 'MING_NO_OPT') && !hasKeyCI(env, 'MING_WASM_STRICT') && !hasKeyCI(env, 'MING_ALLOC_TRACE')
-        && !hasKeyCI(env, 'MING_STATS')
+        && !hasKeyCI(env, 'MING_STATS') && !hasKeyCI(env, 'MING_TRACE') && !hasKeyCI(env, 'MING_WASM_DEBUG')
+        && !hasKeyCI(env, 'MING_TOOLS_DEBUG') && !hasKeyCI(env, 'MING_HOST_TRACE') && !hasKeyCI(env, 'MING_LSP_TRACE')
         && (kind === 'cache-cold' || kind === 'cache-hit' ? hasKeyCI(env, 'MING_CHECK_CACHE_LOG') : !hasKeyCI(env, 'MING_CHECK_CACHE_LOG'))
         && (['run', 'check', 'cache-hit'].includes(kind) ? env.MING_PERF_RSS === '1' : !hasKeyCI(env, 'MING_PERF_RSS'))
         && (['check', 'cache-cold', 'cache-hit', 'mcp'].includes(kind) ? hasKeyCI(env, 'MING_CHECK_CACHE') : !hasKeyCI(env, 'MING_CHECK_CACHE'));
@@ -477,7 +492,7 @@ secBegin('145');
       return cc && env[cc] === 'fake-cc-145' && px && env[px] === 'http://proxy.test:8080'
         && (!pk || (prevPath && env[prevPath] === process.env[pk]));
     });
-    check('v145.26:measurePerf 子进程 env 剥离 ambient 7 旗标并按步设置(保留 PATH/MING_CC/proxy);缓存 cwd 在临时目录且失败/成功后无 .ming-cache 残留、仓库根无假缓存文件',
+    check('v145.26:measurePerf 子进程 env 剥离 ambient 12 旗标(含 trace/debug)并按步设置(保留 PATH/MING_CC/proxy);缓存 cwd 在临时目录且失败/成功后无 .ming-cache 残留、仓库根无假缓存文件',
       !err && m && calls.length === 11 && noForbidden && preserved
         && envOf('run', (e) => e.MING_PERF_RSS === '1' && !hasKeyCI(e, 'MING_CHECK_CACHE'))
         && envOf('check', (e) => e.MING_PERF_RSS === '1' && e.MING_CHECK_CACHE === '0' && !hasKeyCI(e, 'MING_CHECK_CACHE_LOG'))
@@ -514,8 +529,9 @@ secBegin('145');
         && after.length === 0,
       JSON.stringify({ eNoMiss: eNoMiss && eNoMiss.message, eNoHit: eNoHit && eNoHit.message, eFailCold: eFailCold && eFailCold.message, eFailHit: eFailHit && eFailHit.message, after }));
   }
-  // v145.28: MCP driver JSON 单行/median/错误路径
+  // v145.28: MCP driver JSON 单行/median/错误路径 + 外层超时兜底 + driver CLI 参数/超时清理
   {
+    const driverScript = path.join(ROOT, 'scripts', 'perf-mcp-driver.mjs');
     const rr = mkRunner145({ mcpCalls: [40, 10, 30] });
     const m = measurePerf({ mingPath: '/x/bin/ming.js', cwd: D145, runner: rr.runner });
     const mcpCalls = rr.calls.filter((c) => kind145(c) === 'mcp');
@@ -529,16 +545,46 @@ secBegin('145');
     const eShape = tryErr({ mcpBadShape: true });
     const eStatus = tryErr({ mcpFailStatus: true });
     const eThrow = tryErr({ mcpThrow: true });
+    const killedPids = [];
+    let eTimeout = null;
+    try {
+      measurePerf({
+        mingPath: '/x/bin/ming.js', cwd: D145, quick: true,
+        runner: mkRunner145({ mcpTimeout: true, mcpTimeoutPid: 424242, mcpTimeoutChildPid: 434343 }).runner,
+        treeKiller: (pid) => killedPids.push(pid),
+      });
+    } catch (e) { eTimeout = e; }
     const after = fs.readdirSync(os.tmpdir()).filter((n) => n.startsWith('ming-perf-') && !before.has(n));
-    check('v145.28:MCP driver 单次调用(3 runs)JSON → median 30、cwd/env 正确;坏 JSON/坏形状(多行或长度不符)/非 0/抛错 → throw 且清理',
+    const runDriver = (args) => spawnSync(process.execPath, [driverScript, ...args], { cwd: ROOT, encoding: 'utf8', timeout: 15000, windowsHide: true });
+    const dHelp = runDriver(['--help']);
+    const dBadRuns = runDriver(['--runs', '0']);
+    const dBadFlag = runDriver(['--bogus']);
+    const dMissing = runDriver(['--timeout']);
+    const dMissingPid = runDriver(['--pid-file']);
+    const dTimeout = runDriver(['--runs', '1', '--timeout', '1']);
+    const kpOk = typeof perf.killProcessTree === 'function' && perf.killProcessTree(0) === false;
+    check('v145.28:MCP driver 单次调用(3 runs)JSON → median 30、cwd/env/外层超时(120000+10000)/detached/killSignal/pid-file 正确;坏 JSON/坏形状/非 0/抛错/外层超时(调用 treeKiller driver+pidfile 子 pid) → throw 且清理;driver --help/坏参数 exit 2/1ms 内部超时 exit 1 清理',
       m.mcp_warm_ms === 30 && mcpCalls.length === 1
         && mcpCalls[0].opt.cwd === D145 && mcpCalls[0].opt.env.MING_CHECK_CACHE === '0'
+        && mcpCalls[0].args[0] === driverScript
         && mcpCalls[0].args.includes('--timeout') && mcpCalls[0].args[mcpCalls[0].args.indexOf('--timeout') + 1] === '120000'
+        && mcpCalls[0].args.includes('--pid-file') && path.basename(mcpCalls[0].args[mcpCalls[0].args.indexOf('--pid-file') + 1]) === 'mcp-server.pid'
+        && mcpCalls[0].opt.timeout === 130000 && mcpCalls[0].opt.killSignal === 'SIGKILL'
+        && mcpCalls[0].opt.detached === (process.platform !== 'win32')
         && eJson instanceof Error && /mcp warm driver 输出无效:null/.test(eJson.message)
         && eShape instanceof Error && /mcp warm driver 输出无效/.test(eShape.message)
         && eStatus instanceof Error && /mcp warm driver 失败\(exit 1\)/.test(eStatus.message) && eStatus.message.includes('mcp driver boom')
-        && eThrow instanceof Error && eThrow.message.includes('mcp spawn boom') && after.length === 0,
-      JSON.stringify({ mcpWarm: m.mcp_warm_ms, mcpCalls: mcpCalls.length, errors: [eJson, eShape, eStatus, eThrow].map((e) => e && e.message), after }));
+        && eThrow instanceof Error && eThrow.message.includes('mcp spawn boom')
+        && eTimeout instanceof Error && /mcp warm driver 启动失败.*ETIMEDOUT/.test(eTimeout.message)
+        && JSON.stringify(killedPids) === JSON.stringify([424242, 434343])
+        && dHelp.status === 0 && /用法:/.test(dHelp.stdout) && /--runs/.test(dHelp.stdout) && /--timeout/.test(dHelp.stdout)
+        && dBadRuns.status === 2 && /--runs 需要正整数/.test(dBadRuns.stderr)
+        && dBadFlag.status === 2 && /未知参数:--bogus/.test(dBadFlag.stderr)
+        && dMissing.status === 2 && /--timeout 需要参数/.test(dMissing.stderr)
+        && dMissingPid.status === 2 && /--pid-file 需要参数/.test(dMissingPid.stderr)
+        && dTimeout.status === 1 && dTimeout.stdout === '' && /^perf-mcp-driver: 超时\(1ms\)$/m.test(dTimeout.stderr)
+        && kpOk && after.length === 0,
+      JSON.stringify({ mcpWarm: m.mcp_warm_ms, mcpCalls: mcpCalls.length, errors: [eJson, eShape, eStatus, eThrow, eTimeout].map((e) => e && e.message), killedPids, driver: [dHelp.status, dBadRuns.status, dBadFlag.status, dMissing.status, dMissingPid.status, dTimeout.status, dTimeout.stderr.slice(0, 120)], kpOk, after }));
   }
   // v145.29: web/AOT 尺寸聚合精确 bytes→KB、仅构建一次(count 无关)、确定性、失败/缺失 throw
   {

@@ -21,7 +21,12 @@
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+
+const PERF_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const MCP_DRIVER_PATH = path.join(PERF_ROOT, 'scripts', 'perf-mcp-driver.mjs');
+const MCP_OUTER_TIMEOUT_MARGIN_MS = 10000; // 外层 spawnSync 超时 = driver 内部 timeoutMs + 10s(让 driver 先自行清理)
 
 export const PERF_KEYS = ['node_boot_ms', 'startup_ms', 'startup_overhead_ms', 'check_50k_ms', 'run_hello_ms', 'peak_rss_mb', 'run_hello_rss_mb', 'check_cache_hit_ms', 'check_cache_hit_rss_mb', 'mcp_warm_ms', 'web_fib_kb', 'web_math_kb', 'aot_total_kb', 'aot_bytecode_kb', 'native_c_kb', 'native_exe_kb'];
 export const PERF_ASSIGN_LINES = 50000; // 50,000 条 `x = x + k;` 赋值语句
@@ -41,6 +46,7 @@ const PERF_WEB_FILES = ['index.html', 'ming-web.js', 'program.json', 'app.wasm']
 // 子进程环境剥离:ambient 观测/控制旗标不得改变 perf 口径或污染输出;按小写匹配(Windows env 大小写不敏感)。
 const PERF_ENV_STRIP = new Set([
   'ming_no_opt', 'ming_wasm_strict', 'ming_alloc_trace', 'ming_perf_rss', 'ming_check_cache_log', 'ming_stats', 'ming_check_cache',
+  'ming_trace', 'ming_wasm_debug', 'ming_tools_debug', 'ming_host_trace', 'ming_lsp_trace',
 ]);
 
 const round1 = (x) => Math.round(x * 10) / 10;
@@ -89,6 +95,18 @@ function cleanEnv(env = process.env) {
   return out;
 }
 
+// 外层超时兜底杀进程树:spawnSync 只终止直接子进程;Windows taskkill /T /F;POSIX 先杀进程组(-pid,driver detached)再单杀。
+export function killProcessTree(pid) {
+  if (!Number.isInteger(pid) || pid <= 0) return false;
+  if (process.platform === 'win32') {
+    try { spawnSync('taskkill', ['/F', '/T', '/PID', String(pid)], { stdio: 'ignore', windowsHide: true, timeout: 5000 }); } catch { /* 尽力而为 */ }
+    return true;
+  }
+  try { process.kill(-pid, 'SIGKILL'); } catch { /* 组不存在或已退出 */ }
+  try { process.kill(pid, 'SIGKILL'); } catch { /* 已退出 */ }
+  return true;
+}
+
 // 递归统计目录文件字节合计(仅普通文件;目录缺失由调用方先验证/抛错)。
 function dirBytes(dir) {
   let total = 0;
@@ -112,13 +130,14 @@ export function measurePerf(opts = {}) {
     runner = spawnSync,
     nodePath = process.execPath,
     timeoutMs = 120000,
+    treeKiller = killProcessTree,
   } = opts;
   if (typeof mingPath !== 'string' || !mingPath) throw new Error('measurePerf 需要 mingPath');
   if (typeof runner !== 'function') throw new Error('measurePerf:runner 必须是函数');
   const runs = count ?? (quick ? 1 : 3);
   if (!Number.isInteger(runs) || runs < 1) throw new Error(`measurePerf:count 需为正整数(得到 ${count})`);
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-perf-'));
-  const driverPath = path.resolve(path.join(path.dirname(mingPath), '..', 'scripts', 'perf-mcp-driver.mjs'));
+  const driverPath = MCP_DRIVER_PATH;
   try {
     const { file: fixture } = writePerfFixture(tmpDir, PERF_ASSIGN_LINES);
     const baseEnv = cleanEnv();
@@ -197,11 +216,25 @@ export function measurePerf(opts = {}) {
     }
 
     // P4-0: MCP warm — 单个 driver 进程内 initialize + initialized + runs 次 tools/call ming_check。
+    // 外层 spawnSync 超时必须严格大于 driver 内部 timeout(--timeout <timeoutMs>),留 10s 让 driver
+    // 自行超时清理并 exit 非 0;外层仅在 driver 卡死时以 SIGKILL 兜底,并按 pid 尝试回收进程树(detached 组)。
     let mcpCalls = null;
     {
-      const { r } = once([driverPath, '--runs', String(runs), '--timeout', String(timeoutMs)], {
+      const mcpPidFile = path.join(tmpDir, 'mcp-server.pid');
+      const { r } = once([driverPath, '--runs', String(runs), '--timeout', String(timeoutMs), '--pid-file', mcpPidFile], {
         env: { ...baseEnv, MING_CHECK_CACHE: '0' },
+        timeout: timeoutMs + MCP_OUTER_TIMEOUT_MARGIN_MS,
+        detached: process.platform !== 'win32',
+        killSignal: 'SIGKILL',
       });
+      if (r && r.pid && (r.error || r.signal)) {
+        // 外层兜底:杀 driver 树 + 读取 driver 写下的 MCP 服务器 pid(POSIX 新进程组/Windows taskkill /T)再杀。
+        treeKiller(r.pid);
+        try {
+          const childPid = Number(fs.readFileSync(mcpPidFile, 'utf8').trim());
+          if (Number.isInteger(childPid) && childPid > 0) treeKiller(childPid);
+        } catch { /* pid 文件缺失/损坏时仅杀 driver */ }
+      }
       mustOk(r, 'mcp warm driver');
       const rawOut = String(r?.stdout ?? '').trim();
       const lines = rawOut.split(/\r?\n/).filter(Boolean);
