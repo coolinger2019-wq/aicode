@@ -1,0 +1,51 @@
+{
+  "name": "ming-language",
+  "displayName": "Ming Language (preview scaffold)",
+  "description": "Minimal zero-dependency VS Code extension scaffold for the Ming language server (ming lsp). Offline protocol bridge tested; real VS Code host verification pending; not published to the Marketplace.",
+  "version": "0.0.1-preview",
+  "publisher": "ming-lang",
+  "private": true,
+  "license": "SEE LICENSE IN ../../LICENSE",
+  "engines": {
+    "vscode": "^1.80.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "activationEvents": [
+    "onLanguage:ming"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "languages": [
+      {
+        "id": "ming",
+        "aliases": [
+          "Ming",
+          "ming"
+        ],
+        "extensions": [
+          ".ming"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "ming",
+        "scopeName": "source.ming",
+        "path": "./syntaxes/ming.tmLanguage.json"
+      }
+    ],
+    "configuration": {
+      "title": "Ming",
+      "properties": {
+        "ming.path": {
+          "type": "string",
+          "default": "ming",
+          "description": "Path to the Ming launcher/server executable (spawned as `<ming.path> lsp`). If the path ends with .js/.mjs/.cjs (for example `<repo>/bin/ming.js`), it is launched with the current Node executable (`node <path> lsp`)."
+        }
+      }
+    }
+  }
+}

@@ -170,6 +170,8 @@ Editor integration:
 node bin/ming.js lsp    # stdio JSON-RPC; diagnostics / hover / completion / goto definition / document symbols
 ```
 
+A minimal zero-dependency VS Code extension scaffold is described in [docs/vscode.md](docs/vscode.md): offline protocol-bridge and mock-host tests pass, but it is **not verified in a real VS Code host, not packaged as `.vsix`, and not published to the Marketplace**.
+
 Common project commands: `ming init` / `ming run` / `ming check` / `ming test` / `ming build` / `ming fmt` / `ming doc` / `ming repl` / `ming cc` / `ming tools`. See [docs/quickref.md](docs/quickref.md) for the single-file language reference and [GUIDE.md](GUIDE.md) for the full guide.
 
 ---
@@ -204,6 +206,7 @@ Ming treats the AI loop — *generate → check → fix* — as a first-class wo
 - **[docs/native-target.md](docs/native-target.md)** — `ming build --target native` static-subset AOT
 - **[docs/cross-compile.md](docs/cross-compile.md)** — cross-compile targets (`ming cc --target`) and SEA/native distribution limits (no prebuilt binaries; npm not published)
 - **[docs/release.md](docs/release.md)** — release packaging flow, archive contents/checksums, and npm publication status (not published; local dry-run only)
+- **[docs/vscode.md](docs/vscode.md)** — VS Code extension scaffold (preview): offline protocol-bridge and mock-host tests pass; real host unverified, unpackaged, not published
 - **[docs/llm-research.md](docs/llm-research.md)** — LLM research support design draft (M0–M3)
 - **[docs/eval-protocol.md](docs/eval-protocol.md)** — evaluation/reward protocol (experimental v1; §11 external-agent run playbook)
 - **[docs/eval-reference.md](docs/eval-reference.md)** — reference evaluation report snapshot and boundaries (reference-corpus self-check, not an external-model evaluation)

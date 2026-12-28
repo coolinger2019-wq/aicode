@@ -170,6 +170,8 @@ $ node bin/ming.js check examples/hello.ming --json
 node bin/ming.js lsp    # stdio JSON-RPC；诊断 / hover / 补全 / 跳转定义 / 文档符号
 ```
 
+VS Code 扩展脚手架（预览，零第三方依赖）见 [docs/vscode.md](docs/vscode.md)：离线协议桥与 mock 宿主测试已通过，**未在真实 VS Code 宿主验证、未打包 `.vsix`、未上架 Marketplace**。
+
 常用项目命令：`ming init` / `ming run` / `ming check` / `ming test` / `ming build` / `ming fmt` / `ming doc` / `ming repl` / `ming cc` / `ming tools`。语言速查见 [docs/quickref.md](docs/quickref.md)，完整语法见 [GUIDE.md](GUIDE.md)。
 
 ---
@@ -204,6 +206,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 - **[docs/native-target.md](docs/native-target.md)** — `ming build --target native` 静态子集 AOT 说明
 - **[docs/cross-compile.md](docs/cross-compile.md)** — 跨编译目标（`ming cc --target`）与 SEA/native 分发限制（无预编译二进制；npm 未发布）
 - **[docs/release.md](docs/release.md)** — Release 打包流程、包内容物与校验和、npm 发布状态（未发布，仅本地 dry-run）
+- **[docs/vscode.md](docs/vscode.md)** — VS Code 扩展脚手架（预览）：离线协议桥与 mock 宿主测试已过；真实宿主未验证、未打包/未上架
 - **[docs/llm-research.md](docs/llm-research.md)** — LLM 研究支持设计稿（M0–M3）
 - **[docs/eval-protocol.md](docs/eval-protocol.md)** — 评测/奖励协议（实验性 v1；§11 外部 agent 运行 playbook）
 - **[docs/eval-reference.md](docs/eval-reference.md)** — 参考评测报告快照与边界（参考语料自检，非外部模型评测）

@@ -1,0 +1,188 @@
+{
+  "name": "Ming",
+  "scopeName": "source.ming",
+  "fileTypes": ["ming"],
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#strings" },
+    { "include": "#numbers" },
+    { "include": "#declarations" },
+    { "include": "#keywords" },
+    { "include": "#constants" },
+    { "include": "#types" },
+    { "include": "#operators" },
+    { "include": "#punctuation" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.line.double-slash.ming",
+          "match": "//.*$"
+        },
+        {
+          "name": "comment.block.ming",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "patterns": [
+            {
+              "name": "comment.block.ming",
+              "begin": "/\\*",
+              "end": "\\*/"
+            }
+          ]
+        }
+      ]
+    },
+    "strings": {
+      "patterns": [
+        {
+          "name": "string.quoted.double.ming",
+          "begin": "\"",
+          "end": "\"",
+          "patterns": [
+            {
+              "name": "constant.character.escape.ming",
+              "match": "\\\\."
+            },
+            {
+              "name": "meta.interpolation.ming",
+              "begin": "\\\\\\{",
+              "end": "\\}",
+              "patterns": [
+                { "include": "#keywords" },
+                { "include": "#constants" },
+                { "include": "#numbers" },
+                { "include": "#strings" },
+                { "include": "#operators" }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "numbers": {
+      "patterns": [
+        {
+          "name": "constant.numeric.hex.ming",
+          "match": "\\b0[xX][0-9A-Fa-f][0-9A-Fa-f_]*\\b"
+        },
+        {
+          "name": "constant.numeric.float.ming",
+          "match": "\\b[0-9][0-9_]*\\.[0-9][0-9_]*(?:[eE][+-]?[0-9]+)?(?:f32|f64)?\\b"
+        },
+        {
+          "name": "constant.numeric.integer.ming",
+          "match": "\\b[0-9][0-9_]*(?:[eE][+-]?[0-9]+)?(?:i8|i16|i32|i64|u8|u16|u32|u64|f32|f64)?\\b"
+        }
+      ]
+    },
+    "declarations": {
+      "patterns": [
+        {
+          "match": "\\b(fn)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.fn.ming" },
+            "2": { "name": "meta.whitespace.ming" },
+            "3": { "name": "entity.name.function.ming" }
+          }
+        },
+        {
+          "match": "\\b(struct|enum|trait)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "keyword.other.declaration.ming" },
+            "2": { "name": "meta.whitespace.ming" },
+            "3": { "name": "entity.name.type.ming" }
+          }
+        },
+        {
+          "match": "\\bimpl(\\s+)([A-Za-z_][A-Za-z0-9_]*)(\\s+)(for)(\\s+)([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": { "name": "meta.whitespace.ming" },
+            "2": { "name": "entity.other.inherited-class.ming" },
+            "3": { "name": "meta.whitespace.ming" },
+            "4": { "name": "keyword.other.impl.ming" },
+            "5": { "name": "meta.whitespace.ming" },
+            "6": { "name": "entity.name.type.ming" }
+          }
+        }
+      ]
+    },
+    "keywords": {
+      "patterns": [
+        {
+          "name": "keyword.control.ming",
+          "match": "\\b(?:if|else|match|while|for|in|loop|break|continue|return|await|async)\\b"
+        },
+        {
+          "name": "keyword.other.ming",
+          "match": "\\b(?:let|mut|fn|use|pub|struct|enum|test|as|const|with|trait|impl|extern|requires|ensures|invariant|unsafe|host)\\b"
+        },
+        {
+          "name": "variable.language.self.ming",
+          "match": "\\bself\\b"
+        }
+      ]
+    },
+    "constants": {
+      "patterns": [
+        {
+          "name": "constant.language.boolean.ming",
+          "match": "\\b(?:true|false)\\b"
+        },
+        {
+          "name": "support.constant.prelude.ming",
+          "match": "\\b(?:Some|None|Ok|Err)\\b"
+        },
+        {
+          "name": "constant.other.caps.ming",
+          "match": "\\b[A-Z][A-Z0-9_]{1,}\\b"
+        }
+      ]
+    },
+    "types": {
+      "patterns": [
+        {
+          "name": "support.type.primitive.ming",
+          "match": "\\b(?:i8|i16|i32|i64|u8|u16|u32|u64|f32|f64|str|bool|unit)\\b"
+        },
+        {
+          "name": "support.type.ming",
+          "match": "\\b(?:Json|Untrusted|Vec|Map|Option|Result|Ptr|Future|Range|Slice|Join)\\b"
+        },
+        {
+          "name": "entity.name.type.ming",
+          "match": "\\b[A-Z][A-Za-z0-9_]*\\b"
+        }
+      ]
+    },
+    "operators": {
+      "patterns": [
+        {
+          "name": "keyword.operator.arrow.ming",
+          "match": "->|=>"
+        },
+        {
+          "name": "keyword.operator.comparison.ming",
+          "match": "==|!=|<=|>=|&&|\\|\\||<<|>>|\\.\\."
+        },
+        {
+          "name": "keyword.operator.assignment.ming",
+          "match": "\\+=|-=|\\*=|/=|%=|&=|\\|=|\\^=|="
+        },
+        {
+          "name": "keyword.operator.ming",
+          "match": "[+\\-*/%<>=!&|^?:]"
+        }
+      ]
+    },
+    "punctuation": {
+      "patterns": [
+        {
+          "name": "punctuation.ming",
+          "match": "[;,.(){}\\[\\]]"
+        }
+      ]
+    }
+  }
+}
