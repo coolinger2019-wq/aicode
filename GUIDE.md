@@ -1788,6 +1788,12 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 未发布（CI 健壮性）: §124 v124.9 浏览器冒烟放宽重试/超时容差 + coverage.mjs 失败 tail 诊断放大（总 2910 不变）
+
+- **真实 CI #258 attempt 1 一次性抖动**：`coverage (windows, node 24)` 插桩负载下 `§124 v124.9 browser_auto_cdp` 冒烟超时（2909/1；attempt 2 与本地均绿）。`tests/sections/sec-124.mjs` 仅将驱动旗标由 `--retries 1 --timeout 15000 --nav-timeout 20000` 放宽为 `--retries 3 --timeout 30000 --nav-timeout 45000`，`spawnT` 超时 `180000`→`240000` 覆盖重试；断言（exit 0/ok/stepCount 3/alpha+beta）与检查数不变，真实失败仍失败。
+- **`tests/coverage.mjs`**：失败 tail 诊断截断放大——`stderr 末尾` slice `400`→`2000`、`stdout 末尾` slice `800`→`4000`（完整 `✗` 明细可见）；行为/JSON schema/exit 不变。未改 `src/`/`bin/`/工作流/`package.json`/版本/覆盖率基线/`tests/run.mjs`；未改断言语义，套件仍 **2910 项**/§1..§166。
+- **验证**：`node --check tests/sections/sec-124.mjs tests/coverage.mjs`、`coverage_gate_test` 49/49、`docs_check` 30/30、`known_defects` 18 ✓、`git diff --check` 干净、`AGENTS.md` 160 行/`docs/quickref.md` 400 行；**未运行 13 分钟全量套件**（由控制器随后跑 `node tests/run.mjs --parallel`）；未 push。
+
 ### 未发布（M0 裁决落盘）: ADR-037 M0（sidecar-first）+ ADR-038 符号链接策略（保持词法授权；P2-3a2a lstat parity 待做；总 2910 不变）
 
 - **ADR-037 M0 维护者裁决落盘（`docs/adr-037-loop-invariants.md`，2026-12-28；方向批准 · 语法暂缓 sidecar-first · 实现未开始；零代码/语法/诊断码/协议/运行时改动）**：Q1 语法先不终裁，M1 只吃外部 sidecar 清单（源码零改；语言内语法延后独立语法 ADR；未来语言面优先 A 循环头复用 `invariant`、禁止新增关键字、不做注释注解；struct 字段 `invariant` 不变）；Q2 初始仅 `while` + 简单条件，`while let`/范围 `for`/`for-in`/`loop`/嵌套/`break`·`continue`·`return`·`?` 一律 fail-closed；Q3 仅线性整数比较与合取（禁数组/序列/量词；exit VC 做 `I ∧ ¬cond ⇒` 相关后置/目标受限衔接；i64 checked 溢出编码进 VC，不假装无限整数；不塞进冻结 QF_LIA）；Q4 外部 Z3/CVC5/Why3 仅 `external-unverified` 参考，永不进 Ming 证明状态/proven/证书/CI 硬门槛（接受须另开协议 ADR）；Q5 默认仅静态注解/义务，不改运行时、不消除 M4003，运行时断言另案且须覆盖 tree/VM/wasm/C 四腿；Q6 opt-in 旗标、默认输出/性能不变，触及缓存键/AOT·wire/fmt/LSP 须版本化+回归，覆盖率只统计「带 sidecar 且形态在支持集内」循环义务 proven/unproven/violated 且不等于功能正确性覆盖；Q7 独立协议 `ming-loop-invariant-protocol/1`（不升 `manifest_format`、不改 `vc:` 形状、新命名空间，旧消费者零影响）。阶段门 M0（本条，零代码）→ M1 协议/版本化+义务采集+测试（sidecar）→ M2 内部受限验证器/证书 → M3 可选外部旁路（始终 `external-unverified`）；资源不足可整项 Defer；M1 仅在有带宽且不挤占 P0/安全批时开；§6.2 写死 M1 细化约束（sidecar 相对路径/稳定循环定位/不可信解析/冲突优先级与失败语义、Q2/Q3 精确白名单、base 入口状态抽象、exit 连接目标、i64 checked 溢出规则与正/负/反例测试、`error/unsupported` 桶、opt-in 旗标与缓存键含 sidecar 内容哈希）。**循环 invariant 验证仍不存在；struct `invariant` 仍是运行时字段契约；不声明实现已开始**。

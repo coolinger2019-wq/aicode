@@ -175,10 +175,12 @@ const csv124 = 'id,note,qty\r\n1,"a,b",10\r\n2,"say ""hi""",20\r\n3,"line1\nline
       `skip: ${process.version} 无全局 WebSocket —— CDP 驱动要求 Node >= 22(CI 矩阵含 18/20);驱动自身已诚实报错,此处按"环境前提不成立"跳过`);
   } else {
     const driver124 = path.join(ROOT, 'examples', 'browser_auto_cdp.mjs');
+    // CI #258 插桩 coverage job 一次性抖动（v124.9 偶发超时，其余运行/本地均绿）：仅放宽重试与
+    // 超时容差（驱动默认口径 + spawnT 余量覆盖重试），断言/语义/检查数不变，真实失败仍失败。
     const r124 = spawnT(process.execPath, [
       driver124, '--script', p124('plan.txt'), '--serve', dir124,
-      '--headless', 'true', '--retries', '1', '--timeout', '15000', '--nav-timeout', '20000',
-    ], { timeout: 180000, cwd: dir124 });
+      '--headless', 'true', '--retries', '3', '--timeout', '30000', '--nav-timeout', '45000',
+    ], { timeout: 240000, cwd: dir124 });
     const line124 = r124.stdout.split(/\r?\n/).find((l) => l.startsWith('{')) || '';
     let payload124 = null;
     try { payload124 = JSON.parse(line124); } catch { payload124 = null; }

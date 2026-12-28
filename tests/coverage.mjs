@@ -237,8 +237,9 @@ async function main() {
   try {
     run = instrumentedRun(covDir, !serial, jobs);
     note(`      插桩运行完成:用时 ${(run.ms / 60000).toFixed(1)} 分钟,模式 ${run.mode}${run.jobs ? `(--jobs ${run.jobs})` : ''},退出码 ${run.exitCode}${run.timedOut ? '(超时被杀,按已写文件聚合)' : ''}${run.summary ? `,回归:${run.summary}` : ''}`);
-    if (run.tailErr.length > 0) note(`      stderr 末尾: ${run.tailErr.join(' | ').slice(0, 400)}`);
-    if (run.exitCode !== 0 && run.tailOut.length > 0) note(`      stdout 末尾: ${run.tailOut.join(' | ').slice(0, 800)}`);
+    // 失败 tail 诊断保留完整 `✗` 明细（code/ok/stepCount/stderr；截断原为 400/800，CI #258 曾截掉详情）。
+    if (run.tailErr.length > 0) note(`      stderr 末尾: ${run.tailErr.join(' | ').slice(0, 2000)}`);
+    if (run.exitCode !== 0 && run.tailOut.length > 0) note(`      stdout 末尾: ${run.tailOut.join(' | ').slice(0, 4000)}`);
     note('[2/2] 聚合 coverage JSON…');
     agg = aggregateCoverage(covDir);
   } catch (e) {
