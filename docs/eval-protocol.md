@@ -33,7 +33,7 @@ options:
   --manifest-dir <dir>     为每个已评估候选写 <task_id>.json（manifest）
   --model-id <ID>          模型标识（默认 "unspecified"；只入 manifest，不入报告）
   --model-revision <REV>   模型版本（默认 "unspecified"；只入 manifest）
-  --round <N>              修复轮次标记（正整数，默认取 task.round ?? 1；入 manifest/对比）
+  --round <N>              修复轮次标记（正整数，默认取 task.round ?? 1；写入报告 tasks[].round 与 manifest/对比）
   --usage-file <file.json> 外部 token usage（见 §6）
   --max-tokens <N>         harness 层预算门禁（见 §6）
   --json                   stdout 输出确定性 JSON（报告或对比）
@@ -54,8 +54,8 @@ options:
 2. **JSON 固定键序**（字段表顺序）、2 空格缩进、UTF-8 LF、文件末尾单个换行；`sha256` 为 64 位小写十六进制。
 3. **sha256 口径**：`sha256hex(x)` = 对 UTF-8 字节串（字符串）或原始字节（文件）做 SHA-256 的小写 hex。
 4. **退出码/panic/看门狗口径**：子进程退出码原样记录；**所有子进程（effects/check/verdict/test/run）的看门狗超时统一为 `limits.max_ms + 30000`ms**（无固定下限或特判）。超时/子进程异常时，`runMing` 以 `status: 124`、`abnormal: true` 返回（stdout 保留已捕获部分）；各阶段记录口径：`effects` 超时 → 效果扫描失败 → harness 错误 exit 1（见 §4）；`check` 超时 → `check.exit_code = 124`（stdout 可解析时仍按其诊断统计，通常不可解析 → `errors: 0, warnings: 0, error_codes: []`）；`verdict` 超时 → `verdict.exit_code = 124`（`schema`/`summary`/`proof_summary` 从可解析 stdout 取值否则 `null`，`sha256` 取可读的 `--verdict-out` 文件否则 `null`）；`test` 超时 → `test.exit_code = 124`（stdout 可解析时按解析值，通常 `passed: 0, failed: 0`）；`run` 超时 → `run = {exit_code: 124, panic: null}`（stdout 仍按原样用于 `expect.stdout` 比较）。`panic` 仅当 `run.exit_code === 101` 时取 stderr 首个 `/\b(M\d{4})\[/` 匹配的码（如 `M4004`），否则为 `null`。
-5. **轮次/模型元数据只影响 manifest**（`model`、`round`）；报告不记录模型名（对比靠报告 label/文件名）。
-6. **`scripts/eval.mjs` 调用的既有命令**（均以仓库根为 cwd、`node <ROOT>/bin/ming.js` 调用；候选路径按 `path.resolve` 绝对传入，路径比较/记录见 §2.1）：
+5. **轮次/模型元数据**：`round` 写入报告每任务 `tasks[].round` 以及 manifest/对比；`model`（`--model-id`/`--model-revision`）只入 manifest，报告不记录模型名（对比靠报告 label/文件名）。
+6. **`scripts/eval.mjs` 调用的既有命令**（均以仓库根为 cwd、`node <ROOT>/bin/ming.js` 调用；effects/check/test/run 以 `path.resolve` 绝对路径传入；**verdict 以展示路径传入**——仓库内候选为相对仓库根 POSIX 路径、仓外候选为绝对 POSIX 路径，与 §2.1 的 `displayInputPath`/manifest `inputs[].path` 口径一致，使裁决工件不嵌入 checkout 绝对路径、`verdict.sha256` 跨路径/OS 可复现；直接调用 `ming check` 的 CLI 语义不变）：
 
 | 步骤 | 命令 | 用途 |
 |---|---|---|
@@ -69,6 +69,7 @@ options:
 
 - 报告/对比 manifest 中不出现命令行绝对路径；
 - **manifest `inputs[].path`**：输入文件相对仓库根（POSIX `/`）；若在仓库根外，用绝对路径 POSIX 化（`C:/...`）；
+- **verdict 展示路径**（`scripts/eval.mjs` 调用 `ming check --verdict` 的候选参数）：与 `manifest inputs[].path` 同口径——仓库内候选用相对仓库根 POSIX 路径（如 `tests/eval-corpus/tasks/<id>/candidate.ming`），仓外候选用绝对 POSIX 路径。`ming check` 原样把 CLI 参数写入裁决工件 `inputs`/`files` 及非目录模式 `diagnostics.file`/`obligations.file`/`assumptions.*.file`（`module` 本来就是相对 cwd 归一 POSIX）；因此仓库内参考语料的裁决工件/`verdict.sha256`/报告不依赖 checkout 绝对路径，跨 checkout 路径/OS 逐字节可复现；仓外候选在同一输入路径下确定（对外分享时自行归一）。直接调用 `ming check` 的行为不变（仍是命令行参数原样）；
 - **`--usage-file` 的 `tasks` 键**为 `task_id`，不是路径。
 - **仓外输入（如临时夹具）**在 manifest `inputs[].path` 记绝对 POSIX 路径；报告/对比不含路径，对外分享 manifest 前自行归一。
 
@@ -155,7 +156,7 @@ options:
 | `candidate_sha256` | 候选文件字节 sha256（`missing_candidate`/`skipped_budget` 为 `null`） |
 | `effect_violation` | bool；`status==="effect_violation"` 时为 `true` |
 | `check` | `{exit_code, errors, warnings, error_codes}`；`errors` = `severity==="error"` 诊断数、`warnings` = `severity==="warning"` 数、`error_codes` = error 诊断码去重升序；未执行 → `null` |
-| `verdict` | `{schema, sha256, exit_code, summary, proof_summary}`；`sha256` = `--verdict-out` 文件字节 sha256；未执行 → `null` |
+| `verdict` | `{schema, sha256, exit_code, summary, proof_summary}`；`sha256` = `--verdict-out` 文件字节 sha256（`eval.mjs` 以 §2.1 展示路径调用 verdict，仓内候选不含 checkout 绝对路径，跨路径/OS 可复现）；未执行 → `null` |
 | `test` | `{exit_code, passed, failed}`；未执行 → `null` |
 | `run` | `{exit_code, panic}`；未执行 → `null` |
 | `token_usage` | `{input, output, total, tokenizer, source}` 或 `null`（按 `--usage-file` 取值；`missing_candidate`/`skipped_budget` 记 `null`） |
@@ -424,7 +425,7 @@ node scripts/llm-cassette.mjs check cassette.jsonl --json
    ```
    <cand-dir>/<task_id>.ming      # 6 个文件；缺失 → 该任务记 missing_candidate
    ```
-   harness 不会自动调用模型、不自动修复、不自动多轮；修复轮次由外部运行者自行循环，每轮用不同候选目录与 `--round N` 分别生成报告（`--round` 只入 manifest/对比，不改变单次 `task_success` 判据）。也可直接复用既有 6 个参考候选做自检（那就是参考报告，不是模型结果）。
+   harness 不会自动调用模型、不自动修复、不自动多轮；修复轮次由外部运行者自行循环，每轮用不同候选目录与 `--round N` 分别生成报告（`--round` 写入报告 `tasks[].round` 与 manifest/对比，不改变单次 `task_success` 判据）。也可直接复用既有 6 个参考候选做自检（那就是参考报告，不是模型结果）。
 2. **usage 文件（可选，推荐）**：若外部 agent/API 返回 token 用量，按 §6.1 写成 usage JSON（字段严格白名单，键为 `task_id`；`source` 必须如实为 `provider|adapter|estimate`；`tokenizer` 必填且用真实名称/估算口径，例如 `"heuristic-utf8-bytes/4"`）：
    ```json
    {
@@ -469,7 +470,7 @@ node scripts/eval.mjs --suite tests/eval-corpus/tasks \
 - `--manifest-dir`：每个已评估任务写 `<dir>/<task_id>.json`（`ming-eval-manifest/1`，§5：真实 `prompt_sha256`/候选 sha256/`ming_version`/`node_version`/资源旗标/输入路径与 sha/`verdict`/`token_usage`/`wall_ms`）。**manifest 含 `wall_ms`（观测值，跨机不可比），不是确定性报告的一部分**；仓外输入路径见 §2.1，对外分享前自行确认路径无敏感信息；manifest 不存凭据。
 - `--usage-file`：可选；见 §6.1 严格 schema。
 - `--max-tokens N`：可选正整数 harness 预算门禁（§6.2）：累计 `token_usage.total > N` 后剩余任务记 `skipped_budget`、`summary.budget_exhausted:true`；不是语言内建，不影响 `ming run/test`；`N` 是否计入外部 agent 实际总成本由运行者自行披露。
-- `--round N`：正整数修复轮次标记，入 manifest/对比。
+- `--round N`：正整数修复轮次标记，写入报告每任务 `tasks[].round` 与 manifest/对比。
 - 退出码 `0` = 报告已产生（候选失败只体现在任务字段）；`1` = 用法错误/任务清单或 usage 非法/显式候选缺失/effects 扫描失败（fail-closed）/写出失败。**效果门禁**：命中禁止效果 → `effect_violation`，不执行 check/test/run；`effects` 扫描异常 → exit 1。`check` 失败不执行后续阶段（`compile_ok` 仍按 `expect.compile_ok` 判）。
 
 ### 11.4 对比与发布可复现报告
@@ -482,7 +483,7 @@ node scripts/eval.mjs --compare docs/eval-reference-report.json .ming-cache/eval
 node -e "const fs=require('fs'),c=require('crypto');const p=process.argv[1];const b=fs.readFileSync(p);console.log(p,c.createHash('sha256').update(b).digest('hex'))" .ming-cache/eval/$AGENT-report.json
 ```
 
-- **报告本身可复现**：同一批候选文件 + 同一 `--usage-file` + 同旗标重跑 `scripts/eval.mjs --suite ... --candidates ... --json`，报告逐字节相同（含 `verdict.sha256`）；`--compare` 输出中的 `report_sha256` 即报告文件字节 sha256，可用于核对。manifest 除 `wall_ms`/外部 usage 外一致；报告不含 `wall_ms`/路径/密钥/候选正文（只有 sha256 与计数）。`--compare` 的 `notes` 是协议固定文案（语料/参考样例非排行榜）；外部发布时须在说明中如实写清模型/agent 标识与修订、运行日期、harness/仓库版本、候选来源与 usage 口径（`source`/`tokenizer`）、`--max-tokens` 设置、命令与报告 sha256，不得把参考报告当外部模型结果。
+- **报告本身可复现**：同一批候选文件 + 同一 `--usage-file` + 同旗标重跑 `scripts/eval.mjs --suite ... --candidates ... --json`，报告逐字节相同（含 `verdict.sha256`；仓库内候选的裁决展示路径相对仓库根，跨 checkout 路径/OS 相同；仓外候选同输入路径下确定，见 §2.1）；`--compare` 输出中的 `report_sha256` 即报告文件字节 sha256，可用于核对。manifest 除 `wall_ms`/外部 usage 外一致；报告不含 `wall_ms`/路径/密钥/候选正文（只有 sha256 与计数）。`--compare` 的 `notes` 是协议固定文案（语料/参考样例非排行榜）；外部发布时须在说明中如实写清模型/agent 标识与修订、运行日期、harness/仓库版本、候选来源与 usage 口径（`source`/`tokenizer`）、`--max-tokens` 设置、命令与报告 sha256，不得把参考报告当外部模型结果。
 - **发布位置由外部决定**：把外部报告 JSON（及其 sha256、manifest、可选 usage/cassette 摘要）放在外部运行者自己的报告仓库/发布物中；**不要**覆盖或改名 `docs/eval-reference-report.json`（它是参考语料自检快照）。若要在仓库内归档某次真实外部运行，应作为独立新增文件并明确标注模型/日期/来源与「外部运行」字样，同时保留参考快照不变。
 - **禁止**：伪造外部模型结果、用参考报告冒充真实模型运行、把 API key/凭据写进任何工件/仓库、把 `estimate` usage 标成 `provider`、把 harness 描述为 OS 沙箱或跨模型排行榜结论。
 - **参考快照维护**：只有版本/参考语料/相关工具行为有意变化时，才由维护者重新生成 `docs/eval-reference-report.json`（`node scripts/eval-reference.mjs --out docs/eval-reference-report.json`）、更新 [`docs/eval-reference.md`](eval-reference.md) 快照数字并跑 `node tests/eval_reference_test.mjs`；外部运行不改变参考快照。

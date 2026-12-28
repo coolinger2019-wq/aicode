@@ -123,10 +123,10 @@ secBegin('78');
       `exit=${res.code} json=${res.j !== null} M4005=${m.length} codes=${codes78(res).join(',')} 裸崩=${crash78(res)}`);
   }
 
-  // ---- v78.6:合法面不误伤——全部 examples + tools check exit 0(45 文件冒烟;v0.79 工具 12→14;v1.04.2 工具 14→17;v1.05.0 工具 17→18;v1.09.0 参数化效果批 examples 20→22:+fs_effect_demo/fs_effect_demo_denied——denied 语料是运行时 M3054 演示,check 面 exit 0 合法;Wave 3 C2 新增 examples/web_fib.ming 22→23;v1.15 无头浏览器 examples 23→25:browser_auto/browser_auto_batch;tools 20 个 → 共 45 文件)----
+  // ---- v78.6:合法面不误伤——全部 examples + tools check exit 0(48 文件冒烟;v0.79 工具 12→14;v1.04.2 工具 14→17;v1.05.0 工具 17→18;v1.09.0 参数化效果批 examples 20→22:+fs_effect_demo/fs_effect_demo_denied——denied 语料是运行时 M3054 演示,check 面 exit 0 合法;Wave 3 C2 新增 examples/web_fib.ming 22→23;v1.15 无头浏览器 examples 23→25:browser_auto/browser_auto_batch;P3-A 静态 playground examples 25→28:web_strings/web_math/web_containers;tools 20 个 → 共 48 文件)----
   {
     // 合法程序各域嵌套深度个位数~低两位,守卫阈值 450/950/1450/2000 远离;改前基线同。
-    // 本条同时锁"examples(25)+ 自举工具(20)= 45 文件"两个面(v1.04.2:certverify/treehash/semver;v1.05.0:moltbook;v1.09.0:+2 fs 效果演示;v1.15.0:+2 浏览器编排;Wave 3 C2:+web_fib)。
+    // 本条同时锁"examples(28)+ 自举工具(20)= 48 文件"两个面(v1.04.2:certverify/treehash/semver;v1.05.0:moltbook;v1.09.0:+2 fs 效果演示;v1.15.0:+2 浏览器编排;Wave 3 C2:+web_fib;P3-A:+web_strings/web_math/web_containers)。
     const dirs = ['examples', 'tools'];
     const files = [];
     for (const d of dirs) {
@@ -139,8 +139,8 @@ secBegin('78');
       const r = runMing(['check', f]);
       if (r.code !== 0 || crash78({ out: r.stdout + r.stderr })) bad.push(`${path.basename(path.dirname(f))}/${path.basename(f)}(exit=${r.code})`);
     }
-    check('v78.6:合法面不误伤——examples+tools 共 45 文件 check 全 exit 0,零裸栈崩溃(四域守卫阈值远离合法深度)',
-      files.length === 45 && bad.length === 0,
+    check('v78.6:合法面不误伤——examples+tools 共 48 文件 check 全 exit 0,零裸栈崩溃(四域守卫阈值远离合法深度)',
+      files.length === 48 && bad.length === 0,
       `n=${files.length} bad=${bad.join(',') || '无'}`);
   }
 

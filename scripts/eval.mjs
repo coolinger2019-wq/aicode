@@ -790,8 +790,13 @@ function runVerdict(absCandidate, limits) {
   try {
     tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-eval-'));
     const outPath = path.join(tmpDir, 'verdict.json');
+    // 裁决工件会记录 inputs/files/diagnostics/obligations/assumptions 的展示路径（ming check 原样使用
+    // 命令行参数）。这里按 §2.1 的展示路径口径传入：仓库内为相对仓库根 POSIX 路径，仓外为绝对 POSIX 路径；
+    // ming 子进程 cwd=ROOT，相对路径照常解析。这样 verdict.sha256 不依赖 checkout 绝对路径（跨路径/跨 OS
+    // 报告可复现），且与 manifest inputs[].path 口径一致；直接调用 ming check 的 CLI/协议语义不变。
+    const verdictInput = displayInputPath(absCandidate);
     const r = runMing(
-      ['check', absCandidate, '--verdict', '--verdict-out', outPath, '--no-cache', '--json'],
+      ['check', verdictInput, '--verdict', '--verdict-out', outPath, '--no-cache', '--json'],
       limits.max_ms + 30000,
     );
     const parsed = parseJsonText(r.stdout);

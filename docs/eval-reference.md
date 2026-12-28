@@ -14,16 +14,16 @@
 | schema | `ming-eval-report/1` |
 | 生成器 | `scripts/eval-reference.mjs`（零第三方依赖、离线；只调用既有 `scripts/eval.mjs`） |
 | 生成命令 | `node scripts/eval-reference.mjs --out docs/eval-reference-report.json`（或加 `--json` 同时把报告打到 stdout） |
-| 报告字节 sha256 | `6f0b9a0d2fff593c2e18b7b140fbee2bce5880ec9385a750c04ad551f1eab168`（v1.27.2 快照；7409 字节） |
+| 报告字节 sha256 | `6062346ed98ce0d649686985410bd045f64b522f5745745d4c4be44efb8c2326`（v1.27.2 快照；7409 字节） |
 | 任务数 / `task_success` | `6 / 6` |
 | 工具版本（`tool.version`） | `1.27.2`（取自 `package.json`，随版本变化） |
 | 外部模型调用 | **无**（参考语料自检；不联网、不读凭据、不内置 tokenizer） |
-| 独立测试 | `node tests/eval_reference_test.mjs`（离线，临时目录自动清理） |
+| 独立测试 | `node tests/eval_reference_test.mjs`（47 断言；离线，临时目录自动清理；含**不同 checkout 路径**复制复现回归） |
 
 生成器行为：
 
 1. 预检套件目录：缺失/不是目录/无任务/`task.json` 坏 JSON 或非法 schema/候选文件缺失/任务集不是固定的 6 个参考 task_id → 具名错误 exit 1（不写半成品、不运行 `eval.mjs`）。
-2. 调用 `node scripts/eval.mjs --suite <绝对套件路径> --json` **两次**，断言两次 stdout 报告字节完全相同；否则报「非确定性」exit 1。
+2. 调用 `node scripts/eval.mjs --suite <绝对套件路径> --json` **两次**，断言两次 stdout 报告字节完全相同；否则报「非确定性」exit 1。`scripts/eval.mjs` 调用 `ming check --verdict` 时按展示路径口径（仓库内候选相对仓库根 POSIX 路径，仓外候选绝对 POSIX 路径；协议 §2.1）传入，因此裁决工件的 `inputs/files/module/obligations.file` 对仓库内参考语料不含 checkout 绝对路径，`verdict.sha256` 与报告字节在不同 checkout 路径/OS 下相同。
 3. 校验 `ming-eval-report/1`：顶层键序 `schema,tool,tasks,summary,exit_code`；任务键序固定；无 `wall_ms`/CR；`tool` 与 `package.json` 一致；6 个任务全部 `status:"ok"`、`effect_violation:false`、`reward.task_success:true`、`compile_ok:true`、`check` 0 错 0 警告、`verdict` `ming-verdict/1` 无错误/无违例、`test` 全过且 `passed>=1`、`run` exit 0 无 panic、`token_usage:null`；`proof_vec_sum` 为 `proven_ratio:"1/1"`（`proof_summary:{total:1,proven:1,violated:0,unproven:0,unknown:0,functions:1,collected:true}`），其余为 `"0/0"`；`summary` 字段逐项等于参考期望。
 4. 校验通过后才原子写出 `--out`（同目录临时文件 + rename）；`--json` 的 stdout 与 `--out` 文件逐字节相同；人读 stdout 为固定单行 `eval-reference: ok report_sha256=<64hex> task_success=6/6`（不含路径/时间）。
 5. 错误走 stderr，单行 `eval-reference: <消息>`，exit 1；`--help` exit 0。
@@ -73,14 +73,15 @@ node scripts/eval-reference.mjs [--out <report.json>] [--json] [--suite <dir>] [
 
 ## 3. 确定性口径与刷新规则
 
-- **报告确定性**：同输入、同候选、同旗标两次运行，`scripts/eval.mjs --json` 报告逐字节相同（协议 §4）；本生成器自身再跑两次并断言逐字节一致。`scripts/eval.mjs` 的 verdict 工件 sha256 也是确定性的；报告中 `verdict.sha256` 是该次裁决工件字节的 sha256（不含路径/时间）。
+- **报告确定性**：同输入、同候选、同旗标两次运行，`scripts/eval.mjs --json` 报告逐字节相同（协议 §4）；本生成器自身再跑两次并断言逐字节一致。`scripts/eval.mjs` 的 verdict 工件 sha256 也是确定性的：`scripts/eval.mjs` 以展示路径（仓库内相对仓库根 POSIX、仓外绝对 POSIX；协议 §2.1）调用 `ming check --verdict`，参考语料位于仓库内，故裁决工件只含相对路径、不含 checkout 绝对路径/时间；报告仅含其 `verdict.sha256` 与计数/哈希，不含任何路径。独立测试还会把 `scripts/`、`bin/`、`src/`、`package.json` 与 `tests/eval-corpus/tasks/` 复制到**另一个临时 checkout 路径**并在该目录/cwd 重跑生成器，断言输出与已提交工件逐字节/sha256 相同（防绝对路径依赖回归；无法在单平台模拟其他 OS，但仓库内路径已统一为 POSIX `/` 相对路径）。
 - **manifest 不在本报告内**：`scripts/eval-reference.mjs` 不写 `--manifest-dir`；manifest 的 `wall_ms` 是观测值、跨机不可比（协议 §5），因此不纳入确定性快照。
-- **快照而非永久黄金**：`tool.version` 随 `package.json` 版本变化；语料候选、抽查的 verdict 工件或工具行为变化也会改变报告字节。**任何版本/语料/相关工具变更后**，重新生成并提交快照：
+- **快照而非永久黄金**：`tool.version` 随 `package.json` 版本变化；语料候选、verdict 工件或工具行为变化也会改变报告字节。**任何版本/语料/相关工具变更后**，重新生成并提交快照：
   ```bash
   node scripts/eval-reference.mjs --out docs/eval-reference-report.json
   node tests/eval_reference_test.mjs
   ```
-  独立测试会把「生成器输出」与「已提交工件」逐字节/逐 sha256 比对；未刷新时测试失败并提示该命令（这是有意的防漂移门禁，不是跨版本黄金）。更新文档 §1 的 sha256/字节数/版本与 §2 指标。
+  独立测试会把「生成器输出」与「已提交工件」逐字节/逐 sha256 比对；未刷新时测试失败，失败详情会打印重生提示命令（`若版本/语料/相关工具行为已变化，请重生快照并同步文档/常量: node scripts/eval-reference.mjs --out docs/eval-reference-report.json`）。这是有意的防漂移门禁，不是跨版本黄金。同时更新文档 §1 的 sha256/字节数/版本与 §2 指标。
+- **有意改参考语料/期望时还须同步常量**：若变更参考语料的 task_id 集合、`summary` 期望、逐任务 `test.passed`/`proven_ratio` 或 `proof_vec_sum` 的 proof 期望，除重生快照与更新文档外，还必须同步更新 `scripts/eval-reference.mjs` 顶部硬编码常量（`EXPECTED_TASK_IDS`、`EXPECTED_SUMMARY`、`EXPECTED_PROVEN_RATIO` 等）以及 `tests/eval_reference_test.mjs` 顶部对应常量（`EXPECTED_IDS`、`EXPECTED_TEST_PASSED`、`EXPECTED_PROVEN_RATIO`、`EXPECTED_SUMMARY`）；否则生成器校验/独立测试会按旧参考期望报错（具名列出不符项）。
 - **错误/负例**：套件目录缺失、路径非目录、空套件、`task.json` 坏 JSON/错 schema、候选文件缺失、任务集不符（缺/多 task_id）、`--out` 父目录缺失/目标是目录、未知/重复/缺值旗标 → 全部 exit 1，stderr 单行 `eval-reference: …`，不写半成品报告。
 
 ## 4. 消费与对比
@@ -96,6 +97,6 @@ node scripts/eval.mjs --compare docs/eval-reference-report.json <other-report.js
 
 ## 5. 与外部 agent 运行的关系（不伪造）
 
-- 本文件与 `docs/eval-reference-report.json` **只**证明：既有评测 harness 在全新环境中对 6 个参考任务可确定性重放并产出合法 `ming-eval-report/1` 报告（参考候选 6/6 通过），且生成器会拒绝缺失/损坏语料与非确定性。
+- 本文件与 `docs/eval-reference-report.json` **只**证明：既有评测 harness 在全新环境/不同 checkout 路径中对 6 个参考任务可确定性重放并产出合法 `ming-eval-report/1` 报告（参考候选 6/6 通过），且生成器会拒绝缺失/损坏语料与非确定性。独立测试的跨路径副本复现验证了本次修复：`verdict.sha256` 不再依赖仓库绝对路径（此前含 checkout 绝对路径导致不同路径/Ubuntu CI 哈希不同；现已由 `scripts/eval.mjs` 以仓库根相对 POSIX 展示路径调用 verdict 消除）。
 - **未做且不能由本仓库单方宣称的**：真实外部模型/agent 评测运行、外部模型效果/奖励结论、R-21 第三方仓库采用/案例、完整英文文档翻译。真实模型评测由维护者/外部运行者按 [`docs/eval-protocol.md`](eval-protocol.md) §11 的 playbook 在仓库外获取候选与 usage 后执行；密钥只放运行者环境变量，不入库。
 - 可复现性承诺仅覆盖 harness/报告/协议；候选生成由外部 agent 负责，`scripts/eval.mjs` 与 `scripts/eval-reference.mjs` 不调用外部 LLM、不联网、不内置 tokenizer。

@@ -74,8 +74,10 @@ secBegin('155');
     JSON.stringify([badFlag155, bothModes155, missingVal155].map((r) => [r.code, r.stdout.length, r.stderr])));
 
   // ---- v155.3 verdict 正对照:候选确实产生 proven>=1、violated===0 ----
+  // 与 eval.mjs verdict 展示路径口径（docs/eval-protocol.md §2.1）一致：仓外候选传绝对 POSIX 展示路径。
   const vout155 = path.join(D155, 'verdict155.json');
-  const vchk155 = runMing(['check', candPath155, '--verdict', '--verdict-out', vout155, '--no-cache', '--json']);
+  const candDisp155 = path.resolve(candPath155).split(path.sep).join('/').replace(/\\/g, '/');
+  const vchk155 = runMing(['check', candDisp155, '--verdict', '--verdict-out', vout155, '--no-cache', '--json']);
   const vj155 = j155(vchk155.stdout);
   check('v155.3:正对照 ming check --verdict --verdict-out --no-cache --json:exit 0、proof_summary.proven>=1、total>=1、violated===0、collected===true、verdict 文件已写',
     vchk155.code === 0 && vchk155.stderr === '' && !!vj155

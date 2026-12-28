@@ -19,7 +19,7 @@ name: CI
 # - docs-and-matrix job(ubuntu+Node20):node tests/docs_check.mjs(版本三处/README 最新版本/
 #   工具数/能力矩阵 42-14-3/历史表首条) + node tests/mcp_test.mjs(MCP 服务器独立测试 103 项) +
 #   node tests/playground_test.mjs(P3-A 静态 playground 生成器独立测试 88 项;离线/确定性/Node 运行时) +
-#   node tests/eval_reference_test.mjs(P3-C 参考评测报告独立测试 43 项;离线/确定性/无外部 LLM) +
+#   node tests/eval_reference_test.mjs(P3-C 参考评测报告独立测试 47 项;离线/确定性/跨路径/无外部 LLM) +
 #   node tests/support_matrix/run.mjs(25 形态 × 5 列
 #   支持矩阵逐格实测比对;ubuntu 自带 gcc,cc 腿参与;无编译器环境 cc 列自动跳过不失败)。
 

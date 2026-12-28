@@ -9,7 +9,10 @@
 //     summary/逐任务参考指标、proof_vec_sum proven 1/1、tool.version=package.json
 //   - 工件不含 wall_ms/绝对路径/临时目录/prompt/title/凭据；token_usage 全 null
 //   - 生成器运行两次报告逐字节相同（sha256 一致）并与已提交工件逐字节相同；
-//     --json stdout 与 --out 文件相同；人读 stdout 为固定确定性单行
+//     --json stdout 与 --out 文件相同；人读 stdout 为固定确定性单行；
+//     失败详情打印快照重生提示命令
+//   - 不同 checkout 路径回归：把 scripts/bin/src/语料复制到临时路径（不同 ROOT/cwd）重跑生成器，
+//     报告逐字节/sha256 与已提交工件完全相同（防 verdict 绝对路径回归）
 //   - 临时夹具/报告均在系统临时目录，用后清理；不写仓库文件。
 //
 // 诚实边界: 参考报告只用语料自带参考候选（非模型生成）；本测试不调用外部模型/网络。
@@ -68,6 +71,7 @@ const TASK_KEYS = [
   'check', 'verdict', 'test', 'run', 'token_usage', 'reward',
 ];
 const HEX64_RE = /^[0-9a-f]{64}$/;
+const REFRESH_HINT = '若版本/语料/相关工具行为已变化，请重生快照并同步文档/常量: node scripts/eval-reference.mjs --out docs/eval-reference-report.json';
 
 let passed = 0;
 let failed = 0;
@@ -333,7 +337,7 @@ try {
     const sha1 = sha256(b1);
     check('运行 #1 --out 与已提交工件逐字节相同', b1.equals(artifactBuf)
       && sha1 === artifactSha && sha256(String(r1.stdout || '')) === artifactSha,
-      `out=${sha1} artifact=${artifactSha}`);
+      `out=${sha1} artifact=${artifactSha}；${REFRESH_HINT}`);
     check('运行 #1 --json stdout 即完整报告（LF、尾换行、无 CR）', String(r1.stdout || '') === artifactText
       && String(r1.stdout || '').endsWith('\n') && !String(r1.stdout || '').includes('\r'));
 
@@ -348,7 +352,46 @@ try {
       m ? `${m[1]} vs ${artifactSha}` : 'no match');
     const b2 = fs.existsSync(out2) ? fs.readFileSync(out2) : Buffer.alloc(0);
     check('两次运行报告逐字节相同且文件 sha256 相同', b1.equals(b2) && sha256(b2) === sha1 && b2.equals(artifactBuf),
-      `sha1=${sha1} sha2=${sha256(b2)}`);
+      `sha1=${sha1} sha2=${sha256(b2)} ${artifactSha}；${REFRESH_HINT}`);
+  }
+
+  console.log('[6] 不同 checkout 路径复现（防 verdict 绝对路径回归）');
+  {
+    const copyRoot = path.join(TMP, 'other-checkout-path', 'repo-copy');
+    fs.mkdirSync(path.join(copyRoot, 'scripts'), { recursive: true });
+    fs.mkdirSync(path.join(copyRoot, 'tests', 'eval-corpus'), { recursive: true });
+    fs.copyFileSync(path.join(ROOT, 'package.json'), path.join(copyRoot, 'package.json'));
+    fs.cpSync(path.join(ROOT, 'bin'), path.join(copyRoot, 'bin'), { recursive: true });
+    fs.cpSync(path.join(ROOT, 'src'), path.join(copyRoot, 'src'), { recursive: true });
+    for (const f of ['eval.mjs', 'eval-reference.mjs']) {
+      fs.copyFileSync(path.join(ROOT, 'scripts', f), path.join(copyRoot, 'scripts', f));
+    }
+    fs.cpSync(path.join(ROOT, 'tests', 'eval-corpus', 'tasks'), path.join(copyRoot, 'tests', 'eval-corpus', 'tasks'), { recursive: true });
+    const resolvedRoot = path.resolve(ROOT);
+    const resolvedCopy = path.resolve(copyRoot);
+    check('临时副本路径与仓库 ROOT 不同（真正不同 checkout 路径）',
+      resolvedCopy !== resolvedRoot && !resolvedCopy.startsWith(resolvedRoot + path.sep),
+      `root=${resolvedRoot} copy=${resolvedCopy}`);
+
+    const rCopy = spawnSync(process.execPath, [path.join(copyRoot, 'scripts', 'eval-reference.mjs'), '--json'], {
+      cwd: copyRoot,
+      encoding: 'utf8',
+      timeout: 300000,
+      maxBuffer: 64 * 1024 * 1024,
+      windowsHide: true,
+    });
+    const copyOut = String(rCopy.stdout || '');
+    check('不同路径副本运行生成器 exit 0/无 stderr/报告非空', rCopy.status === 0
+      && String(rCopy.stderr || '') === '' && copyOut.length > 0,
+      `status=${rCopy.status} stderr=${rCopy.stderr} len=${copyOut.length}`);
+    check('不同路径副本生成的报告与已提交工件逐字节/sha256 相同（verdict 无 checkout 绝对路径依赖）',
+      copyOut === artifactText && sha256(copyOut) === artifactSha && sha256(copyOut) === sha256(artifactBuf),
+      `copySha=${sha256(copyOut)} artifactSha=${artifactSha} len=${copyOut.length}；${REFRESH_HINT}`);
+    check('不同路径副本输出不含仓库/副本绝对路径',
+      !copyOut.includes(resolvedRoot) && !copyOut.includes(resolvedRoot.replace(/\\/g, '/'))
+        && !copyOut.includes(resolvedCopy) && !copyOut.includes(resolvedCopy.replace(/\\/g, '/'))
+        && !copyOut.includes(TMP),
+      `root=${resolvedRoot} copy=${resolvedCopy}`);
   }
 } catch (e) {
   failed++;
