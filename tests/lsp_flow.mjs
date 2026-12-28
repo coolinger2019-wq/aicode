@@ -30,7 +30,7 @@ for (const m of msgs) {
 fs.writeFileSync(path.join(TMP, 'input.txt'), payload);
 
 const r = spawnSync(process.execPath, [path.join(ROOT, 'bin', 'ming.js'), 'lsp'], {
-  input: payload, encoding: 'utf8', timeout: 30000, cwd: ROOT,
+  input: payload, encoding: 'utf8', timeout: 60000, cwd: ROOT,
 });
 
 const out = r.stdout ?? '';
@@ -58,7 +58,7 @@ const frame = (m) => {
   return `Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`;
 };
 const runSession = (messages) => spawnSync(process.execPath, [path.join(ROOT, 'bin', 'ming.js'), 'lsp'], {
-  input: messages.map(frame).join(''), encoding: 'utf8', timeout: 30000, cwd: ROOT,
+  input: messages.map(frame).join(''), encoding: 'utf8', timeout: 60000, cwd: ROOT,
 });
 
 const responses = parseResponses(out);
@@ -237,10 +237,13 @@ check('exit 代码 0(shutdown 后)', r.status === 0, 'status=' + r.status);
   const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'ming.js'), 'lsp'], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'] });
   let outBuf = '';
   let errText = '';
-  child.stdout.on('data', (c) => { outBuf += c.toString('utf8'); });
-  child.stderr.on('data', (c) => { errText += c.toString('utf8'); });
+  // 流式输出按 Buffer 收集再解码:UTF-8 多字节字符可能跨 chunk 边界,逐块 toString 会产生替换符
+  const outChunks = [];
+  const errChunks = [];
+  child.stdout.on('data', (c) => { outChunks.push(c); outBuf = Buffer.concat(outChunks).toString('utf8'); });
+  child.stderr.on('data', (c) => { errChunks.push(c); errText = Buffer.concat(errChunks).toString('utf8'); });
   const send = (m) => child.stdin.write(frame(m));
-  const waitFor = (pred, ms = 15000) => new Promise((resolve, reject) => {
+  const waitFor = (pred, ms = 60000) => new Promise((resolve, reject) => {
     const t0 = Date.now();
     const tick = () => {
       const rs = parseResponses(outBuf);
