@@ -1788,6 +1788,13 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### 未发布（CI 修复）: 真实 CI #254/#255 修复 — macOS 管道 stdout 冲刷、§154 realpath、覆盖率基线刷新（总 2910 不变）
+
+- **`bin/ming.js`（macOS 异步管道 stdout 截断）**：Node 文档规定 `process.stdout`/`process.stderr` 指向管道时 macOS/POSIX 写入异步（Linux/Windows 同步）；入口守卫在 `main()` 返回后立即 `process.exit` 会丢弃排队中的管道写入（CI #254/#255：`--help` 截断至 ~5.7KB → §151 v151.19/§154 v154.11；大 `fmt` 输出与 `check --json` 目录输出截断 → §161 v161.1–v161.3）。新增 `__flushAndExit(code)`：退出前向 stdout/stderr 各排一个空串写入（Writable 按序回调 = 先前写入已完成；不可用/已销毁/已结束视为完成），ref 定时器 3s 兜底强制同码退出并清除；顶层 `CompileError` 与正常返回路径均改用该助手，保留退出码与 `lsp`/`repl` 返回 null 不退出语义；其余命令行为不变。
+- **`tests/sections/sec-154.mjs`**：`D154` 创建后 `fs.realpathSync` 规范化（macOS `/var` → `/private/var` 符号链接；子进程 `process.cwd()` 返回物理路径，修复默认 cwd 产物路径断言 v154.5/v154.13；检查条数不变）。
+- **覆盖率基线刷新**：P2-2a 在字符串化的 `src/webtarget.js` web 运行时内将一行拆成两行（不直接经 V8 执行，行分母 +1 而覆盖不变）触发 CI `coverage` job `LINE_DROP`。未合并行规避分母；以全新完整插桩实测（`node tests/coverage.mjs --json`，2910 项全绿、0 失败、exit 0）重写 `tests/coverage.baseline.json` 并同步 `docs/coverage-baseline.md` 当前节/表/元数据（其余文件覆盖随测试更新同步为实测值；历史快照未动）。
+- **验证**：全量插桩实测 **2910 通过 / 0 失败**（exit 0，用时约 14.3 分钟，JSON 9254 个/解析失败 0；新基线 31 文件行 91.5%(27947/30536) / 函数 93.3%(1807/1937)，cbackend/checker/interp/wasm/webtarget 行与 cbackend/wasm 函数随实测更新）；`node tests/coverage_gate.mjs <fresh> tests/coverage.baseline.json` PASS；`node tests/docs_check.mjs` 30/30；`node tests/known_defects.mjs` 15 ✓；`node tests/coverage_gate_test.mjs` 49/49；`node --check bin/ming.js tests/sections/sec-154.mjs`；`git diff --check` 干净；AGENTS 160 行/quickref 400 行。**诚实边界**：本地无法复现 macOS 异步管道；macOS 修复依据 Node 文档语义 + CI 证据，需 CI 重跑确认；未 push。
+
 ### 未发布（P3-E）: 显式循环 invariant 注解与外部 SMT/Why3 旁路设计 ADR（仅设计，不改冻结协议；总 2910 不变）
 
 - **仅文档/ADR 提案（`docs/adr-037-loop-invariants.md`，未批准/未实现）**：记录现有证明面只覆盖已采集 QF_LIA Vec 索引边界（`while`/`loop` 静默放弃；struct `invariant` 只是运行时字段契约 M3040/M4015/M3043，不是循环不变量）；方向 = 用户显式书写循环 invariant、验证器只验证不自动推断；**不终裁语法**（循环头子句/体内注解/注释/侧车等候选与取舍）；义务模型 = base/preservation/exit 三 VC（不含终止性/全功能正确性）；新协议/新版本化（独立协议 id 或升 `manifest_format`/obligation kind；现有 `vc:`、`solver_status`、`(set-logic QF_LIA)`、§3.1 结构不变式、v1/v2 manifest、§10 证书判据逐字节不变）；外部 SMT/Why3 仅可选旁路，结果默认明确标记未验证/不可信，除非按版本化协议独立复核/证书化，不改运行时/panic、不静默回退、不进 CI 硬门槛/零依赖运行时；信任边界（注解不可信 fail-closed、受信基座、不消除 M4003）；M0 维护者裁决 → M1 协议/采集/测试 → M2 受限内部验证/证书 → M3 可选外部可复现验证，含延迟/回退选项；§6 列 7 个开放问题（语法关键字冲突、循环形态、表达式子集、外部信任/证书、运行时检查、性能/缓存、协议版本化）与被拒方案（自动推断、原地扩 QF_LIA、直接信任外部输出、无消歧复用 struct invariant）。交叉链接：`docs/proof-protocol.md` §12 指针、`docs/threat-model.md` §4.3/§7、`docs/improvement-plan.md` P3-4 状态、`docs/plan.md` §33、`README.md` 文档索引、`AGENTS.md` §3 行内（160 行不变）；`docs/quickref.md` 400 行未动。

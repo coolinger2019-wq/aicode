@@ -3,7 +3,9 @@ secBegin('154');
   // plan §31.2:`ming build --target native` 静态子集 AOT(与 ming cc 同 C 资格/发射单源)。
   // 临时目录;有 gcc 才做编译/运行断言,无 gcc 优雅跳过(仅缺编译器具名错误断言改在无 gcc 环境跑)。
   // 无端口/无监听 → PAR_GROUPS 组3。
-  const D154 = fs.mkdtempSync(path.join(os.tmpdir(), 'ming-sec154-'));
+  // 规范化 macOS /var → /private/var 符号链接:子进程 process.cwd() 返回物理路径,
+  // 默认 cwd 产物路径必须与测试用 D154 拼出的期望一致(CI #254/#255 v154.5/v154.13)。
+  const D154 = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ming-sec154-')));
   const det154 = (() => {
     const cands = [];
     if (process.env.MING_CC) cands.push(process.env.MING_CC);

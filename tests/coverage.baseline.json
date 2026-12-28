@@ -1,7 +1,7 @@
 {
   "schema": "ming-coverage-baseline/1",
   "version": "1.27.2",
-  "date": "2026-12-27",
+  "date": "2026-12-28",
   "node": "v24.11.0",
   "platform": "win32",
   "tool": "tests/coverage.mjs (v0.57,信息性)",
@@ -10,19 +10,19 @@
     "mode": "parallel",
     "exitCode": 0,
     "timedOut": false,
-    "summary": "2878 通过,0 失败",
-    "runMs": 763870
+    "summary": "2910 通过,0 失败",
+    "runMs": 857372
   },
   "summary": {
     "files": 31,
     "line": {
-      "covered": 27797,
-      "total": 30398,
-      "pct": 91.4
+      "covered": 27947,
+      "total": 30536,
+      "pct": 91.5
     },
     "func": {
-      "covered": 1803,
-      "total": 1933,
+      "covered": 1807,
+      "total": 1937,
       "pct": 93.3
     }
   },
@@ -69,13 +69,13 @@
     {
       "file": "cbackend.js",
       "line": {
-        "covered": 3557,
-        "total": 3607,
-        "pct": 98.6
+        "covered": 3680,
+        "total": 3717,
+        "pct": 99
       },
       "func": {
-        "covered": 80,
-        "total": 82,
+        "covered": 82,
+        "total": 84,
         "pct": 97.6
       }
     },
@@ -95,8 +95,8 @@
     {
       "file": "checker.js",
       "line": {
-        "covered": 5916,
-        "total": 6041,
+        "covered": 5928,
+        "total": 6053,
         "pct": 97.9
       },
       "func": {
@@ -212,8 +212,8 @@
     {
       "file": "interp.js",
       "line": {
-        "covered": 4943,
-        "total": 5294,
+        "covered": 4955,
+        "total": 5306,
         "pct": 93.4
       },
       "func": {
@@ -407,13 +407,13 @@
     {
       "file": "wasm.js",
       "line": {
-        "covered": 1813,
-        "total": 1965,
+        "covered": 1816,
+        "total": 1968,
         "pct": 92.3
       },
       "func": {
-        "covered": 135,
-        "total": 142,
+        "covered": 137,
+        "total": 144,
         "pct": 95.1
       }
     },
@@ -421,7 +421,7 @@
       "file": "webtarget.js",
       "line": {
         "covered": 308,
-        "total": 1153,
+        "total": 1154,
         "pct": 26.7
       },
       "func": {

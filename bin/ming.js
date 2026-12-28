@@ -3992,13 +3992,43 @@ function __isCliEntry() {
     return a === b;
   } catch { return true; }
 }
+// v1.27.2(P3 CI,macOS):Node 文档规定 process.stdout/stderr 指向管道时,macOS/POSIX 上
+// 写入是**异步**的(Linux/Windows 管道同步)。main() 返回后立即 process.exit(code) 会丢弃
+// 仍在排队的管道写入 → `--help`/大 fmt 输出/`check --json` 目录输出在 macOS 上被截断
+// (CI #254/#255 复现)。退出前在 stdout 与 stderr 各排一个空串写入:Writable 按序回调,
+// 回调触发即表示之前所有写入已完成;任一流不可用/已销毁/已结束则视为完成。
+// 定时器保持 ref(约 3s)兜底"回调永不触发"(例如管道读端不消费)时强制以同码退出,
+// 避免挂起或带着错误退出码结束;完成后清定时器。lsp/repl 返回 null 不调用本函数。
+function __flushAndExit(code) {
+  let pending = 2;
+  let done = false;
+  const finish = () => {
+    if (done) return;
+    done = true;
+    clearTimeout(timer);
+    process.exit(code);
+  };
+  const timer = setTimeout(finish, 3000);
+  const settle = () => { if (--pending === 0) finish(); };
+  for (const s of [process.stdout, process.stderr]) {
+    if (!s || s.destroyed || s.writableEnded || !s.writable) { settle(); continue; }
+    let settled = false;
+    const cb = () => { if (settled) return; settled = true; settle(); };
+    try {
+      s.once('error', cb);
+      s.write('', cb);
+    } catch {
+      cb();
+    }
+  }
+}
 if (__isCliEntry()) {
   let __code;
   try {
     __code = await main();
   } catch (e) {
-    if (CompileError && e instanceof CompileError) process.exit(reportCompileError(e, process.argv.includes('--json')));
+    if (CompileError && e instanceof CompileError) __flushAndExit(reportCompileError(e, process.argv.includes('--json')));
     throw e;
   }
-  if (__code !== null) process.exit(__code);
+  if (__code !== null) __flushAndExit(__code);
 }
