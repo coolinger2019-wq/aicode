@@ -216,7 +216,7 @@ node bin/ming-mcp.js --print-tools                     # 打印 tools/list 结�
   `completion` 或 progress 通知;`tools/list` 不支持分页游标。
 - 同步 stdio 顺序处理,不支持并行工具调用或运行中取消(取消通知被忽略;`P2-3d-1` 未改,`d2` 待独立裁决);服务是单会话进程。
 - `--root` 是路径参数围栏而非 OS 沙箱(不降权/不隔离环境网络;执行代码仍具宿主权限;存在校验↔spawn 的 TOCTOU 窗口;不约束 `use`/运行期文件 IO/`args`;见 §6);`--no-exec` 只禁用 `ming_run`/`ming_test`,静态工具仍启动/复用 `ming` 子进程;`--timeout` 只限制子进程/worker 超时,不限制已启动子进程内部的资源消耗(由 ming 自身配额旗标控制)。
-- **worker 边界**:`bin/ming-worker.js` 命令级 allowlist 仅允许 `check|api|explain|effects`,并逐旗标 fail-closed(`check`: `--json`/`--deny-warnings`;`api`/`explain`/`effects`: `--json`;其余旗标在 runCli 之前具名拒绝 exitCode=2/无副作用);仅受信 `bin/ming-mcp.js` 写其私有 stdin,不是面向 MCP 客户端的直接入口。**CompileError 在 worker 静态面不可达**:静态 check 不调用 `compile()`(`check` 仅 `--strict-wasm` 调用,而该旗标被 worker 拒绝);语法/缺失/类型/目录错误路径与直接 CLI 逐字节一致(见测试)。常驻 worker 稳态资源(本机 win32 Node v24.11.0 直接 worker 200 次连续 check,MING_CHECK_CACHE=0):WorkingSet ~50→54 MB 后持平(第 50/100/150/200 次 51.3/53.8/54.0/53.9 MB)、Private ~28–29 MB 稳定;请求延迟中位 ~0.6 ms(首请求含启动 ~102 ms);不构成跨机内存保证。`notifications/cancelled` 仍忽略,worker 串行队列不支持并行工具调用或运行中取消;worker 超时/崩溃自动重启或回退 `spawnSync` 一次(超 8 MiB 输出同),不向客户端暴露内部错误(仍返回既有错误契约);`MING_MCP_DEBUG=1` 才会在 stderr 打 worker pid/回退调试行。
+- **worker 边界**:`bin/ming-worker.js` 命令级 allowlist 仅允许 `check|api|explain|effects`,并逐旗标 fail-closed(`check`: `--json`/`--deny-warnings`;`api`/`explain`/`effects`: `--json`;其余旗标在 runCli 之前具名拒绝 exitCode=2/无副作用);仅受信 `bin/ming-mcp.js` 写其私有 stdin,不是面向 MCP 客户端的直接入口。**CompileError 在 worker 静态面不可达(经 MCP 启动的 worker 环境剥离 `MING_WASM_STRICT`,静态 check 不调用 `compile()`;`check` 仅 `--strict-wasm` 调用,而该旗标被 worker 拒绝;若直接启动 worker 且外部环境带 `MING_WASM_STRICT=1`,属私有 stdin 信任边界内的自担行为)**;语法/缺失/类型/目录错误路径与直接 CLI 逐字节一致(见测试)。常驻 worker 稳态资源(本机 win32 Node v24.11.0 直接 worker 200 次连续 check,MING_CHECK_CACHE=0):WorkingSet ~50→54 MB 后持平(第 50/100/150/200 次 51.3/53.8/54.0/53.9 MB)、Private ~28–29 MB 稳定;请求延迟中位 ~0.6 ms(首请求含启动 ~102 ms);不构成跨机内存保证。`notifications/cancelled` 仍忽略,worker 串行队列不支持并行工具调用或运行中取消;worker 超时/崩溃自动重启或回退 `spawnSync` 一次(超 8 MiB 输出同),不向客户端暴露内部错误(仍返回既有错误契约);`MING_MCP_DEBUG=1` 才会在 stderr 打 worker pid/回退调试行。
 - `ming_run` 不暴露 `--strict-wasm`、`--mem-report`、`--host` 等旗标(需要时直接用 `ming` CLI)。
 - JSON 类工具把 stderr 追加在 stdout 之后,因此 stderr 非空时 `text` 不再是纯 JSON。
 - `ming-mcp` 版本取自 `package.json`;`bin/ming.js` 的 `VERSION` 若与 `package.json` 不一致,
@@ -245,7 +245,7 @@ EOF 无换行尾行与退出 0、stdout 纯净性、CLI 调试参数、子进程
 拒绝 `ming_run`/`ming_test`(不 spawn、无副作用文件)且静态工具照常、组合旗标与 schema 校验先行。
 当前基线:**MCP 测试: 103 通过, 0 失败**(约 7–10 秒)。
 
-`tests/mcp_worker_test.mjs`(A3b):103+68 联合覆盖常驻静态工具 worker——真实 MCP 服务器/worker 子进程,check/api/explain/effects
+`tests/mcp_worker_test.mjs`(A3b):103+79 联合覆盖常驻静态工具 worker——真实 MCP 服务器/worker 子进程,check/api/explain/effects
 输出与直接 CLI 逐字节一致(含错误/缺失文件/解析错误/目录参数/denyWarnings)、worker 逐旗标 allowlist 拒绝(`--watch`/`--verdict`/`--verdict-out`(无文件创建)/`--proof-*`/`--contract-coverage`/`--stub`/`--strict-wasm`/`--no-cache`/`--warn-unproven-index`/未知/短旗标/等号形式)与会话存活、同会话改文件后再查(源码行缓存清除)、`--root`/`--no-exec`/env 12 项剥离、
 `--timeout` 超时后仍存活/重启、worker 崩溃回退 `spawnSync` 一次、单响应 >8 MiB 回退 `spawnSync` 的 ENOBUFS 契约、批量/顺序/EOF、stdout 纯净;以及 12 项 env 污染与缓存命中路径。
 **worker 测试: 79 通过, 0 失败**(与 mcp_test 合计 182 断言;约 12 秒)。
