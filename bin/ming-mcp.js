@@ -461,6 +461,7 @@ async function runStaticMing(argv, timeoutMs) {
     // 保留 spawnSync maxBuffer(8 MiB)契约:超限回退既有 runMing 由 spawnSync 产出原 ENOBUFS 语义。
     if (Buffer.byteLength(r.stdout ?? '', 'utf8') > MAX_CHILD_OUTPUT
       || Buffer.byteLength(r.stderr ?? '', 'utf8') > MAX_CHILD_OUTPUT) {
+      debugLog('worker 输出超过 8 MiB,该次回退 spawnSync');
       const remaining = timeoutMs - (Date.now() - started);
       if (remaining <= 0) return { exitCode: null, stdout: '', stderr: '', timedOut: true, note: null };
       return runMing(argv, remaining);

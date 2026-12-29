@@ -23,8 +23,16 @@ const FIXTURES = {
   'explain.ming': 'use std.str;\n\nfn main() with io {\n    print(str.join(["a", "b"]));\n}\n',
   'effects.ming': 'fn helper(x: i64) -> i64 {\n    x + 1\n}\n\nfn main() with io {\n    print(str(helper(1)));\n}\n',
   'warn.ming': 'fn main() with io {\n    let x = 1;\n}\n',
+  'parse.ming': 'fn main() with io {\n    let x = ;\n}\n',
 };
 for (const [name, content] of Object.entries(FIXTURES)) fs.writeFileSync(path.join(TMP, name), content);
+
+// 目录参数 check 夹具(目录模式绕过增量缓存;含好/坏/警告文件)
+const DIR_ARGS = path.join(TMP, 'dirargs');
+fs.mkdirSync(DIR_ARGS, { recursive: true });
+fs.writeFileSync(path.join(DIR_ARGS, 'a_ok.ming'), FIXTURES['ok.ming']);
+fs.writeFileSync(path.join(DIR_ARGS, 'b_bad.ming'), FIXTURES['bad.ming']);
+fs.writeFileSync(path.join(DIR_ARGS, 'c_warn.ming'), FIXTURES['warn.ming']);
 
 // --root / --no-exec / cwd=root 夹具
 const JAIL = path.join(TMP, 'jail root');
@@ -331,13 +339,72 @@ try {
   const wEmpty = runWorkerSync([]);
   check('worker 空 stdin EOF 退出 0 且 stdout 为空', wEmpty.status === 0 && wEmpty.stdout === '', `status=${wEmpty.status} out=${JSON.stringify(wEmpty.stdout)}`);
 
+  // ---------- 1b. worker 逐旗标 allowlist(fail-closed) ----------
+  section('worker 逐旗标 allowlist');
+  const VERDICT_OUT_SIDE = path.join(TMP, 'verdict-out-should-not-exist.json');
+  const rejectCases = [
+    ['check', ['check', 'ok.ming', '--watch', '--json'], '--watch'],
+    ['check', ['check', 'ok.ming', '--verdict-out', VERDICT_OUT_SIDE, '--json'], '--verdict-out'],
+    ['check', ['check', 'ok.ming', '--verdict', '--json'], '--verdict'],
+    ['check', ['check', 'ok.ming', '--proof-report', '--json'], '--proof-report'],
+    ['check', ['check', 'ok.ming', '--proof-format', 'smt-lib', '--json'], '--proof-format'],
+    ['check', ['check', 'ok.ming', '--proof-manifest', 'manifest.json', '--json'], '--proof-manifest'],
+    ['check', ['check', 'ok.ming', '--contract-coverage', '--json'], '--contract-coverage'],
+    ['check', ['check', 'ok.ming', '--stub', 'stubs', '--json'], '--stub'],
+    ['check', ['check', 'ok.ming', '--strict-wasm', '--json'], '--strict-wasm'],
+    ['check', ['check', 'ok.ming', '--no-cache', '--json'], '--no-cache'],
+    ['check', ['check', 'ok.ming', '--warn-unproven-index', '--json'], '--warn-unproven-index'],
+    ['check', ['check', 'ok.ming', '--unknown-flag'], '--unknown-flag'],
+    ['check', ['check', 'ok.ming', '--json=1'], '--json=1'],
+    ['check', ['check', 'ok.ming', '-o', 'x'], '-o'],
+    ['check', ['check', 'ok.ming', '--'], '--'],
+    ['api', ['api', 'str', '--watch', '--json'], '--watch'],
+    ['explain', ['explain', 'explain.ming:4', '--watch', '--json'], '--watch'],
+    ['effects', ['effects', 'effects.ming', '--proof-report', '--json'], '--proof-report'],
+  ];
+  const wFlags = runWorkerSync([
+    ...rejectCases.map(([, argv], i) => ({ id: i + 1, argv })),
+    { id: 101, argv: ['check', 'ok.ming', '--deny-warnings', '--json'] },
+    { id: 102, argv: ['api', 'str', 'join', '--json'] },
+  ]);
+  const flagRes = new Map(wFlags.responses.map((r) => [r.id, r]));
+  check('worker 逐旗标拒绝 --watch/--verdict*(-out)/--proof-*/--stub/--strict-wasm/--no-cache/--warn-unproven-index/未知/短旗标/等号形式(exit 2、stdout 空、具名旗标)',
+    wFlags.status === 0 && wFlags.responses.length === rejectCases.length + 2
+      && rejectCases.every(([, argv, flag], i) => {
+        const r = flagRes.get(i + 1);
+        return r && r.exitCode === 2 && r.stdout === ''
+          && r.stderr.includes('拒绝旗标') && r.stderr.includes(`"${flag}"`)
+          && r.stderr.includes(argv[0]) && r.stderr.includes('仅允许');
+      }),
+    rejectCases.map(([, , flag], i) => `${flag}:${JSON.stringify(flagRes.get(i + 1))?.slice(0, 120)}`).find((_, i) => {
+      const r = flagRes.get(i + 1);
+      const [, argv, flag] = rejectCases[i];
+      return !(r && r.exitCode === 2 && r.stdout === '' && r.stderr.includes('拒绝旗标')
+        && r.stderr.includes(`"${flag}"`) && r.stderr.includes(argv[0]) && r.stderr.includes('仅允许'));
+    }) ?? '');
+  check('worker 拒绝危险旗标无副作用(--verdict-out 目标文件未创建)且同一会话后续请求正常',
+    !fs.existsSync(VERDICT_OUT_SIDE)
+      && flagRes.get(101)?.exitCode === 0 && flagRes.get(101)?.stderr === ''
+      && parseJsonText(flagRes.get(101)?.stdout ?? '').value?.ok === true
+      && flagRes.get(101)?.stdout.includes('deny_warnings')
+      && flagRes.get(102)?.exitCode === 0 && parseJsonText(flagRes.get(102)?.stdout ?? '').value?.module === 'std.str',
+    JSON.stringify({ side: fs.existsSync(VERDICT_OUT_SIDE), a: flagRes.get(101)?.exitCode, b: flagRes.get(102)?.exitCode }).slice(0, 240));
+
   // ---------- 2. worker 与直接 CLI 的 stdout/stderr/exit 逐字节一致 ----------
+  // 注:CompileError 由 compile() 抛出;静态 check 不编译(check 仅 --strict-wasm 调 compile,
+  // 而 worker 逐旗标 allowlist 已拒绝 --strict-wasm,见 §1b)。故此处锁定静态 check 最近错误路径:
+  // 语法/解析错误(parse.ming)、缺失文件、类型错误、目录模式(好/坏/警告)。
   section('worker vs 直接 CLI 逐字节一致');
   const cases = [
     ['check json ok', ['check', 'ok.ming', '--json'], 0],
     ['check json error', ['check', 'bad.ming', '--json'], 1],
     ['check text error', ['check', 'bad.ming'], 1],
     ['check missing', ['check', 'no-such-file.ming', '--json'], 1],
+    ['check parse error json', ['check', 'parse.ming', '--json'], 1],
+    ['check parse error text', ['check', 'parse.ming'], 1],
+    ['check directory json', ['check', 'dirargs', '--json'], 1],
+    ['check directory text', ['check', 'dirargs'], 1],
+    ['check directory denyWarnings json', ['check', 'dirargs', '--json', '--deny-warnings'], 1],
     ['check denyWarnings warning', ['check', 'warn.ming', '--deny-warnings', '--json'], 1],
     ['check denyWarnings clean', ['check', 'ok.ming', '--deny-warnings', '--json'], 0],
     ['api list', ['api', '--json'], 0],
@@ -357,7 +424,7 @@ try {
     cliByCase.set(name, { cli, expected });
   }
   const wBatch = runWorkerSync(cases.map(([, argv], i) => ({ id: i + 1, argv })));
-  check('worker 批量流水线 16 请求响应顺序与请求序一致',
+  check(`worker 批量流水线 ${cases.length} 请求响应顺序与请求序一致`,
     wBatch.status === 0 && wBatch.responses.length === cases.length
       && wBatch.responses.every((r, i) => r.id === i + 1),
     `status=${wBatch.status} n=${wBatch.responses.length} ids=${wBatch.responses.map((r) => r.id).join(',')}`);
@@ -393,6 +460,16 @@ try {
     sMain.stderrText.includes('worker 启动') && checkOkRes.result?.isError === false
       && textOf(checkOkRes) === composeCli(directCheckOk) && directCheckOk.exitCode === 0,
     JSON.stringify({ text: textOf(checkOkRes).slice(0, 160), err: sMain.stderrText.slice(0, 120) }));
+
+  const dirCheckRes = await sMain.sendRequest('tools/call', { name: 'ming_check', arguments: { path: 'dirargs' } });
+  const directDirCheck = runCliSync(['check', path.join(TMP, 'dirargs'), '--json']);
+  const dirCheckJson = parseJsonText(textOf(dirCheckRes)).value;
+  check('ming_check 目录参数经 worker 与 CLI 逐字节一致(含 files/summary/results,exit 1/isError)',
+    dirCheckRes.result?.isError === true && textOf(dirCheckRes) === composeCli(directDirCheck)
+      && directDirCheck.exitCode === 1 && dirCheckJson?.ok === false
+      && dirCheckJson?.summary?.files === 3 && dirCheckJson?.summary?.errors >= 1
+      && dirCheckJson?.files?.length === 3 && dirCheckJson?.results?.length === 3,
+    JSON.stringify({ got: textOf(dirCheckRes).slice(0, 180), exp: composeCli(directDirCheck).slice(0, 180) }));
 
   const apiRes = await sMain.sendRequest('tools/call', { name: 'ming_api', arguments: { module: 'str', fn: 'join' } });
   const directApi = runCliSync(['api', 'str', 'join', '--json']);
@@ -631,6 +708,34 @@ try {
   check('活跃 worker 会话 EOF 退出 0 且发出关闭日志',
     crashExit.code === 0 && !crashExit.timeout && sCrash.stderrText.includes(`worker 关闭(EOF) pid=${activePid}`),
     JSON.stringify({ exit: crashExit, stderr: sCrash.stderrText.slice(-200) }).slice(0, 320));
+
+  // ---------- 6b. worker 单流输出 >8 MiB 回退 spawnSync(ENOBUFS 契约) ----------
+  section('>8 MiB 输出回退');
+  const BIGOUT_TMP = path.join(TMP, 'bigout');
+  fs.mkdirSync(BIGOUT_TMP, { recursive: true });
+  let bigOutSrc = 'fn main() with io {\n';
+  for (let i = 0; i < 12000; i++) bigOutSrc += `    let b${i}: i64 = "s";\n`;
+  bigOutSrc += '}\n';
+  fs.writeFileSync(path.join(BIGOUT_TMP, 'big.ming'), bigOutSrc);
+  fs.writeFileSync(path.join(BIGOUT_TMP, 'ok.ming'), FIXTURES['ok.ming']);
+  const sBigOut = startClient([SERVER], { cwd: BIGOUT_TMP, env: { ...process.env, MING_MCP_DEBUG: '1' }, kind: 'server' });
+  await sBigOut.sendRequest('initialize', { protocolVersion: '2025-03-26', capabilities: {} });
+  const bigOutRes = await sBigOut.sendRequest('tools/call', { name: 'ming_check', arguments: { path: '.' } }, 60000);
+  await sBigOut.waitStderr((s) => s.includes('worker 输出超过 8 MiB'), 15000, '>8MiB fallback log');
+  const bigOutText = textOf(bigOutRes);
+  check('worker 单响应 stdout >8 MiB:回退 spawnSync 一次并按 maxBuffer 契约返回 ENOBUFS(isError,无协议泄漏)',
+    bigOutRes.result?.isError === true && !bigOutRes.error
+      && sBigOut.stderrText.includes('worker 输出超过 8 MiB,该次回退 spawnSync')
+      && bigOutText.includes('[ming-mcp] 子进程错误(ENOBUFS)')
+      && sBigOut.badLines.length === 0,
+    JSON.stringify({ isError: bigOutRes.result?.isError, len: bigOutText.length, tail: bigOutText.slice(-200), stderr: sBigOut.stderrText.slice(-200) }).slice(0, 360));
+  const afterBigOut = await sBigOut.sendRequest('tools/call', { name: 'ming_check', arguments: { path: 'ok.ming' } });
+  check('>8 MiB 回退后同一会话下一静态请求正常(worker 仍存活且输出正确)',
+    afterBigOut.result?.isError === false && parseJsonText(textOf(afterBigOut)).value?.ok === true
+      && sBigOut.badLines.length === 0,
+    JSON.stringify({ res: textOf(afterBigOut).slice(0, 140), bad: sBigOut.badLines.slice(0, 2) }).slice(0, 260));
+  const bigOutExit = await sBigOut.endAndWait();
+  check('>8 MiB 回退会话 EOF 退出 0', bigOutExit.code === 0 && !bigOutExit.timeout, JSON.stringify(bigOutExit));
 
   // ---------- 7. 12 项 MING_* 环境污染剥离(worker 静态路径) ----------
   section('env 污染剥离(12 项 P4-0 MING_*)');

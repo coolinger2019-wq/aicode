@@ -7,6 +7,15 @@
 // 安全边界:
 //   * allowlist 仅 check|api|explain|effects(其余命令具名拒绝,exitCode=2;
 //     run/test/doctor 等永不在此执行);
+//   * 逐旗标 allowlist(fail-closed):仅接受 MCP 静态路由实际使用的旗标——
+//       check  : --json, --deny-warnings
+//       api    : --json
+//       explain: --json
+//       effects: --json
+//     其余任意旗标(如 --watch/--verdict/--verdict-out/--proof-report/--proof-format/
+//     --proof-manifest/--contract-coverage/--stub/--strict-wasm/--no-cache/
+//     --warn-unproven-index、未知旗标、-o/-h 等短旗标、`--` 与 `--flag=value` 形式)
+//     一律在校验阶段具名拒绝(exitCode=2、stdout 空、不调用 runCli、无文件写入等副作用);
 //   * 复用 bin/ming.js 的可调用 runCli(argv, hooks) 逐请求捕获进程输出,不写真实 stdout/stderr;
 //   * 每请求前清空 src/diag.js 的源码行缓存(同一会话内文件修改后诊断摘录不陈旧);
 //   * 不调用 process.exit();stdin EOF 后等队列排空并自然退出 0;请求内异常转为非零响应,worker 存活。
@@ -14,6 +23,13 @@ import { runCli } from './ming.js';
 import { clearSourceCache } from '../src/diag.js';
 
 const ALLOWED_COMMANDS = new Set(['check', 'api', 'explain', 'effects']);
+// 布尔旗标精确匹配(不接受 =value 变体);与 bin/ming-mcp.js 各静态工具 argv 构造一一对应。
+const ALLOWED_FLAGS = new Map([
+  ['check', new Set(['--json', '--deny-warnings'])],
+  ['api', new Set(['--json'])],
+  ['explain', new Set(['--json'])],
+  ['effects', new Set(['--json'])],
+]);
 const protocolWrite = process.stdout.write.bind(process.stdout);
 
 function toText(chunk) {
@@ -53,6 +69,19 @@ async function runRequest(req) {
       stdout: '',
       stderr: `[ming-worker] 拒绝命令 "${cmd ?? ''}":仅允许 check|api|explain|effects\n`,
     };
+  }
+  const allowedFlags = ALLOWED_FLAGS.get(cmd);
+  for (let i = 1; i < req.argv.length; i++) {
+    const tok = req.argv[i];
+    if (tok.startsWith('-') && !allowedFlags.has(tok)) {
+      const list = allowedFlags.size ? [...allowedFlags].join('|') : '无旗标';
+      return {
+        id: req.id,
+        exitCode: 2,
+        stdout: '',
+        stderr: `[ming-worker] 拒绝旗标 "${tok}":${cmd} 仅允许 ${list}\n`,
+      };
+    }
   }
   const out = [];
   const err = [];
