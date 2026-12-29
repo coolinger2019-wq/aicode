@@ -1790,9 +1790,9 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 ### v1.27.3（P4-A3a 加固，未发布）: LSP 缓存失效加固——嵌套缺失导入 / 高精度 stat+内容哈希 / LRU 触碰 / 词法错误 hover（lsp_flow 15→29/0；总 2938 不变）
 
-- **依赖新鲜度加固（`src/lsp.js`）**：诊断依赖记录改用 `statSync(p,{bigint:true})` 高分辨率指纹（`mtimeNs`+`size`+`ino`+`dev`）并对每个已存在依赖记录内容 sha256；缓存命中先比 stat、相同再复算内容哈希（捕捉同 mtime+size 原地改写），缺失/新建/删除/替换一律失效。成本：仅诊断缓存命中路径对现有依赖读文件算哈希（仍远低于全量 Checker 重查；hover/completion/definition 不哈希）。
-- **嵌套（传递）缺失导入**：扫描入口缓冲源文及每个被 Checker 通过 `readFile` 读入的模块源码的非 `std` `use` 目标（按 Checker.load 同口径相对所在模块目录解析，段/段.ming），缺失目标也记依赖；嵌套模块创建/删除/传递改写均使入口诊断缓存失效（`deps` Map + 已扫描集合防重复/环）。注释/字符串内 `use` 误匹配只是多记无害依赖。
-- **`parseModuleFile` 缓存**：改用高分辨率 stat 指纹校验（同 `mtimeMs`+`size` 但不同 `mtimeNs` 可失效）；LRU 命中 delete+set 触碰、替换先 delete 再 set（`docEntryFor` 同修，避免 Map 同键 set 保留旧位）；词法错误/语法错误的 null 结果按 stat 指纹缓存（原先词法错误每次重解析），缺失/不可读不缓存；上限 64 不变。残余：hover/completion 路径不哈希，同 `mtimeNs+size+ino+dev` 的强制原地改写不检测（诊断路径有哈希兜底）。
+- **依赖新鲜度加固（`src/lsp.js`）**：诊断依赖记录改用 `statSync(p,{bigint:true})` 高分辨率指纹（`mtimeNs`+`size`+`ino`+`dev`）并对每个已存在依赖记录内容 sha256；缓存命中先比 stat、相同再复算内容哈希（捕捉同 mtime+size 原地改写），缺失/新建/删除/替换一律失效。成本：仅诊断缓存命中路径对现有依赖读文件算哈希（仍远低于全量 Checker 重查；hover/completion/definition/documentSymbol 模块缓存不哈希）。
+- **嵌套（传递）缺失导入**：扫描入口缓冲源文及每个被 Checker 通过 `readFile` 读入的模块源码的非 `std` `use` 目标（按 Checker.load 同口径相对所在模块目录解析，段/段.ming），缺失目标也记依赖；嵌套模块创建/删除/传递改写均使入口诊断缓存失效（`deps` Map + 已扫描集合防重复/环）。注释/字符串内 `use` 误匹配只是多记无害依赖；`use` 与模块路径之间夹注释的缺失目标静态正则不记（已有模块仍经 `readFile` 记录）。
+- **`parseModuleFile` 缓存**：改用高分辨率 stat 指纹校验（同 `mtimeMs`+`size` 但不同 `mtimeNs` 可失效）；LRU 命中 delete+set 触碰、替换先 delete 再 set（`docEntryFor` 同修，避免 Map 同键 set 保留旧位）；词法错误/语法错误的 null 结果按 stat 指纹缓存（原先词法错误每次重解析），缺失/不可读不缓存；上限 64 不变。残余：hover/completion/definition/documentSymbol 路径不哈希，同 `mtimeNs+size+ino+dev` 的强制原地改写不检测（诊断路径有哈希兜底）。
 - **词法错误 hover**：条目已有 `parseError` 时跳过 `explainAt` 候选判断（不再按位置重解析），仍回退 null；改文/didChange 删除条目后恢复。
 - **测试/验证**：`tests/lsp_flow.mjs` 15→**29/0**（嵌套缺失导入创建/删除/重建/传递改写、同 stat 内容哈希失效、同 `mtimeMs` 不同 `mtimeNs` 失效、词法错误 null 缓存/恢复、LRU 上界 32/64 逐出重建、词法错误 hover 多次/恢复、会话 exit 0；原 15 项保留）；`node --check`、二次运行稳定、相关 LSP 节、`docs_check` 30/30、`known_defects` 18 ✓、`coverage_gate_test` 49/49；协议/输出逐字节不变，无新诊断码/版本 bump/新 `src/*.js`/依赖，总 2938/§1..§166 不变。
 
