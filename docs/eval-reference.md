@@ -1,6 +1,6 @@
 # 参考评测报告（P3-C）——`docs/eval-reference-report.json`
 
-> **状态**：**参考语料确定性自检快照（v1.27.3）**——由 `scripts/eval-reference.mjs` 对 `tests/eval-corpus/tasks` 的 **6 个参考任务**调用既有 `scripts/eval.mjs` 生成并校验。报告 schema 为 `ming-eval-report/1`（协议见 [`docs/eval-protocol.md`](eval-protocol.md) §4）。
+> **状态**：**参考语料确定性自检快照（v1.27.4）**——由 `scripts/eval-reference.mjs` 对 `tests/eval-corpus/tasks` 的 **6 个参考任务**调用既有 `scripts/eval.mjs` 生成并校验。报告 schema 为 `ming-eval-report/1`（协议见 [`docs/eval-protocol.md`](eval-protocol.md) §4）。
 >
 > **诚实边界**：本报告使用语料自带的**原创参考候选**（`provenance: "reference"`，非模型生成），**没有调用任何外部 LLM/模型/agent**；它不是排行榜、不构成模型效果结论或 RL 效果承诺。**真实外部模型/agent 评测与 R-21 第三方采用均未在本仓库执行，也不得用本报告冒充**。外部运行 playbook 见 [`docs/eval-protocol.md`](eval-protocol.md) §11。
 
@@ -14,9 +14,9 @@
 | schema | `ming-eval-report/1` |
 | 生成器 | `scripts/eval-reference.mjs`（零第三方依赖、离线；只调用既有 `scripts/eval.mjs`） |
 | 生成命令 | `node scripts/eval-reference.mjs --out docs/eval-reference-report.json`（或加 `--json` 同时把报告打到 stdout） |
-| 报告字节 sha256 | `be881f4ccd162dfde235b6d2b3497c6ecbd5ae874b2e5bca7dd6614f9f98c32a`（v1.27.3 快照；7409 字节） |
+| 报告字节 sha256 | `bad4c38ebae08f7a9eeef6cc7d3c1821378386b107500bfb78b161dd561830f4`（v1.27.4 快照；7409 字节） |
 | 任务数 / `task_success` | `6 / 6` |
-| 工具版本（`tool.version`） | `1.27.3`（取自 `package.json`，随版本变化） |
+| 工具版本（`tool.version`） | `1.27.4`（取自 `package.json`，随版本变化） |
 | 外部模型调用 | **无**（参考语料自检；不联网、不读凭据、不内置 tokenizer） |
 | 独立测试 | `node tests/eval_reference_test.mjs`（47 断言；离线，临时目录自动清理；含**不同 checkout 路径**复制复现回归） |
 
@@ -39,7 +39,7 @@ node scripts/eval-reference.mjs [--out <report.json>] [--json] [--suite <dir>] [
 - `--suite <dir>`：覆盖套件目录（默认 `tests/eval-corpus/tasks`）；参考任务集必须完整，供夹具/负例验证与分叉仓库复核，不会放宽 6 任务期望。
 - `--help`：帮助并 exit 0。
 
-## 2. v1.27.3 快照指标
+## 2. v1.27.4 快照指标
 
 `summary`（与工件逐字段一致）：
 

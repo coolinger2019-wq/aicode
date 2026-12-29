@@ -19,6 +19,15 @@
   Ming（明）是一门面向 <strong>AI 与人类协作</strong> 设计的编程语言：没有隐式转换，没有 null，没有静默溢出，没有隐藏的控制流；检测、验证与修复反馈都做成机器可消费的协议。
 </p>
 
+## v1.27.4 更新 · P4 性能/内存/体积 + Phase A（LSP/MCP/C 子集/Web 守卫）+ Phase B M1 实验原型
+
+- **P4 · 性能、内存与体积** — Web 目标运行时按实际 wasm imports 裁剪（`ming-web.js` 27.0–28.4KB、`index.html` 36.6–38.5KB；`web_test` 121、`playground_test` 96 含 ≤30000B/≤40000B 守卫）；`ming perf` 6→16 指标 + MCP warm 驱动（§145 33 check）；内存切片（lexer 操作符表/驻留、惰性源码行缓存、checker 去空 Map；§161 7 check）；wasm 正确性与资格修复（str 比较导入索引、`str(x)`、区间 for、空 `Vec[str]`+len/is_empty、`str(...)` 资格；§166 +5）。
+- **Phase A · 反馈延迟与 C 子集** — A3a LSP 解析/诊断/查询 memoization + 加固（bigint stat+sha256 依赖校验、嵌套缺失导入、LRU；`lsp_flow` 15→29）；A3b MCP 常驻静态工具 worker + 加固（`bin/ming-worker.js`、逐旗标 allowlist、超时树杀/重启、崩溃回退、12 项 env 剥离；`mcp_test` 103、`mcp_worker_test` 79；热态 `ming_check` ~2ms 档）；A1a C 静态子集 `Vec[str]` 完整形态（get/pop/`Option[str]`/for-in/下标赋值/函数签名/mut 深拷贝）；A1b C 字符串方法（`split`/`chars`/`parse_i64`/ASCII 大小写）+ `for-in <call expr>`，bench #4 词频 cc 腿解锁；A2 Web/AOT 体积守卫收尾（`planWebRuntimeImports`、valtype 0x63/0x64 拒绝、`web_test` 121→140、perf_trend 体积观察）。
+- **Phase B M1（实验轨道）** — 原生 `mingrt` 运行时 + Ming 子集工件编译器原型（`runtime/mingrt/`、独立 `ming-native-artifact/1`、ADR-039；默认关闭/opt-in，不并入主套件/CI；gcc/clang canonical + FTLC 0.5.0 可选实验双编译、逐字节 parity；独立 `tests/native_runtime_test.mjs` 260/0（含 FTLC）/206+1 skip（无 FTLC）；M2/M3 未开始）。
+- **验证与诚实边界** — 回归测试 **2938 项**（§1–§166，165 节，§163 保留；P4-A1a/P4-A1b 使 §166 16→28）；`docs_check` 30/30、`known_defects` 18、`coverage_gate_test` 49/49；支持矩阵 26 形态×5 列=130 格；零新增诊断码、零第三方运行时依赖；ADR-037 M1、P2-3a2a lstat parity、npm 发布、Marketplace、托管 playground、真实 VS Code 宿主验收与外部 LLM/agent 评测仍未执行/待外部推进。
+
+[查看完整版本更新 →](#version-updates)
+
 ## v1.27.3 更新 · P1–P3 批次：CI 基建、安全与元数据加固、C 扩面、分发/编辑器与 ADR 裁决
 
 - **P1 · CI 与测试基建** — CI 矩阵扩为 Node 18/20/22/24（Node 18 仅冒烟级兼容信号）+ `typecheck` job（固定 TypeScript 5.9.3，仅开发工具、运行时零依赖）+ nightly 随机种子 job + `coverage` job（windows-latest + Node 24 全量插桩 + 逐文件行/函数棘轮，31 文件 **91.5% 行 / 93.3% 函数**）+ `perf-trend` job；测试套件按 `tests/sections/manifest.json` 拆为 165 节/8 组并行（检查数/编号不变）；新增 §161 性质测试（fmt 幂等 / 诊断保留 / 解析往返 / 运行确定性）。
@@ -239,16 +248,16 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 
 | 项 | 值 |
 |----|----|
-| 当前版本 | **v1.27.3**(2026-12-28) |
+| 当前版本 | **v1.27.4**(2026-12-29) |
 | 回归测试 | **2938 项全绿**(§1–§166;165 节,§163 保留;每次全量运行) |
 | 差分模糊 | fuzz 三种子(44044/777/20261)×40——0 分歧;proof_fuzz 100 例 0 误报 |
-| 覆盖率 | **91.5% 行 / 93.3% 函数**(31 文件当前基线;commit 6701334 全量实测 27947/30536 行、1807/1937 函数,该 commit 的 `src/` 已含本版 P1–P3 改动;发布准备提交 d77a24c 未改 `src/`,数字对 v1.27.3 HEAD 有效) |
+| 覆盖率 | **91.8% 行 / 91.1% 函数**(31 文件当前基线;v1.27.4 发布树完整插桩实测 29054/31644 行、1859/2040 函数;详见 docs/coverage-baseline.md) |
 | 自举工具 | **20 个**(Ming 自写;`ming tools` 统一入口) |
 | 能力矩阵 | 55 行 ≈85%([docs/capabilities.md](docs/capabilities.md)) |
 | 运行要求 | Node.js ≥ 18,零第三方依赖;C 后端需 gcc/clang |
 | 构建产物 | `ming build` AOT 字节码(内容寻址缓存);`ming build --target web` 离线自包含 Web 静态站点(`src/webtarget.js`,§147);`ming cc` C 原生可执行 |
 
-下一步：P4-A1b C 静态子集 str 方法 + for-in 调用表达式已落地（2026-12-29，未发布：split 非空字面量/chars/parse_i64/to_upper/to_lower ASCII 字面量 + for-in `<call expr>`，bench #4 词频 cc/native 通路，§166 22→28；套件 2938 项/§1–§166）；P4-A1a C 静态子集 `Vec[str]` 完整形态已落地（2026-12-29，未发布：get/pop + `Option[str]`/for-in/下标赋值/函数签名/mut 深拷贝，§166 16→22；套件 2932 项/§1–§166）；P4-0 基线扩展、P4-2 首个内存切片与 P4-3a wasm 正确性/资格修复已落地（2026-12-28：`ming perf` 16 指标/§145 33 check + lexer 减分配/lazy 源码行缓存/resolveT 去空 Map/§161 +3 回归 + wasm str 比较导入索引/`str(x)`/区间 for/空 `Vec[str]`+len/is_empty/C helper `str(...)` 资格修复/§166 +5，未发布；套件 2926 项/§1–§166）；v1.27.3 已发布（2026-12-28：P1–P3 批次——CI/测试基建、安全与元数据加固、C/wasm 扩面、静态 playground/参考评测/发布包/VS Code 脚手架、ADR-037 M0 与 ADR-038 裁决、真实 CI 修复；2910 项/§1–§166）。v1.27.2 已发布（2026-12-27：P0 批次——R2 Map 整数键类型保真 / #77 模块 const 分配计费对齐 / 已知缺陷机器可读台账 / 文档与治理门禁；2840 项/§1–§160）。v1.27.1 已发布（2026-12-19 累积：N-1 安全修复 / 验证基建 / 热点下沉），其后同版本追加 LLM 研究支持 M1–M3（`scripts/eval.mjs` / `scripts/llm-cassette.mjs` / `tests/eval-corpus/` / `docs/eval-protocol.md`，§155–§157）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、C 资格面扩展（Vec[str] 余项/闭包/struct）、native 构建缓存/交叉编译、改进计划余项 P2-3a2a lstat parity / ADR-037 M1（[docs/improvement-plan.md](docs/improvement-plan.md)）；外部推进项：外部 LLM/agent 评测、R-21 第三方采用、npm 发布、Marketplace 上架、托管 playground、真实 VS Code 宿主验收。按 [docs/plan.md](docs/plan.md) §31–§33 与 [plan.md](plan.md) §33–§34 推进。
+下一步：v1.27.4 已发布（2026-12-29：P4 性能/内存/体积 + Phase A A1a/A1b/A2/A3a/A3b + Phase B M1 实验原型；2938 项/§1–§166）。后续候选：N-2（check 缓存键纳入 compilerSourceHash）、裁决工件消费、C 资格面扩展（Vec[str] 余项/闭包/struct）、native 构建缓存/交叉编译、改进计划余项 P2-3a2a lstat parity / ADR-037 M1（[docs/improvement-plan.md](docs/improvement-plan.md)）；外部推进项：外部 LLM/agent 评测、R-21 第三方采用、npm 发布、Marketplace 上架、托管 playground、真实 VS Code 宿主验收。按 [docs/plan.md](docs/plan.md) §31–§33 与 [plan.md](plan.md) §33–§34 推进。
 
 ---
 
@@ -263,6 +272,7 @@ Ming 把 AI 的「生成 → 检查 → 修正」循环当作一等公民：
 
 | 版本 | 日期 | 主题 | 测试 |
 |------|------|------|------|
+| v1.27.4 | 2026-12-29 | **P4 性能/内存/体积 + Phase A + Phase B M1 实验原型**:① **P4** Web tree-shake（ming-web.js 27.0–28.4KB / index.html 36.6–38.5KB，web_test 121/playground 96 体积守卫）；`ming perf` 6→16 指标（§145 33）；内存切片 lexer/diag/checker（§161 7）；wasm 正确性/资格修复（§166 +5）② **Phase A** A3a LSP memoization+加固（lsp_flow 15→29）；A3b MCP 常驻静态工具 worker+加固（mcp_test 103、mcp_worker_test 79，热态 check ~2ms）；A1a C `Vec[str]` 完整形态（§166 16→22）；A1b C 字符串方法+bench #4 词频 cc 腿（§166 22→28）；A2 Web/AOT 守卫收尾（planWebRuntimeImports/valtype 0x63|0x64，web_test 121→140）③ **Phase B M1（实验）** `runtime/mingrt` 原生运行时 + `ming-native-artifact/1` 工件编译器 + ADR-039，gcc/clang canonical + FTLC 0.5.0 可选双编译 parity，默认关闭/不并入主套件（独立 native_runtime_test 260/206+1 skip）④ 修正 CI 偶发抖动（lsp_flow UTF-8 分块/超时、§66 v66.8 413 RST 竞态）。零新增诊断码、零第三方依赖 | 2938 |
 | v1.27.3 | 2026-12-28 | **P1–P3 批次 + 真实 CI 修复**:① **P1 CI/测试基建** Node 18/20/22/24 矩阵（18 冒烟）、`typecheck`/nightly 随机种子/`coverage`（逐文件行/函数棘轮，31 文件 91.5% 行 / 93.3% 函数）/`perf-trend` job；test 套件拆 `tests/sections/manifest.json`（165 节/8 组，检查数不变）；§161 性质测试（fmt 幂等/诊断保留/解析往返/运行确定性） ② **P2 元数据/安全/多引擎** `stdmeta` `STD_SURFACE` 单源 + `typestr.js` 叶子（§162）；fs 授权路径词法规范化（§164）；C net 授权门 parity；exec allow 精确 argv 模板；非参数化效果无界设计+M2008 锁定；MCP `--timeout`/`--root`/`--no-exec`（103 项）；`Map.add/remove`（§165）；wasm math min/max/pi/e（22→26）；C 局部 `Vec[str]`（§166）；支持矩阵 25×5=125 格 ③ **P3** 静态 playground 生成器（88 项）；参考评测报告 + 外部 agent playbook（47 项，非外部模型评测）；发布包完整性/SHA256SUMS/npm 未发布/跨编译文档；VS Code 脚手架（61 项，mock 宿主非真实宿主）；ADR-037 M0 sidecar-first（M1 未开始）+ ADR-038（P2-3a2a lstat parity 待做）；known-defects 18 项 ④ **真实 CI 修复** macOS 管道冲刷 `__flushAndExit`、§154 realpath、覆盖率基线刷新、§124 v124.9 重试/超时与 coverage tail。零新增诊断码、零第三方依赖 | 2910 |
 | v1.27.2 | 2026-12-27 | **P0 批次（正确性修复 + 台账 + 文档/治理门禁）**:① **R2** Map 整数键类型保真（`__keyTy` 标签：`keys`/`values`/`items`/`debugStr`/`for-in` 整数键显示为整型并保留窄键位宽/符号；`Map[f64,*]` 整值键仍浮点；>2^53 大 i64 键精确；wire/AOT `kt` 跨任务保型、旧 wire 缺省保持旧行为；§158 11 条） ② **#77** 模块 const 初始化分配计费与 tree 对齐（编译期 owner 标记 `constBilling` + VM 首次 `OP.CONST` 物化重放同一 `chargeAllocBytes` sink；`--max-alloc`/`--mem-report` 三腿同判；优化器守卫 + AOT artifact additive；§160 12 条） ③ **已知缺陷台账** `docs/known-defects.json` + 校验器 `tests/known_defects.mjs`（§159 5 条；`docs_check` 第 10 项）；#58（§90 v90.11/v90.12，v0.83 cc 残留收口）与 #93/#94（§115 v115.34–v115.40，v1.02.5）订正为已修回归锚 ④ **文档/治理**：支持矩阵刷新 + 新鲜度断言（第 11 项）、快照历史标注 + `docs/plan.md` 归位（第 12 项）、`SECURITY.md`/`CONTRIBUTING.md`/`CHANGELOG.md` + 包元数据（第 13 项）、`docs/improvement-plan.md` 入库；`docs_check` 26→30。零新增诊断码 | 2840 |
 | v1.27.1 | 2026-12-19 | **v1.27.0 后累积发布(安全修复 + 验证基建 + 热点下沉)**:① **N-1 安全修复** `net(host=...)`/scheme 重定向逐跳复核(直连手动跟随 ≤20 跳/代理 ≤6 跳;userinfo fail-closed;跨 origin 剥离 Authorization/Cookie/Proxy-Authorization;§150 43 条回环回归;v1.27.0 已知边界关闭) ② **验证深度定向交付**:`ming check --contract-coverage` 契约覆盖率(§151 24 条;只统计 requires/ensures 声明非证明)+ `scripts/verify-proof.mjs` 外部证明验证入口(§152 7 条;cert_check + z3_check + Python verify_cert:7 自洽 + proven/loop 配对;z3/python 缺失 skipped)+ [docs/rattle-followup-eval.md](docs/rattle-followup-eval.md)(4–6 评估:不做证明助手化/性能路线/维持 ADR-035 Defer) ③ **热点下沉**:C 资格扩面(空 `Vec[i64]` 字面量 → 动态 push 循环可 AOT;§153 10 条;审查回退 `Vec[u8]` let 标注、容器相等/比较改具名 C1 拒绝;wasm 已覆盖五个 O0.2 bench)+ **`ming build --target native`** 静态子集 AOT(§154 22 条;与 `ming cc` 同 C 发射单源;默认 `<cwd 或项目根>/dist/native/<base>.c + <.exe>`;不支持形态具名 C1 不写产物;非全语言 JIT;`docs/native-target.md`) ④ 文档:`docs/threat-model.md`/`skills/ming/SKILL.md`/`docs/contract-coverage.md`/`docs/rattle-followup-eval.md`/`docs/native-target.md` 等同步。诚实边界:VM 微优化仍 1.26x(未达 10×);native 仅 C 静态子集(native 3M 循环微基准 16.2ms vs VM 557.8ms ≈34.5×,单机微基准非泛化承诺);SEA 下 perf 不支持;威胁模型非形式化证明 | 2755 |

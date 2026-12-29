@@ -1,7 +1,7 @@
 {
   "schema": "ming-coverage-baseline/1",
-  "version": "1.27.3",
-  "date": "2026-12-28",
+  "version": "1.27.4",
+  "date": "2026-12-29",
   "node": "v24.11.0",
   "platform": "win32",
   "tool": "tests/coverage.mjs (v0.57,信息性)",
@@ -10,20 +10,20 @@
     "mode": "parallel",
     "exitCode": 0,
     "timedOut": false,
-    "summary": "2926 通过,0 失败",
-    "runMs": 1142804
+    "summary": "2938 通过,0 失败",
+    "runMs": 1245120
   },
   "summary": {
     "files": 31,
     "line": {
-      "covered": 28480,
-      "total": 31069,
-      "pct": 91.7
+      "covered": 29054,
+      "total": 31644,
+      "pct": 91.8
     },
     "func": {
-      "covered": 1834,
-      "total": 2018,
-      "pct": 90.9
+      "covered": 1859,
+      "total": 2040,
+      "pct": 91.1
     }
   },
   "files": [
@@ -69,14 +69,14 @@
     {
       "file": "cbackend.js",
       "line": {
-        "covered": 3680,
-        "total": 3717,
-        "pct": 99
+        "covered": 4021,
+        "total": 4058,
+        "pct": 99.1
       },
       "func": {
-        "covered": 82,
-        "total": 84,
-        "pct": 97.6
+        "covered": 90,
+        "total": 92,
+        "pct": 97.8
       }
     },
     {
@@ -238,14 +238,14 @@
     {
       "file": "lsp.js",
       "line": {
-        "covered": 1119,
-        "total": 1131,
-        "pct": 98.9
+        "covered": 1332,
+        "total": 1345,
+        "pct": 99
       },
       "func": {
-        "covered": 105,
-        "total": 123,
-        "pct": 85.4
+        "covered": 119,
+        "total": 134,
+        "pct": 88.8
       }
     },
     {
@@ -407,8 +407,8 @@
     {
       "file": "wasm.js",
       "line": {
-        "covered": 1955,
-        "total": 2093,
+        "covered": 1958,
+        "total": 2096,
         "pct": 93.4
       },
       "func": {
@@ -420,14 +420,14 @@
     {
       "file": "webtarget.js",
       "line": {
-        "covered": 524,
-        "total": 1376,
-        "pct": 38.1
+        "covered": 541,
+        "total": 1393,
+        "pct": 38.8
       },
       "func": {
-        "covered": 33,
-        "total": 98,
-        "pct": 33.7
+        "covered": 36,
+        "total": 101,
+        "pct": 35.6
       }
     }
   ]

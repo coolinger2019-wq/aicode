@@ -2,7 +2,7 @@
   "schema": "ming-eval-report/1",
   "tool": {
     "name": "ming",
-    "version": "1.27.3"
+    "version": "1.27.4"
   },
   "tasks": [
     {
@@ -20,7 +20,7 @@
       },
       "verdict": {
         "schema": "ming-verdict/1",
-        "sha256": "73f2ba7aa522306f750ccc8aacf44b51dd2712a18487618941008a4ca88ca78e",
+        "sha256": "6ea1df8c428ddf88b1ea82670db033defb20541ab74721884ffc16300d8b3f30",
         "exit_code": 0,
         "summary": {
           "files": 1,
@@ -69,7 +69,7 @@
       },
       "verdict": {
         "schema": "ming-verdict/1",
-        "sha256": "2e85009b2767565a5226d33abcacc9689e59983e82bffff29d7b1f18e796e40f",
+        "sha256": "7ae7fb2e169c7aad7084f1a84b54157868e9f44921ad9e0c9eca11d9dbd04cc6",
         "exit_code": 0,
         "summary": {
           "files": 1,
@@ -118,7 +118,7 @@
       },
       "verdict": {
         "schema": "ming-verdict/1",
-        "sha256": "a67aacee386fe39e66a3efde5f9fc5e3765ea19d99b8a14bc726e344f8f01402",
+        "sha256": "d64024f936d4fbe172aaa2281d1d0bfe12e429b4dc06ba266e12864aff0c124f",
         "exit_code": 0,
         "summary": {
           "files": 1,
@@ -167,7 +167,7 @@
       },
       "verdict": {
         "schema": "ming-verdict/1",
-        "sha256": "ee5f1750eb82dfcd8a1e73a281b25793dd8a1ec680abb070e0698cd06bc31418",
+        "sha256": "7b79824fb909971ef971cf9072492c342e8ae931c744430a2c6471d90e45edfb",
         "exit_code": 0,
         "summary": {
           "files": 1,
@@ -216,7 +216,7 @@
       },
       "verdict": {
         "schema": "ming-verdict/1",
-        "sha256": "e0f57eea6f81e3daf43fffae6d72cfe28a518fcb64c44fceedb1b0db890e4c46",
+        "sha256": "cd2dfee4db35526557f3c0d35899a74590709798dded7b3eedb12809ae5d97fa",
         "exit_code": 0,
         "summary": {
           "files": 1,
@@ -265,7 +265,7 @@
       },
       "verdict": {
         "schema": "ming-verdict/1",
-        "sha256": "2052e39c9b8fc6a9fe33e4975b8b11b00f5b4cc807bb66f42c4b2ea06e493239",
+        "sha256": "246a6f26ff33f9b4bb0fb9ba6504af38b053dc77eddfc36aab3d3e86e690ddea",
         "exit_code": 0,
         "summary": {
           "files": 1,

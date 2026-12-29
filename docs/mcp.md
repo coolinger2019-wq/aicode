@@ -41,7 +41,7 @@ node bin/ming-mcp.js --print-tools                     # 打印 tools/list 结�
 }
 ```
 
-- 服务器版本从 `bin/ming-mcp.js` 同目录上级的 `package.json` 的 `version` 字段读取(当前 1.27.3)。
+- 服务器版本从 `bin/ming-mcp.js` 同目录上级的 `package.json` 的 `version` 字段读取(当前 1.27.4)。
 - **路径解析(无 `--root`)**:工具中的相对路径(`path` / `file`)按**服务器启动时的 cwd** 解析
   (`path.resolve(cwd, p)`);`ming_api` 的模块名、`ming_explain` 的行列号原样传递。
 - **路径解析(`--root`)**:`path` / `file` 相对 root 解析,绝对路径也须规范化后位于 root 内;通过检查的路径以规范化绝对路径传给 `ming`;子进程 `cwd=root`,`ming_api` 的模块名 / `ming_explain` 的行列号不参与路径围栏。
@@ -148,7 +148,7 @@ node bin/ming-mcp.js --print-tools                     # 打印 tools/list 结�
 
 ```text
 → {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"demo","version":"1.0"}}}
-← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ming-mcp","version":"1.27.3"},"instructions":"…"}}
+← {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-03-26","capabilities":{"tools":{"listChanged":false}},"serverInfo":{"name":"ming-mcp","version":"1.27.4"},"instructions":"…"}}
 → {"jsonrpc":"2.0","method":"notifications/initialized"}
 → {"jsonrpc":"2.0","id":2,"method":"tools/list"}
 ← {"jsonrpc":"2.0","id":2,"result":{"tools":[{"name":"ming_check","description":"…","inputSchema":{"type":"object","properties":{…},"required":["path"],"additionalProperties":false}}, …]}}
