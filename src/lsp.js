@@ -17,6 +17,7 @@
 
 import * as nodeFs from 'node:fs';
 import * as nodePath from 'node:path';
+import { createHash } from 'node:crypto';
 import { Checker, STD_MODULES, BUILTIN_FNS, PRELUDE_VARIANTS } from './checker.js';
 import { KEYWORDS } from './lexer.js';
 import { parse, attachDocs } from './parser.js';
@@ -97,9 +98,11 @@ function posInSpan(span, line0, col0) {
 // ---- v1.27.3(A3a):LSP 解析/分析记忆化(只改 lsp.js 内部,协议与输出逐字不变) ----
 // 每文档分析条目按「规范化绝对路径 + 源文精确相等」缓存(等价 URI+版本/文本哈希):
 // 保存 parsed/hoverables/diags/stdHover;didOpen/didChange 换文只替换该 URI 的条目,
-// didClose 删除,shutdown 清空。LRU 上限 32。外部模块解析另有按 (mtimeMs,size) 失效的
-// parseModuleFile 缓存(上限 64);诊断缓存 additionally 记录本次 Checker 读过的模块与
-// 源文 use 目标的 stat 指纹,每次命中复核,模块被外部修改/新建/删除即重算。
+// didClose 删除,shutdown 清空。LRU 上限 32(命中/替换都先 delete 再 set 刷新热度,避免
+// Map 同键 set 保留旧插入位导致刚更新的条目被优先逐出)。外部模块解析另有按高分辨率
+// stat 指纹 (mtimeNs,size,ino,dev) 失效的 parseModuleFile 缓存(上限 64);诊断缓存
+// additionally 记录本次 Checker 读过的模块与源文 use 目标的 stat 指纹 + 内容 sha256,
+// 每次命中复核 stat 与内容哈希,模块被外部修改(含同 mtime+size 改写)/新建/删除即重算。
 function docEntryFor(file, src) {
   if (!docEntryFor.cache) docEntryFor.cache = new Map();
   const cache = docEntryFor.cache;
@@ -110,6 +113,7 @@ function docEntryFor(file, src) {
     cache.set(key, hit);
     return hit;
   }
+  if (hit) cache.delete(key);
   const entry = { file, src };
   cache.set(key, entry);
   if (cache.size > 32) {
@@ -117,6 +121,23 @@ function docEntryFor(file, src) {
     cache.delete(oldest);
   }
   return entry;
+}
+
+// 高分辨率 stat 指纹(Node >=18 bigint stat:纳秒 mtime + size + ino/dev)。
+// 只比较不落盘/不输出;文件不存在或 stat 失败 → null。
+function statFp(p) {
+  try {
+    const st = nodeFs.statSync(p, { bigint: true });
+    return { mtimeNs: st.mtimeNs, size: st.size, ino: st.ino, dev: st.dev };
+  } catch { return null; }
+}
+
+function sameStatFp(a, b) {
+  return !!a && !!b && a.mtimeNs === b.mtimeNs && a.size === b.size && a.ino === b.ino && a.dev === b.dev;
+}
+
+function sha256Bytes(bytes) {
+  return createHash('sha256').update(bytes).digest('hex');
 }
 
 function dropDocCache(file) {
@@ -204,39 +225,73 @@ function diagnosticsFor(uri, text) {
   if (entry.diags) {
     let fresh = true;
     for (const d of entry.diags.deps) {
-      let st = null;
-      try { st = nodeFs.statSync(d.path); } catch { st = null; }
-      if (st === null) {
+      const fp = statFp(d.path);
+      if (fp === null) {
         if (d.exists) { fresh = false; break; }
-      } else if (!d.exists || st.mtimeMs !== d.mtimeMs || st.size !== d.size) {
-        fresh = false; break;
+        continue;
       }
+      if (!d.exists || !sameStatFp(d.fp, fp) || !d.hash) { fresh = false; break; }
+      // stat 相同仍需内容哈希:捕捉同 mtime+size 的原地改写(仅诊断路径哈希,不涉 hover)。
+      let h;
+      try { h = sha256Bytes(nodeFs.readFileSync(d.path)); } catch { fresh = false; break; }
+      if (h !== d.hash) { fresh = false; break; }
     }
     if (fresh) return entry.diags.items;
   }
   const deps = new Map();
-  const noteDep = (p) => {
+  const scanned = new Set();
+  const noteDep = (p, bytes) => {
     const norm = nodePath.normalize(nodePath.resolve(p));
-    if (norm === normFile || deps.has(norm)) return;
-    let st = null;
-    try { st = nodeFs.statSync(norm); } catch { st = null; }
-    deps.set(norm, st === null
-      ? { path: norm, exists: false, mtimeMs: null, size: null }
-      : { path: norm, exists: true, mtimeMs: st.mtimeMs, size: st.size });
+    if (norm === normFile) return;
+    const prev = deps.get(norm);
+    if (prev) {
+      // 静态扫描先记 stat(不读盘);Checker 真读入时再补内容哈希,避免重复读文件。
+      if (bytes !== undefined && prev.exists && !prev.hash) {
+        try {
+          prev.hash = sha256Bytes(Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, 'utf8'));
+        } catch { prev.hash = null; }
+      }
+      return;
+    }
+    const fp = statFp(norm);
+    if (fp === null) {
+      deps.set(norm, { path: norm, exists: false, fp: null, hash: null });
+      return;
+    }
+    let hash = null;
+    if (bytes !== undefined) {
+      try {
+        hash = sha256Bytes(Buffer.isBuffer(bytes) ? bytes : Buffer.from(bytes, 'utf8'));
+      } catch { hash = null; }
+    }
+    deps.set(norm, { path: norm, exists: true, fp, hash });
   };
+  // 源文非 std use 目标按 Checker.load 同口径解析(相对所在文件目录,段/段.ming),缺失
+  // 目标也要记依赖(后来创建/删除可失效);对缓冲入口与每个被 Checker 读入的模块源码
+  // 都扫描,因此嵌套缺失导入也被跟踪。注释/字符串内的误匹配只是多记无害依赖(不改变正确性)。
+  const noteUseTargets = (src, fromFile) => {
+    const dir = nodePath.dirname(nodePath.resolve(fromFile));
+    for (const m of src.matchAll(/\buse\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)/g)) {
+      const segs = m[1].replace(/\s+/g, '').split('.');
+      if (segs[0] === 'std') continue;
+      noteDep(nodePath.resolve(dir, segs.join('/') + '.ming'));
+    }
+  };
+  noteUseTargets(text, file);
   // 缓冲区内容优先(编辑器未保存状态);其他文件读磁盘。
   // 注意 Checker 会把入口 resolve 成绝对路径(Windows 反斜杠),必须规范化比较。
   const readFile = (p) => {
-    noteDep(p);
-    if (nodePath.normalize(nodePath.resolve(p)) === normFile) return text;
-    return nodeFs.readFileSync(p, 'utf8');
+    const norm = nodePath.normalize(nodePath.resolve(p));
+    if (norm === normFile) return text;
+    const bytes = nodeFs.readFileSync(norm);
+    const src = bytes.toString('utf8');
+    noteDep(norm, bytes);
+    if (!scanned.has(norm)) {
+      scanned.add(norm);
+      noteUseTargets(src, norm);
+    }
+    return src;
   };
-  // 缺失的直接 use 目标不会被 Checker 读盘,需静态记入依赖指纹(文件后来创建/删除可失效)。
-  for (const m of text.matchAll(/\buse\s+([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)*)/g)) {
-    const segs = m[1].replace(/\s+/g, '').split('.');
-    if (segs[0] === 'std') continue;
-    noteDep(nodePath.resolve(nodePath.dirname(file), segs.join('/') + '.ming'));
-  }
   const checker = new Checker(file, readFile);
   let items;
   try {
@@ -247,6 +302,12 @@ function diagnosticsFor(uri, text) {
       .map(d => diagToLsp(d, file));
   } catch (e) {
     items = (e.diags ?? []).map(d => diagToLsp(d, file));
+  }
+  // 静态扫描/未及读入的现有依赖补内容哈希(每个重算轮每依赖至多读一次,正常被 Checker
+  // 读过的模块已由 readFile 字节填好哈希,不再重读)。
+  for (const d of deps.values()) {
+    if (!d.exists || d.hash) continue;
+    try { d.hash = sha256Bytes(nodeFs.readFileSync(d.path)); } catch { d.hash = null; }
   }
   entry.diags = { items, deps: [...deps.values()] };
   return items;
@@ -391,29 +452,32 @@ function useImportsOf(program, absFile) {
   return imports;
 }
 
-// 读盘解析本地模块(跨文件补全/跳转用);文件不存在或自身有语法错误 → null
+// 读盘解析本地模块(跨文件补全/跳转用);文件不存在或自身有语法/词法错误 → null
 function parseModuleFile(absPath) {
   if (!parseModuleFile.cache) parseModuleFile.cache = new Map();
   const cache = parseModuleFile.cache;
-  let st;
-  try { st = nodeFs.statSync(absPath); } catch { return null; }
+  const fp = statFp(absPath);
+  if (!fp) return null;
   const hit = cache.get(absPath);
-  if (hit && hit.mtimeMs === st.mtimeMs && hit.size === st.size) {
+  if (hit && sameStatFp(hit.fp, fp)) {
     cache.delete(absPath);
     cache.set(absPath, hit);
     return hit.value;
   }
+  let src;
+  try { src = nodeFs.readFileSync(absPath, 'utf8'); } catch { return null; }
+  let value = null;
   try {
-    const src = nodeFs.readFileSync(absPath, 'utf8');
     const { program, diags } = parse(absPath, src);
-    const value = diags.length ? null : { src, program, items: itemsOf(program) };
-    cache.set(absPath, { mtimeMs: st.mtimeMs, size: st.size, value });
-    if (cache.size > 64) {
-      const oldest = cache.keys().next().value;
-      cache.delete(oldest);
-    }
-    return value;
-  } catch { return null; }
+    if (!diags.length) value = { src, program, items: itemsOf(program) };
+  } catch { value = null; } // 词法错误同语法错:null 结果按 stat 指纹缓存(不重复 parse)
+  if (cache.has(absPath)) cache.delete(absPath);
+  cache.set(absPath, { fp, value });
+  if (cache.size > 64) {
+    const oldest = cache.keys().next().value;
+    cache.delete(oldest);
+  }
+  return value;
 }
 
 // ---- 局部绑定收集(词法可见:祖先块链 + 声明在光标前) ----
@@ -1413,7 +1477,9 @@ class LspServer {
         let mayStd = /\bstd\b/.test(text);
         try {
           const entry = docEntryFor(file, text);
-          if (entry.parsed) {
+          if (entry.parseError) {
+            mayStd = false; // 词法错误已缓存:不可能解析出 std 调用,不再让 explainAt 重解析
+          } else if (entry.parsed) {
             mayStd = entry.parsed.diags.length === 0 && hasStdCallAt(entry.parsed.program, line + 1, character + 1);
           }
           if (mayStd) {

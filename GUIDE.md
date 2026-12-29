@@ -1788,6 +1788,14 @@ node bin/ming.js run tools/mingkit.ming -- count <file>
 
 每次修改语言或工具链,在此登记;GUIDE 始终与实现同步。
 
+### v1.27.3（P4-A3a 加固，未发布）: LSP 缓存失效加固——嵌套缺失导入 / 高精度 stat+内容哈希 / LRU 触碰 / 词法错误 hover（lsp_flow 15→29/0；总 2938 不变）
+
+- **依赖新鲜度加固（`src/lsp.js`）**：诊断依赖记录改用 `statSync(p,{bigint:true})` 高分辨率指纹（`mtimeNs`+`size`+`ino`+`dev`）并对每个已存在依赖记录内容 sha256；缓存命中先比 stat、相同再复算内容哈希（捕捉同 mtime+size 原地改写），缺失/新建/删除/替换一律失效。成本：仅诊断缓存命中路径对现有依赖读文件算哈希（仍远低于全量 Checker 重查；hover/completion/definition 不哈希）。
+- **嵌套（传递）缺失导入**：扫描入口缓冲源文及每个被 Checker 通过 `readFile` 读入的模块源码的非 `std` `use` 目标（按 Checker.load 同口径相对所在模块目录解析，段/段.ming），缺失目标也记依赖；嵌套模块创建/删除/传递改写均使入口诊断缓存失效（`deps` Map + 已扫描集合防重复/环）。注释/字符串内 `use` 误匹配只是多记无害依赖。
+- **`parseModuleFile` 缓存**：改用高分辨率 stat 指纹校验（同 `mtimeMs`+`size` 但不同 `mtimeNs` 可失效）；LRU 命中 delete+set 触碰、替换先 delete 再 set（`docEntryFor` 同修，避免 Map 同键 set 保留旧位）；词法错误/语法错误的 null 结果按 stat 指纹缓存（原先词法错误每次重解析），缺失/不可读不缓存；上限 64 不变。残余：hover/completion 路径不哈希，同 `mtimeNs+size+ino+dev` 的强制原地改写不检测（诊断路径有哈希兜底）。
+- **词法错误 hover**：条目已有 `parseError` 时跳过 `explainAt` 候选判断（不再按位置重解析），仍回退 null；改文/didChange 删除条目后恢复。
+- **测试/验证**：`tests/lsp_flow.mjs` 15→**29/0**（嵌套缺失导入创建/删除/重建/传递改写、同 stat 内容哈希失效、同 `mtimeMs` 不同 `mtimeNs` 失效、词法错误 null 缓存/恢复、LRU 上界 32/64 逐出重建、词法错误 hover 多次/恢复、会话 exit 0；原 15 项保留）；`node --check`、二次运行稳定、相关 LSP 节、`docs_check` 30/30、`known_defects` 18 ✓、`coverage_gate_test` 49/49；协议/输出逐字节不变，无新诊断码/版本 bump/新 `src/*.js`/依赖，总 2938/§1..§166 不变。
+
 ### v1.27.3（P4-A2，未发布）: Web/AOT 体积守卫收尾——tree-shake fallback/未知导入/valtype 0x63|0x64 直接测试 + perf_trend 观察（web_test 121→140；总 2938 不变）
 
 - **`src/webtarget.js`（行为保持；无新诊断码/无版本 bump/零依赖）**：渲染期导入规划抽为导出纯函数 `planWebRuntimeImports(wasmBytes, { fullRuntime })`（`fullRuntime:true` 或扫描 fallback → `usedNames:null` 完整运行时；已用但无实现导入 → `WebTargetError(MING_WEB_E_IMPORT)`，绝不把已用导入变 stub），`renderWebTarget` 改调该函数，`app.wasm`/`program.json` 与产物字节不变；scanner valtype `0x63/0x64`（引用类型）在 locals/typed select/blocktype/global 导入位置显式拒绝并保守 `fallback:true`（此前按单字节跳过会与后续 heaptype 错位），指令流 `0x63/0x64`（f64.lt/gt 数值 opcode）保持接受；渲染期注入措辞/注释统一为实际 `split(marker)` 后字符串拼接（`parts[0] + 装配片段 + parts[1]`，直接拼接，不复用 `String.replace` 字符串替换而避开其 `$` 模式特殊语义）。

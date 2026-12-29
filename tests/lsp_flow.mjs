@@ -61,6 +61,35 @@ const runSession = (messages) => spawnSync(process.execPath, [path.join(ROOT, 'b
   input: messages.map(frame).join(''), encoding: 'utf8', timeout: 60000, cwd: ROOT,
 });
 
+// 交互式 LSP 会话辅助(按 Buffer 解码;用于需要在中途改盘上文件的失效测试)
+const spawnLsp = () => {
+  const child = spawn(process.execPath, [path.join(ROOT, 'bin', 'ming.js'), 'lsp'], { cwd: ROOT, stdio: ['pipe', 'pipe', 'pipe'] });
+  const outChunks = [];
+  const errChunks = [];
+  let outBuf = '';
+  let errText = '';
+  child.stdout.on('data', (c) => { outChunks.push(c); outBuf = Buffer.concat(outChunks).toString('utf8'); });
+  child.stderr.on('data', (c) => { errChunks.push(c); errText = Buffer.concat(errChunks).toString('utf8'); });
+  const exited = new Promise((resolve) => child.on('exit', (code) => resolve(code)));
+  return {
+    child, exited,
+    send: (m) => child.stdin.write(frame(m)),
+    err: () => errText,
+    waitFor: (pred, ms = 60000) => new Promise((resolve, reject) => {
+      const t0 = Date.now();
+      const tick = () => {
+        const rs = parseResponses(outBuf);
+        if (pred(rs)) resolve(rs);
+        else if (Date.now() - t0 > ms) reject(new Error('timeout; stderr=' + errText.slice(0, 200)));
+        else setTimeout(tick, 20);
+      };
+      tick();
+    }),
+  };
+};
+const pubsOf = (rs) => rs.filter(x => x.method === 'textDocument/publishDiagnostics');
+const diagMsgs = (rs, idx) => (pubsOf(rs)[idx]?.params?.diagnostics ?? []).map(d => `${d.code}:${d.message}`).join(' | ');
+
 const responses = parseResponses(out);
 console.log('responses:', responses.length);
 
@@ -277,6 +306,239 @@ check('exit 代码 0(shutdown 后)', r.status === 0, 'status=' + r.status);
     check('外部模块改写使诊断缓存失效(同文本 didChange 重算得新诊断)', false, String(e?.message ?? e));
     check('外部模块会话 exit 0', false, String(e?.message ?? e));
     try { child.kill(); } catch { /* ignore */ }
+  }
+}
+
+// ---- 嵌套(传递)缺失导入:创建/删除/改写嵌套模块使入口诊断缓存失效 ----
+{
+  const ndir = path.join(TMP, 'nested');
+  fs.mkdirSync(ndir, { recursive: true });
+  const nmain = path.join(ndir, 'main.ming');
+  const nouter = path.join(ndir, 'outer.ming');
+  const ninner = path.join(ndir, 'inner.ming');
+  const nmainSrc = 'use outer;\nfn main() with io {\n    let x = outer.f();\n    print(str(x));\n}\n';
+  const nouterSrc = 'use inner;\npub fn f() -> inner.T { return inner.make(); }\n';
+  const ninnerSrc = 'pub struct T { v: i64 }\npub fn make() -> T { return T { v: 1 }; }\n';
+  const ninnerAlt = 'pub struct U { v: i64 }\npub fn make() -> U { return U { v: 1 }; }\n';
+  const nuri = 'file:///' + nmain.replace(/\\/g, '/');
+  fs.writeFileSync(nmain, nmainSrc, 'utf8');
+  fs.writeFileSync(nouter, nouterSrc, 'utf8'); // inner 初始缺失
+  const s = spawnLsp();
+  try {
+    s.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    await s.waitFor(rs => rs.some(x => x.id === 1));
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: { textDocument: { uri: nuri, languageId: 'ming', version: 1, text: nmainSrc } } });
+    let rs = await s.waitFor(rs => pubsOf(rs).length >= 1);
+    const m0 = diagMsgs(rs, 0);
+    fs.writeFileSync(ninner, ninnerSrc, 'utf8');
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didChange', params: { textDocument: { uri: nuri, version: 2 }, contentChanges: [{ text: nmainSrc }] } });
+    rs = await s.waitFor(rs => pubsOf(rs).length >= 2);
+    const m1 = diagMsgs(rs, 1);
+    check('嵌套缺失导入被创建后入口诊断缓存失效(返回类型从 () 变 T)',
+      m0.includes('实际是 ()') && m1.includes('实际是 T'),
+      `m0=${m0.slice(0, 160)} m1=${m1.slice(0, 160)}`);
+    fs.unlinkSync(ninner);
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didChange', params: { textDocument: { uri: nuri, version: 3 }, contentChanges: [{ text: nmainSrc }] } });
+    rs = await s.waitFor(rs => pubsOf(rs).length >= 3);
+    const m2 = diagMsgs(rs, 2);
+    check('嵌套导入被删除后入口诊断缓存失效(返回类型回 () )',
+      m2.includes('实际是 ()') && !m2.includes('实际是 T'),
+      `m2=${m2.slice(0, 160)}`);
+    fs.writeFileSync(ninner, ninnerSrc, 'utf8');
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didChange', params: { textDocument: { uri: nuri, version: 4 }, contentChanges: [{ text: nmainSrc }] } });
+    rs = await s.waitFor(rs => pubsOf(rs).length >= 4);
+    const m3 = diagMsgs(rs, 3);
+    check('嵌套导入重建后入口诊断缓存再次失效(返回类型回 T)',
+      m3.includes('实际是 T'), `m3=${m3.slice(0, 160)}`);
+    fs.writeFileSync(ninner, ninnerAlt, 'utf8');
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didChange', params: { textDocument: { uri: nuri, version: 5 }, contentChanges: [{ text: nmainSrc }] } });
+    rs = await s.waitFor(rs => pubsOf(rs).length >= 5);
+    const m4 = diagMsgs(rs, 4);
+    check('传递已有模块改写使入口诊断缓存失效(inner T→U 回 () )',
+      m4.includes('实际是 ()'), `m4=${m4.slice(0, 160)}`);
+    s.send({ jsonrpc: '2.0', id: 2, method: 'shutdown', params: null });
+    await s.waitFor(rs => rs.some(x => x.id === 2));
+    s.send({ jsonrpc: '2.0', method: 'exit', params: null });
+    const code = await s.exited;
+    check('嵌套导入会话 exit 0', code === 0, `code=${code} err=${s.err().slice(0, 120)}`);
+  } catch (e) {
+    for (const name of [
+      '嵌套缺失导入被创建后入口诊断缓存失效(返回类型从 () 变 T)',
+      '嵌套导入被删除后入口诊断缓存失效(返回类型回 () )',
+      '嵌套导入重建后入口诊断缓存再次失效(返回类型回 T)',
+      '传递已有模块改写使入口诊断缓存失效(inner T→U 回 () )',
+      '嵌套导入会话 exit 0',
+    ]) check(name, false, String(e?.message ?? e));
+    try { s.child.kill(); } catch { /* ignore */ }
+  }
+}
+
+// ---- 同 mtime+size 原地改写:内容哈希使诊断缓存失效(强制指纹完全一致) ----
+{
+  const hdir = path.join(TMP, 'hashmod');
+  fs.mkdirSync(hdir, { recursive: true });
+  const hmod = path.join(hdir, 'mod.ming');
+  const hmain = path.join(hdir, 'main.ming');
+  const hsrc = 'use mod;\nfn main() with io {\n    print(str(mod.alpha()));\n}\n';
+  const huri = 'file:///' + hmain.replace(/\\/g, '/');
+  const modA = 'pub fn alpha() -> i64 { return 1; }\n';
+  const modB = 'pub fn bravo() -> i64 { return 1; }\n'; // 与 modA 等长(alpha→bravo)
+  fs.writeFileSync(hmod, modA, 'utf8');
+  fs.utimesSync(hmod, new Date(1700000000000), new Date(1700000000000));
+  fs.writeFileSync(hmain, hsrc, 'utf8');
+  const s = spawnLsp();
+  try {
+    s.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    await s.waitFor(rs => rs.some(x => x.id === 1));
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: { textDocument: { uri: huri, languageId: 'ming', version: 1, text: hsrc } } });
+    let rs = await s.waitFor(rs => pubsOf(rs).length >= 1);
+    const d0 = pubsOf(rs)[0]?.params?.diagnostics ?? [];
+    const before = fs.statSync(hmod, { bigint: true });
+    fs.writeFileSync(hmod, modB, 'utf8');
+    fs.utimesSync(hmod, new Date(1700000000000), new Date(1700000000000));
+    const after = fs.statSync(hmod, { bigint: true });
+    const sameStat = before.mtimeNs === after.mtimeNs && before.size === after.size
+      && before.ino === after.ino && before.dev === after.dev;
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didChange', params: { textDocument: { uri: huri, version: 2 }, contentChanges: [{ text: hsrc }] } });
+    rs = await s.waitFor(rs => pubsOf(rs).length >= 2);
+    const d1 = pubsOf(rs)[1]?.params?.diagnostics ?? [];
+    check('同 mtimeNs+size+ino/dev 改写由内容哈希使诊断缓存失效',
+      sameStat && d0.length === 0 && d1.length >= 1 && String(d1[0].code).startsWith('M'),
+      `sameStat=${sameStat} d0=${JSON.stringify(d0)} d1=${JSON.stringify(d1).slice(0, 200)}`);
+    s.send({ jsonrpc: '2.0', id: 2, method: 'shutdown', params: null });
+    await s.waitFor(rs => rs.some(x => x.id === 2));
+    s.send({ jsonrpc: '2.0', method: 'exit', params: null });
+    const code = await s.exited;
+    check('同 stat 改写会话 exit 0', code === 0, `code=${code} err=${s.err().slice(0, 120)}`);
+  } catch (e) {
+    check('同 mtimeNs+size+ino/dev 改写由内容哈希使诊断缓存失效', false, String(e?.message ?? e));
+    check('同 stat 改写会话 exit 0', false, String(e?.message ?? e));
+    try { s.child.kill(); } catch { /* ignore */ }
+  }
+}
+
+// ---- parseModuleFile:高分辨率 mtimeNs 失效 + 词法错误 null 缓存/恢复 ----
+{
+  const pdir = path.join(TMP, 'parsems');
+  fs.mkdirSync(pdir, { recursive: true });
+  const pmod = path.join(pdir, 'helper.ming');
+  const pmain = path.join(pdir, 'main.ming');
+  const puse = 'use helper;\nfn main() with io {\n  helper.\n}\n';
+  const labels = (r) => (r?.items ?? []).map(x => x.label);
+  fs.writeFileSync(pmod, 'pub fn alpha() -> i64 { return 1; }\n', 'utf8');
+  fs.utimesSync(pmod, 1700000000, 1700000000.1234);
+  const st1 = fs.statSync(pmod, { bigint: true });
+  const l1 = labels(completionFor(pmain, puse, 2, 9));
+  fs.writeFileSync(pmod, 'pub fn bravo() -> i64 { return 1; }\n', 'utf8');
+  fs.utimesSync(pmod, 1700000000, 1700000000.1239);
+  const st2 = fs.statSync(pmod, { bigint: true });
+  const l2 = labels(completionFor(pmain, puse, 2, 9));
+  check('parseModuleFile 高分辨率 stat 失效(同 mtimeMs+size 但 mtimeNs 不同)',
+    JSON.stringify(l1) === JSON.stringify(['alpha']) && JSON.stringify(l2) === JSON.stringify(['bravo'])
+    && st1.size === st2.size && st1.mtimeMs === st2.mtimeMs && st1.mtimeNs !== st2.mtimeNs,
+    `l1=${JSON.stringify(l1)} l2=${JSON.stringify(l2)} ms=${st1.mtimeMs}/${st2.mtimeMs} ns=${st1.mtimeNs}/${st2.mtimeNs}`);
+  fs.writeFileSync(pmod, 'pub fn broken() -> i64 { return "x; }\n', 'utf8');
+  fs.utimesSync(pmod, 1700000001, 1700000001.0001);
+  const b1 = completionFor(pmain, puse, 2, 9);
+  const b2 = completionFor(pmain, puse, 2, 9);
+  fs.writeFileSync(pmod, 'pub fn alpha() -> i64 { return 1; }\n', 'utf8');
+  fs.utimesSync(pmod, 1700000002, 1700000002.0002);
+  const l3 = labels(completionFor(pmain, puse, 2, 9));
+  check('parseModuleFile 词法错误 null 可重复命中并随文件改写恢复',
+    (b1?.items ?? []).length === 0 && (b2?.items ?? []).length === 0
+    && JSON.stringify(l3) === JSON.stringify(['alpha']),
+    `b1=${JSON.stringify(b1)} b2=${JSON.stringify(b2)} l3=${JSON.stringify(l3)}`);
+}
+
+// ---- LRU 上界与逐出后重建(文档分析缓存 32 / parseModuleFile 64) ----
+{
+  const ldir = path.join(TMP, 'lru');
+  fs.mkdirSync(ldir, { recursive: true });
+  let docOk = true;
+  const dfiles = [];
+  for (let i = 0; i < 40; i++) {
+    const f = path.join(ldir, `d${i}.ming`);
+    const src = `fn f${i}() -> i64 { return ${i}; }\n`;
+    fs.writeFileSync(f, src, 'utf8');
+    dfiles.push({ f, src, name: `f${i}` });
+  }
+  for (let i = 0; i < 40; i++) {
+    const syms = documentSymbolsFor(dfiles[i].f, dfiles[i].src);
+    if (!Array.isArray(syms) || syms.length !== 1 || syms[0].name !== dfiles[i].name) docOk = false;
+  }
+  for (let i = 0; i < 5; i++) { // 早期条目已逐出,重查仍一致
+    const syms = documentSymbolsFor(dfiles[i].f, dfiles[i].src);
+    if (!Array.isArray(syms) || syms.length !== 1 || syms[0].name !== dfiles[i].name) docOk = false;
+  }
+  check('文档分析缓存超过 LRU 上界(32)逐出后重建结果一致', docOk);
+  let modOk = true;
+  const mbase = path.join(ldir, 'lru_main.ming');
+  const mcount = 66;
+  for (let i = 0; i < mcount; i++) {
+    const mf = path.join(ldir, `m${i}.ming`);
+    fs.writeFileSync(mf, `pub fn g${i}() -> i64 { return ${i}; }\n`, 'utf8');
+    const line2 = `  m${i}.`;
+    const src = `use m${i};\nfn main() with io {\n${line2}\n}\n`;
+    const got = (completionFor(mbase, src, 2, line2.length)?.items ?? []).map(x => x.label);
+    if (JSON.stringify(got) !== JSON.stringify([`g${i}`])) { modOk = false; break; }
+  }
+  // 第 0 个模块已被 64 上限逐出;重查(重建)与末尾命中均正确
+  {
+    const line0 = '  m0.';
+    const src0 = `use m0;\nfn main() with io {\n${line0}\n}\n`;
+    const got0 = (completionFor(mbase, src0, 2, line0.length)?.items ?? []).map(x => x.label);
+    if (JSON.stringify(got0) !== JSON.stringify(['g0'])) modOk = false;
+    const last = mcount - 1;
+    const lineL = `  m${last}.`;
+    const srcL = `use m${last};\nfn main() with io {\n${lineL}\n}\n`;
+    const gotL = (completionFor(mbase, srcL, 2, lineL.length)?.items ?? []).map(x => x.label);
+    if (JSON.stringify(gotL) !== JSON.stringify([`g${last}`])) modOk = false;
+  }
+  check('parseModuleFile 缓存超过 LRU 上界(64)逐出后重建结果一致', modOk);
+}
+
+// ---- 词法错误 hover:含 std 词不重复解析/无陈旧,改文后恢复 ----
+{
+  const xdir = path.join(TMP, 'lexerr');
+  fs.mkdirSync(xdir, { recursive: true });
+  const xfile = path.join(xdir, 'lex.ming');
+  const xuri = 'file:///' + xfile.replace(/\\/g, '/');
+  const badSrc = 'fn main() with io {\n    let s = "std;\n}\n';
+  const goodSrc = '/// ok docs\nfn main() with io {}\n';
+  fs.writeFileSync(xfile, badSrc, 'utf8');
+  const s = spawnLsp();
+  try {
+    s.send({ jsonrpc: '2.0', id: 1, method: 'initialize', params: {} });
+    await s.waitFor(rs => rs.some(x => x.id === 1));
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didOpen', params: { textDocument: { uri: xuri, languageId: 'ming', version: 1, text: badSrc } } });
+    let rs = await s.waitFor(rs => pubsOf(rs).length >= 1);
+    const badDiag = pubsOf(rs)[0]?.params?.diagnostics ?? [];
+    s.send({ jsonrpc: '2.0', id: 10, method: 'textDocument/hover', params: { textDocument: { uri: xuri }, position: { line: 1, character: 12 } } });
+    s.send({ jsonrpc: '2.0', id: 11, method: 'textDocument/hover', params: { textDocument: { uri: xuri }, position: { line: 0, character: 3 } } });
+    s.send({ jsonrpc: '2.0', id: 12, method: 'textDocument/hover', params: { textDocument: { uri: xuri }, position: { line: 1, character: 16 } } });
+    rs = await s.waitFor(rs => [10, 11, 12].every(id => rs.some(x => x.id === id)));
+    const byId = (id) => rs.find(x => x.id === id)?.result;
+    check('词法错误(含 std 词) hover 多次/多位置均为 null 且诊断已推送',
+      badDiag.length >= 1 && String(badDiag[0].code).startsWith('M')
+      && byId(10) === null && byId(11) === null && byId(12) === null,
+      `diag=${JSON.stringify(badDiag).slice(0, 120)} h=${JSON.stringify([byId(10), byId(11), byId(12)])}`);
+    s.send({ jsonrpc: '2.0', method: 'textDocument/didChange', params: { textDocument: { uri: xuri, version: 2 }, contentChanges: [{ text: goodSrc }] } });
+    await s.waitFor(rs => pubsOf(rs).length >= 2);
+    s.send({ jsonrpc: '2.0', id: 13, method: 'textDocument/hover', params: { textDocument: { uri: xuri }, position: { line: 1, character: 3 } } });
+    rs = await s.waitFor(rs => rs.some(x => x.id === 13));
+    const hv = rs.find(x => x.id === 13)?.result?.contents?.value ?? '';
+    check('词法错误后 didChange 恢复 hover(无陈旧 parseError/null)',
+      hv.includes('fn main() with io') && hv.includes('ok docs'), JSON.stringify(hv.slice(0, 120)));
+    s.send({ jsonrpc: '2.0', id: 2, method: 'shutdown', params: null });
+    await s.waitFor(rs => rs.some(x => x.id === 2));
+    s.send({ jsonrpc: '2.0', method: 'exit', params: null });
+    const code = await s.exited;
+    check('词法错误 hover 会话 exit 0', code === 0, `code=${code} err=${s.err().slice(0, 120)}`);
+  } catch (e) {
+    check('词法错误(含 std 词) hover 多次/多位置均为 null 且诊断已推送', false, String(e?.message ?? e));
+    check('词法错误后 didChange 恢复 hover(无陈旧 parseError/null)', false, String(e?.message ?? e));
+    check('词法错误 hover 会话 exit 0', false, String(e?.message ?? e));
+    try { s.child.kill(); } catch { /* ignore */ }
   }
 }
 

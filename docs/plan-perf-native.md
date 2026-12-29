@@ -56,6 +56,7 @@ Ming 不在峰值速度/单文件体积上正面 PK C/Rust/Node；目标是在 *
 - **范围**：LSP 每 URI 分析缓存按文档文本/版本 key；`hover` 当前解析两次 → 单次 parse + 复用 AST；`parseModuleFile` 按 `(path,mtimeMs,size)`/内容哈希缓存（设上限）；`didChange`/`didClose` 清缓存；外部模块变化失效；不改变诊断/查询输出协议。
 - **测试**：`tests/lsp_flow.mjs` 扩展（缓存命中后结果与冷态逐字节一致；didChange 后失效；外部模块修改失效；大文件 hover 时间/调用次数断言可用计数器或行为）；`tests/sections` LSP 相关节保持通过。
 - **验收**：lsp_flow 6→N/0；全量套件；无协议变更；`docs/`（GUIDE/LSP 说明）。
+- **状态（2026-12-29，已完成 + 加固，未发布）**：A3a 首次交付（lsp_flow 6→15/0）后加固（15→**29/0**）：诊断依赖 bigint stat 指纹 `mtimeNs+size+ino+dev` + 内容 sha256（同 stat 复算哈希；仅诊断路径，hover 不哈希）、嵌套缺失导入扫描（入口 + 每个 Checker 读入模块的非 std `use` 相对模块目录、缺失也记依赖）、`parseModuleFile` 高分辨率指纹 + 词法错误 null 缓存 + LRU 触碰/替换位置修正、`docEntryFor` 替换位置修正、词法错误 hover 跳过 `explainAt`；协议/输出逐字节不变，无新诊断码/版本/依赖，总 2938/§1..§166 不变；残余：hover/completion 模块缓存不哈希（同 `mtimeNs+size+ino+dev` 强制改写不检测）。
 
 ### A3b · MCP 常驻静态工具 worker（收益最大，核心切片）
 - **架构（按 scout 设计，可进一步简化）**：
